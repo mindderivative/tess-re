@@ -1,0 +1,18 @@
+# #196: the layer-surface spike. A throwaway program, deliberately outside the workspace
+# (its own lockfile, nothing here reaches the engine's dependencies). Not merged.
+[package]
+name = "layer-surface-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+smithay-client-toolkit = "0.21"
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+raw-window-handle = "0.6"
+wgpu = "30.0.1"
+pollster = "0.4"
+libc = "0.2"
