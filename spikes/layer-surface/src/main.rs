@@ -221,7 +221,7 @@ impl OutputHandler for Spike {
     }
     fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, output: wl_output::WlOutput) {
         if let Some(i) = self.outputs.info(&output) {
-            println!("output {:?} {:?} {:?} scale {} logical {:?}", i.name, i.model, i.description, i.scale_factor, i.logical_size);
+            println!("output {:?} {:?} {:?} scale {} logical {:?} at {:?}", i.name, i.model, i.description, i.scale_factor, i.logical_size, i.logical_position);
         }
     }
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
