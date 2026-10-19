@@ -20,3 +20,4 @@ engine-core = { path = "../../crates/engine-core" }
 engine-render = { path = "../../crates/engine-render" }
 peniko = "0.6"
 taffy = "0.14"
+winit = "0.30.13"
