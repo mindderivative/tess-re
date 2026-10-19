@@ -41,8 +41,12 @@ use smithay_client_toolkit::{
         },
     },
 };
+use wayland_protocols::wp::{
+    fractional_scale::v1::client::{wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, wp_fractional_scale_v1::{self, WpFractionalScaleV1}},
+    viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
+};
 use wayland_client::{
-    Connection, Proxy, QueueHandle,
+    Connection, Dispatch, Proxy, QueueHandle,
     globals::registry_queue_init,
     protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface, wl_touch},
 };
@@ -69,7 +73,10 @@ struct Spike {
     configures: Vec<(u32, u32)>,
     tree: Tree,
     root: NodeId,
+    label: NodeId,
     frames: u32,
+    chain: bool,
+    callbacks: Vec<Instant>,
     closed: bool,
 }
 
@@ -132,6 +139,18 @@ impl Spike {
             self.root,
             Size { width: AvailableSpace::Definite(width as f32), height: AvailableSpace::Definite(height as f32) },
         );
+    }
+
+    /// Change the scene, draw it, and ask for the next frame callback.
+    fn next_frame(&mut self, qh: &QueueHandle<Self>) {
+        if let NodeKind::Text(state) = &mut self.tree.get_mut(self.label).unwrap().kind {
+            state.content = format!("tre on a layer surface: frame {}", self.frames);
+        }
+        self.tree.mark_dirty();
+        self.draw();
+        let surface = self.layer.wl_surface().clone();
+        surface.frame(qh, smithay_client_toolkit::compositor::FrameCallbackData(surface.clone()));
+        self.layer.commit();
     }
 
     /// What the engine makes of one event: the same `Tree::dispatch` winit's path calls.
@@ -208,7 +227,12 @@ impl CompositorHandler for Spike {
         println!("scale_factor_changed {new_factor}");
     }
     fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
+    fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {
+        self.callbacks.push(Instant::now());
+        if self.chain {
+            self.next_frame(qh);
+        }
+    }
     fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, output: &wl_output::WlOutput) {
         println!("surface_enter {:?}", self.outputs.info(output).and_then(|i| i.name));
     }
@@ -233,7 +257,7 @@ impl LayerShellHandler for Spike {
         println!("closed by the compositor");
         self.closed = true;
     }
-    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface, configure: LayerSurfaceConfigure, _: u32) {
+    fn configure(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: &LayerSurface, configure: LayerSurfaceConfigure, _: u32) {
         let (w, h) = configure.new_size;
         println!("configure {w}x{h}");
         self.configures.push((w, h));
@@ -241,7 +265,11 @@ impl LayerShellHandler for Spike {
             self.create_gpu(w.max(1), h.max(1));
         }
         self.resize(w.max(1), h.max(1));
-        self.draw();
+        if self.chain {
+            self.next_frame(qh);
+        } else {
+            self.draw();
+        }
     }
 }
 
@@ -260,7 +288,7 @@ fn paint(color: Color, radius: f64) -> PaintProperties {
 }
 
 /// A bar's worth of tre scene: a row with a swatch and a label.
-fn build_tree() -> (Tree, NodeId) {
+fn build_tree() -> (Tree, NodeId, NodeId) {
     let mut tree = Tree::new();
     let bar = tree.insert(
         NodeKind::Container,
@@ -272,7 +300,7 @@ fn build_tree() -> (Tree, NodeId) {
             padding: taffy::Rect { left: length(10.0), right: length(10.0), top: length(0.0), bottom: length(0.0) },
             ..Default::default()
         },
-        paint(Color::from_rgba8(0x67, 0x50, 0xA4, 0xFF), 0.0),
+        paint(if std::env::var("SPIKE_VARIANT").as_deref() == Ok("painter") { Color::from_rgba8(0, 0, 0, 0) } else { Color::from_rgba8(0x67, 0x50, 0xA4, 0xFF) }, 0.0),
     );
     let swatch = tree.insert(
         NodeKind::Rect,
@@ -294,7 +322,7 @@ fn build_tree() -> (Tree, NodeId) {
     );
     tree.add_child(bar, swatch);
     tree.add_child(bar, label);
-    (tree, bar)
+    (tree, bar, label)
 }
 
 fn main() {
@@ -306,12 +334,50 @@ fn main() {
     let shell = LayerShell::bind(&globals, &qh).expect("zwlr_layer_shell_v1 is not offered");
     let surface = compositor.create_surface(&qh);
     let layer = shell.create_layer_surface(&qh, surface, Layer::Top, Some("tre-spike"), None);
-    layer.set_anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
-    layer.set_size(0, 32);
-    layer.set_exclusive_zone(32);
+    let variant = std::env::var("SPIKE_VARIANT").unwrap_or_default();
+    let all = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
+    let mut _region = None;
+    match variant.as_str() {
+        // A 1 px surface that reserves 32 px and takes no input.
+        "reserver" => {
+            layer.set_anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
+            layer.set_size(0, 1);
+            layer.set_exclusive_zone(32);
+            let region = smithay_client_toolkit::compositor::Region::new(&compositor).unwrap();
+            layer.set_input_region(Some(region.wl_region()));
+            _region = Some(region);
+        }
+        // The whole output, ignoring other surfaces' zones, drawn transparent, taking no input.
+        "painter" => {
+            layer.set_anchor(all);
+            layer.set_size(0, 0);
+            layer.set_exclusive_zone(-1);
+            let region = smithay_client_toolkit::compositor::Region::new(&compositor).unwrap();
+            layer.set_input_region(Some(region.wl_region()));
+            _region = Some(region);
+        }
+        // The bar, moved 32 px above the screen edge by a negative margin.
+        "hidden" => {
+            layer.set_anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
+            layer.set_size(0, 32);
+            layer.set_exclusive_zone(0);
+            layer.set_margin(-32, 0, 0, 0);
+        }
+        _ => {
+            layer.set_anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
+            layer.set_size(0, 32);
+            layer.set_exclusive_zone(32);
+        }
+    }
     layer.set_keyboard_interactivity(match std::env::var("SPIKE_KB").as_deref() { Ok("on_demand") => KeyboardInteractivity::OnDemand, Ok("exclusive") => KeyboardInteractivity::Exclusive, _ => KeyboardInteractivity::None });
+    // Step 7: fractional scale and a viewport on the layer surface (kept alive to the end).
+    let frac_manager = globals.bind::<WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, Frac).ok();
+    let viewporter = globals.bind::<WpViewporter, _, _>(&qh, 1..=1, Frac).ok();
+    println!("wp_fractional_scale_manager_v1: {}, wp_viewporter: {}", frac_manager.is_some(), viewporter.is_some());
+    let _frac = frac_manager.as_ref().map(|m| m.get_fractional_scale(layer.wl_surface(), &qh, Frac));
+    let _viewport = viewporter.as_ref().map(|v| v.get_viewport(layer.wl_surface(), &qh, Frac));
     layer.commit();
-    let (tree, root) = build_tree();
+    let (tree, root, label) = build_tree();
     let mut spike = Spike {
         registry: RegistryState::new(&globals),
         seats: SeatState::new(&globals, &qh),
@@ -326,7 +392,10 @@ fn main() {
         configures: Vec::new(),
         tree,
         root,
+        label,
         frames: 0,
+        chain: std::env::var_os("SPIKE_FRAMES").is_some(),
+        callbacks: Vec::new(),
         closed: false,
     };
     let end = Instant::now() + Duration::from_secs(secs);
@@ -345,6 +414,17 @@ fn main() {
         queue.dispatch_pending(&mut spike).expect("dispatch");
     }
     println!("done: configures {:?}, frames drawn {}", spike.configures, spike.frames);
+    // Frame callbacks per second, and the longest gap between two.
+    if let Some(first) = spike.callbacks.first() {
+        let mut per_sec = std::collections::BTreeMap::new();
+        for t in &spike.callbacks {
+            *per_sec.entry(t.duration_since(*first).as_secs()).or_insert(0u32) += 1;
+        }
+        let gap = spike.callbacks.windows(2).map(|w| w[1].duration_since(w[0])).max().unwrap();
+        println!("frame callbacks per second: {per_sec:?}; longest gap {gap:?}");
+    } else {
+        println!("no frame callbacks");
+    }
 }
 
 fn button_of(code: u32) -> PointerButton {
@@ -471,5 +551,25 @@ impl TouchHandler for Spike {
     fn orientation(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_touch::WlTouch, _: i32, _: f64) {}
     fn cancel(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_touch::WlTouch) {
         println!("touch cancel");
+    }
+}
+
+/// Local user data, so these impls do not overlap sctk's blanket `Dispatch` for `Spike`.
+struct Frac;
+
+impl Dispatch<WpFractionalScaleManagerV1, Frac> for Spike {
+    fn event(_: &mut Self, _: &WpFractionalScaleManagerV1, _: <WpFractionalScaleManagerV1 as Proxy>::Event, _: &Frac, _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<WpViewporter, Frac> for Spike {
+    fn event(_: &mut Self, _: &WpViewporter, _: <WpViewporter as Proxy>::Event, _: &Frac, _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<WpViewport, Frac> for Spike {
+    fn event(_: &mut Self, _: &WpViewport, _: <WpViewport as Proxy>::Event, _: &Frac, _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<WpFractionalScaleV1, Frac> for Spike {
+    fn event(_: &mut Self, _: &WpFractionalScaleV1, event: wp_fractional_scale_v1::Event, _: &Frac, _: &Connection, _: &QueueHandle<Self>) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            println!("wp_fractional_scale_v1 preferred_scale {scale} (= {:.3}x)", f64::from(scale) / 120.0);
+        }
     }
 }
