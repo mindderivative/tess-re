@@ -10,7 +10,11 @@ use std::os::fd::{AsRawFd, BorrowedFd};
 use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
-use engine_core::{NodeId, NodeKind, PaintProperties, TextAlign, TextState, Tree};
+use engine_core::{
+    InputEvent, Key, NodeId, NodeKind, PaintProperties, PointerButton, ScrollDelta, TextAlign,
+    TextState, TouchPhase, Tree,
+};
+use peniko::kurbo::Point;
 use engine_render::{Damage, WindowRenderer, linear_surface_format};
 use peniko::Color;
 use taffy::prelude::{AlignItems, AvailableSpace, FlexDirection, Size, Style, length, percent};
@@ -23,6 +27,12 @@ use smithay_client_toolkit::{
     output::{OutputHandler, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
+    seat::{
+        Capability, SeatHandler, SeatState,
+        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
+        pointer::{PointerEvent, PointerEventKind, PointerHandler},
+        touch::TouchHandler,
+    },
     shell::{
         WaylandSurface,
         wlr_layer::{
@@ -34,7 +44,7 @@ use smithay_client_toolkit::{
 use wayland_client::{
     Connection, Proxy, QueueHandle,
     globals::registry_queue_init,
-    protocol::{wl_output, wl_surface},
+    protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface, wl_touch},
 };
 
 struct Gpu {
@@ -47,6 +57,11 @@ struct Gpu {
 
 struct Spike {
     registry: RegistryState,
+    seats: SeatState,
+    log: Vec<String>,
+    last_press: Option<Instant>,
+    started: Instant,
+    shift: bool,
     outputs: OutputState,
     layer: LayerSurface,
     conn: Connection,
@@ -117,6 +132,17 @@ impl Spike {
             self.root,
             Size { width: AvailableSpace::Definite(width as f32), height: AvailableSpace::Definite(height as f32) },
         );
+    }
+
+    /// What the engine makes of one event: the same `Tree::dispatch` winit's path calls.
+    fn feed(&mut self, event: InputEvent) {
+        let label = format!("{event:?}");
+        let outcome = self.tree.dispatch(self.root, event, Instant::now());
+        let line = format!("{:>6.2}s {label} -> {outcome:?}", self.started.elapsed().as_secs_f64());
+        if self.log.len() < 60 {
+            println!("{line}");
+        }
+        self.log.push(line);
     }
 
     fn draw(&mut self) {
@@ -223,7 +249,7 @@ impl ProvidesRegistryState for Spike {
     fn registry(&mut self) -> &mut RegistryState {
         &mut self.registry
     }
-    registry_handlers![OutputState];
+    registry_handlers![OutputState, SeatState];
 }
 
 delegate_registry!(Spike);
@@ -283,11 +309,16 @@ fn main() {
     layer.set_anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
     layer.set_size(0, 32);
     layer.set_exclusive_zone(32);
-    layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+    layer.set_keyboard_interactivity(match std::env::var("SPIKE_KB").as_deref() { Ok("on_demand") => KeyboardInteractivity::OnDemand, Ok("exclusive") => KeyboardInteractivity::Exclusive, _ => KeyboardInteractivity::None });
     layer.commit();
     let (tree, root) = build_tree();
     let mut spike = Spike {
         registry: RegistryState::new(&globals),
+        seats: SeatState::new(&globals, &qh),
+        log: Vec::new(),
+        last_press: None,
+        started: Instant::now(),
+        shift: false,
         outputs: OutputState::new(&globals, &qh),
         layer,
         conn: conn.clone(),
@@ -314,4 +345,131 @@ fn main() {
         queue.dispatch_pending(&mut spike).expect("dispatch");
     }
     println!("done: configures {:?}, frames drawn {}", spike.configures, spike.frames);
+}
+
+fn button_of(code: u32) -> PointerButton {
+    match code {
+        0x110 => PointerButton::Primary,
+        0x111 => PointerButton::Secondary,
+        0x112 => PointerButton::Middle,
+        0x113 => PointerButton::Back,
+        _ => PointerButton::Forward,
+    }
+}
+
+fn key_of(keysym: Keysym) -> Option<Key> {
+    Some(match keysym {
+        Keysym::Tab => Key::Tab,
+        Keysym::Return | Keysym::KP_Enter => Key::Enter,
+        Keysym::space => Key::Space,
+        Keysym::Escape => Key::Escape,
+        Keysym::BackSpace => Key::Backspace,
+        Keysym::Delete => Key::Delete,
+        Keysym::Left => Key::ArrowLeft,
+        Keysym::Right => Key::ArrowRight,
+        Keysym::Up => Key::ArrowUp,
+        Keysym::Down => Key::ArrowDown,
+        Keysym::Home => Key::Home,
+        Keysym::End => Key::End,
+        Keysym::Page_Up => Key::PageUp,
+        Keysym::Page_Down => Key::PageDown,
+        _ => return None,
+    })
+}
+
+impl SeatHandler for Spike {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.seats
+    }
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, capability: Capability) {
+        println!("seat capability {capability:?}");
+        match capability {
+            Capability::Pointer => {
+                self.seats.get_pointer(qh, &seat).ok();
+            }
+            // No key repeat here: sctk offers it only through calloop (`get_keyboard_with_repeat`).
+            Capability::Keyboard => {
+                self.seats.get_keyboard(qh, &seat, None).ok();
+            }
+            Capability::Touch => {
+                self.seats.get_touch(qh, &seat).ok();
+            }
+            _ => {}
+        }
+    }
+    fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, _: Capability) {}
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+}
+
+impl PointerHandler for Spike {
+    fn pointer_frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
+        for event in events {
+            let position = Point::new(event.position.0, event.position.1);
+            match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    self.feed(InputEvent::PointerMoved { position })
+                }
+                PointerEventKind::Leave { .. } => self.feed(InputEvent::PointerLeft),
+                PointerEventKind::Press { button, .. } => {
+                    self.last_press = Some(Instant::now());
+                    self.feed(InputEvent::PointerPressed { position, button: button_of(button) })
+                }
+                PointerEventKind::Release { button, .. } => {
+                    self.feed(InputEvent::PointerReleased { position, button: button_of(button) })
+                }
+                PointerEventKind::Axis { vertical, horizontal, .. } => self.feed(InputEvent::Scroll {
+                    delta: ScrollDelta::Pixels(horizontal.absolute, vertical.absolute),
+                    position,
+                }),
+            }
+        }
+    }
+}
+
+impl KeyboardHandler for Spike {
+    fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32, _: &[u32], _: &[Keysym]) {
+        println!("keyboard focus: enter");
+        self.feed(InputEvent::Focused { focused: true });
+    }
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32) {
+        println!("keyboard focus: leave");
+        self.feed(InputEvent::Focused { focused: false });
+    }
+    fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {
+        let shift = self.shift;
+        if let Some(key) = key_of(event.keysym) {
+            self.feed(InputEvent::KeyPressed { key, shift });
+        }
+        if let Some(text) = event.utf8.filter(|t| t.chars().all(|c| !c.is_control())) {
+            self.feed(InputEvent::TextInput(text));
+        }
+    }
+    fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {}
+    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {
+        if let Some(key) = key_of(event.keysym) {
+            let shift = self.shift;
+            self.feed(InputEvent::KeyReleased { key, shift });
+        }
+    }
+    fn update_modifiers(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, modifiers: Modifiers, _: RawModifiers, _: u32) {
+        self.shift = modifiers.shift;
+    }
+}
+
+impl TouchHandler for Spike {
+    fn down(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_touch::WlTouch, _: u32, _: u32, _: wl_surface::WlSurface, id: i32, position: (f64, f64)) {
+        self.feed(InputEvent::Touch { id: id as u64, phase: TouchPhase::Started, position: Point::new(position.0, position.1) });
+    }
+    fn up(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_touch::WlTouch, _: u32, _: u32, id: i32) {
+        self.feed(InputEvent::Touch { id: id as u64, phase: TouchPhase::Ended, position: Point::new(0.0, 0.0) });
+    }
+    fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_touch::WlTouch, _: u32, id: i32, position: (f64, f64)) {
+        self.feed(InputEvent::Touch { id: id as u64, phase: TouchPhase::Moved, position: Point::new(position.0, position.1) });
+    }
+    fn shape(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_touch::WlTouch, _: i32, _: f64, _: f64) {}
+    fn orientation(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_touch::WlTouch, _: i32, _: f64) {}
+    fn cancel(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_touch::WlTouch) {
+        println!("touch cancel");
+    }
 }
