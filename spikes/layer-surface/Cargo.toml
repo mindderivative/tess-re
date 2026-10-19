@@ -16,3 +16,7 @@ raw-window-handle = "0.6"
 wgpu = "30.0.1"
 pollster = "0.4"
 libc = "0.2"
+engine-core = { path = "../../crates/engine-core" }
+engine-render = { path = "../../crates/engine-render" }
+peniko = "0.6"
+taffy = "0.14"

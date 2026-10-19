@@ -10,6 +10,10 @@ use std::os::fd::{AsRawFd, BorrowedFd};
 use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
+use engine_core::{NodeId, NodeKind, PaintProperties, TextAlign, TextState, Tree};
+use engine_render::{Damage, WindowRenderer, linear_surface_format};
+use peniko::Color;
+use taffy::prelude::{AlignItems, AvailableSpace, FlexDirection, Size, Style, length, percent};
 use raw_window_handle::{
     RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle,
 };
@@ -38,6 +42,7 @@ struct Gpu {
     queue: wgpu::Queue,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    renderer: WindowRenderer,
 }
 
 struct Spike {
@@ -47,6 +52,8 @@ struct Spike {
     conn: Connection,
     gpu: Option<Gpu>,
     configures: Vec<(u32, u32)>,
+    tree: Tree,
+    root: NodeId,
     frames: u32,
     closed: bool,
 }
@@ -81,15 +88,22 @@ impl Spike {
         println!("alpha modes:     {:?}", caps.alpha_modes);
         println!("usages:          {:?}", caps.usages);
         let mut config = surface.get_default_config(&adapter, width, height).expect("config");
-        if let Some(f) = caps.formats.iter().find(|f| !f.is_srgb()) {
-            config.format = *f;
+        if let Some(f) = linear_surface_format(&caps.formats) {
+            config.format = f;
         }
+        let persistent = caps.usages.contains(wgpu::TextureUsages::COPY_DST);
+        if persistent {
+            config.usage |= wgpu::TextureUsages::COPY_DST;
+        }
+        config.usage |= wgpu::TextureUsages::COPY_SRC; // spike only: the readback
         if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) {
             config.alpha_mode = wgpu::CompositeAlphaMode::PreMultiplied;
         }
         println!("config: {:?} {:?} {:?} {}x{}", config.format, config.present_mode, config.alpha_mode, width, height);
         surface.configure(&device, &config);
-        self.gpu = Some(Gpu { device, queue, surface, config });
+        let renderer = WindowRenderer::new(&device, config.format, width, height, persistent);
+        println!("persistent target: {}", renderer.has_persistent_target());
+        self.gpu = Some(Gpu { device, queue, surface, config, renderer });
     }
 
     fn resize(&mut self, width: u32, height: u32) {
@@ -97,7 +111,12 @@ impl Spike {
             gpu.config.width = width;
             gpu.config.height = height;
             gpu.surface.configure(&gpu.device, &gpu.config);
+            gpu.renderer.resize(&gpu.device, width, height);
         }
+        self.tree.compute_layout(
+            self.root,
+            Size { width: AvailableSpace::Definite(width as f32), height: AvailableSpace::Definite(height as f32) },
+        );
     }
 
     fn draw(&mut self) {
@@ -110,26 +129,49 @@ impl Spike {
             }
         };
         let view = frame.texture.create_view(&Default::default());
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        {
-            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("spike"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.40, g: 0.31, b: 0.64, a: 1.0 }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+        let (w, h) = (gpu.config.width as u16, gpu.config.height as u16);
+        let damage = gpu.renderer.prepare(&self.tree, self.root, w, h, true, &gpu.device, &gpu.queue);
+        if damage == Damage::None {
+            return;
         }
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        gpu.renderer.draw(&self.tree, self.root, w, h, &damage, &gpu.device, &gpu.queue, &mut encoder, &frame.texture, &view);
+        // Spike only: read the first frame back, to see what was drawn.
+        let readback = (self.frames == 0).then(|| {
+            let (bw, bh) = (gpu.config.width, gpu.config.height);
+            let bytes_per_row = (bw * 4).next_multiple_of(256);
+            let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("readback"),
+                size: u64::from(bytes_per_row * bh),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            encoder.copy_texture_to_buffer(
+                frame.texture.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bytes_per_row), rows_per_image: None },
+                },
+                wgpu::Extent3d { width: bw, height: bh, depth_or_array_layers: 1 },
+            );
+            (buffer, bw, bh, bytes_per_row)
+        });
         gpu.queue.submit([encoder.finish()]);
+        if let Some((buffer, bw, bh, bytes_per_row)) = readback {
+            let slice = buffer.slice(..);
+            slice.map_async(wgpu::MapMode::Read, |_| {});
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).ok();
+            let data = slice.get_mapped_range().expect("map");
+            let mut ppm = format!("P6\n{bw} {bh}\n255\n").into_bytes();
+            for y in 0..bh {
+                for x in 0..bw {
+                    let i = (y * bytes_per_row + x * 4) as usize;
+                    ppm.extend_from_slice(&[data[i + 2], data[i + 1], data[i]]); // BGRA
+                }
+            }
+            std::fs::write("/tmp/spike_frame.ppm", ppm).ok();
+            println!("first frame read back to /tmp/spike_frame.ppm");
+        }
         gpu.queue.present(frame);
         self.frames += 1;
     }
@@ -171,9 +213,8 @@ impl LayerShellHandler for Spike {
         self.configures.push((w, h));
         if self.gpu.is_none() {
             self.create_gpu(w.max(1), h.max(1));
-        } else {
-            self.resize(w.max(1), h.max(1));
         }
+        self.resize(w.max(1), h.max(1));
         self.draw();
     }
 }
@@ -187,6 +228,48 @@ impl ProvidesRegistryState for Spike {
 
 delegate_registry!(Spike);
 smithay_client_toolkit::delegate_dispatch2!(Spike);
+
+fn paint(color: Color, radius: f64) -> PaintProperties {
+    PaintProperties::new(color, radius, 1.0)
+}
+
+/// A bar's worth of tre scene: a row with a swatch and a label.
+fn build_tree() -> (Tree, NodeId) {
+    let mut tree = Tree::new();
+    let bar = tree.insert(
+        NodeKind::Container,
+        Style {
+            size: Size { width: percent(1.0), height: percent(1.0) },
+            flex_direction: FlexDirection::Row,
+            align_items: Some(AlignItems::CENTER),
+            gap: Size { width: length(10.0), height: length(0.0) },
+            padding: taffy::Rect { left: length(10.0), right: length(10.0), top: length(0.0), bottom: length(0.0) },
+            ..Default::default()
+        },
+        paint(Color::from_rgba8(0x67, 0x50, 0xA4, 0xFF), 0.0),
+    );
+    let swatch = tree.insert(
+        NodeKind::Rect,
+        Style { size: Size { width: length(18.0), height: length(18.0) }, ..Default::default() },
+        paint(Color::from_rgba8(0xE8, 0xB4, 0x4C, 0xFF), 9.0),
+    );
+    let label = tree.insert(
+        NodeKind::Text(TextState {
+            content: "tre on a layer surface".to_string(),
+            font_family: "Roboto".to_string(),
+            font_weight: 500.0,
+            font_size: 15.0,
+            align: TextAlign::Start,
+            line_height: None,
+            options: Default::default(),
+        }),
+        Style { size: Size { width: length(300.0), height: length(20.0) }, ..Default::default() },
+        paint(Color::from_rgba8(0xFF, 0xFF, 0xFF, 0xFF), 0.0),
+    );
+    tree.add_child(bar, swatch);
+    tree.add_child(bar, label);
+    (tree, bar)
+}
 
 fn main() {
     let secs: u64 = std::env::var("SPIKE_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(15);
@@ -202,6 +285,7 @@ fn main() {
     layer.set_exclusive_zone(32);
     layer.set_keyboard_interactivity(KeyboardInteractivity::None);
     layer.commit();
+    let (tree, root) = build_tree();
     let mut spike = Spike {
         registry: RegistryState::new(&globals),
         outputs: OutputState::new(&globals, &qh),
@@ -209,6 +293,8 @@ fn main() {
         conn: conn.clone(),
         gpu: None,
         configures: Vec::new(),
+        tree,
+        root,
         frames: 0,
         closed: false,
     };
