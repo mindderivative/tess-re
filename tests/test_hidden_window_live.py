@@ -170,3 +170,78 @@ def test_a_layer_surface_under_a_fullscreen_window_does_not_freeze_the_app():
     finally:
         proc.kill()
         proc.wait()
+
+
+POSTER_CHILD = textwrap.dedent(
+    """
+    import threading, time
+    from tess_re import App, LayerWindow
+
+    app = App()
+    bar = LayerWindow("probe-bar", anchor=("top", "left", "right"), size=(0, 30),
+                      exclusive_zone=0, layer="top")
+    spinner = bar.create("box", width=20, height=20, fill=(50, 200, 50, 255))
+    bar.root.add_child(spinner)
+    spinner.animate("rotation_deg", 360000.0, 3_600_000, easing="linear")
+    app.add_window(bar)
+    handle = app.thread_handle()
+
+    def post():
+        for n in range(1, 600):
+            time.sleep(0.1)
+            handle.call_soon(lambda: print("ran", flush=True))
+        handle.stop()
+
+    threading.Thread(target=post, daemon=True).start()
+    app.run()
+    """
+)
+
+COVER_CHILD = textwrap.dedent(
+    """
+    from tess_re import App, Window
+
+    app = App()
+    window = Window(width=100, height=100, title="cover")
+    window.root.add_child(window.create("box", width=40, height=40, fill=(200, 50, 50, 255)))
+    app.add_window(window)
+    app.run()
+    """
+)
+
+
+def test_call_soon_runs_while_every_window_of_the_app_is_hidden():
+    """#247: the app's only window is a bar under another app's fullscreen window.
+
+    `call_soon` work posted by a thread must still run (here once per 100 ms), not queue
+    until the bar is shown again.
+    """
+    _sway()
+    proc = subprocess.Popen(
+        [sys.executable, "-c", POSTER_CHILD],
+        stdout=subprocess.PIPE,
+        text=True,
+        stderr=subprocess.DEVNULL,
+    )
+    cover = None
+    try:
+        assert _beats(proc, 3.0) > 15, "the callbacks run while the bar is visible"
+        cover = subprocess.Popen(
+            [sys.executable, "-c", COVER_CHILD], stderr=subprocess.DEVNULL
+        )
+        time.sleep(3.0)
+        subprocess.run(
+            ["swaymsg", '[title="cover"] fullscreen enable'],
+            capture_output=True,
+            check=False,
+        )
+        time.sleep(1.0)
+        _beats(proc, 0.5)  # drop what ran before the bar was covered
+        # 3 s at one callback per 0.1 s is 30; a queued app runs none until uncovered.
+        assert _beats(proc, 3.0) >= 20, "call_soon work waits while the bar is covered"
+    finally:
+        proc.kill()
+        proc.wait()
+        if cover is not None:
+            cover.kill()
+            cover.wait()
