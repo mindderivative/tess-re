@@ -81,6 +81,7 @@ run)
         for i in $(seq 1 "$repeats"); do
             order="old new"; [ $((i % 2)) = 0 ] && order="new old"
             for side in $order; do
+                quiet_check   # also during the run: a bot starting a job mid-run would skew the medians (refuses, exit 3)
                 for bin in baseline scene_cost; do
                     f=$out/$adapter-$side-$bin-$i.txt
                     ( cd "$base/$side/crates/engine-render" \
@@ -90,9 +91,14 @@ run)
         done
     done
     # VRAM: each side's extension, a private sway, RADV only (a software adapter has no fdinfo memory keys).
-    for side in old new; do
-        ( cd "$here" && PATH="$base/venv-$side/bin:$PATH" "$here/tools/with_adapter.sh" radv -- "$here/tools/sway_live.sh" --renderer pixman -- \
-          python "$here/tools/vram_probe.py" >"$out/vram-$side.txt" 2>&1 )
+    # The sway renderer is gles2 (the default), NOT pixman: RADV cannot present to a pixman sway (ERROR_SURFACE_LOST), every
+    # scenario then prints 'no result'. Alternate the sides 3 times and the table takes the medians.
+    for i in 1 2 3; do
+        for side in old new; do
+            quiet_check
+            ( cd "$here" && PATH="$base/venv-$side/bin:$PATH" "$here/tools/with_adapter.sh" radv -- "$here/tools/sway_live.sh" -- \
+              python "$here/tools/vram_probe.py" >"$out/vram-$side-$i.txt" 2>&1 )
+        done
     done
     echo "$out" > "$base/results/latest"
     python3 "$here/tools/baseline_summarize.py" "$out"

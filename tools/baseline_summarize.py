@@ -56,10 +56,24 @@ def main(out):
             print(f"  {kind:5} {name:34} {field:15} {o:10.3f} -> {n:10.3f}  {change:+6.1f}%{mark}  (n={len(sides['old'])}/{len(sides['new'])})")
             if mark:
                 worst.append((abs(change), adapter, name, field, change))
-    for side in ("old", "new"):
-        v = out / f"vram-{side}.txt"
-        if v.exists():
-            print(f"\n== vram_probe ({side}):\n{v.read_text(errors='replace').strip()}")
+    vram = defaultdict(list)  # (scenario, side) -> [(vram, gtt)]
+    row = re.compile(r"^(window|two windows|five windows|bar|overlay)\s+([\d.]+)\s+([\d.]+)")
+    for path in sorted(out.glob("vram-*-*.txt")):
+        side = path.stem.split("-")[1]
+        for line in path.read_text(errors="replace").splitlines():
+            if m := row.match(line):
+                vram[(m[1], side)].append((float(m[2]), float(m[3])))
+    if vram:
+        print("\n== vram_probe (RADV, per-process fdinfo; median of the runs)")
+        for scenario in ("window", "two windows", "five windows", "bar", "overlay"):
+            old, new = vram.get((scenario, "old")), vram.get((scenario, "new"))
+            if not old or not new:
+                print(f"  {scenario:13} no result")
+                continue
+            for index, name in ((0, "VRAM"), (1, "GTT")):
+                o, n = statistics.median(x[index] for x in old), statistics.median(x[index] for x in new)
+                change = (n - o) / o * 100 if o else 0.0
+                print(f"  {scenario:13} {name:4} {o:7.1f} -> {n:7.1f} MiB {change:+6.1f}%{'  <-- >5%' if abs(change) > 5 else ''}")
     print("\nOver 5 %:" if worst else "\nNothing moved by more than 5 %.")
     for _, adapter, name, field, change in sorted(worst, reverse=True):
         print(f"  {adapter} {name} {field}: {change:+.1f}%")
