@@ -798,22 +798,22 @@ is drawn**).
 
 ## 0.6.14
 
+0.6.14 updates the rendering engine (Vello 0.4 from crates.io), fixes key events on layer surfaces, and adds the menu bar
+roles. Nothing changes for an app that does not use them.
+
+### Changed defaults
+
+None. `Window.outline_when_inactive` defaults to the old behaviour (the focus outline stays while the window is inactive).
+Rendering is pixel-identical in the scenes checked, except one pixel (a difference of 1 in two channels at scale 1.5).
+
+### The rendering engine
+
 - No API change for Python apps. The rendering engine is updated from a pinned `vello` git commit to `vello_gpu` 0.4.0,
   `vello_common` 0.4.0 and `glifo` 0.5.0 from crates.io (exact `=` pins); In the scenes
   checked against 0.6.13 (shapes, shadows, gradients, blur, text, emoji, images, opacity and rotation, at scales 1, 1.5
   and 2) the pixels are identical except one pixel at scale 1.5 that differs by 1 in two channels.
 
-- **Keys and `key_down` listeners on a row (documentation only; no behaviour change).** A `key_down` listener on a node between
-  the focused node and a scroll view, `virtual_list` or container that chooses by keys (`selection_mode`) keeps every key
-  from the engine, because a `key_down` event cannot be cancelled to give one back: a row with a bare listener stops
-  Shift+Arrow from extending the selection. Listen on the list or container itself (or above) to hear the keys without
-  blocking them. This was already the rule for keyboard scrolling; it is now written in the events reference too.
-
-- **`menubar`, `menuitemcheckbox`, `menuitemradio` roles and `haspopup` (new; UXREQ-011).** The WAI-ARIA menu bar pattern: a node
-  with `role="menubar"` is a menu bar in the platform tree, its titles are `role="menuitem"` with `haspopup="menu"` and `expanded`
-  (`haspopup` is `"menu"`, `"listbox"`, `"tree"`, `"grid"`, `"dialog"`, `True` for a menu, or `None`), and a check or radio entry
-  is `menuitemcheckbox` / `menuitemradio` with `checked`. Unknown role names still raise the same `ValueError`, which now lists 45
-  names. No default changes; `Node` accessibility data gained `has_popup` (Rust).
+### Fixes
 
 - **Key events on a `LayerWindow` carry the held modifiers (a fix) and `Window.outline_when_inactive` (new, opt-in).** The layer
   backend kept the keyboard's modifier state but never reported it, so `event.shift`, `ctrl`, `alt` and `meta` were always `False`
@@ -821,3 +821,24 @@ is drawn**).
   the compositor's modifiers, as on a window. A workaround that tracks the modifier keys' own `key_down`/`key_up` keeps working. A
   focused node keeps its focus outline while its window has no focus (as it always did); `window.set(outline_when_inactive=False)`
   hides it until the window regains focus (the specification's rule; the default stays shown so no app changes).
+
+### New
+
+- **`menubar`, `menuitemcheckbox`, `menuitemradio` roles and `haspopup` (new; UXREQ-011).** The WAI-ARIA menu bar pattern: a node
+  with `role="menubar"` is a menu bar in the platform tree, its titles are `role="menuitem"` with `haspopup="menu"` and `expanded`
+  (`haspopup` is `"menu"`, `"listbox"`, `"tree"`, `"grid"`, `"dialog"`, `True` for a menu, or `None`), and a check or radio entry
+  is `menuitemcheckbox` / `menuitemradio` with `checked`. Unknown role names still raise the same `ValueError`, which now lists 45
+  names. No default changes; `Node` accessibility data gained `has_popup` (Rust).
+
+### Documentation
+
+- **Keys and `key_down` listeners on a row (documentation only; no behaviour change).** A `key_down` listener on a node between
+  the focused node and a scroll view, `virtual_list` or container that chooses by keys (`selection_mode`) keeps every key
+  from the engine, because a `key_down` event cannot be cancelled to give one back: a row with a bare listener stops
+  Shift+Arrow from extending the selection. Listen on the list or container itself (or above) to hear the keys without
+  blocking them. This was already the rule for keyboard scrolling; it is now written in the events reference too.
+
+### Internal (Rust)
+
+- `SharedRenderer::new` and `for_format`, `FrameRenderer::new` and `WindowRenderer::new` take a `wgpu::Queue`; `FrameRenderer::render`, `render_into` and `render_over` lost their device, queue and size arguments (the renderer owns the device and queue in `vello_gpu` 0.4.0).
+  `AccessNodeData` gained `has_popup`. `Tree` gained `set_window_active`, `set_outline_when_inactive` and `outline_when_inactive`.
