@@ -71,6 +71,34 @@ impl Tree {
         }
     }
 
+    /// 0.6.14: the window gained or lost focus (the host sets it from `Focused`).
+    pub fn set_window_active(&mut self, active: bool) {
+        if self.window_active != active {
+            self.window_active = active;
+            // The focused node's outline may appear or go (`Window.outline_when_inactive`).
+            self.dirty = true;
+            if let Some(focused) = self.focused {
+                self.nodes.get_mut(focused);
+            }
+        }
+    }
+
+    /// 0.6.14: `Window.outline_when_inactive` (`false` hides a focused node's focus outline while the
+    /// window has no focus, the UX specification's "Window loses focus: hidden"). Default `true`.
+    pub fn set_outline_when_inactive(&mut self, shown: bool) {
+        if self.hide_outline_when_inactive == shown {
+            self.hide_outline_when_inactive = !shown;
+            self.dirty = true;
+            if let Some(focused) = self.focused {
+                self.nodes.get_mut(focused);
+            }
+        }
+    }
+
+    pub fn outline_when_inactive(&self) -> bool {
+        !self.hide_outline_when_inactive
+    }
+
     /// Edits `id`'s state layers through `edit` (given the existing ones, or fresh defaults, with
     /// which a node starts having any) and looks at them again on the next tick.
     pub fn edit_state_layer(&mut self, id: NodeId, edit: impl FnOnce(&mut crate::StateLayer)) {

@@ -814,3 +814,10 @@ is drawn**).
   (`haspopup` is `"menu"`, `"listbox"`, `"tree"`, `"grid"`, `"dialog"`, `True` for a menu, or `None`), and a check or radio entry
   is `menuitemcheckbox` / `menuitemradio` with `checked`. Unknown role names still raise the same `ValueError`, which now lists 45
   names. No default changes; `Node` accessibility data gained `has_popup` (Rust).
+
+- **Key events on a `LayerWindow` carry the held modifiers (a fix) and `Window.outline_when_inactive` (new, opt-in).** The layer
+  backend kept the keyboard's modifier state but never reported it, so `event.shift`, `ctrl`, `alt` and `meta` were always `False`
+  on a layer surface's key events and no chord with a modifier matched (Shift+F6, Ctrl+Alt+Shift+F11, Alt+arrows). They now follow
+  the compositor's modifiers, as on a window. A workaround that tracks the modifier keys' own `key_down`/`key_up` keeps working. A
+  focused node keeps its focus outline while its window has no focus (as it always did); `window.set(outline_when_inactive=False)`
+  hides it until the window regains focus (the specification's rule; the default stays shown so no app changes).

@@ -2570,6 +2570,7 @@ impl App {
                     }
                     // 0.5.0 M2 (issue #28): the window gained or lost focus.
                     InputEvent::Focused { focused } => {
+                        runtime.handles.tree.borrow_mut().set_window_active(focused);
                         listeners::update_window_state(
                             &runtime.handles.window_listeners,
                             py,

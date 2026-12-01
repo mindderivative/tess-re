@@ -1653,6 +1653,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn node_count(&self) -> usize` | How many nodes the tree holds. |
 | `fn open_overlay(&mut self, root: NodeId, anchor: NodeId, content: NodeId, meta: OverlayMeta)` | Opens content as an overlay positioned just below its anchor node. |
 | `fn outline_of(&self, id: NodeId) -> Option<Outline>` | The outline `id` draws now, if any: its `focus_outline_*` while it has keyboard focus that is visible, else its `outline_*`. |
+| `fn outline_when_inactive(&self) -> bool` |  |
 | `fn overlay_meta(&self, id: NodeId) -> Option<&OverlayMeta>` | Returns the settings of an open overlay, if the node is one. |
 | `fn pointer_capture(&self) -> Option<NodeId>` | Returns the node that currently captures pointer events, if any. |
 | `fn position_overlay_over(&mut self, content: NodeId, rect: Rect)` | Positions an overlay's content so it covers a given rectangle. |
@@ -1700,6 +1701,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn set_layout_style(&mut self, id: NodeId, style: Style)` | Updates a node's layout style and keeps the layout engine in sync. |
 | `fn set_margin_drag_allowed(&mut self, allowed: bool)` |  |
 | `fn set_os_reduced_motion(&mut self, reduced: bool)` | What the OS asks for (the window reads it at creation and on each change, `InputEvent::ReducedMotionChanged`). |
+| `fn set_outline_when_inactive(&mut self, shown: bool)` | `Window.outline_when_inactive` (`false` hides a focused node's focus outline while the window has no focus, the UX specification's "Window loses… |
 | `fn set_pointer_capture(&mut self, node: Option<NodeId>)` | Routes all later pointer events to a node until capture is cleared. |
 | `fn set_reduced_motion_override(&mut self, reduced: Option<bool>)` | The window's own say, `None` to follow the OS. |
 | `fn set_scheme_colors(&mut self, colors: SchemeColors) -> bool` | Sets the scheme colours; `true` when they changed, in which case every node is repainted at the next frame. |
@@ -1714,6 +1716,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn set_text_selection_from_access(&mut self, selection: &TextSelection) -> bool` | A screen reader's `SetTextSelection`: selects the range it names in the one text node both ends are in. |
 | `fn set_virtual_list_resolved_offsets(&mut self, list: NodeId, offsets: impl IntoIterator<Item = (usize, f64)>)` | Supplies the measured cumulative offsets for a variable-height virtual list. |
 | `fn set_virtual_list_window(&mut self, list: NodeId, visible: Range<usize>, materialize: impl FnMut(usize) -> (NodeKind, Style, PaintProperties))` | Creates and recycles a virtual list's row nodes to match the visible index range. |
+| `fn set_window_active(&mut self, active: bool)` | The window gained or lost focus (the host sets it from `Focused`). |
 | `fn set_window_drag_allowed(&mut self, allowed: bool)` | The tree of a layer surface refuses `window_region="drag"`. |
 | `fn shader_cycle(&self, id: NodeId, shader: &Shader) -> bool` | Returns whether giving a node a shader would make a shader depend on itself. |
 | `fn shader_frame_owed(&self) -> bool` | Whether a shader this tree draws has moved, or is moving, since the tree last looked: a frame is owed that nothing in the tree itself asked for. |

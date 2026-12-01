@@ -16,7 +16,8 @@ impl Tree {
         let node = self.nodes.get(id)?;
         let outlines = node.paint.outline.as_deref()?;
         let focus_shown = self.focused == Some(id)
-            && (self.focus_visible || matches!(node.kind, NodeKind::TextField(_)));
+            && (self.focus_visible || matches!(node.kind, NodeKind::TextField(_)))
+            && (self.window_active || !self.hide_outline_when_inactive);
         outlines.resolve(focus_shown, &self.scheme)
     }
 
