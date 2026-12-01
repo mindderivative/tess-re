@@ -2314,7 +2314,16 @@ impl Dispatch<wl_keyboard::WlKeyboard, Plain> for State {
                 ..
             } => {
                 if let Some(xkb) = &mut state.xkb {
+                    let before = xkb.modifiers();
                     xkb.update_mask(mods_depressed, mods_latched, mods_locked, group);
+                    // 0.6.14: the held modifiers reach the app, as a window's `ModifiersChanged` does
+                    // (`event.shift`, `event.ctrl`... on a layer surface's key events, chords).
+                    let after = xkb.modifiers();
+                    if after != before
+                        && let Some(id) = state.keyboard_focus
+                    {
+                        state.input(id, InputEvent::ModifiersChanged(after));
+                    }
                 }
             }
             wl_keyboard::Event::RepeatInfo { rate, delay } => {

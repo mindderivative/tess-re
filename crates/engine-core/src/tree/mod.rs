@@ -131,6 +131,11 @@ pub struct Tree {
     /// whether the focus now held is visible (keyboard) rather than from a pointer press.
     state_layer_pending: Vec<NodeId>,
     focus_visible: bool,
+    /// 0.6.14: whether the window has focus (`Focused` events; `true` until told, as in a headless
+    /// window), and whether a focused node's focus outline is hidden while it has not
+    /// (`Window.outline_when_inactive`, default shown, as it always was).
+    window_active: bool,
+    hide_outline_when_inactive: bool,
     /// M4 Phase 1 step 1 (§11.10 dispatch): the `(button, node)` a
     /// `PointerPressed` last hit, so `PointerReleased` can tell a real
     /// click (same button, same node) from a drag-off (different node,
@@ -358,6 +363,8 @@ impl Tree {
             hovered: None,
             state_layer_pending: Vec::new(),
             focus_visible: true,
+            window_active: true,
+            hide_outline_when_inactive: false,
             pressed: None,
             dragging: None,
             scrollbar_hover: None,

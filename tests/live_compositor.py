@@ -417,7 +417,9 @@ class _Wayland:
 
 BTN_LEFT = 0x110
 #: key names the tests use and their evdev codes
-KEYS = {"Escape": 1, "a": 30}
+# xkb's real modifier bits (the default keymap): Shift 1, Control 4, Mod1 (Alt) 8.
+MOD_MASK = {"Shift": 1, "Ctrl": 4, "Alt": 8}
+KEYS = {"Escape": 1, "a": 30, "Shift": 42, "Ctrl": 29, "Alt": 56}
 
 
 class KWinInput(_Wayland):
@@ -454,6 +456,16 @@ class KWinInput(_Wayland):
         code = KEYS[name]
         self.request(self.device, self.KEY, struct.pack("<II", code, 1))
         self.request(self.device, self.KEY, struct.pack("<II", code, 0))
+
+    def chord(self, *names: str) -> None:
+        """The modifiers `names[:-1]` held while the last key is pressed and released (the modifiers go down in order and
+        up in reverse), like a person typing Ctrl+Shift+A."""
+        *mods, last = names
+        for name in mods:
+            self.request(self.device, self.KEY, struct.pack("<II", KEYS[name], 1))
+        self.key(last)
+        for name in reversed(mods):
+            self.request(self.device, self.KEY, struct.pack("<II", KEYS[name], 0))
 
 
 class LayoutPointer:
@@ -495,7 +507,7 @@ class SwayInput(_Wayland):
     CREATE_VIRTUAL_POINTER = 0
     MOTION_ABSOLUTE, BUTTON, FRAME = 1, 2, 4
     CREATE_VIRTUAL_KEYBOARD = 0
-    KEYMAP, KEY = 0, 1
+    KEYMAP, KEY, MODIFIERS = 0, 1, 2
 
     def __init__(self) -> None:
         if active() != "sway":
@@ -555,6 +567,19 @@ class SwayInput(_Wayland):
         """A key press and release, by name (`KEYS`)."""
         for state in (1, 0):
             self.request(self.keyboard, self.KEY, struct.pack("<III", self._time(), KEYS[name], state))
+
+    def chord(self, *names: str) -> None:
+        """The modifiers `names[:-1]` held while the last key is pressed and released. A virtual keyboard has to tell the
+        compositor the modifier mask itself (`zwp_virtual_keyboard_v1.modifiers`): the xkb state changes with it."""
+        *mods, last = names
+        mask = 0
+        for name in mods:
+            mask |= MOD_MASK[name]
+        if mods:
+            self.request(self.keyboard, self.MODIFIERS, struct.pack("<IIII", mask, 0, 0, 0))
+        self.key(last)
+        if mods:
+            self.request(self.keyboard, self.MODIFIERS, struct.pack("<IIII", 0, 0, 0, 0))
 
 
 def input_device() -> KWinInput | SwayInput:

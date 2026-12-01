@@ -200,6 +200,7 @@ the previous one and `None` restores the stock map. `get` returns all eight.
 | --- | --- | --- |
 | `resize_border` | Border width in logical pixels, a number `>= 0` | The setting |
 | `system_menu` | Whether a secondary press on the drag region (and Alt+Space on Windows) opens the OS's window menu; `False` by default | The setting |
+| `outline_when_inactive` | Whether a focused node keeps its focus outline (`focus_outline_*`) while the window has no focus: `True` by default, as it always was; `False` hides it until the window regains focus, the UX specification's "Focus Ring: window loses focus, hidden" (0.6.14, opt-in) | The setting |
 | `titlebar_double_click` | `None` (default: the OS's setting on macOS, maximize elsewhere), `"maximize"`, `"minimize"`, `"none"` or `"event"`; anything else raises `ValueError` (0.6.12) | The setting |
 | `resize_cursors` | Dict of the eight directions to a cursor name, or `None` for the stock map (0.6.12) | All eight, as a dict |
 | `undecorated_shadow` | Whether an undecorated window keeps the OS's shadow, a `bool`, default `True`. Windows only: applied to the live window and at creation; macOS and Linux accept and store it (there tess_re draws no shadow, the OS or compositor does) (0.6.12) | The setting |

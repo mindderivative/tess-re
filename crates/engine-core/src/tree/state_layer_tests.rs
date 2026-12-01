@@ -442,3 +442,31 @@ fn the_tick_that_ends_a_fade_marks_the_tree_to_be_drawn_even_when_every_node_was
     assert!(tree.take_dirty(), "its last step has not been drawn");
     assert_eq!(alpha(&tree, button), 0.078431375);
 }
+
+#[test]
+fn a_focused_nodes_outline_goes_while_the_window_is_inactive_only_when_asked() {
+    use crate::outline::{OutlineStyle, Outlines};
+    let (mut tree, _root, button, _) = scene();
+    tree.get_mut(button).unwrap().paint.outline = Some(Box::new(Outlines {
+        always: OutlineStyle::default(),
+        focus: OutlineStyle {
+            width: 3.0,
+            offset: 2.0,
+            ..Default::default()
+        },
+    }));
+    tree.set_focus_visible(true);
+    tree.set_focus_to(button);
+    assert!(
+        tree.outline_of(button).is_some(),
+        "the focused button draws its focus outline"
+    );
+    // As it always was: an inactive window keeps it.
+    tree.set_window_active(false);
+    assert!(tree.outline_of(button).is_some());
+    // Asked for: hidden while inactive, back when the window regains focus.
+    tree.set_outline_when_inactive(false);
+    assert!(tree.outline_of(button).is_none());
+    tree.set_window_active(true);
+    assert!(tree.outline_of(button).is_some());
+}
