@@ -813,6 +813,13 @@ Rendering is pixel-identical in the scenes checked, except one pixel (a differen
   checked against 0.6.13 (shapes, shadows, gradients, blur, text, emoji, images, opacity and rotation, at scales 1, 1.5
   and 2) the pixels are identical except one pixel at scale 1.5 that differs by 1 in two channels.
 
+**Known performance change.** Measured against 0.6.13 on RADV (AMD 890M) and lavapipe, medians of 10 runs at 1920x1080 (the
+`tools/baseline_compare.sh` table is in the 0.6.14 release PR and `LOG.md`): ordinary frames are unchanged (within 5%; encoding a
+scene is 4 to 41% faster) and GPU memory is identical, but a node whose fill is an animated `shader` costs about 17 to 23% more
+GPU time per frame (an 800x600 shader fill: 0.40 -> 0.47 ms on RADV, 3.2 -> 3.9 ms on lavapipe), a shader `effect` 5 to 9% more,
+and a 720p video frame 12% more on lavapipe (RADV +0.4%). The cause is not found yet (suspected: the renderer's external-texture
+path in `vello_gpu` 0.4.0); it is follow-up work.
+
 ### Fixes
 
 - **Key events on a `LayerWindow` carry the held modifiers (a fix) and `Window.outline_when_inactive` (new, opt-in).** The layer
