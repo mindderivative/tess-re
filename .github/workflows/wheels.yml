@@ -1,12 +1,11 @@
-# M21 Phase 2 (§13): the real cross-platform release wheel matrix
-# ARCHITECTURE.md's own Packaging section names -- Linux/macOS/Windows
-# x supported Python versions, via `PyO3/maturin-action`, the standard
+# M21 Phase 2 (§13): the release wheel matrix. Linux only for now: the macOS and Windows jobs were
+# removed (paused until tre and the UI frameworks are stable and mature). Linux x supported Python versions, via `PyO3/maturin-action`, the standard
 # real action for this exact job.
 #
 # Deliberately a SEPARATE workflow from `ci.yml`, not an added job
 # there: this is a real, release-time capability (ARCHITECTURE.md's
 # own words, "the full cross-platform release matrix"), not a per-
-# commit gate -- building 3 platforms x 5 Python versions of real
+# commit gate -- building 5 Python versions of real
 # wheels on every ordinary push would burn a lot of CI time for a
 # project still landing many small commits per day. Triggers only on
 # a real `v*` tag push or a manual `workflow_dispatch` run.
@@ -26,9 +25,7 @@
 # there in a single job -- the real, standard `maturin-action` pattern
 # for manylinux builds (the container ships several CPython versions
 # pre-installed), rather than a separate container spin-up per Python
-# version. macOS/Windows are native (not containerized) runners with
-# exactly one Python installed at a time, so those two real platforms
-# genuinely need `actions/setup-python`'s own per-version matrix.
+# version.
 name: Wheels
 
 on:
@@ -91,61 +88,6 @@ jobs:
           name: wheels-linux
           path: dist/*.whl
 
-  macos:
-    runs-on: macos-latest
-    timeout-minutes: 40
-    strategy:
-      matrix:
-        # M69 (§13): `3.14` added -- this project's own real dev
-        # environment (confirmed via `.venv`) is already on 3.14, but
-        # the matrix itself had never been widened past `3.13` to
-        # match, a real gap found while scoping the standalone `.so`
-        # asset below (which only makes sense built for a version the
-        # matrix itself also ships).
-        python-version: ["3.12", "3.13", "3.14"]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ matrix.python-version }}
-      - name: Build wheel
-        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
-        with:
-          args: --release --out dist
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          retention-days: 7
-          if-no-files-found: error
-          name: wheels-macos-${{ matrix.python-version }}
-          path: dist/*.whl
-
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 40
-    strategy:
-      matrix:
-        # M69 (§13): same real gap and fix as the `macos` job above.
-        python-version: ["3.12", "3.13", "3.14"]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ matrix.python-version }}
-      - name: Build wheel
-        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
-        with:
-          args: --release --out dist
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          retention-days: 7
-          if-no-files-found: error
-          name: wheels-windows-${{ matrix.python-version }}
-          path: dist/*.whl
-
   # ARCHITECTURE.md's own §13 text names both wheels and a source
   # distribution -- `maturin build --sdist` is the real, dedicated
   # flag for it, a single platform-agnostic archive, not a per-OS job.
@@ -184,7 +126,7 @@ jobs:
   # stop short of building the wheel). `3.14`, not the matrix's older
   # versions -- this project's own real dev environment (and
   # Tesserae's), confirmed via `.venv`, matching the version the
-  # `macos`/`windows` matrix above was just widened to include.
+  # matrix above includes.
   standalone-so:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -231,7 +173,7 @@ jobs:
   # cold. `generate_release_notes: true` since this repo has no
   # `CHANGELOG.md` to source notes from instead.
   publish:
-    needs: [linux, macos, windows, sdist, standalone-so]
+    needs: [linux, sdist, standalone-so]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -261,7 +203,7 @@ jobs:
   # environment is also where required reviewers can gate an upload,
   # which is permanent: PyPI never accepts the same version twice.
   pypi:
-    needs: [linux, macos, windows, sdist]
+    needs: [linux, sdist]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

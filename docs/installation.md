@@ -9,8 +9,8 @@ install a pre-built wheel, or build one yourself from source.
 
 - Python 3.12 or newer (CPython; on Linux also free-threaded `3.14t`/
   `3.15t` builds — see the supported set below)
-- Linux (x86_64), macOS (arm64), or Windows (x64); other platforms build
-  from source
+- Linux (x86_64). Linux only for now: Windows and macOS are paused until the framework is stable and mature
+  (no wheels, no CI, untested; the platform code is still in the crates)
 
 !!! note "Bars, panels and popups"
     `LayerWindow` and `PopupWindow` need a Linux Wayland session whose compositor has the
@@ -64,11 +64,7 @@ distribution, plus:
   (3.12 or newer): CPython 3.12–3.15, including the free-threaded
   `3.14t`/`3.15t` builds. (Through 0.5.1 the set also had CPython 3.9–3.11
   and PyPy 3.11.)
-- **macOS** (`arm64`) and **Windows** — one wheel per CPython version
-  in an explicit, hand-maintained matrix (currently 3.12–3.14) via
-  `actions/setup-python` — no free-threaded or PyPy builds on these
-  two platforms; neither ships a container with several interpreters
-  pre-installed the way the Linux build's own container does.
+- **macOS and Windows**: no wheels while those platforms are paused (they were built through 0.6.14).
 
 The GitHub Release also carries a standalone, non-wheel-packaged
 Linux/CPython 3.14 extension module (`_core.cpython-314-x86_64-linux-
@@ -112,7 +108,7 @@ Then:
 git clone https://github.com/mindderivative/tess-re.git
 cd tess_re
 python -m venv .venv
-source .venv/bin/activate  # or .venv\Scripts\activate on Windows
+source .venv/bin/activate
 pip install maturin
 maturin develop --release
 ```
