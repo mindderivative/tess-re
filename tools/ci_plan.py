@@ -5,7 +5,7 @@
     python3 tools/ci_plan.py --base origin/main              # try it on a branch; prints the plan
     python3 tools/ci_plan.py --event workflow_dispatch --tier full
 
-Three tiers (`.github/workflows/ci.yml` runs the one this picks):
+Three tiers (`.forgejo/workflows/ci.yml` is the CI; it runs the one this picks):
 
   docs     only documentation changed (docs/, *.md, mkdocs.yml, .claude/, ...): build the site with
            `mkdocs build --strict`, check the generated Python API page and the version and
@@ -51,7 +51,7 @@ DOCS_FILES = {"mkdocs.yml", ".gitignore", ".github/workflows/docs.yml", "LICENSE
 DOCS_SUFFIXES = (".md",)
 
 # Changes that can break a platform or the toolchain without touching a line of Rust: the full tier.
-FULL_FILES = {"Cargo.lock", "rust-toolchain.toml", "Cargo.toml", ".github/workflows/ci.yml"}
+FULL_FILES = {"Cargo.lock", "rust-toolchain.toml", "Cargo.toml", ".forgejo/workflows/ci.yml"}
 # The cfg-heavy platform files: Windows, macOS and X11 code that Linux does not compile (a window's native
 # options, the title bar, the OS appearance). Only the Windows and macOS jobs of the full tier build it, so a change to
 # one gets that tier rather than waiting for the next release.

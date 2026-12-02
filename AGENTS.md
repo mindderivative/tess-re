@@ -3,7 +3,7 @@
 ## Where work lives (Forgejo)
 * Forgejo (http://192.168.4.202:3000, repo `phil/<repo>`) is the working repo: push branches, open and merge pull requests, and file and comment on issues there. Use `fj` (token already configured; `fj -H http://192.168.4.202:3000 ...`), not `gh`, for pull requests and issues: `fj pr create "Title" --base main --head BRANCH --repo phil/<repo>`, `fj pr status phil/<repo>#N`, `fj pr merge phil/<repo>#N --method squash --delete`, `fj issue create`, `fj actions tasks --repo phil/<repo>`.
 * The GitHub repo is a one-way push mirror of Forgejo (public face, PyPI and Pages publishing). Never push to GitHub or open GitHub pull requests or issues: the next mirror sync overwrites or deletes anything there. Where a rule below says `gh` for pull requests or issues, use `fj` on Forgejo instead.
-* CI is Forgejo Actions (`.forgejo/workflows/`), Linux only. GitHub Projects boards are unchanged by this move.
+* CI is Forgejo Actions (`.forgejo/workflows/`), Linux only. GitHub only runs the release (`wheels.yml`: wheels, sdist, Release, `pypi` environment) and the docs Pages deploy (`docs.yml`); CI is Forgejo. A tag is created only after Forgejo CI is green on that commit. GitHub Projects boards are unchanged by this move.
 
 ## Board
 * GitHub project 3, "Tesserae Rendering Engine" (`gh project ... --owner mindderivative`). Issue = milestone, phase = task, step = subtask; log findings, errors and fixes as issue comments.

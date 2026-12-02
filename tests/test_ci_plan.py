@@ -93,7 +93,7 @@ def test_a_version_move_is_a_release_and_gets_the_full_tier():
 
 
 @pytest.mark.parametrize(
-    "path", ["Cargo.lock", "rust-toolchain.toml", "Cargo.toml", ".github/workflows/ci.yml"]
+    "path", ["Cargo.lock", "rust-toolchain.toml", "Cargo.toml", ".forgejo/workflows/ci.yml"]
 )
 def test_build_configuration_that_can_break_another_platform_gets_the_full_tier(path):
     assert plan([path, "crates/engine-py/src/app.rs"]).tier == "full"

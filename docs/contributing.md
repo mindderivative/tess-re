@@ -6,7 +6,7 @@ From a fresh machine (Linux only for now; Windows and macOS are paused until the
 
 ```bash
 # 1. System packages (Debian/Ubuntu names; the same libraries exist elsewhere).
-#    The list CI uses is in .github/workflows/ci.yml; see Installation for details.
+#    The list CI uses is in .forgejo/workflows/ci.yml; see Installation for details.
 #    python3-dev is needed here, not in CI: `cargo test` links engine-py against libpython.
 sudo apt-get install -y build-essential pkg-config git python3 python3-dev python3-venv \
     libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev \
@@ -45,7 +45,7 @@ work is committed there, one commit per finished item with the issue number
 (`0.5.6: what it does (#166)`), and the version in `Cargo.toml`, `pyproject.toml`
 and `Cargo.lock` is bumped on the branch. Nothing is released until it is told to:
 
-1. Push the branch and open a pull request into `main`; CI (`ci.yml`) runs on it. Bumping the
+1. Push the branch and open a pull request into `main`; Forgejo CI (`.forgejo/workflows/ci.yml`) runs on it. Bumping the
    version makes it the [full tier](#ci-tiers), so the release PR gets the whole run.
 2. Merge it. The merge also deploys the docs to GitHub Pages (`docs.yml`).
 3. Tag the merge commit `vX.Y.Z` (annotated) and push the tag. That starts
@@ -53,16 +53,15 @@ and `Cargo.lock` is bumped on the branch. Nothing is released until it is told t
    then waits at the **`pypi` environment** for a reviewer's approval before it
    uploads to PyPI (trusted publishing, no token). PyPI never accepts the same
    version twice, so check the version before tagging.
-4. After approval, `post-publish.yml` runs by itself when the Wheels run has finished
-   (`workflow_run`). It waits until PyPI serves the version, installs it in a clean venv
-   with `--no-cache-dir` on Ubuntu with Python 3.12 and 3.14, checks that
-   the installed version is the tag's and that `tess_re` imports and builds a `Window`, then
-   checks the PyPI files and the GitHub Release (the Linux wheels, one sdist, the
-   standalone `.so`, a non-empty body) and writes the result to the job summary. It only
-   reads: it never tags, approves or publishes, so steps 3 and the `pypi` approval stay with
-   the maintainer. To check an already published version, run **Post-publish** by hand
-   (`Actions` > `Post-publish` > `Run workflow`, with the `version`). It does not open a
-   window, so a real compositor, and a GPU are still checked by hand; Windows and macOS are paused.
+4. After approval, check the published version by hand: `tools/check_published.sh X.Y.Z` (it does not wait,
+   so run it once PyPI serves the version). It installs it in a clean venv, checks that the installed version
+   is the tag's and that `tess_re` imports and builds a `Window`, then checks the PyPI files and the GitHub
+   Release (the Linux wheels, one sdist, the standalone `.so`, a non-empty body). It only reads. It does not open a
+   window, so a real compositor and a GPU are still checked by hand; Windows and macOS are paused.
+
+**Where CI runs.** GitHub runs only two workflows: `wheels.yml` (the release: wheels, sdist, GitHub Release, the
+`pypi` environment) and `docs.yml` (the Pages deploy). All CI runs on Forgejo (`.forgejo/workflows/ci.yml`). A tag is
+created only after Forgejo CI is green on that commit (the Orchestrator checks before tagging).
 
 ## The GitHub project
 
@@ -95,7 +94,7 @@ snapping with a real wheel or touch fling, window placement outside Wayland, and
 
 ## CI tiers
 
-`ci.yml` does not run everything on every pull request. A small job, `plan`
+The tiers below are what `tools/ci_plan.py` picks; the Forgejo workflow (`.forgejo/workflows/ci.yml`) is the one CI now. A small job, `plan`
 (`tools/ci_plan.py`), reads what the change touches and picks one of three tiers; **`CI result`**
 is the one job that says whether it passed (a job the tier does not use is skipped, which is fine).
 The plan is also printed in the run's summary, with the reason.
