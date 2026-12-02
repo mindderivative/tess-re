@@ -393,6 +393,25 @@ fn blur_to_std_dev(blur_px: f32) -> f32 {
     blur_px / 2.0
 }
 
+/// #369: the region of an image texture a paint reads. The whole texture is `TextureRegion::Full`, not
+/// `Rect` of its size: `vello_gpu` 0.4.0 draws only a `Full` image with the GPU's own sampler (its
+/// "native image" path); any `Rect` goes through the slower hand-written sampler.
+fn texture_region(
+    region: vello_common::geometry::RectU16,
+    img_width: u32,
+    img_height: u32,
+) -> vello_common::paint::TextureRegion {
+    if region.x0 == 0
+        && region.y0 == 0
+        && u32::from(region.x1) == img_width
+        && u32::from(region.y1) == img_height
+    {
+        vello_common::paint::TextureRegion::Full
+    } else {
+        vello_common::paint::TextureRegion::Rect(region)
+    }
+}
+
 /// M22 Phase 2 (§16.1): the real `(source_region, transform)` pair
 /// `Scene::draw_texture_rects` needs for a given `ContentFit` --
 /// `Scene::draw_texture_rects`'s own doc comment states the real
@@ -953,17 +972,11 @@ fn paint_shader_texture(
             None,
         );
     }
-    let region = vello_common::geometry::RectU16 {
-        x0: 0,
-        y0: 0,
-        x1: size.0 as u16,
-        y1: size.1 as u16,
-    };
     let transform = Affine::scale_non_uniform(w / f64::from(size.0), h / f64::from(size.1));
     scene.set_paint(vello_common::paint::Image {
         image: vello_common::paint::ImageSource::external_texture(
             shader_pass::texture_id_for(id),
-            vello_common::paint::TextureRegion::Rect(region),
+            vello_common::paint::TextureRegion::Full,
             true,
         ),
         sampler: image_sampler(engine_core::ImageSampling::Linear),
@@ -1643,7 +1656,7 @@ fn draw_own(
                 scene.set_paint(vello_common::paint::Image {
                     image: vello_common::paint::ImageSource::external_texture(
                         image_cache::texture_id_for(id),
-                        vello_common::paint::TextureRegion::Rect(source_region),
+                        texture_region(source_region, img_width, img_height),
                         true,
                     ),
                     sampler: image_sampler(state.sampling),
@@ -1986,12 +1999,7 @@ fn paint_svg_image(image: &engine_core::SvgImage, scene: &mut Scene) {
     }
     let source = vello_common::paint::ImageSource::external_texture(
         image_cache::svg_texture_id(image.bitmap.id),
-        vello_common::paint::TextureRegion::Rect(vello_common::geometry::RectU16 {
-            x0: 0,
-            y0: 0,
-            x1: bw as u16,
-            y1: bh as u16,
-        }),
+        vello_common::paint::TextureRegion::Full,
         true,
     );
     scene.set_paint(vello_common::paint::Image {
