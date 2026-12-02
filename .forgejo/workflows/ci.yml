@@ -1,3 +1,4 @@
+# Forgejo CI (Linux only). Jobs run in localhost/tess-ci:24.04 with a persistent cargo cache in /mnt/appdata/ci-cache/tess-re.
 name: CI
 on:
   push:
