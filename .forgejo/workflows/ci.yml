@@ -17,7 +17,7 @@ defaults:
     shell: runuser -u ubuntu -- env HOME=/home/ubuntu bash -e {0}
 jobs:
   rust:
-    name: Rust: format, build, test, clippy
+    name: "Rust: format, build, test, clippy"
     runs-on: ubuntu-latest
     container:
       image: localhost/tess-ci:24.04
@@ -48,7 +48,7 @@ jobs:
         continue-on-error: true
         run: cargo test -p engine-render --test frame_budget --release -- --ignored --nocapture
   python:
-    name: Python extension: types, stubs, API pages, examples
+    name: "Python extension: types, stubs, API pages, examples"
     runs-on: ubuntu-latest
     container:
       image: localhost/tess-ci:24.04
@@ -141,7 +141,7 @@ jobs:
           export XDG_RUNTIME_DIR="$(mktemp -d)"; chmod 700 "$XDG_RUNTIME_DIR"
           tools/with_adapter.sh lvp -- tools/sway_live.sh --renderer pixman -- python -m pytest tests/ -v -rs
   msrv:
-    name: MSRV (Rust 1.90) check
+    name: "MSRV (Rust 1.90) check"
     runs-on: ubuntu-latest
     container:
       image: localhost/tess-ci:24.04
