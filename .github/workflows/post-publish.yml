@@ -66,7 +66,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        os: [ubuntu-24.04]  # Linux only: Windows and macOS are paused
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -118,7 +118,7 @@ jobs:
           pypi = json.load(urllib.request.urlopen(f"https://pypi.org/pypi/tesserae-engine/{v}/json"))
           files = [f["filename"] for f in pypi["urls"]]
           def count(sub): return sum(1 for f in files if f.endswith(".whl") and sub in f)
-          pypi_counts = {"linux": count("manylinux"), "macos": count("macosx"), "windows": count("win_amd64")}
+          pypi_counts = {"linux": count("manylinux")}
           pypi_sdist = sum(1 for f in files if f.endswith(".tar.gz"))
 
           rel = json.loads(subprocess.run(
@@ -126,11 +126,11 @@ jobs:
               check=True, capture_output=True, text=True).stdout)
           names = [a["name"] for a in rel["assets"]]
           def rcount(sub): return sum(1 for n in names if n.endswith(".whl") and sub in n)
-          rel_counts = {"linux": rcount("manylinux"), "macos": rcount("macosx"), "windows": rcount("win_amd64")}
+          rel_counts = {"linux": rcount("manylinux")}
           sdists = sum(1 for n in names if n.endswith(".tar.gz"))
           sos = sum(1 for n in names if n.endswith(".so"))
 
-          # The floor is Python 3.12 to 3.14 on each platform (the build matrices); more is fine.
+          # The floor is Python 3.12 to 3.14 on Linux (the build matrix); more is fine.
           for label, counts in (("PyPI", pypi_counts), ("Release", rel_counts)):
               for plat, n in counts.items():
                   if n < 3: problems.append(f"{label} has {n} {plat} wheels, expected at least 3")
@@ -142,8 +142,8 @@ jobs:
           summary = f"""## tesserae-engine {v} is published
           - PyPI: https://pypi.org/project/tesserae-engine/{v}/ ({len(files)} files; wheels {pypi_counts}, {pypi_sdist} sdist)
           - Release: {rel['url']} ({len(names)} assets; wheels {rel_counts}, {sdists} sdist, {sos} standalone .so)
-          - Clean-venv install and import: passed on ubuntu, macOS and Windows, Python 3.12 and 3.14
-          - Not checked here: KWin and other real compositors, a GPU, macOS and Windows windows (#187, #188)
+          - Clean-venv install and import: passed on Ubuntu, Python 3.12 and 3.14
+          - Not checked here: KWin and other real compositors, a GPU; Windows and macOS are paused
           """
           if problems:
               summary += "\n### Problems\n" + "\n".join(f"- {p}" for p in problems) + "\n"

@@ -20,7 +20,7 @@ Resolved architectural questions, in one place. Add a row when a question is set
 
 | Decision | Choice | Why |
 |---|---|---|
-| Scope | Desktop only (Windows/macOS/Linux); Python the only binding language | Every hour of binding work goes to the binding that ships |
+| Scope | Desktop only (Linux for now; Windows and macOS paused until the framework is stable and mature); Python the only binding language | Every hour of binding work goes to the binding that ships |
 | Engine or framework | An engine of building blocks; no widgets, theme, declarative layer, or file loading (M93–M101) | The app layer above the engine owns the design language and authoring model; two layers each doing half of it made both harder to change |
 | One ingestion path per concern | Data in, not files: pixels as RGBA8, fonts as bytes, tree content through `create`/`set` | The framework owns every format and loading decision; Tesserae Engine cares only that data has the shape it expects |
 | Python packaging | Per-version wheels, no `abi3` | Full PyO3 API access, at the cost of a larger OS × Python CI matrix |
@@ -396,7 +396,7 @@ python examples/switch.py
 | `mkdocs build --strict` | The docs, with link and anchor checks |
 | `mypy --strict python/tess_re` | The type stubs |
 
-**Packaging.** `.github/workflows/wheels.yml` builds manylinux-repaired Linux wheels inside the manylinux container, plus macOS and Windows wheels, across supported Python versions, on a `v*` tag, and attaches them and an sdist to the GitHub Release. The same wheels and sdist go to PyPI as `tesserae-engine` — `tess_re` there is another project — through trusted publishing, with no stored token (M107); the import name is still `tess_re`. A repaired wheel vendors system libraries — TRE's own duplicate-`xkbcommon` segfault came from that — so the built artifact is tested end to end, not just `maturin develop`.
+**Packaging.** `.github/workflows/wheels.yml` builds manylinux-repaired Linux wheels inside the manylinux container (Linux only; the macOS and Windows jobs were removed while those platforms are paused) across supported Python versions, on a `v*` tag, and attaches them and an sdist to the GitHub Release. The same wheels and sdist go to PyPI as `tesserae-engine` — `tess_re` there is another project — through trusted publishing, with no stored token (M107); the import name is still `tess_re`. A repaired wheel vendors system libraries — TRE's own duplicate-`xkbcommon` segfault came from that — so the built artifact is tested end to end, not just `maturin develop`.
 
 ---
 

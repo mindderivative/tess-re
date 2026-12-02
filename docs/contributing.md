@@ -2,7 +2,7 @@
 
 ## Development setup
 
-From a fresh machine (Linux shown; macOS and Windows need only Rust and Python):
+From a fresh machine (Linux only for now; Windows and macOS are paused until the framework is stable and mature):
 
 ```bash
 # 1. System packages (Debian/Ubuntu names; the same libraries exist elsewhere).
@@ -55,14 +55,14 @@ and `Cargo.lock` is bumped on the branch. Nothing is released until it is told t
    version twice, so check the version before tagging.
 4. After approval, `post-publish.yml` runs by itself when the Wheels run has finished
    (`workflow_run`). It waits until PyPI serves the version, installs it in a clean venv
-   with `--no-cache-dir` on Ubuntu, macOS and Windows with Python 3.12 and 3.14, checks that
+   with `--no-cache-dir` on Ubuntu with Python 3.12 and 3.14, checks that
    the installed version is the tag's and that `tess_re` imports and builds a `Window`, then
-   checks the PyPI files and the GitHub Release (wheels for each platform, one sdist, the
+   checks the PyPI files and the GitHub Release (the Linux wheels, one sdist, the
    standalone `.so`, a non-empty body) and writes the result to the job summary. It only
    reads: it never tags, approves or publishes, so steps 3 and the `pypi` approval stay with
    the maintainer. To check an already published version, run **Post-publish** by hand
    (`Actions` > `Post-publish` > `Run workflow`, with the `version`). It does not open a
-   window, so a real compositor, a GPU, macOS and Windows hardware are still checked by hand.
+   window, so a real compositor, and a GPU are still checked by hand; Windows and macOS are paused.
 
 ## The GitHub project
 
@@ -104,7 +104,7 @@ The plan is also printed in the run's summary, with the reason.
 |---|---|---|
 | **docs** | Only documentation changed: `docs/`, any `*.md`, `mkdocs.yml`, `.claude/`. | `mkdocs build --strict`, the generated Python API page is current, `CLAUDE.md` still only imports `AGENTS.md`, the version agrees. No Rust, no Python tests, no examples. |
 | **partial** | Code changed: the standard run. | `cargo fmt --check`; clippy and `cargo test` for the **changed crates and every crate that depends on them** (a change to `engine-core` reaches all four, one to `engine-render` reaches `engine-render` and `engine-py`); then, when Python is reached, the extension is built, `mypy --strict`, stubtest and the API page are checked, and the **Python tests that cover the change** run, with **the examples that relate to it** (the ones that name what changed or share a word with the file's name, such as `gradient.rs` and `gradients.py`) and three broad ones (`showcase.py`, `layout.py`, `animation.py`). Linux only. |
-| **full** | A release (the workspace `version` in `Cargo.toml` moved, such as 0.5.7 to 0.5.8); a build-configuration change (`Cargo.lock`, `rust-toolchain.toml`, the root `Cargo.toml`, `ci.yml`); a change to the cfg-heavy platform files (`crates/engine-platform/src/lib.rs`, `titlebar.rs`, `appearance.rs`: Windows and macOS code Linux does not compile); the `full-ci` label on the PR; or a manual run (`Actions` > `CI` > `Run workflow`). | Everything: Linux (build, test, clippy, fmt, mypy, stubtest, the whole pytest suite, **every example**), Windows, macOS and the MSRV check. |
+| **full** | A release (the workspace `version` in `Cargo.toml` moved, such as 0.5.7 to 0.5.8); a build-configuration change (`Cargo.lock`, `rust-toolchain.toml`, the root `Cargo.toml`, `ci.yml`); a change to the cfg-heavy platform files (`crates/engine-platform/src/lib.rs`, `titlebar.rs`, `appearance.rs`: Windows and macOS code Linux does not compile); the `full-ci` label on the PR; or a manual run (`Actions` > `CI` > `Run workflow`). | Everything: Linux (build, test, clippy, fmt, mypy, stubtest, the whole pytest suite, **every example**) and the MSRV check. (Windows and macOS: no jobs while paused.) |
 
 Which Python tests a partial run takes. The crates are layered: `engine-core` is under
 `engine-render` and `engine-platform`, which are under `engine-py`, the Python surface. A change to
@@ -157,7 +157,7 @@ PYO3_CROSS_PYTHON_VERSION=3.12 CARGO_TARGET_DIR=target/windows \
   cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
 ```
 
-This only compiles; CI's macOS and Windows jobs run the tests.
+This only compiles; nothing runs those targets while Windows and macOS are paused, and CI has no job for them.
 
 Building on Linux needs a few system packages; see
 [Installation](installation.md#option-3-build-from-source).

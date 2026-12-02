@@ -36,8 +36,7 @@ pip install tesserae-engine
 
 On PyPI it's **`tesserae-engine`** (the name `tess_re` there is another
 project's); you still `import tess_re`. Wheels cover CPython 3.12+ on Linux
-(x86_64), macOS (arm64), and Windows (x64); other platforms build from
-source. See
+(x86_64). Linux only for now: Windows and macOS are paused until the framework is stable and mature. See
 [Installation](https://mindderivative.github.io/tess-re/installation/) for the
 details.
 
@@ -63,7 +62,7 @@ from 0.3.5, [Upgrading to 0.4.x](https://mindderivative.github.io/tess-re/migrat
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate          # .venv\Scripts\activate on Windows
+source .venv/bin/activate
 pip install maturin
 maturin develop --release -m crates/engine-py/Cargo.toml
 python examples/switch.py

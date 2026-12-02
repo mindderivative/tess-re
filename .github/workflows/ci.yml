@@ -1,22 +1,6 @@
-# CI for tess_re v2. The main `test` job is Linux-only, deliberately; §14
-# step 7 (this one, wiring `accesskit`) is ARCHITECTURE.md §6's own named
-# trigger for adding *minimal* Windows/macOS build+smoke jobs (below),
-# since this is the first step where real platform-specific behavior
-# (UIA vs. NSAccessibility vs. AT-SPI) becomes load-bearing.
-#
-# Windows/macOS jobs are deliberately narrower than Linux's: `cargo
-# build --workspace --all-targets` is the real, blocking proof (every
-# platform-specific accesskit backend -- `accesskit_windows`/
-# `accesskit_macos`, pulled in transitively by `accesskit_winit` per
-# platform -- at least compiles). `cargo test --workspace` runs too, but
-# `continue-on-error: true`: unlike Linux, where `mesa-vulkan-drivers`
-# was verified directly to give `wgpu::Instance::request_adapter` a real
-# (if software) adapter on a bare runner, this session has no way to
-# verify GitHub's Windows/macOS hosted runners have an equivalent
-# software GPU adapter (WARP on Windows is likely present; macOS's VM
-# Metal support is genuinely unverified from here) -- reporting the
-# result without blocking on it is the honest choice until someone
-# checks a real run's log.
+# CI for tess_re v2. Linux only: Windows and macOS are paused until tre and the UI frameworks are
+# stable and mature (their jobs and their accesskit backend compile checks were removed; the
+# platform code stays in the crates, unsupported and untested).
 #
 # Headless GPU note: `wgpu::Instance::request_adapter` needs *some*
 # adapter to succeed, and GitHub's hosted runners have no real GPU. The
@@ -67,7 +51,7 @@ name: CI
 #            what changed. Linux only.
 #   full     a release (the workspace version moved), a build-config change (Cargo.lock, the
 #            toolchain, the root Cargo.toml, this file), the `full-ci` label, or a manual run:
-#            everything, on Linux, Windows and macOS, plus the MSRV check and every example.
+#            everything on Linux, plus the MSRV check and every example. (Windows and macOS are paused: no job.)
 # `CI result` is the one job to look at (or require): it fails if any job that ran failed, and
 # passes when the tier's jobs passed and the others were skipped by design.
 
@@ -321,7 +305,7 @@ jobs:
           tools/with_adapter.sh lvp -- tools/sway_live.sh --renderer pixman -- python -m pytest $TARGETS -v -rs
 
   # The full tier is the jobs below, as they were: Linux (tests, clippy, fmt, mypy, stubtest, pytest,
-  # every example), Windows, macOS and the MSRV. They run only when the plan says `full`.
+  # every example) and the MSRV. They run only when the plan says `full`.
   # The MSRV the root Cargo.toml's `rust-version` states, enforced: the
   # whole workspace must still build on it.
   msrv:
@@ -507,126 +491,12 @@ jobs:
             target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
-  # §14 step 7's own trigger (see file header comment) -- minimal,
-  # compile-focused, not the full Linux job's breadth (no Python/maturin,
-  # no clippy/fmt, no frame-time benchmark: those stay Linux-only checks,
-  # not per-platform ones).
-  test-windows:
-    needs: plan
-    if: needs.plan.outputs.tier == 'full'
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install pinned toolchain (rust-toolchain.toml)
-        run: rustup show
-      - name: Restore cargo registry and build artifacts
-        id: cargo-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-v2-${{ hashFiles('**/Cargo.lock') }}
-      - name: Build workspace
-        run: cargo build --workspace --all-targets
-      - name: Test workspace (informational -- see file header comment)
-        continue-on-error: true
-        run: cargo test --workspace
-      # 0.4.4 M22: the cache holds the dependencies only -- the workspace's
-      # own crates rebuild in under a minute, and a trimmed cache (452 MB on
-      # Windows) saves in seconds, where the whole build folder had grown
-      # past 3 GB. It's keyed exactly, with no restore-keys: a new
-      # Cargo.lock builds cold once rather than carrying the last lock's
-      # output into the next save, which is how it grew.
-      - name: Trim the cache to the dependencies
-        if: steps.cargo-cache.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          cargo clean -p engine-core -p engine-render -p engine-platform -p engine-py
-          cargo clean --release -p engine-core -p engine-render -p engine-platform -p engine-py
-          rm -rf target/debug/incremental target/release/incremental target/maturin
-      # Saved as its own step, not actions/cache's post-job hook, so it can
-      # time out: on 0.4.2's release PR the Windows job's upload hung for
-      # over 8 minutes after every test had passed. A timeout or failure
-      # here only skips saving the cache; it never fails the job. As
-      # before, it saves only on an exact-key miss and a successful job.
-      - name: Save cargo registry and build artifacts
-        if: steps.cargo-cache.outputs.cache-hit != 'true'
-        timeout-minutes: 5
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
-
-  test-macos:
-    needs: plan
-    if: needs.plan.outputs.tier == 'full'
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install pinned toolchain (rust-toolchain.toml)
-        run: rustup show
-      - name: Restore cargo registry and build artifacts
-        id: cargo-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-v2-${{ hashFiles('**/Cargo.lock') }}
-      - name: Build workspace
-        run: cargo build --workspace --all-targets
-      - name: Test workspace (informational -- see file header comment)
-        continue-on-error: true
-        run: cargo test --workspace
-      # 0.4.4 M22: the cache holds the dependencies only -- the workspace's
-      # own crates rebuild in under a minute, and a trimmed cache (452 MB on
-      # Windows) saves in seconds, where the whole build folder had grown
-      # past 3 GB. It's keyed exactly, with no restore-keys: a new
-      # Cargo.lock builds cold once rather than carrying the last lock's
-      # output into the next save, which is how it grew.
-      - name: Trim the cache to the dependencies
-        if: steps.cargo-cache.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          cargo clean -p engine-core -p engine-render -p engine-platform -p engine-py
-          cargo clean --release -p engine-core -p engine-render -p engine-platform -p engine-py
-          rm -rf target/debug/incremental target/release/incremental target/maturin
-      # Saved as its own step, not actions/cache's post-job hook, so it can
-      # time out: on 0.4.2's release PR the Windows job's upload hung for
-      # over 8 minutes after every test had passed. A timeout or failure
-      # here only skips saving the cache; it never fails the job. As
-      # before, it saves only on an exact-key miss and a successful job.
-      - name: Save cargo registry and build artifacts
-        if: steps.cargo-cache.outputs.cache-hit != 'true'
-        timeout-minutes: 5
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
-
   # One verdict for the whole workflow. A job the tier does not use is skipped, which is fine;
   # one that ran and failed (or was cancelled) is not.
   result:
     name: CI result
     if: always()
-    needs: [plan, docs, partial, live-sway, msrv, test, test-windows, test-macos]
+    needs: [plan, docs, partial, live-sway, msrv, test]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
