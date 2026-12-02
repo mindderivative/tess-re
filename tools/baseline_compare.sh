@@ -57,10 +57,13 @@ for line in sys.stdin:
       || { echo "extension build of $side failed" >&2; exit 1; }
 }
 
+# quiet_check [limit]: the start needs a 1-minute load below 0.5; DURING the run the benchmark's own work raises that average
+# to about 1, so the mid-run limit is 1.5 (a bot's job on top of the run still trips it).
 quiet_check() {
+    local limit=${1:-0.5}
     local load; load=$(cut -d' ' -f1 /proc/loadavg)
     local ac=1; for f in /sys/class/power_supply/*/online; do [ -r "$f" ] && [ "$(cat "$f")" = 0 ] && [ "$(cat "${f%online}type" 2>/dev/null)" = Mains ] && ac=0; done
-    if awk "BEGIN{exit !($load >= 0.5)}" || [ "$ac" = 0 ]; then
+    if awk "BEGIN{exit !($load >= $limit)}" || [ "$ac" = 0 ]; then
         echo "machine not quiet (load $load, AC online: $ac): refusing to measure (QUIET=force for a dry run)" >&2
         [ "${QUIET:-}" = force ] || exit 3
     fi
@@ -81,7 +84,7 @@ run)
         for i in $(seq 1 "$repeats"); do
             order="old new"; [ $((i % 2)) = 0 ] && order="new old"
             for side in $order; do
-                quiet_check   # also during the run: a bot starting a job mid-run would skew the medians (refuses, exit 3)
+                quiet_check 1.5   # also during the run: a bot starting a job mid-run would skew the medians (refuses, exit 3)
                 for bin in baseline scene_cost; do
                     f=$out/$adapter-$side-$bin-$i.txt
                     ( cd "$base/$side/crates/engine-render" \
@@ -95,7 +98,7 @@ run)
     # scenario then prints 'no result'. Alternate the sides 3 times and the table takes the medians.
     for i in 1 2 3; do
         for side in old new; do
-            quiet_check
+            quiet_check 1.5
             ( cd "$here" && PATH="$base/venv-$side/bin:$PATH" "$here/tools/with_adapter.sh" radv -- "$here/tools/sway_live.sh" -- \
               python "$here/tools/vram_probe.py" >"$out/vram-$side-$i.txt" 2>&1 )
         done
