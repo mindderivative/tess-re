@@ -44,7 +44,7 @@ jobs:
         run: cargo test --workspace
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Frame-time benchmark (release, informational: software-rendered, not a real GPU)
+      - name: "Frame-time benchmark (release, informational: software-rendered, not a real GPU)"
         continue-on-error: true
         run: cargo test -p engine-render --test frame_budget --release -- --ignored --nocapture
   python:
