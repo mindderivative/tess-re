@@ -849,3 +849,32 @@ path in `vello_gpu` 0.4.0); it is follow-up work.
 
 - `SharedRenderer::new` and `for_format`, `FrameRenderer::new` and `WindowRenderer::new` take a `wgpu::Queue`; `FrameRenderer::render`, `render_into` and `render_over` lost their device, queue and size arguments (the renderer owns the device and queue in `vello_gpu` 0.4.0).
   `AccessNodeData` gained `has_popup`. `Tree` gained `set_window_active`, `set_outline_when_inactive` and `outline_when_inactive`.
+
+## 0.6.15
+
+0.6.15 gives back most of the GPU time 0.6.14 added to shader fills, shader effects and video frames. No API change; nothing
+changes for an app on 0.6.14 except the speed.
+
+### Changed defaults
+
+None. Pixels are identical: every `engine-render` test (scene and pixel tests included) passes unchanged.
+
+### Performance
+
+- **Shader textures, SVG images and whole images draw through `vello_gpu`'s native image path.** `vello_gpu` 0.4.0 samples an
+  external texture with the GPU's own sampler only when the paint reads the whole texture (`TextureRegion::Full`); tre passed a
+  rectangle the size of the texture, which took the slower hand-written sampler (0.6.14, #369). Shader fills and effects, SVG
+  bitmaps, and images drawn whole (`content_fit` `fill` and `contain`) now read the whole texture; a cropped `cover` image still
+  reads a rectangle.
+- **What it gives** (RADV, AMD 890M, and lavapipe, 1920x1080, medians of alternating runs of `tools/baseline_compare.sh`; the
+  machine was quiet only in part, so read differences under about 5% as noise). An 800x600 animated shader fill:
+  0.6.13 0.40 ms (RADV) / 3.23 (lavapipe), 0.6.14 0.47 / 3.93, 0.6.15 0.44 / 3.58. An animated shader effect on lavapipe:
+  2.51 / 2.77 / 2.33. A 720p video frame on RADV: 0.6.13 1.48, 0.6.14 1.89, 0.6.15 1.59; on lavapipe 5.18 / 5.90 / 5.09. Ordinary
+  scenes (idle, one card changing, shadows, a changing text label) were already within 5% of 0.6.13 in 0.6.14 and stay so;
+  GPU memory is identical.
+- **What is left, and why.** About 7 to 10% over 0.6.13 on those image-reading scenes. It is the cost of the `vello_gpu` feature
+  `full_image_support`, which tre needs for `image_sampling="cubic"` and for a cropped `cover` image: with it compiled in,
+  every image paint is dearer, even a native one (measured by building the benchmark with the feature off: the numbers match
+  0.6.13; `gradient_sweep` and `blurred_rounded_rect` make no difference). tre keeps the feature. The mechanism inside `vello_gpu`
+  is not proven; a report for its maintainers is written and not yet sent.
+- **Upgrading from 0.6.14:** nothing to change. Apps that use animated `shader` fills or `video` nodes get the time back.
