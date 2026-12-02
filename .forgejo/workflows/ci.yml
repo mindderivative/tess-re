@@ -1,0 +1,198 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  HOME: /home/ubuntu
+  CARGO_HOME: /cache/cargo
+  TESS_RE_DAMAGE_VERIFY: "1"
+defaults:
+  run:
+    shell: runuser -u ubuntu -- env HOME=/home/ubuntu bash -e {0}
+jobs:
+  rust:
+    name: Rust: format, build, test, clippy
+    runs-on: ubuntu-latest
+    container:
+      image: localhost/tess-ci:24.04
+      options: --memory=6g
+      volumes:
+        - /mnt/appdata/ci-cache/tess-re:/cache
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Hand the workspace to the unprivileged user and point target/ at this job's cache
+        shell: bash
+        run: |
+          chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
+          install -d -o ubuntu -g ubuntu /cache/target-rust /cache/cargo
+          ln -s /cache/target-rust "$GITHUB_WORKSPACE/target"
+          chown -h ubuntu:ubuntu "$GITHUB_WORKSPACE/target"
+      - name: Format check
+        run: cargo fmt --check
+      - name: Build workspace
+        run: cargo build --workspace --all-targets
+      - name: Test workspace
+        run: cargo test --workspace
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Frame-time benchmark (release, informational: software-rendered, not a real GPU)
+        continue-on-error: true
+        run: cargo test -p engine-render --test frame_budget --release -- --ignored --nocapture
+  python:
+    name: Python extension: types, stubs, API pages, examples
+    runs-on: ubuntu-latest
+    container:
+      image: localhost/tess-ci:24.04
+      options: --memory=6g
+      volumes:
+        - /mnt/appdata/ci-cache/tess-re:/cache
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Hand the workspace to the unprivileged user and point target/ at this job's cache
+        shell: bash
+        run: |
+          chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
+          install -d -o ubuntu -g ubuntu /cache/target-python /cache/cargo
+          ln -s /cache/target-python "$GITHUB_WORKSPACE/target"
+          chown -h ubuntu:ubuntu "$GITHUB_WORKSPACE/target"
+      - name: Python 3.12 venv with maturin, pytest and mypy
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python "maturin>=1.7,<2.0" pytest "mypy>=2.3,<3" pywayland dbus-fast
+      - name: Build and install the tess_re extension (maturin develop)
+        run: |
+          export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
+          maturin develop
+      - name: Import smoke test
+        run: |
+          export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
+          python -c "import tess_re; print(tess_re.App, tess_re.Node)"
+      - name: Type-check the package (mypy --strict)
+        run: |
+          export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
+          mypy --strict python/tess_re
+      - name: Check the stub against the extension (stubtest)
+        run: |
+          export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
+          python -m mypy.stubtest tess_re --allowlist tools/stubtest_allowlist.txt
+      - name: Check the generated Python API page is current
+        run: |
+          export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
+          python tools/gen_python_api.py
+          git diff --exit-code -- docs/api/python.md
+      - name: Check the generated Rust API page is current
+        run: |
+          export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
+          for crate in engine-core engine-render engine-platform; do
+            RUSTC_BOOTSTRAP=1 cargo rustdoc -p "$crate" --lib -- -Z unstable-options --output-format json
+          done
+          python tools/gen_rust_api.py
+          git diff --exit-code -- docs/api/rust.md
+      - name: Run every example
+        run: |
+          export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
+          for example in examples/*.py; do
+            echo "== $example"
+            timeout 120 python "$example"
+          done
+  live-sway:
+    name: Python tests in a private headless sway
+    runs-on: ubuntu-latest
+    container:
+      image: localhost/tess-ci:24.04
+      options: --memory=6g
+      volumes:
+        - /mnt/appdata/ci-cache/tess-re:/cache
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Hand the workspace to the unprivileged user and point target/ at this job's cache
+        shell: bash
+        run: |
+          chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
+          install -d -o ubuntu -g ubuntu /cache/target-live /cache/cargo
+          ln -s /cache/target-live "$GITHUB_WORKSPACE/target"
+          chown -h ubuntu:ubuntu "$GITHUB_WORKSPACE/target"
+      - name: Python 3.12 venv with maturin, pytest and mypy
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python "maturin>=1.7,<2.0" pytest "mypy>=2.3,<3" pywayland dbus-fast
+      - name: Build and install the tess_re extension (maturin develop)
+        run: |
+          export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
+          maturin develop
+      - name: Python tests in a private headless sway (lavapipe, pixman)
+        run: |
+          export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
+          export XDG_RUNTIME_DIR="$(mktemp -d)"; chmod 700 "$XDG_RUNTIME_DIR"
+          tools/with_adapter.sh lvp -- tools/sway_live.sh --renderer pixman -- python -m pytest tests/ -v -rs
+  msrv:
+    name: MSRV (Rust 1.90) check
+    runs-on: ubuntu-latest
+    container:
+      image: localhost/tess-ci:24.04
+      options: --memory=6g
+      volumes:
+        - /mnt/appdata/ci-cache/tess-re:/cache
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Hand the workspace to the unprivileged user and point target/ at this job's cache
+        shell: bash
+        run: |
+          chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
+          install -d -o ubuntu -g ubuntu /cache/target-msrv /cache/cargo
+          ln -s /cache/target-msrv "$GITHUB_WORKSPACE/target"
+          chown -h ubuntu:ubuntu "$GITHUB_WORKSPACE/target"
+      - name: Check the workspace on the MSRV
+        run: cargo +1.90 check --workspace --all-targets
+  docs:
+    name: Docs build and generated pages
+    runs-on: ubuntu-latest
+    container:
+      image: localhost/tess-ci:24.04
+      options: --memory=2g
+      volumes:
+        - /mnt/appdata/ci-cache/tess-re:/cache
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Hand the workspace to the unprivileged user and point target/ at this job's cache
+        shell: bash
+        run: |
+          chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
+          install -d -o ubuntu -g ubuntu /cache/target-docs /cache/cargo
+          ln -s /cache/target-docs "$GITHUB_WORKSPACE/target"
+          chown -h ubuntu:ubuntu "$GITHUB_WORKSPACE/target"
+      - name: Install the docs tools
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python mkdocs mkdocs-material
+      - name: Build the site (broken links and nav entries fail it)
+        run: .venv/bin/mkdocs build --strict
+      - name: Check the generated Python API page is current
+        run: |
+          python3 tools/gen_python_api.py
+          git diff --exit-code -- docs/api/python.md
+      - name: Agent instructions and version consistency
+        run: |
+          python3 tools/check_agent_docs.py
+          python3 tools/check_version.py
