@@ -1159,6 +1159,12 @@ fn send_to_focused_terminal(ctx: &NodeContext<'_>, io: &WindowIo<'_>, event: &In
     let Some(terminal) = focused_terminal(&ctx.tree.borrow()) else {
         return false;
     };
+    // Shift+PageUp/PageDown/Home/End scroll the scrollback; the shell never sees them.
+    if let Some(session) = io.terminals.borrow_mut().get_mut(&terminal)
+        && session.scroll_for_key(&mut ctx.tree.borrow_mut(), terminal, event)
+    {
+        return true;
+    }
     let bytes = crate::terminal::input_bytes_for(event)
         .or_else(|| crate::terminal::control_byte_for(event).map(|byte| vec![byte]));
     let Some(bytes) = bytes else {

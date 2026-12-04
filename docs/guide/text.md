@@ -497,6 +497,10 @@ term.set(escape_chord="ctrl+alt+tab", escape_chord_reverse="ctrl+alt+shift+tab")
 print(term.get("escape_chord"))      # "ctrl+alt+tab"
 ```
 
+**Scrolling the history with the keyboard.** In a focused terminal Shift+PageUp and Shift+PageDown scroll the
+history by a page (the rows less one), Shift+Home and Shift+End jump to the oldest and the newest line, as in other terminal
+emulators; the shell does not see these chords. The same keys without Shift still go to the shell.
+
 **A scrollbar over the history (0.6.12, UXREQ-006).** The wheel scrolls a terminal's history; a scrollbar over it is
 opt-in, so a terminal that never asked for one draws none:
 
@@ -510,7 +514,7 @@ long, 70 % opaque and 80 % hovered). Its content is the history and the screen: 
 rows is a thumb of 24/524 of the lane (32 px if that is less). Dragging the thumb, pressing the lane (a page, repeating
 while held) or an arrow moves the view through the history one line at a time, and what the shell prints while you are
 scrolled back keeps the view on its line and moves the thumb. The wheel and the keys stay the terminal's own: the
-bar adds no key to it. The bar draws over the grid's right edge and reserves no space, so give the box room if the
+bar adds no key to it (the Shift keys above work with or without a bar). The bar draws over the grid's right edge and reserves no space, so give the box room if the
 last column matters. See [Terminal properties](../reference/properties.md#terminal).
 
 ### Terminal appearance (0.6.12)

@@ -129,6 +129,23 @@ fn scrollback_target(current: usize, delta_lines: i64) -> usize {
     }
 }
 
+/// The scrollback move a Shift+navigation key asks for: `+` is toward older history. A page is the
+/// viewport's `rows` less one (at least one line); Home and End go to the extremes (`set_scrollback`
+/// clamps to the history's length, and to the bottom at 0).
+fn scrollback_key_delta(event: &InputEvent, rows: u16) -> Option<i64> {
+    let InputEvent::KeyPressed { key, shift: true } = event else {
+        return None;
+    };
+    let page = i64::from(rows.saturating_sub(1).max(1));
+    match key {
+        Key::PageUp => Some(page),
+        Key::PageDown => Some(-page),
+        Key::Home => Some(i64::MAX),
+        Key::End => Some(i64::MIN),
+        _ => None,
+    }
+}
+
 /// A real, live terminal session.
 pub(crate) struct TerminalSession {
     master: Box<dyn MasterPty + Send>,
@@ -373,6 +390,24 @@ impl TerminalSession {
         self.sync_state(tree, node_id);
     }
 
+    /// Shift+PageUp / Shift+PageDown scroll the scrollback by a page (the viewport's rows less one,
+    /// so a line of context stays), Shift+Home / Shift+End jump to the top / bottom, as in every
+    /// terminal emulator. Whether `event` was one of these chords: it is then consumed (not sent to
+    /// the shell). A plain PageUp, Home, etc. still reaches the shell.
+    pub(crate) fn scroll_for_key(
+        &mut self,
+        tree: &mut Tree,
+        node_id: NodeId,
+        event: &InputEvent,
+    ) -> bool {
+        let (rows, _) = self.parser.screen().size();
+        let Some(delta) = scrollback_key_delta(event, rows) else {
+            return false;
+        };
+        self.scroll_by(tree, node_id, delta);
+        true
+    }
+
     /// M31 Phase 6 (§5, §6): registers the real handle this session's
     /// own background reader thread uses to wake an idle event loop
     /// the moment real new PTY bytes arrive, closing the real, stated
@@ -550,6 +585,42 @@ mod tests {
             scrollback_target(2, -1000),
             0,
             "a pathological huge negative delta clamps too"
+        );
+    }
+
+    #[test]
+    fn shift_navigation_keys_scroll_by_a_page_or_to_the_ends_and_plain_keys_do_not() {
+        let key = |key, shift| InputEvent::KeyPressed { key, shift };
+        assert_eq!(scrollback_key_delta(&key(Key::PageUp, true), 24), Some(23));
+        assert_eq!(
+            scrollback_key_delta(&key(Key::PageDown, true), 24),
+            Some(-23)
+        );
+        assert_eq!(
+            scrollback_key_delta(&key(Key::PageUp, true), 1),
+            Some(1),
+            "a one-row view still moves"
+        );
+        assert_eq!(
+            scrollback_key_delta(&key(Key::Home, true), 24),
+            Some(i64::MAX)
+        );
+        assert_eq!(
+            scrollback_key_delta(&key(Key::End, true), 24),
+            Some(i64::MIN)
+        );
+        for plain in [Key::PageUp, Key::PageDown, Key::Home, Key::End] {
+            assert_eq!(
+                scrollback_key_delta(&key(plain, false), 24),
+                None,
+                "{plain:?} without Shift goes to the shell"
+            );
+        }
+        assert_eq!(scrollback_key_delta(&key(Key::ArrowUp, true), 24), None);
+        assert_eq!(
+            scrollback_target(5, i64::MIN),
+            0,
+            "Shift+End clamps to the bottom without overflow"
         );
     }
 }

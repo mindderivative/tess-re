@@ -129,6 +129,20 @@ def test_a_real_shell_responds_to_typed_input():
     term.set(selection=selection)
     assert term.get("selection") == selection
 
+    # Shift+PageDown / Shift+PageUp scroll a page (rows less one) and Shift+End / Shift+Home jump to
+    # the ends, as in other terminals; the shell never sees the chords. (Same run: only one
+    # `App.run()` fits in the pytest process.)
+    window.simulate("key_down", key="end", shift=True)
+    bottom = term.get("text")
+    assert "REACHED_AFTER_SIGINT" in bottom and "HELLO_FROM_TERMINAL" not in bottom
+    window.simulate("key_down", key="page_up", shift=True)
+    one_page_up = term.get("text")
+    assert one_page_up != bottom, "Shift+PageUp shows older lines"
+    window.simulate("key_down", key="page_down", shift=True)
+    assert term.get("text") == bottom, "Shift+PageDown comes back by the same page"
+    window.simulate("key_down", key="home", shift=True)
+    assert "HELLO_FROM_TERMINAL" in term.get("text"), "Shift+Home is the top of the history"
+
 
 def test_wheel_on_a_terminal_with_no_scrollback_does_not_raise():
     """A fresh terminal has no scrollback; a wheel clamps to 0."""
