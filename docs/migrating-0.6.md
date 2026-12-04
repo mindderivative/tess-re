@@ -878,3 +878,13 @@ None. Pixels are identical: every `engine-render` test (scene and pixel tests in
   0.6.13; `gradient_sweep` and `blurred_rounded_rect` make no difference). tre keeps the feature. The mechanism inside `vello_gpu`
   is not proven; a report for its maintainers is written and not yet sent.
 - **Upgrading from 0.6.14:** nothing to change. Apps that use animated `shader` fills or `video` nodes get the time back.
+
+## 0.6.16
+
+0.6.16 adds keyboard scrolling of a terminal's history. No API change; nothing to do when upgrading from 0.6.15.
+
+### Changed defaults
+
+A focused terminal now takes Shift+PageUp and Shift+PageDown (scroll the history by a page, the rows less one) and
+Shift+Home and Shift+End (the oldest and the newest line) instead of sending them to the shell, as other terminal emulators
+do. The same keys without Shift still go to the shell, and no other key changes.
