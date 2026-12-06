@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// New: a watched text input's scroll offsets changed (`Tree::take_text_scroll_changes`):
+/// 0.6.17: a watched text input's scroll offsets changed (`Tree::take_text_scroll_changes`):
 /// `(input, old, new)`, each offset `(x, y)` in pixels.
 pub type TextScrollChange = (NodeId, (f64, f64), (f64, f64));
 
@@ -194,7 +194,7 @@ impl Tree {
         }
     }
 
-    /// New: starts (or, with `false`, stops) reporting text input `id`'s scroll offsets through
+    /// 0.6.17: starts (or, with `false`, stops) reporting text input `id`'s scroll offsets through
     /// `take_text_scroll_changes`. A node that is not a text input is not watched. Watching a
     /// node again keeps what was last reported for it.
     pub fn watch_text_scroll(&mut self, id: NodeId, on: bool) {
@@ -209,7 +209,7 @@ impl Tree {
         }
     }
 
-    /// New: every watched text input whose scroll offsets changed since this was last asked, as
+    /// 0.6.17: every watched text input whose scroll offsets changed since this was last asked, as
     /// `(input, old, new)`, each `(x, y)` -- by comparison, as `take_scroll_changes` does, so no cause is missed: the
     /// wheel, the caret following, `set`, a thumb drag, an edit. Inputs since removed are dropped.
     pub fn take_text_scroll_changes(&mut self) -> Vec<TextScrollChange> {

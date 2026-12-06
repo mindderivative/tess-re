@@ -119,7 +119,7 @@ pub struct Tree {
     /// size last reported for it (`None` until its first layout is reported).
     /// Empty for most trees, which then pay nothing.
     layout_watch: std::collections::HashMap<NodeId, Option<(f32, f32)>>,
-    /// New: the text inputs with a `text_scroll` listener, each with the offsets `(x, y)` last
+    /// 0.6.17: the text inputs with a `text_scroll` listener, each with the offsets `(x, y)` last
     /// reported for it. Empty for most trees, which then pay nothing.
     text_scroll_watch: std::collections::HashMap<NodeId, (f64, f64)>,
     /// §14 step 7: which node `TreeUpdate.focus` reports. Moved by

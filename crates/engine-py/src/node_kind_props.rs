@@ -40,7 +40,7 @@ pub(crate) const KIND_PROPS: [&str; 59] = [
     "show_whitespace",
     "syntax_spans",
     "folded_ranges",
-    // New: a text input's code-editor hooks.
+    // 0.6.17: a text input's code-editor hooks.
     "style_spans",
     "current_line_fill",
     "line_fills",

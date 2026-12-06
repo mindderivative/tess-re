@@ -327,7 +327,7 @@ class Node:
         one at its current, mid-animation value -- plus the read-only
         `kind` (by the name `create` takes), `focused`, `layer_placement`,
         and `layout_x`/`layout_y`/`layout_width`/`layout_height`, which
-        run any pending layout first. (New) A text input also reads, read only,
+        run any pending layout first. (0.6.17) A text input also reads, read only,
         `line_count` (its logical lines, at least 1), `text_scroll` (`(x, y)`: how far its
         text is scrolled right and down, in pixels) and `first_visible_line`/
         `last_visible_line` (the first and last logical lines whose block shows in its content box;
@@ -500,7 +500,7 @@ class Node:
         `event.property` and `event.finished`), `submit` (Enter in a single-line
         text input), `compose_start`/`compose_update`/`compose_end` (an IME
         composition) and `caret_move` (a text input's caret moved).
-        (New) Also `text_scroll` (a text input's text scrolled, from any cause: `event.x`,
+        (0.6.17) Also `text_scroll` (a text input's text scrolled, from any cause: `event.x`,
         `event.y` the new offsets in pixels, `event.old_value`/`event.new_value` the `(x, y)`
         before and after; at most once per frame or call, and not when nothing moved; only an
         input with a listener is watched).

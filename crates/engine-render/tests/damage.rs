@@ -362,7 +362,7 @@ fn focusing_a_text_input_damages_it_for_the_caret() {
     ));
 }
 
-/// New: each code-editor hook of a text input repaints it when set, changed or cleared.
+/// 0.6.17: each code-editor hook of a text input repaints it when set, changed or cleared.
 #[test]
 fn setting_a_code_editor_hook_of_a_text_input_damages_it() {
     let mut s = Scene::new();

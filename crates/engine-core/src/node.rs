@@ -872,7 +872,7 @@ pub struct TextFieldState {
     /// to_display_offset_folded`'s own identical "resolves to right
     /// after the fold" convention, so navigation and paint now agree.
     pub folded_ranges: Vec<std::ops::Range<usize>>,
-    /// New: the code-editor hooks of the field (`style_spans`, `current_line_fill`, `line_fills`,
+    /// 0.6.17: the code-editor hooks of the field (`style_spans`, `current_line_fill`, `line_fills`,
     /// `fold_marker`, `fold_marker_color`), boxed so a field that sets none pays one pointer
     /// (#106: how big a node is). `None` is every hook at its default.
     pub editor: Option<Box<EditorHooks>>,
@@ -1136,7 +1136,7 @@ impl CaretShape {
     ];
 }
 
-/// New: one styled byte range of a text input's content (`style_spans`): what a code editor
+/// 0.6.17: one styled byte range of a text input's content (`style_spans`): what a code editor
 /// asks of a token beyond a colour -- bold, italic, an underline. Shaped in the same layout as
 /// the text, so a bold range's wider advances move the caret, the selection and the hit-test
 /// with it. An out-of-range or mid-character range is skipped when painting.
@@ -1153,7 +1153,7 @@ pub struct FieldSpan {
     pub strikethrough: bool,
 }
 
-/// New: a text input's code-editor hooks, all off by default (see `TextFieldState::editor`).
+/// 0.6.17: a text input's code-editor hooks, all off by default (see `TextFieldState::editor`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EditorHooks {
     /// Styled byte ranges, composed with `syntax_spans` (a colour here wins).
@@ -1176,7 +1176,7 @@ impl EditorHooks {
 }
 
 impl TextFieldState {
-    /// New: runs `edit` on the editor hooks, creating them if there were none and dropping them
+    /// 0.6.17: runs `edit` on the editor hooks, creating them if there were none and dropping them
     /// again if `edit` left every hook at its default.
     pub fn edit_hooks(&mut self, edit: impl FnOnce(&mut EditorHooks)) {
         let mut hooks = self.editor.take().unwrap_or_default();
@@ -1184,40 +1184,40 @@ impl TextFieldState {
         self.editor = (!hooks.is_default()).then_some(hooks);
     }
 
-    /// New: the `style_spans` in force (none by default).
+    /// 0.6.17: the `style_spans` in force (none by default).
     pub fn style_spans(&self) -> &[FieldSpan] {
         self.editor.as_deref().map_or(&[], |h| &h.style_spans)
     }
 
-    /// New: the `current_line_fill` in force (`None` by default).
+    /// 0.6.17: the `current_line_fill` in force (`None` by default).
     pub fn current_line_fill(&self) -> Option<Color> {
         self.editor.as_deref().and_then(|h| h.current_line_fill)
     }
 
-    /// New: the `line_fills` in force (none by default).
+    /// 0.6.17: the `line_fills` in force (none by default).
     pub fn line_fills(&self) -> &[(usize, Color)] {
         self.editor.as_deref().map_or(&[], |h| &h.line_fills)
     }
 
-    /// New: the `fold_marker` set, `None` for the default marker.
+    /// 0.6.17: the `fold_marker` set, `None` for the default marker.
     pub fn fold_marker(&self) -> Option<&str> {
         self.editor
             .as_deref()
             .and_then(|h| h.fold_marker.as_deref())
     }
 
-    /// New: the `fold_marker_color` set, `None` for the text's colour.
+    /// 0.6.17: the `fold_marker_color` set, `None` for the text's colour.
     pub fn fold_marker_color(&self) -> Option<Color> {
         self.editor.as_deref().and_then(|h| h.fold_marker_color)
     }
 
-    /// New: how many logical lines the text has: one more than its line feeds, so a text that
+    /// 0.6.17: how many logical lines the text has: one more than its line feeds, so a text that
     /// ends in "\n" has a last, empty line, as an editor counts.
     pub fn line_count(&self) -> usize {
         self.content.bytes().filter(|&b| b == b'\n').count() + 1
     }
 
-    /// New: the 0-based logical line the caret is on.
+    /// 0.6.17: the 0-based logical line the caret is on.
     pub fn caret_line(&self) -> usize {
         let end = self.cursor.min(self.content.len());
         self.content.as_bytes()[..end]

@@ -23,7 +23,7 @@ impl Node {
         if event == EventType::Layout {
             self.tree.borrow_mut().watch_layout(self.id, true);
         }
-        // New: likewise a text input is watched for scrolling only while it has a listener.
+        // 0.6.17: likewise a text input is watched for scrolling only while it has a listener.
         if event == EventType::TextScroll {
             self.tree.borrow_mut().watch_text_scroll(self.id, true);
         }

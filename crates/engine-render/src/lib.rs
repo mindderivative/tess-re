@@ -1428,7 +1428,7 @@ fn draw_own(
             } else {
                 FieldColors::from_tint(state, text_color)
             };
-            // New: the fills behind the caret's line (while focused) and behind the lines the
+            // 0.6.17: the fills behind the caret's line (while focused) and behind the lines the
             // app named, full width, under the selection and the text, clipped to the box. An
             // input with neither paints, and shapes, nothing here.
             let line_fills = text.field_line_fills(id, state, text_at, show_caret);

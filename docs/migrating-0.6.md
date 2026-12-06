@@ -888,3 +888,25 @@ None. Pixels are identical: every `engine-render` test (scene and pixel tests in
 A focused terminal now takes Shift+PageUp and Shift+PageDown (scroll the history by a page, the rows less one) and
 Shift+Home and Shift+End (the oldest and the newest line) instead of sending them to the shell, as other terminal emulators
 do. The same keys without Shift still go to the shell, and no other key changes.
+
+## 0.6.17
+
+0.6.17 gives a `text_input` what a code editor needs: colors, weights and italics for ranges, a highlighted current line, fold markers of your own, and the line geometry for a gutter. Everything is new and off by default; nothing changes for an app that does not use it.
+
+### Changed defaults
+
+None.
+
+### Code-editor hooks on `text_input`
+
+See [A code editor from a text input](guide/text.md) and the Text input table in [Properties](reference/properties.md).
+
+- `style_spans=[(start, end, {color, weight, italic, underline, strikethrough})]` (byte offsets) styles ranges in the same shaped layout as the text, so the caret, selection, clicks and the IME area follow a bold range's wider letters. It wins over `syntax_spans` where both color a byte. A range starting exactly at the caret does not style an IME composition.
+- `current_line_fill` (a color; drawn while the input is focused) and `line_fills=[(line, color)]` fill whole logical lines behind the text.
+- `fold_marker` (a one-line string) and `fold_marker_color` replace the fold's ellipsis; `folded_ranges` is as before (the app moves the ranges when the text changes).
+- Geometry for a gutter: `node.line_rect(line)` returns `(y, height)` in node coordinates after padding, scroll, wrapping and folds (`None` for a line a fold hides), and `get("line_count")`, `get("text_scroll")`, `get("first_visible_line")`, `get("last_visible_line")`. The `text_scroll` event (`event.x`, `event.y`) fires when the scroll offsets change, so a gutter follows without polling. An obscured (password) input has no line blocks: `line_rect` is `None` and nothing is filled.
+- Geometry needs one layout pass first, as `caret_rect` does. A line with bold or italic runs can be 1 px taller than its neighbors: place a gutter from `line_rect`, not from a fixed line height.
+
+### Internal (Rust)
+
+`TextFieldState` keeps the hooks in a boxed `editor` (`style_spans()`, `current_line_fill()`, `line_fills()`, `fold_marker()`, `fold_marker_color()`); `Tree::watch_text_scroll` and `take_text_scroll_changes` report scroll changes; `elide_folded_ranges`, `to_display_offset_folded` and `from_display_offset_folded` take the marker.

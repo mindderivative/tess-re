@@ -473,7 +473,7 @@ Its events — `input` and `change` — are on
 
 ### A code editor from a text input
 
-New: a text input has the hooks an editor needs, all native (nothing runs per frame in Python) and all
+(0.6.17) a text input has the hooks an editor needs, all native (nothing runs per frame in Python) and all
 off until set. Your tokenizer sets the spans; the engine shapes, paints and measures them.
 
 ```python

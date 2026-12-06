@@ -295,7 +295,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 ### EditorHooks { #editorhooks }
 
-*struct.* New: a text input's code-editor hooks, all off by default (see `TextFieldState::editor`).
+*struct.* A text input's code-editor hooks, all off by default (see `TextFieldState::editor`).
 
 **Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html)
 
@@ -313,7 +313,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 ### FieldSpan { #fieldspan }
 
-*struct.* New: one styled byte range of a text input's content (`style_spans`): what a code editor asks of a token beyond a colour.
+*struct.* One styled byte range of a text input's content (`style_spans`): what a code editor asks of a token beyond a colour.
 
 **Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html)
 
@@ -1454,7 +1454,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `show_whitespace` | `bool` | Whether spaces and tabs are drawn as visible marks. |
 | `syntax_spans` | `Vec<(Range<usize>, Color)>` | Byte ranges with colors supplied by the app for syntax highlighting. |
 | `folded_ranges` | `Vec<Range<usize>>` | Byte ranges of the content that are hidden (folded) when painting. |
-| `editor` | `Option<Box<EditorHooks>>` | New: the code-editor hooks of the field (`style_spans`, `current_line_fill`, `line_fills`, `fold_marker`, `fold_marker_color`), boxed so a field… |
+| `editor` | `Option<Box<EditorHooks>>` | The code-editor hooks of the field (`style_spans`, `current_line_fill`, `line_fills`, `fold_marker`, `fold_marker_color`), boxed so a field that… |
 | `goal_column` | `Option<usize>` | The column kept while moving the caret up or down across lines. |
 | `scroll_offset` | `Animated<f64>` | The vertical scroll of an overflowing multiline field, animatable. |
 | `horizontal_scroll_offset` | `Animated<f64>` | The horizontal scroll of an overflowing line, animatable. |
@@ -1492,23 +1492,23 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Method | Description |
 | --- | --- |
 | `fn bar_on(&self) -> bool` | Whether the input's bar is on: a multiline input that has `scrollbar_show` set to something but `never`. |
-| `fn caret_line(&self) -> usize` | New: the 0-based logical line the caret is on. |
+| `fn caret_line(&self) -> usize` | The 0-based logical line the caret is on. |
 | `fn clips(&self) -> bool` | Whether the painted text is clipped to the box (every input but a legacy single line, which wraps inside it). |
-| `fn current_line_fill(&self) -> Option<Color>` | New: the `current_line_fill` in force (`None` by default). |
-| `fn edit_hooks(&mut self, edit: impl FnOnce(&mut EditorHooks))` | New: runs `edit` on the editor hooks, creating them if there were none and dropping them again if `edit` left every hook at its default. |
+| `fn current_line_fill(&self) -> Option<Color>` | The `current_line_fill` in force (`None` by default). |
+| `fn edit_hooks(&mut self, edit: impl FnOnce(&mut EditorHooks))` | Runs `edit` on the editor hooks, creating them if there were none and dropping them again if `edit` left every hook at its default. |
 | `fn effective_vertical_align(&self) -> VerticalAlign` | The vertical alignment in force: what was set, or `Center` for a single-line input (text in a field taller than its line sits in the middle, as in… |
 | `fn fit<'a>(&self, text: &'a str) -> &'a str` | `text` cut to what `room` allows, on a character boundary. |
-| `fn fold_marker(&self) -> Option<&str>` | New: the `fold_marker` set, `None` for the default marker. |
-| `fn fold_marker_color(&self) -> Option<Color>` | New: the `fold_marker_color` set, `None` for the text's colour. |
+| `fn fold_marker(&self) -> Option<&str>` | The `fold_marker` set, `None` for the default marker. |
+| `fn fold_marker_color(&self) -> Option<Color>` | The `fold_marker_color` set, `None` for the text's colour. |
 | `fn follows_caret(&self, focused: bool) -> bool` | Whether the scroll offsets follow the caret by the shaped layout (`follow_caret`), rather than the editor heuristic in… |
-| `fn line_count(&self) -> usize` | New: how many logical lines the text has: one more than its line feeds, so a text that ends in "\n" has a last, empty line, as an editor counts. |
-| `fn line_fills(&self) -> &[(usize, Color)]` | New: the `line_fills` in force (none by default). |
+| `fn line_count(&self) -> usize` | How many logical lines the text has: one more than its line feeds, so a text that ends in "\n" has a last, empty line, as an editor counts. |
+| `fn line_fills(&self) -> &[(usize, Color)]` | The `line_fills` in force (none by default). |
 | `fn moves_by_rows(&self) -> bool` | Whether the caret keys move by the rows the shaped text shows (a multiline input that has a `wrap`, either value) and not by the logical lines of… |
 | `fn new(content: impl Into<String>, font_family: impl Into<String>, font_weight: f32, font_size: f32) -> Self` | Creates a field with the caret at the end of the content. |
 | `fn resets_when_unfocused(&self) -> bool` | Whether a single-line input goes back to its start when it loses the focus. |
 | `fn room(&self) -> usize` | How many more characters an insertion could add now, counting the selection as replaced. |
 | `fn shaped_scroll(&self) -> bool` | Whether a multiline input's scroll follows its caret by the shaped layout: one that has a `wrap`, and one whose scrollbar is on (`bar_on`), whose… |
-| `fn style_spans(&self) -> &[FieldSpan]` | New: the `style_spans` in force (none by default). |
+| `fn style_spans(&self) -> &[FieldSpan]` | The `style_spans` in force (none by default). |
 | `fn wraps(&self) -> bool` | Whether the input's lines are broken at its width (`true`) or each is laid out whole (`false`, and the box clips or scrolls it). |
 
 ### TextOptions { #textoptions }
@@ -1780,7 +1780,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn take_overwrite_changes(&mut self) -> Vec<(NodeId, bool)>` | The text fields whose caret moved, or whose text changed, since the last call, each with the bytes the edit inserted, if it did. |
 | `fn take_scroll_changes(&mut self) -> Vec<ScrollChange>` | Returns each scroll view whose offset changed since the last call, as (view, old, new). |
 | `fn take_selection_changes(&mut self) -> Vec<SelectionChange>` | The lists and containers whose chosen set changed since the last call, each with the whole set. |
-| `fn take_text_scroll_changes(&mut self) -> Vec<TextScrollChange>` | New: every watched text input whose scroll offsets changed since this was last asked, as `(input, old, new)`, each `(x, y)`. |
+| `fn take_text_scroll_changes(&mut self) -> Vec<TextScrollChange>` | Every watched text input whose scroll offsets changed since this was last asked, as `(input, old, new)`, each `(x, y)`. |
 | `fn take_touched(&self) -> Touched` | The nodes handed out mutably since the last call (see `Touched`), and a fresh start. |
 | `fn terminal_selected_text(&self, id: NodeId) -> Option<String>` | Returns the text selected in a terminal, if any. |
 | `fn text_field_selected_text(&self, field: NodeId) -> Option<String>` | Returns the text selected in a text field, if any. |
@@ -1796,7 +1796,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn virtual_list_selection(&self, list: NodeId) -> Option<&SelectionState>` | `list`'s selection, if it is a virtual list. |
 | `fn virtual_list_visible(&self, list: NodeId) -> Range<usize>` | Returns the range of rows a virtual list's viewport currently shows. |
 | `fn watch_layout(&mut self, id: NodeId, on: bool)` | Starts (or, with `false`, stops) reporting `id`'s laid-out size through `take_layout_changes`. |
-| `fn watch_text_scroll(&mut self, id: NodeId, on: bool)` | New: starts (or, with `false`, stops) reporting text input `id`'s scroll offsets through `take_text_scroll_changes`. |
+| `fn watch_text_scroll(&mut self, id: NodeId, on: bool)` | Starts (or, with `false`, stops) reporting text input `id`'s scroll offsets through `take_text_scroll_changes`. |
 | `fn window_drag_allowed(&self) -> bool` |  |
 | `fn window_to_local(&self, id: NodeId, point: Point) -> Point` | Converts a window-space point into a node's own space. |
 
@@ -3375,12 +3375,12 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn evict_stale_layouts(&mut self, tree: &Tree)` | Drops cached text layouts belonging to nodes that no longer exist in the tree. |
 | `fn field_caret_rect(&mut self, state: &TextFieldState, at: TextPlacement) -> Rect` | The caret's rectangle in the field's own coordinates (`at` placing the text in the node, scroll offsets already in it): the bar's, with… |
 | `fn field_content_extent(&mut self, state: &TextFieldState, viewport: (f32, f32)) -> Option<((f64, f64), u64)>` | How big the shaped text of input `state` is, `(width, height)` in pixels, for a content box `viewport` wide (a wrapped input's lines break at it)… |
-| `fn field_line_fills(&mut self, node_id: NodeId, state: &TextFieldState, at: TextPlacement, focused: bool) -> Vec<(f64, f64, Color)>` | New: the fills text input `node_id` paints behind its lines, as `(y, height, color)` in the node's own coordinates, in paint order: its… |
-| `fn field_line_rect(&mut self, node_id: NodeId, state: &TextFieldState, at: TextPlacement, line: usize) -> Option<(f64, f64)>` | New: the block of logical line `line` (0-based) of text input `node_id`. |
+| `fn field_line_fills(&mut self, node_id: NodeId, state: &TextFieldState, at: TextPlacement, focused: bool) -> Vec<(f64, f64, Color)>` | The fills text input `node_id` paints behind its lines, as `(y, height, color)` in the node's own coordinates, in paint order: its… |
+| `fn field_line_rect(&mut self, node_id: NodeId, state: &TextFieldState, at: TextPlacement, line: usize) -> Option<(f64, f64)>` | The block of logical line `line` (0-based) of text input `node_id`. |
 | `fn field_range_rects(&mut self, state: &TextFieldState, at: TextPlacement, start: usize, end: usize) -> Vec<Rect>` | The rectangles covering `start..end` (bytes of `state.content`), one per line it crosses, in the field's coordinates. |
 | `fn field_rows(&mut self, state: &TextFieldState, viewport: (f32, f32), query: RowQuery) -> Option<RowAnswer>` | Answers a `engine_core::RowQuery` about text input `state` shown in a content box of `viewport` (width, height), by the shaped rows (the same layout… |
 | `fn field_unit_at(&mut self, state: &TextFieldState, at: TextPlacement, point: Point) -> Option<(usize, usize, usize)>` | For a double or triple click at `point` (in the same space as `at`, which places the text in the node, scroll included): the byte offset in… |
-| `fn field_visible_lines(&mut self, node_id: NodeId, state: &TextFieldState, at: TextPlacement, view: (f64, f64)) -> (usize, usize)` | New: the first and last logical lines of text input `node_id` whose blocks intersect the vertical range `view` (top, bottom, in the node's own… |
+| `fn field_visible_lines(&mut self, node_id: NodeId, state: &TextFieldState, at: TextPlacement, view: (f64, f64)) -> (usize, usize)` | The first and last logical lines of text input `node_id` whose blocks intersect the vertical range `view` (top, bottom, in the node's own… |
 | `fn follow_caret(&mut self, state: &TextFieldState, viewport: (f32, f32)) -> Option<(f64, f64, u64)>` | Where text input `state`'s scroll offsets should be so its caret is in view, for a content box of `viewport` (width, height) and the offsets it has… |
 | `fn glyph_cache(&self) -> bool` |  |
 | `fn hit_test_position(&mut self, state: &TextFieldState, at: TextPlacement, point: Point) -> usize` | Returns the character index in a text field that a local point falls on. |

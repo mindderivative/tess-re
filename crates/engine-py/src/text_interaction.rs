@@ -250,7 +250,7 @@ pub(crate) fn field_caret_rect(
     }))
 }
 
-/// New: the block of logical line `line` of text input `id` as `(y, height)` in the node's
+/// 0.6.17: the block of logical line `line` of text input `id` as `(y, height)` in the node's
 /// coordinates: `None` if the input is gone, `Some(None)` for a line a fold hides.
 pub(crate) fn field_line_rect(
     tree: &Rc<RefCell<Tree>>,
@@ -267,7 +267,7 @@ pub(crate) fn field_line_rect(
     }))
 }
 
-/// New: the first and last logical lines of text input `id` that show in its content box.
+/// 0.6.17: the first and last logical lines of text input `id` that show in its content box.
 pub(crate) fn field_visible_lines(tree: &Rc<RefCell<Tree>>, id: NodeId) -> Option<(usize, usize)> {
     let tree = tree.borrow();
     let at = field_placement(&tree, id)?;
@@ -517,7 +517,7 @@ pub(crate) fn process(
             |e| e.href = Some(click.href),
         );
     }
-    // New: and the scroll that following gave an input.
+    // 0.6.17: and the scroll that following gave an input.
     crate::listeners::fire_text_scroll_changes(
         &crate::event::NodeContext {
             tree: &handles.tree,

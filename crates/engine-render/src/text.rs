@@ -253,7 +253,7 @@ fn shape_text(
 
 /// 0.5.4 (#112): pushes each of `spans`' styles over its range of `content` (offsets clamped to
 /// the text and to character boundaries), after whatever the builder already has, so a later
-/// span wins where they overlap. New: shared by `shape_text` and the layouts a text input is
+/// span wins where they overlap. 0.6.17: shared by `shape_text` and the layouts a text input is
 /// measured by (`build_field_layout`), so a bold or italic range is as wide in both.
 fn push_span_styles(
     builder: &mut parley::RangedBuilder<'_, [u8; 4]>,
@@ -484,7 +484,7 @@ pub struct TextRenderer {
     /// node itself was removed" and "this row/col fell outside the
     /// terminal's own current bounds after a resize shrunk it").
     terminal_run_cache: HashMap<(NodeId, u16, u16), CachedTerminalRun>,
-    /// New: where each logical line of a text input sits in its shaped text, per input, for
+    /// 0.6.17: where each logical line of a text input sits in its shaped text, per input, for
     /// `line_rect`, the visible-line metrics and the line fills. Built on the first question
     /// about an input and again only when what shapes its text changed (`lines_stamp`); see
     /// `evict_stale_layouts`.
@@ -1151,7 +1151,7 @@ impl TextRenderer {
         if letter_spacing != 0.0 {
             builder.push_default(StyleProperty::LetterSpacing(letter_spacing));
         }
-        // New: a text input's `style_spans` (display offsets), so a bold range is as wide here
+        // 0.6.17: a text input's `style_spans` (display offsets), so a bold range is as wide here
         // as where it is painted.
         push_span_styles(&mut builder, content, spans, &fallback);
         let mut layout = builder.build(content);
@@ -1591,7 +1591,7 @@ impl TextRenderer {
             && state.overflow == Some(engine_core::FieldOverflow::Ellipsis)
             && !show_caret
             && !showing_placeholder;
-        // New: `style_spans` and the fold marker's colour as spans over the shaped text. Not on
+        // 0.6.17: `style_spans` and the fold marker's colour as spans over the shaped text. Not on
         // the line cut with an ellipsis, which is shaped again from the cut text, where these
         // offsets would not hold.
         let field_spans = if showing_placeholder || ellipsize {
@@ -1699,7 +1699,7 @@ impl TextRenderer {
                 // `TextRenderer::draw_terminal` already uses, not one
                 // draw call per glyph.
                 let styles = layout.styles();
-                // New: an italic range with no italic face is slanted, as in a text node.
+                // 0.6.17: an italic range with no italic face is slanted, as in a text node.
                 let run_glyphs = RunGlyphs {
                     font,
                     font_size,
@@ -1735,7 +1735,7 @@ impl TextRenderer {
                     scene.set_paint(batch_color);
                     run_glyphs.fill(scene, resources, batch.into_iter());
                 }
-                // New: the underline and strikethrough a `style_spans` range asks for (a run
+                // 0.6.17: the underline and strikethrough a `style_spans` range asks for (a run
                 // with none draws nothing).
                 let run_color = resolve_brush(glyph_run.style().brush, text_color);
                 paint_decorations(scene, &glyph_run, at.x, at.y, run_color);
@@ -1839,7 +1839,7 @@ impl TextRenderer {
         let folded_content =
             elide_folded_ranges(&state.content, &state.folded_ranges, marker).into_owned();
         let glyphs = Glyphs::of(state);
-        // New: `placeholder` is `false` for the line metrics, which are those of the text, not of
+        // 0.6.17: `placeholder` is `false` for the line metrics, which are those of the text, not of
         // the hint shown in its place.
         let showing_placeholder = placeholder
             && state.content.is_empty()
@@ -1908,7 +1908,7 @@ impl TextRenderer {
         (layout, map, caret_at)
     }
 
-    /// New: where each logical line of text input `node_id` sits, shaped like the text it paints
+    /// 0.6.17: where each logical line of text input `node_id` sits, shaped like the text it paints
     /// (so after a fold, a wrap or a bold range) and kept until what shapes it changes. Shaped
     /// fresh when asked, so it is right straight after an edit.
     fn field_line_blocks(
@@ -1941,7 +1941,7 @@ impl TextRenderer {
         &self.line_cache[&node_id]
     }
 
-    /// New: the block of logical line `line` (0-based) of text input `node_id` -- from the top of
+    /// 0.6.17: the block of logical line `line` (0-based) of text input `node_id` -- from the top of
     /// its first visual row to the bottom of its last, so all of a wrapped line -- as `(y, height)`
     /// in the node's own coordinates: `at` places the text in the node, scroll offsets and
     /// vertical alignment in it. `None` for a line a fold hides, and for one the text does not have.
@@ -1958,7 +1958,7 @@ impl TextRenderer {
         Some((at.y + f64::from(top), f64::from(bottom - top)))
     }
 
-    /// New: the first and last logical lines of text input `node_id` whose blocks intersect the
+    /// 0.6.17: the first and last logical lines of text input `node_id` whose blocks intersect the
     /// vertical range `view` (top, bottom, in the node's own coordinates: its content box),
     /// placed as `field_line_rect` places them. Lines a fold hides are not counted. When no block
     /// intersects the range (it is empty, or nothing is shown) both are the line nearest its top.
@@ -1991,7 +1991,7 @@ impl TextRenderer {
         }
     }
 
-    /// New: the fills text input `node_id` paints behind its lines, as `(y, height, color)` in the
+    /// 0.6.17: the fills text input `node_id` paints behind its lines, as `(y, height, color)` in the
     /// node's own coordinates, in paint order: its `current_line_fill` on the caret's line while
     /// `focused`, then each of its `line_fills` (a line the text does not have, or a fold hides,
     /// has none). Nothing -- and no shaping -- for an input with neither.
@@ -2714,7 +2714,7 @@ fn follow_stamp(
         .map(engine_core::FieldOverflow::name)
         .hash(&mut h);
     state.preedit.hash(&mut h);
-    // New: what a fold shows, and the styled ranges' weights and italics, shape the text.
+    // 0.6.17: what a fold shows, and the styled ranges' weights and italics, shape the text.
     state.fold_marker().hash(&mut h);
     hash_style_shapes(state, &mut h);
     (viewport.0.to_bits(), viewport.1.to_bits()).hash(&mut h);
@@ -2963,7 +2963,7 @@ fn from_display_offset(content: &str, display_offset: usize, glyphs: Glyphs) -> 
 /// convention VS Code/Sublime Text both use, not a silent vanish).
 const FOLD_MARKER: &str = "\u{22EF}";
 
-/// New: what a fold shows in `state`: its own `fold_marker`, else the default.
+/// 0.6.17: what a fold shows in `state`: its own `fold_marker`, else the default.
 fn marker_of(state: &TextFieldState) -> &str {
     state.fold_marker().unwrap_or(FOLD_MARKER)
 }
@@ -3107,7 +3107,7 @@ fn from_display_offset_folded(
     content_len
 }
 
-/// New: the map from a byte offset in a text input's `content` to the same place in what is
+/// 0.6.17: the map from a byte offset in a text input's `content` to the same place in what is
 /// shaped (folds collapsed, then whitespace or bullets shown), built once for a call that maps
 /// many offsets (the spans): the folds are segmented once and found by binary search, and the
 /// one-character-for-one-character substitution is a running sum over the text made on first
@@ -3190,7 +3190,7 @@ impl<'a> DisplayMap<'a> {
     }
 }
 
-/// New: a text input's `style_spans`, and the colour of its fold markers, as spans over the shaped
+/// 0.6.17: a text input's `style_spans`, and the colour of its fold markers, as spans over the shaped
 /// text. `make_map` makes, only if there is anything to map, the function that takes a byte offset
 /// in `content` to the same place in the shaped text (its flag is whether the offset starts a
 /// range: a composition spliced in at the caret goes before a range that starts there, and inside
@@ -3248,7 +3248,7 @@ fn field_text_spans<M: Fn(usize, bool) -> usize>(
     out
 }
 
-/// New: where each logical line of a text input sits in its shaped text: see
+/// 0.6.17: where each logical line of a text input sits in its shaped text: see
 /// `TextRenderer::field_line_rect`.
 struct FieldLineBlocks {
     /// What the blocks were worked out from (`lines_stamp`).
@@ -3361,7 +3361,7 @@ impl FieldLineBlocks {
     }
 }
 
-/// New: what `FieldLineBlocks` of text input `state` shaped in `width` are worked out from: what
+/// 0.6.17: what `FieldLineBlocks` of text input `state` shaped in `width` are worked out from: what
 /// shapes its text (the text, what is shown in its place, the font, the styled ranges' weights and
 /// italics, the wrap and the width it breaks at), not the caret or any colour.
 fn lines_stamp(state: &TextFieldState, width: f32) -> u64 {
@@ -3387,7 +3387,7 @@ fn lines_stamp(state: &TextFieldState, width: f32) -> u64 {
     h.finish() | 1
 }
 
-/// New: the part of `state`'s `style_spans` that changes how wide its text is.
+/// 0.6.17: the part of `state`'s `style_spans` that changes how wide its text is.
 fn hash_style_shapes(state: &TextFieldState, h: &mut impl std::hash::Hasher) {
     use std::hash::Hash;
     for span in state.style_spans() {
@@ -4246,7 +4246,7 @@ mod tests {
     /// `content` with zero allocation, not merely *equal* it after
     /// still copying. A real, non-empty fold set must still allocate,
     /// since it genuinely produces different content.
-    /// New: `DisplayMap` gives, offset by offset, what the two functions it replaces gave in
+    /// 0.6.17: `DisplayMap` gives, offset by offset, what the two functions it replaces gave in
     /// sequence: folds with a marker of any length, malformed folds, visible whitespace and
     /// bullets, multi-byte characters, offsets past the end.
     #[test]
@@ -4298,7 +4298,7 @@ mod tests {
         assert_eq!(empty.map(0), 0);
     }
 
-    /// New: a field's own `fold_marker` is what elision shows, and the offset maps count its
+    /// 0.6.17: a field's own `fold_marker` is what elision shows, and the offset maps count its
     /// bytes, not the default marker's.
     #[test]
     #[allow(clippy::single_range_in_vec_init)]

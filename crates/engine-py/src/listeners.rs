@@ -159,7 +159,7 @@ pub(crate) enum EventType {
     /// 0.6.12: the chosen rows of a `virtual_list` with a `selection_mode` changed; carries
     /// `selection`, `ranges`, `count`, `anchor` and `source`.
     SelectionChange,
-    /// New: a text input's scroll offsets changed; carries `x`, `y` (the new offsets) and
+    /// 0.6.17: a text input's scroll offsets changed; carries `x`, `y` (the new offsets) and
     /// `old_value`/`new_value` (`(x, y)` before and after).
     TextScroll,
 }
@@ -684,7 +684,7 @@ pub(crate) fn fire_scroll_changes(ctx: &NodeContext<'_>, py: Python<'_>) {
     fire_text_scroll_changes(ctx, py);
 }
 
-/// New: a `text_scroll` event for every watched text input whose scroll offsets changed since
+/// 0.6.17: a `text_scroll` event for every watched text input whose scroll offsets changed since
 /// the last call (`Tree::take_text_scroll_changes`), from any cause. `x`/`y` are the offsets
 /// after the change, in pixels, and `old_value`/`new_value` the `(x, y)` before and after. Called
 /// with `fire_scroll_changes`, and after the scroll a caret's following gave an input.

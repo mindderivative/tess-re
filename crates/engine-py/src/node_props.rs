@@ -2424,7 +2424,7 @@ impl Node {
                     let focused = tree.focused() == Some(self.id);
                     any(focused.into_pyobject(py)?.to_owned().into_any())
                 }
-                // New: what a text input's text measures, read only: its lines, how far it has
+                // 0.6.17: what a text input's text measures, read only: its lines, how far it has
                 // scrolled, and which lines show.
                 "line_count" | "text_scroll" | "first_visible_line" | "last_visible_line" => {
                     let NodeKind::TextField(state) = &node.kind else {
@@ -2491,7 +2491,7 @@ impl Node {
         Ok((rect.x0, rect.y0, rect.width(), rect.height()))
     }
 
-    /// New: where logical line `line` (0-based, as the text is split at line feeds) of a text
+    /// 0.6.17: where logical line `line` (0-based, as the text is split at line feeds) of a text
     /// input sits, as `(y, height)` in the node's own coordinates, with the padding and the scroll
     /// in it: a line that wraps is the whole block of its visual lines, and a fold moves the lines
     /// after it up. `None` for a line a fold hides. Raises `ValueError` for a `line` outside

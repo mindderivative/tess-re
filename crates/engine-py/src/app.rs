@@ -2008,7 +2008,7 @@ impl App {
                     &runtime.handles.tree,
                     runtime.gpu.renderer.text(),
                 );
-                // New: and a `text_scroll` for the scroll that gave an input.
+                // 0.6.17: and a `text_scroll` for the scroll that gave an input.
                 crate::listeners::fire_text_scroll_changes(
                     &crate::event::NodeContext {
                         tree: &runtime.handles.tree,
