@@ -17,7 +17,35 @@ defaults:
   run:
     shell: runuser -u ubuntu -- env HOME=/home/ubuntu bash -e {0}
 jobs:
+  lint:
+    name: "Quick checks: format, types, versions (no build)"
+    runs-on: ubuntu-latest
+    container:
+      image: localhost/tess-ci:24.04
+      options: --memory=2g
+      volumes:
+        - /mnt/appdata/ci-cache/tess-re:/cache
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Hand the workspace to the unprivileged user
+        shell: bash
+        run: chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
+      - name: cargo fmt --check
+        run: cargo fmt --check
+      - name: Agent instructions and version consistency
+        run: |
+          python3 tools/check_agent_docs.py
+          python3 tools/check_version.py
+      - name: Type-check the package (mypy --strict, stubs only, no extension needed)
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python "mypy>=2.3,<3"
+          .venv/bin/python -m mypy --strict python/tess_re
   rust:
+    needs: lint
     name: "Rust: format, build, test, clippy"
     runs-on: ubuntu-latest
     container:
@@ -49,6 +77,7 @@ jobs:
         continue-on-error: true
         run: cargo test -p engine-render --test frame_budget --release -- --ignored --nocapture
   python:
+    needs: lint
     name: "Python extension: types, stubs, API pages, examples"
     runs-on: ubuntu-latest
     container:
@@ -109,11 +138,12 @@ jobs:
             timeout 120 python "$example"
           done
   live-sway:
-    name: "Python tests in a private headless sway (shard ${{ matrix.shard }} of 4)"
+    needs: lint
+    name: "Python tests in a private headless sway (shard ${{ matrix.shard }} of 3)"
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3]
     runs-on: ubuntu-latest
     container:
       image: localhost/tess-ci:24.04
@@ -144,8 +174,9 @@ jobs:
         run: |
           export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
           export XDG_RUNTIME_DIR="$(mktemp -d)"; chmod 700 "$XDG_RUNTIME_DIR"
-          tools/with_adapter.sh lvp -- tools/sway_live.sh --renderer pixman -- python -m pytest $(tools/shard_tests.py 4 ${{ matrix.shard }}) -v -rs
+          tools/with_adapter.sh lvp -- tools/sway_live.sh --renderer pixman -- python -m pytest $(tools/shard_tests.py 3 ${{ matrix.shard }}) -v -rs
   msrv:
+    needs: lint
     name: "MSRV (Rust 1.90) check"
     runs-on: ubuntu-latest
     container:

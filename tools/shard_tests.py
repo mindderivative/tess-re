@@ -3,30 +3,36 @@
 
     tools/shard_tests.py COUNT INDEX      # INDEX is 1-based; prints one tests/test_*.py path per line
 
-The split is deterministic: the files that open a window or a compositor (`*_live.py`, `test_layer_*`, `test_kwin_*`,
-the ones that run an `App`) are the slow ones, so they are dealt round-robin first, then the rest, which keeps the
-shards about equal without timing data. Every test file belongs to exactly one shard; a new file needs no list.
+Deterministic and balanced: each file has a weight (seconds it took in a CI run, `tools/shard_weights.json`; a file not
+listed counts 1 s) and the files go, heaviest first, to the shard with the least weight so far. Every test file belongs
+to exactly one shard and a new file needs no entry. Refresh the weights from a run's logs when the shards drift apart
+(one file, `test_layer_window_live.py`, alone is about 400 s: a shard cannot be shorter than it).
 """
 
+import json
 import sys
 from pathlib import Path
 
-SLOW = ("_live", "test_layer_", "test_kwin_", "test_popup", "test_keep_alive", "test_terminal", "test_ime", "test_clipboard")
+DEFAULT_WEIGHT = 1
 
 
-def shard(files: list[str], count: int, index: int) -> list[str]:
-    slow = [f for f in files if any(key in Path(f).name for key in SLOW)]
-    rest = [f for f in files if f not in slow]
-    picked = slow[index - 1 :: count] + rest[index - 1 :: count]
-    return sorted(picked)
+def shards(files: list[str], weights: dict[str, int], count: int) -> list[list[str]]:
+    bins: list[list[str]] = [[] for _ in range(count)]
+    load = [0] * count
+    for f in sorted(files, key=lambda f: (-weights.get(f, DEFAULT_WEIGHT), f)):
+        lightest = min(range(count), key=lambda i: (load[i], i))
+        bins[lightest].append(f)
+        load[lightest] += weights.get(f, DEFAULT_WEIGHT)
+    return [sorted(b) for b in bins]
 
 
 def main() -> None:
     count, index = int(sys.argv[1]), int(sys.argv[2])
     if not 1 <= index <= count:
         sys.exit(f"INDEX must be 1..{count}")
+    weights = json.loads((Path(__file__).parent / "shard_weights.json").read_text())
     files = sorted(str(p) for p in Path("tests").glob("test_*.py"))
-    print("\n".join(shard(files, count, index)))
+    print("\n".join(shards(files, weights, count)[index - 1]))
 
 
 if __name__ == "__main__":
