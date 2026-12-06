@@ -210,6 +210,21 @@ fn resolve_brush(brush: [u8; 4], default: Color) -> Color {
     }
 }
 
+/// `range` as a style run `parley` accepts over `content`: its ends clamped to the text and down to
+/// character boundaries, `None` if nothing is left (an empty, inverted or fully collapsed range).
+/// `parley` asserts `start < end` for every run, so every range that reaches it goes through here.
+fn usable_range(content: &str, range: &Range<usize>) -> Option<Range<usize>> {
+    let clamp = |mut offset: usize| {
+        offset = offset.min(content.len());
+        while !content.is_char_boundary(offset) {
+            offset -= 1;
+        }
+        offset
+    };
+    let (start, end) = (clamp(range.start), clamp(range.end));
+    (start < end).then_some(start..end)
+}
+
 /// Shapes `content` with every style pushed, before line breaking.
 fn shape_text(
     font_cx: &mut FontContext,
@@ -244,7 +259,13 @@ fn shape_text(
     // brush, since painting reads each glyph's own back.
     builder.push_default(StyleProperty::Brush(NO_BRUSH));
     for (range, color) in spans {
-        builder.push(StyleProperty::Brush(brush_of(*color)), range.clone());
+        // The app's ranges are not trusted: one a fold or the whitespace marks collapsed to nothing
+        // (a span inside a folded body maps to one offset), an empty one, or one past the text or
+        // inside a character would make parley assert and take the whole process down.
+        let Some(range) = usable_range(content, range) else {
+            continue;
+        };
+        builder.push(StyleProperty::Brush(brush_of(*color)), range);
     }
     // 0.5.4 (#112): a text node's own spans, over the node's style.
     push_span_styles(&mut builder, content, &font.options.spans, &fallback);

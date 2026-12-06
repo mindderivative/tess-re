@@ -759,3 +759,52 @@ fn an_obscured_input_has_no_line_blocks_and_no_line_fills() {
         (0, 0)
     );
 }
+
+/// The crash of a fold click in the Editor: `syntax_spans` the engine maps through a fold or the
+/// whitespace marks, or that the app sent empty, reached `parley` as an empty style run, which
+/// asserts and takes the process down. Every case below must shape and paint (a panic fails the
+/// test), and a span that survives a fold must still paint.
+#[test]
+fn syntax_spans_that_collapse_or_are_empty_never_reach_parley_as_empty_runs() {
+    type Spans = Vec<(std::ops::Range<usize>, Color)>;
+    let text = "Monitor {\n  Name: \"a\"\n  Size: 4\n}\nnext é line";
+    let body = text.find('{').unwrap() + 1..text.rfind('}').unwrap();
+    let e = text.find('é').unwrap(); // a two-byte character
+    let cases: Vec<(Spans, bool, bool)> = vec![
+        (vec![(3..3, RED)], false, false), // an empty span
+        (vec![(text.len()..text.len() + 9, RED)], false, false), // past the end
+        (vec![(text.len() + 2..text.len() + 5, RED)], false, false), // start past the end
+        (vec![(e + 1..e + 1, RED), (e + 1..e + 2, RED)], false, false), // inside a character
+        (vec![(body.start + 3..body.start + 9, RED)], true, false), // inside a folded body
+        (vec![(body.clone(), RED)], true, false), // the whole folded body
+        (vec![(0..body.start, RED)], true, false), // ending exactly at the fold start
+        (vec![(body.end..text.len(), RED)], true, false), // starting exactly at the fold end
+        (vec![(0..text.len(), RED)], true, false), // across the whole fold
+        (vec![(body.start + 1..body.start + 4, RED)], true, true), // inside the fold, whitespace marks
+        (vec![(5..5, RED), (6..7, RED)], false, true),             // empty, whitespace marks
+    ];
+    let state_for = |spans: &Spans, fold: bool, whitespace: bool| {
+        let mut state = input(text);
+        state.syntax_spans = spans.clone();
+        state.folded_ranges = if fold { vec![body.clone()] } else { vec![] };
+        state.show_whitespace = whitespace;
+        state
+    };
+    pollster::block_on(async {
+        for (spans, fold, whitespace) in &cases {
+            // Painted focused and not; the geometry query shapes the same text again.
+            let _ = frame(state_for(spans, *fold, *whitespace), true).await;
+            let _ = frame(state_for(spans, *fold, *whitespace), false).await;
+            let state = state_for(spans, *fold, *whitespace);
+            let _ = TextRenderer::new().field_range_rects(&state, placement(), 0, text.len());
+        }
+        // A span outside the fold still paints with the fold on.
+        let plain = state_for(&vec![], true, false);
+        let colored = state_for(&vec![(0..body.start, RED)], true, false);
+        let (a, b) = (frame(plain, false).await, frame(colored, false).await);
+        assert!(
+            differs(&a, &b, 0, 0, 100, 20),
+            "the first line's span still paints"
+        );
+    });
+}
