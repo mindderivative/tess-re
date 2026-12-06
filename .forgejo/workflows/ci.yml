@@ -109,7 +109,11 @@ jobs:
             timeout 120 python "$example"
           done
   live-sway:
-    name: Python tests in a private headless sway
+    name: "Python tests in a private headless sway (shard ${{ matrix.shard }} of 4)"
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     container:
       image: localhost/tess-ci:24.04
@@ -125,8 +129,8 @@ jobs:
         shell: bash
         run: |
           chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
-          install -d -o ubuntu -g ubuntu /cache/target-live /cache/cargo
-          ln -s /cache/target-live "$GITHUB_WORKSPACE/target"
+          install -d -o ubuntu -g ubuntu /cache/target-live-${{ matrix.shard }} /cache/cargo
+          ln -s /cache/target-live-${{ matrix.shard }} "$GITHUB_WORKSPACE/target"
           chown -h ubuntu:ubuntu "$GITHUB_WORKSPACE/target"
       - name: Python 3.12 venv with maturin, pytest and mypy
         run: |
@@ -136,11 +140,11 @@ jobs:
         run: |
           export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
           maturin develop
-      - name: Python tests in a private headless sway (lavapipe, pixman)
+      - name: Python tests in a private headless sway (lavapipe, pixman), this shard's files (tools/shard_tests.py)
         run: |
           export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
           export XDG_RUNTIME_DIR="$(mktemp -d)"; chmod 700 "$XDG_RUNTIME_DIR"
-          tools/with_adapter.sh lvp -- tools/sway_live.sh --renderer pixman -- python -m pytest tests/ -v -rs
+          tools/with_adapter.sh lvp -- tools/sway_live.sh --renderer pixman -- python -m pytest $(tools/shard_tests.py 4 ${{ matrix.shard }}) -v -rs
   msrv:
     name: "MSRV (Rust 1.90) check"
     runs-on: ubuntu-latest
