@@ -503,6 +503,10 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `alt` | `bool` | Whether Alt is held. |
 | `meta` | `bool` | Whether the Meta (Super or Command) key is held. |
 
+| Method | Description |
+| --- | --- |
+| `fn types_text(&self) -> bool` | Whether a key press with these modifiers held may type its text. |
+
 ### Node { #node }
 
 *struct.* One element in the tree, with its place, layout, paint and accessibility data.

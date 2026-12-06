@@ -1233,7 +1233,11 @@ impl State {
             && let Some(event) = ctrl_shortcut(letter, shift)
         {
             events.push(event);
-        } else if pressed && !text.is_empty() && !text.chars().any(char::is_control) {
+        } else if pressed
+            && modifiers.types_text()
+            && !text.is_empty()
+            && !text.chars().any(char::is_control)
+        {
             events.push(InputEvent::TextInput(text));
         }
         for event in events {

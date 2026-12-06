@@ -1563,6 +1563,9 @@ where
                     // side effect, not a separate patch.
                     on_input(window_id, clipboard_event);
                 } else if key_event.state == ElementState::Pressed
+                    // A character made with Ctrl, Alt or Meta held (Ctrl+Shift+[ makes `{`) is a
+                    // shortcut: the key event above is all it sends, no text.
+                    && translate_modifiers(win.modifiers).types_text()
                     && let Some(text) = &key_event.text
                 {
                     // M15 Phase 2 (§8, §10): a real, produced character

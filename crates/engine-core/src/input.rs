@@ -108,6 +108,16 @@ pub struct Modifiers {
     pub meta: bool,
 }
 
+impl Modifiers {
+    /// Whether a key press with these modifiers held may type its text. A character produced
+    /// with Ctrl, Alt or Meta held is a shortcut (Ctrl+Shift+`[` produces `{`), never text: the
+    /// platform layers send no `TextInput` for it. Shift alone, and AltGr (a third-level shift,
+    /// not Alt), still type.
+    pub fn types_text(&self) -> bool {
+        !(self.ctrl || self.alt || self.meta)
+    }
+}
+
 /// 0.6.11 (UXREQ-006): a keyboard chord -- the modifiers held plus one key --
 /// such as a terminal's `escape_chord`. Matching is exact: every modifier in
 /// the chord must be held and no other.
@@ -602,6 +612,28 @@ pub enum ComposePhase {
 #[cfg(test)]
 mod chord_tests {
     use super::*;
+
+    #[test]
+    fn a_character_typed_with_ctrl_alt_or_meta_held_is_a_shortcut_not_text() {
+        let held = |shift, ctrl, alt, meta| Modifiers {
+            shift,
+            ctrl,
+            alt,
+            meta,
+        };
+        assert!(held(false, false, false, false).types_text());
+        assert!(
+            held(true, false, false, false).types_text(),
+            "Shift alone types"
+        );
+        assert!(!held(false, true, false, false).types_text());
+        assert!(
+            !held(true, true, false, false).types_text(),
+            "Ctrl+Shift+[ is not a brace"
+        );
+        assert!(!held(false, false, true, false).types_text());
+        assert!(!held(false, false, false, true).types_text());
+    }
 
     fn held(ctrl: bool, shift: bool, alt: bool, meta: bool) -> Modifiers {
         Modifiers {
