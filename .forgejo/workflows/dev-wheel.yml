@@ -1,0 +1,77 @@
+# Builds a dev wheel of any ref on the server and publishes it to the Forgejo PyPI registry (LAN, org tesserae), for local
+# testing of dependent projects (tess-ui, tess-shell). Never a release: the version must be `<major>.<minor>.<patch>.dev<N>`
+# on the CURRENT minor line (the one in Cargo.toml: no new minor or major), a .dev version sorts below the release, nothing is
+# tagged, and GitHub/PyPI are not involved. A published version can never be overwritten: use a new N each time.
+# Start it by hand with a version: Actions > Dev wheel > Run workflow (ref = a branch), or
+#   fj -H http://192.168.4.202:3000 actions dispatch dev-wheel.yml <branch> -r phil/tess-re -I version=0.6.18.dev1
+# The job prints the install command.
+name: Dev wheel
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Dev version, X.Y.Z.devN on the current minor line (e.g. 0.6.18.dev1)"
+        required: true
+      python:
+        description: "CPython version of the wheel"
+        default: "3.14"
+env:
+  HOME: /home/ubuntu
+  CARGO_HOME: /cache/cargo
+defaults:
+  run:
+    shell: runuser -u ubuntu -- env HOME=/home/ubuntu bash -e {0}
+jobs:
+  wheel:
+    name: "Build and publish a dev wheel"
+    runs-on: ubuntu-latest
+    container:
+      image: localhost/tess-ci:24.04
+      options: --memory=6g
+      volumes:
+        - /mnt/appdata/ci-cache/tess-re:/cache
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Hand the workspace to the unprivileged user and point target/ at this job's cache
+        shell: bash
+        run: |
+          chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
+          install -d -o ubuntu -g ubuntu /cache/target-devwheel /cache/cargo
+          ln -s /cache/target-devwheel "$GITHUB_WORKSPACE/target"
+          chown -h ubuntu:ubuntu "$GITHUB_WORKSPACE/target"
+      - name: Check the version (only X.Y.Z.devN on the current minor line) and set it in pyproject.toml (not committed)
+        env:
+          WANTED: ${{ inputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          wanted = os.environ["WANTED"]
+          cargo = re.search(r'^version = "([^"]+)"', open("Cargo.toml").read(), re.M).group(1)
+          line = ".".join(cargo.split(".")[:2])
+          if not re.fullmatch(re.escape(line) + r"\.\d+\.dev\d+", wanted):
+              sys.exit(f"refused: version {wanted!r} must be {line}.<patch>.dev<N> (this branch is on {cargo}); only dev versions on the current minor line")
+          text = open("pyproject.toml").read()
+          text = re.sub(r'^version = "[^"]+"', f'version = "{wanted}"', text, count=1, flags=re.M)
+          open("pyproject.toml", "w").write(text)
+          PY
+          grep -n '^version' pyproject.toml
+      - name: Build the wheel (maturin, release)
+        run: |
+          uv venv --python "${{ inputs.python }}" .venv
+          uv pip install --python .venv/bin/python "maturin>=1.7,<2.0"
+          export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
+          uv pip install --python .venv/bin/python ziglang
+          # zig cross-links against an old glibc, so the wheel is a real manylinux one (as the release's)
+          maturin build --release --zig --compatibility manylinux_2_28 -m crates/engine-py/Cargo.toml -o dist
+          ls -la dist
+      - name: Publish to the Forgejo PyPI registry
+        env:
+          UV_PUBLISH_USERNAME: ${{ secrets.PYPI_PUBLISH_USER }}
+          UV_PUBLISH_PASSWORD: ${{ secrets.PYPI_PUBLISH_TOKEN }}
+        run: |
+          uv publish --publish-url http://192.168.4.202:3000/api/packages/tesserae/pypi dist/*
+          echo "published tesserae-engine ${{ inputs.version }}"
+          echo "install: uv pip install --allow-insecure-host 192.168.4.202 --extra-index-url http://192.168.4.202:3000/api/packages/tesserae/pypi/simple tesserae-engine==${{ inputs.version }}"
