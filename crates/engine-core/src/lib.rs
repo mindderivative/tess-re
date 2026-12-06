@@ -66,12 +66,12 @@ pub use input::{
 pub use layout_anim::{LayoutAnim, LayoutProp};
 pub use node::{
     Anchored, Blend, CalcLen, CalcSize, CaretShape, CellColor, ContentFit, CornerRadii, Cursor,
-    FieldOverflow, FitContent, ImageSampling, ImageState, InputMode, ItemExtent, Mask, Node,
-    NodeId, NodeKind, NodeTransform, PaintProperties, ResolvedPalette, SCROLLBAR_GRAB_SLOP,
-    SCROLLBAR_MARGIN, SCROLLBAR_MIN_LENGTH, SCROLLBAR_THICKNESS, ScrollViewState, Shadow, Shadows,
-    SnapAlign, TerminalCell, TerminalPalette, TerminalState, TextAlign, TextFieldState,
-    TextOptions, TextSpan, TextState, UnfocusedCursor, VerticalAlign, VirtualListState,
-    WindowRegion,
+    EditorHooks, FieldOverflow, FieldSpan, FitContent, ImageSampling, ImageState, InputMode,
+    ItemExtent, Mask, Node, NodeId, NodeKind, NodeTransform, PaintProperties, ResolvedPalette,
+    SCROLLBAR_GRAB_SLOP, SCROLLBAR_MARGIN, SCROLLBAR_MIN_LENGTH, SCROLLBAR_THICKNESS,
+    ScrollViewState, Shadow, Shadows, SnapAlign, TerminalCell, TerminalPalette, TerminalState,
+    TextAlign, TextFieldState, TextOptions, TextSpan, TextState, UnfocusedCursor, VerticalAlign,
+    VirtualListState, WindowRegion,
 };
 pub use outline::{OUTLINE_ROLE, Outline, OutlineStyle, Outlines};
 pub use overlay::{
@@ -103,6 +103,6 @@ pub use svg::{
 pub use tree::{
     AccessLine, CancelledGesture, FIT_CONTENT_SLACK, FieldRows, FocusDirection, KEY_SCROLL_LINE,
     LayoutAnimError, LayoutChange, ListKey, RowAnswer, RowQuery, ScrollAlign, ScrollChange,
-    SelectionChange, TextMeasure, TextPart, Touched, Tree, from_access_id, node_id_as_u64,
-    to_access_id,
+    SelectionChange, TextMeasure, TextPart, TextScrollChange, Touched, Tree, from_access_id,
+    node_id_as_u64, to_access_id,
 };

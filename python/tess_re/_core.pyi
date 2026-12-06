@@ -77,10 +77,12 @@ class Event:
     old_value: Any | None
     """`"change"`: a text input's text immediately before the edit.
     `"scroll"` (0.4.2): the scroll view's offset before the change -- its
-    own axis' or, for `orientation="both"` (0.6.11), the vertical one."""
+    own axis' or, for `orientation="both"` (0.6.11), the vertical one.
+    `"text_scroll"` (new): the text input's `(x, y)` offsets before the change."""
     new_value: Any | None
     """`"change"`: the text immediately after the edit. `"scroll"`: the
-    offset after it (the main axis', see `old_value`)."""
+    offset after it (the main axis', see `old_value`). `"text_scroll"` (new):
+    the `(x, y)` offsets after it."""
 
     # M94: the M93 target-API fields. Every field but `type` is `None`
     # unless the event has something to say about it.
@@ -95,7 +97,8 @@ class Event:
     x: float | None
     """Pointer and wheel events: the pointer's position, local to
     `current`. `"scroll"` (0.6.11): how far the content is scrolled right
-    (`x`) and down (`y`) after the change, on either axis."""
+    (`x`) and down (`y`) after the change, on either axis. `"text_scroll"` (new): the
+    same for a text input's text, in pixels."""
     y: float | None
     window_x: float | None
     """Pointer and wheel events: the pointer's position in the window."""
@@ -282,6 +285,18 @@ class Node:
         `vertical_align` (0.6.11). Shaped fresh, so it is right straight
         after an edit. Raises `ValueError` for any other node."""
         ...
+    def line_rect(self, line: int) -> tuple[float, float] | None:
+        """(new) Where logical line `line` (0-based: the text split at line feeds, so a text
+        ending in a line feed has an empty last line) of a text input sits, as `(y, height)` in
+        the node's coordinates, padding and scrolling included, and shifted by the input's
+        `vertical_align`. A line that wraps is the whole block of its visual lines; a fold
+        moves the lines after it up and `None` is returned for a line it hides (a fold that
+        swallows the line feed before a line hides it, and an `obscured` input, which shows every
+        character as a bullet, has no lines: `None` for every line). Raises `ValueError` for a `line`
+        outside `0` to `get("line_count") - 1` and for any other kind of node. Shaped fresh, so
+        it is right straight after `set(text=...)` or an edit. For a gutter: draw each shown
+        line's number at `line_rect(line)`'s `y`."""
+        ...
     def text_rects(self, start: int, end: int) -> list[tuple[float, float, float, float]]:
         """(0.5.6) The rectangles covering bytes `start..end` of a text input's
         text, one per line, as `(x, y, width, height)` in the node's
@@ -312,7 +327,13 @@ class Node:
         one at its current, mid-animation value -- plus the read-only
         `kind` (by the name `create` takes), `focused`, `layer_placement`,
         and `layout_x`/`layout_y`/`layout_width`/`layout_height`, which
-        run any pending layout first. (0.6.12) A shown layer also reads
+        run any pending layout first. (New) A text input also reads, read only,
+        `line_count` (its logical lines, at least 1), `text_scroll` (`(x, y)`: how far its
+        text is scrolled right and down, in pixels) and `first_visible_line`/
+        `last_visible_line` (the first and last logical lines whose block shows in its content box;
+        both 0 for an empty text; lines a fold hides are skipped); the last three run any pending
+        layout first. Its editor hooks read as set: `style_spans` and `line_fills` (`[]`),
+        `current_line_fill`, `fold_marker` and `fold_marker_color` (`None`). (0.6.12) A shown layer also reads
         `layer_viewport_margin`, `layer_flip_threshold`, `layer_align`, `layer_flip`
         and `layer_shift` (the values in force, `None` on a node that is not a layer).
         Raises `ValueError` for an unknown name.
@@ -479,6 +500,10 @@ class Node:
         `event.property` and `event.finished`), `submit` (Enter in a single-line
         text input), `compose_start`/`compose_update`/`compose_end` (an IME
         composition) and `caret_move` (a text input's caret moved).
+        (New) Also `text_scroll` (a text input's text scrolled, from any cause: `event.x`,
+        `event.y` the new offsets in pixels, `event.old_value`/`event.new_value` the `(x, y)`
+        before and after; at most once per frame or call, and not when nothing moved; only an
+        input with a listener is watched).
         (0.6.11) Also `terminal_escape` (a focused terminal's `escape_chord` was
         pressed; `event.key` is the chord, `event.related_target` the node
         focus moved to).
@@ -494,7 +519,7 @@ class Node:
         `event.new_value` as `(width, height)`; only a node with a listener is
         watched).
         All but `pointer_enter`/`pointer_leave`/
-        `change`/`dismiss`/`scroll`/`animation_end`/`layout`/`selection_change` bubble to ancestors
+        `change`/`dismiss`/`scroll`/`animation_end`/`layout`/`selection_change`/`text_scroll` bubble to ancestors
         until a listener calls `event.stop()`. `handler` receives an
         `Event`, or nothing if it takes no parameters. Raises
         `ValueError` for an unknown event.

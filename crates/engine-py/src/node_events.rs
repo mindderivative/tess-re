@@ -23,6 +23,10 @@ impl Node {
         if event == EventType::Layout {
             self.tree.borrow_mut().watch_layout(self.id, true);
         }
+        // New: likewise a text input is watched for scrolling only while it has a listener.
+        if event == EventType::TextScroll {
+            self.tree.borrow_mut().watch_text_scroll(self.id, true);
+        }
         Ok(())
     }
 
@@ -34,6 +38,9 @@ impl Node {
             .remove(&(self.id, HandlerKey::Listener(event)));
         if event == EventType::Layout {
             self.tree.borrow_mut().watch_layout(self.id, false);
+        }
+        if event == EventType::TextScroll {
+            self.tree.borrow_mut().watch_text_scroll(self.id, false);
         }
         Ok(())
     }

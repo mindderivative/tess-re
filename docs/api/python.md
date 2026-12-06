@@ -411,6 +411,7 @@ A handle to one node in a window's tree: properties, animation, events, structur
 | `get(name: str) -> Any` | Reads one property: any property `set` accepts. |
 | `get_target(name: str) -> Any` | The value `name`'s running animation is heading to. |
 | `insert_child(index: int, child: Node) -> None` | Attaches `child` at `index`, moving it if it is attached elsewhere. |
+| `line_rect(line: int) -> tuple[float, float] \| None` | (new) Where logical line `line` (0-based: the text split at line feeds, so a text ending in a line feed has an empty last line)… |
 | `off(event: str) -> None` | Removes this node's listener for `event`, if any. |
 | `on(event: str, handler: Callable[..., object]) -> None` | Registers `handler` for `event`, replacing any earlier listener for it. |
 | `parent() -> Node \| None` | This node's parent, or `None` for the root or a detached node. |

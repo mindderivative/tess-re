@@ -123,6 +123,15 @@ impl PyWindow {
         );
         // #285: inputs that follow their caret by the shaped text, now they have a box.
         crate::shaper::with(|shaper| crate::text_interaction::follow_fields(&tree, shaper));
+        // New: a snapshot is the headless frame, so it reports the scroll that following gave.
+        crate::listeners::fire_text_scroll_changes(
+            &crate::event::NodeContext {
+                tree: &tree,
+                handlers: &handlers,
+                completions: &self.handles.completions,
+            },
+            py,
+        );
 
         let (pixel_w, pixel_h) = (
             crate::scale::to_physical(w, scale),

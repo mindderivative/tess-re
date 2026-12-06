@@ -2053,6 +2053,8 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
         show_whitespace,
         syntax_spans,
         folded_ranges,
+        // New: hashed below.
+        editor: _,
         // Where Up/Down aim; the caret's drawn position is `cursor`.
         goal_column: _,
         scroll_offset,
@@ -2118,6 +2120,28 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
         color(h, *span_color);
     }
     folded_ranges.hash(h);
+    // New: the code-editor hooks: ranges, fills, and what a fold shows. Whether the caret's line
+    // is filled follows `cursor` and the focus, which are hashed already.
+    for span in state.style_spans() {
+        span.range.hash(h);
+        span.color.is_some().hash(h);
+        if let Some(c) = span.color {
+            color(h, c);
+        }
+        span.weight.map(f32::to_bits).hash(h);
+        (span.italic, span.underline, span.strikethrough).hash(h);
+    }
+    for fill in [state.current_line_fill(), state.fold_marker_color()] {
+        fill.is_some().hash(h);
+        if let Some(c) = fill {
+            color(h, c);
+        }
+    }
+    for (line, fill) in state.line_fills() {
+        line.hash(h);
+        color(h, *fill);
+    }
+    state.fold_marker().hash(h);
     num(h, scroll_offset.current);
     num(h, horizontal_scroll_offset.current);
     placeholder.hash(h);

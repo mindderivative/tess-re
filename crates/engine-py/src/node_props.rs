@@ -2424,6 +2424,48 @@ impl Node {
                     let focused = tree.focused() == Some(self.id);
                     any(focused.into_pyobject(py)?.to_owned().into_any())
                 }
+                // New: what a text input's text measures, read only: its lines, how far it has
+                // scrolled, and which lines show.
+                "line_count" | "text_scroll" | "first_visible_line" | "last_visible_line" => {
+                    let NodeKind::TextField(state) = &node.kind else {
+                        return Err(PyValueError::new_err(format!(
+                            "node property `{name}` applies only to a text_input node"
+                        )));
+                    };
+                    if name == "line_count" {
+                        return Ok(any(state.line_count().into_pyobject(py)?.into_any()));
+                    }
+                    // The scroll the caret's following has given the text by now, in the box
+                    // layout has given the input.
+                    drop(tree);
+                    self.layout_box(py);
+                    crate::shaper::with(|shaper| {
+                        crate::text_interaction::follow_fields(&self.tree, shaper)
+                    });
+                    if name == "text_scroll" {
+                        let tree = self.tree.borrow();
+                        let Some(NodeKind::TextField(state)) = tree.get(self.id).map(|n| &n.kind)
+                        else {
+                            return Err(crate::error::EngineError::Destroyed.into());
+                        };
+                        return Ok(any((
+                            state.horizontal_scroll_offset.current,
+                            state.scroll_offset.current,
+                        )
+                            .into_pyobject(py)?
+                            .into_any()));
+                    }
+                    let (first, last) =
+                        crate::text_interaction::field_visible_lines(&self.tree, self.id)
+                            .ok_or(crate::error::EngineError::Destroyed)?;
+                    any(if name == "first_visible_line" {
+                        first
+                    } else {
+                        last
+                    }
+                    .into_pyobject(py)?
+                    .into_any())
+                }
                 _ => {
                     return Err(PyValueError::new_err(format!(
                         "unknown node property {name:?} -- `get` reads any property `set` \
@@ -2447,6 +2489,33 @@ impl Node {
         let rect = crate::text_interaction::field_caret_rect(&self.tree, self.id)
             .ok_or(crate::error::EngineError::Destroyed)?;
         Ok((rect.x0, rect.y0, rect.width(), rect.height()))
+    }
+
+    /// New: where logical line `line` (0-based, as the text is split at line feeds) of a text
+    /// input sits, as `(y, height)` in the node's own coordinates, with the padding and the scroll
+    /// in it: a line that wraps is the whole block of its visual lines, and a fold moves the lines
+    /// after it up. `None` for a line a fold hides. Raises `ValueError` for a `line` outside
+    /// `0..line_count`. Shaped fresh, so it is right straight after `set(text=...)` or an edit.
+    fn line_rect(&self, line: i64, py: Python<'_>) -> PyResult<Option<(f64, f64)>> {
+        self.require_text_input("line_rect")?;
+        let count = match self.tree.borrow().get(self.id).map(|n| &n.kind) {
+            Some(NodeKind::TextField(state)) => state.line_count(),
+            _ => return Err(crate::error::EngineError::Destroyed.into()),
+        };
+        let line = usize::try_from(line)
+            .ok()
+            .filter(|&l| l < count)
+            .ok_or_else(|| {
+                PyValueError::new_err(format!(
+                    "line_rect({line}): the text has {count} line{} (0 to {})",
+                    if count == 1 { "" } else { "s" },
+                    count - 1
+                ))
+            })?;
+        self.layout_box(py);
+        crate::shaper::with(|shaper| crate::text_interaction::follow_fields(&self.tree, shaper));
+        crate::text_interaction::field_line_rect(&self.tree, self.id, line)
+            .ok_or_else(|| crate::error::EngineError::Destroyed.into())
     }
 
     /// 0.5.6 (#165): the rectangles covering bytes `start..end` of a text

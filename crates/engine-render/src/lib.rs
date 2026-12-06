@@ -1428,6 +1428,19 @@ fn draw_own(
             } else {
                 FieldColors::from_tint(state, text_color)
             };
+            // New: the fills behind the caret's line (while focused) and behind the lines the
+            // app named, full width, under the selection and the text, clipped to the box. An
+            // input with neither paints, and shapes, nothing here.
+            let line_fills = text.field_line_fills(id, state, text_at, show_caret);
+            if !line_fills.is_empty() {
+                let clip = geometry.rounded_rect_fill(id, w, h, radius);
+                scene.push_layer(Some(clip), None, None, None, None);
+                for (y, height, fill) in line_fills {
+                    scene.set_paint(with_opacity(fill, own_alpha));
+                    scene.fill_rect(&Rect::new(0.0, y, w, y + height));
+                }
+                scene.pop_layer();
+            }
             // #285: a single-line input that does not wrap is clipped to its box too.
             if state.clips() {
                 let clip = geometry.rounded_rect_fill(id, w, h, radius);

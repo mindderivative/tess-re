@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use engine_core::{
     NodeId, NodeKind, ResolvedPalette, TerminalCell, TerminalState, TextAlign, TextFieldState,
-    TextOptions, TextState, Tree,
+    TextOptions, TextSpan, TextState, Tree,
 };
 use parley::fontique::{Collection, CollectionOptions};
 use parley::{
@@ -247,6 +247,20 @@ fn shape_text(
         builder.push(StyleProperty::Brush(brush_of(*color)), range.clone());
     }
     // 0.5.4 (#112): a text node's own spans, over the node's style.
+    push_span_styles(&mut builder, content, &font.options.spans, &fallback);
+    builder.build(content)
+}
+
+/// 0.5.4 (#112): pushes each of `spans`' styles over its range of `content` (offsets clamped to
+/// the text and to character boundaries), after whatever the builder already has, so a later
+/// span wins where they overlap. New: shared by `shape_text` and the layouts a text input is
+/// measured by (`build_field_layout`), so a bold or italic range is as wide in both.
+fn push_span_styles(
+    builder: &mut parley::RangedBuilder<'_, [u8; 4]>,
+    content: &str,
+    spans: &[TextSpan],
+    fallback: &[String],
+) {
     let len = content.len();
     let clamp = |mut offset: usize| {
         offset = offset.min(len);
@@ -255,7 +269,7 @@ fn shape_text(
         }
         offset
     };
-    for span in &font.options.spans {
+    for span in spans {
         let range = clamp(span.start)..clamp(span.end);
         if range.is_empty() {
             continue;
@@ -282,7 +296,7 @@ fn shape_text(
         }
         if let Some(family) = &span.font_family {
             builder.push(
-                StyleProperty::FontFamily(family_stack(family, &fallback)),
+                StyleProperty::FontFamily(family_stack(family, fallback)),
                 range.clone(),
             );
         }
@@ -293,7 +307,6 @@ fn shape_text(
             builder.push(StyleProperty::Strikethrough(true), range);
         }
     }
-    builder.build(content)
 }
 
 /// Breaks `layout` into lines -- within `max_width` when wrapping, one per
@@ -471,6 +484,11 @@ pub struct TextRenderer {
     /// node itself was removed" and "this row/col fell outside the
     /// terminal's own current bounds after a resize shrunk it").
     terminal_run_cache: HashMap<(NodeId, u16, u16), CachedTerminalRun>,
+    /// New: where each logical line of a text input sits in its shaped text, per input, for
+    /// `line_rect`, the visible-line metrics and the line fills. Built on the first question
+    /// about an input and again only when what shapes its text changed (`lines_stamp`); see
+    /// `evict_stale_layouts`.
+    line_cache: HashMap<NodeId, FieldLineBlocks>,
     /// M86: the `fonts::generation()` this renderer last synced to, and
     /// how many registry blobs it has registered so far (the registry is
     /// append-only, so the next sync only needs the ones past this).
@@ -527,6 +545,7 @@ impl TextRenderer {
             access_builds: 0,
             monospace_cell_cache: HashMap::new(),
             terminal_run_cache: HashMap::new(),
+            line_cache: HashMap::new(),
             font_generation,
             registered_font_count,
             bundled,
@@ -597,6 +616,7 @@ impl TextRenderer {
             self.registered_font_count = registered_font_count;
         }
         self.layout_cache.clear();
+        self.line_cache.clear();
         self.monospace_cell_cache.clear();
         self.terminal_run_cache.clear();
         true
@@ -653,8 +673,15 @@ impl TextRenderer {
         if let Some(&size) = self.monospace_cell_cache.get(&key) {
             return size;
         }
-        let layout =
-            self.build_field_layout("M", font_family, 400.0, font_size, (0.0, None), f32::MAX);
+        let layout = self.build_field_layout(
+            "M",
+            font_family,
+            400.0,
+            font_size,
+            (0.0, None),
+            f32::MAX,
+            &[],
+        );
         let size = (layout.width(), layout.height());
         self.monospace_cell_cache.insert(key, size);
         size
@@ -709,6 +736,7 @@ impl TextRenderer {
             shapes,
             access_cache: _,
             access_builds: _,
+            line_cache: _,
             monospace_cell_cache: _,
             terminal_run_cache: _,
             font_generation: _,
@@ -764,6 +792,7 @@ impl TextRenderer {
     pub fn evict_stale_layouts(&mut self, tree: &Tree) {
         self.layout_cache.retain(|id, _| tree.get(*id).is_some());
         self.access_cache.retain(|id, _| tree.get(*id).is_some());
+        self.line_cache.retain(|id, _| tree.get(*id).is_some());
         // M64 (§8, §11.3): the terminal run cache's own real eviction
         // -- drop every entry whose terminal node no longer exists at
         // all (the identical "NodeId removed" case `layout_cache`
@@ -825,6 +854,7 @@ impl TextRenderer {
                 font_size,
                 (0.0, None),
                 f32::MAX,
+                &[],
             );
             self.terminal_run_cache.insert(
                 cache_key,
@@ -1092,6 +1122,7 @@ impl TextRenderer {
     /// derives its glyph/caret/selection geometry from and a real click
     /// resolves a byte offset against; building it once here means a
     /// hit-test can never silently drift from what was actually painted.
+    #[allow(clippy::too_many_arguments)]
     fn build_field_layout(
         &mut self,
         content: &str,
@@ -1100,6 +1131,7 @@ impl TextRenderer {
         font_size: f32,
         (letter_spacing, line_height): (f32, Option<f32>),
         max_width: f32,
+        spans: &[TextSpan],
     ) -> parley::Layout<[u8; 4]> {
         let mut builder = self
             .layout_cx
@@ -1119,6 +1151,9 @@ impl TextRenderer {
         if letter_spacing != 0.0 {
             builder.push_default(StyleProperty::LetterSpacing(letter_spacing));
         }
+        // New: a text input's `style_spans` (display offsets), so a bold range is as wide here
+        // as where it is painted.
+        push_span_styles(&mut builder, content, spans, &fallback);
         let mut layout = builder.build(content);
         layout.break_all_lines(Some(max_width));
         layout.align(Alignment::Start, AlignmentOptions::default());
@@ -1158,7 +1193,8 @@ impl TextRenderer {
         // to be mapped back through *both* steps, in reverse order,
         // into `state.content`'s own real byte space before this
         // returns it.
-        let folded_content = elide_folded_ranges(&state.content, &state.folded_ranges);
+        let marker = marker_of(state);
+        let folded_content = elide_folded_ranges(&state.content, &state.folded_ranges, marker);
         // M67 (§8): `Cow` rather than `String` -- when `folded_content`
         // is already `Cow::Borrowed` (nothing folded, the common real
         // case), `.clone()` in the `!show_whitespace` branch is a
@@ -1169,6 +1205,16 @@ impl TextRenderer {
         } else {
             folded_content.clone()
         };
+        let spans = field_text_spans(state, true, || {
+            let map = DisplayMap::new(
+                state.content.len(),
+                &state.folded_ranges,
+                marker,
+                Cow::Borrowed(&*folded_content),
+                glyphs,
+            );
+            move |offset, _| map.map(offset)
+        });
         let layout = self.build_field_layout(
             &content,
             &state.font_family,
@@ -1176,6 +1222,7 @@ impl TextRenderer {
             state.font_size,
             (state.letter_spacing, state.line_height),
             field_max_width(state, at.max_width),
+            &spans,
         );
         let at = aligned(at, state.effective_vertical_align(), layout.height());
         let display_offset =
@@ -1185,7 +1232,12 @@ impl TextRenderer {
         } else {
             display_offset
         };
-        from_display_offset_folded(state.content.len(), &state.folded_ranges, folded_offset)
+        from_display_offset_folded(
+            state.content.len(),
+            &state.folded_ranges,
+            marker,
+            folded_offset,
+        )
     }
 
     /// 0.5.4 (#112): the byte offset in a text node's content nearest `point`,
@@ -1474,19 +1526,21 @@ impl TextRenderer {
         // mapped through *both* steps, in the same order, or cursor/
         // selection/caret/spans would silently desync from what's
         // actually painted.
-        let folded_content = elide_folded_ranges(&state.content, &state.folded_ranges);
+        let marker = marker_of(state);
+        let folded_content = elide_folded_ranges(&state.content, &state.folded_ranges, marker);
         let glyphs = Glyphs::of(state);
+        let map = DisplayMap::new(
+            state.content.len(),
+            &state.folded_ranges,
+            marker,
+            Cow::Borrowed(&*folded_content),
+            glyphs,
+        );
         let to_display = |offset: usize| -> usize {
             if preedit_range.is_some() {
                 return offset;
             }
-            let folded =
-                to_display_offset_folded(state.content.len(), &state.folded_ranges, offset);
-            if glyphs.active() {
-                to_display_offset(&folded_content, folded, glyphs)
-            } else {
-                folded
-            }
+            map.map(offset)
         };
 
         // M67 (§8): `Cow` rather than `String` -- when `folded_content`
@@ -1537,8 +1591,28 @@ impl TextRenderer {
             && state.overflow == Some(engine_core::FieldOverflow::Ellipsis)
             && !show_caret
             && !showing_placeholder;
+        // New: `style_spans` and the fold marker's colour as spans over the shaped text. Not on
+        // the line cut with an ellipsis, which is shaped again from the cut text, where these
+        // offsets would not hold.
+        let field_spans = if showing_placeholder || ellipsize {
+            Vec::new()
+        } else {
+            field_text_spans(state, preedit_range.is_none(), || {
+                |offset: usize, starts: bool| match &preedit_range {
+                    // The folds are not applied while composing; the composition is spliced in at
+                    // the cursor, so what is after it moves by its length -- and a range that
+                    // starts at the cursor starts after the composition, not with it.
+                    Some(range) if offset > state.cursor || (starts && offset == state.cursor) => {
+                        offset + (range.end - range.start)
+                    }
+                    Some(_) => offset,
+                    None => to_display(offset),
+                }
+            })
+        };
         let default_options = TextOptions {
             letter_spacing: state.letter_spacing,
+            spans: field_spans,
             ..TextOptions::default()
         };
         let ellipsis_options = TextOptions {
@@ -1625,6 +1699,16 @@ impl TextRenderer {
                 // `TextRenderer::draw_terminal` already uses, not one
                 // draw call per glyph.
                 let styles = layout.styles();
+                // New: an italic range with no italic face is slanted, as in a text node.
+                let run_glyphs = RunGlyphs {
+                    font,
+                    font_size,
+                    atlas: atlas_for(font, false),
+                    skew: run
+                        .synthesis()
+                        .skew()
+                        .map(|degrees| Affine::skew(-f64::from(degrees).to_radians().tan(), 0.0)),
+                };
                 let mut batch: Vec<glifo::Glyph> = Vec::new();
                 let mut batch_color = text_color;
                 for g in glyph_run.positioned_glyphs() {
@@ -1638,13 +1722,7 @@ impl TextRenderer {
                     };
                     if !batch.is_empty() && color != batch_color {
                         scene.set_paint(batch_color);
-                        report_glyph_errors(
-                            scene
-                                .glyph_run(resources, font)
-                                .font_size(font_size)
-                                .atlas_cache(atlas_for(font, false))
-                                .fill_glyphs(std::mem::take(&mut batch).into_iter()),
-                        );
+                        run_glyphs.fill(scene, resources, std::mem::take(&mut batch).into_iter());
                     }
                     batch_color = color;
                     batch.push(glifo::Glyph {
@@ -1655,14 +1733,12 @@ impl TextRenderer {
                 }
                 if !batch.is_empty() {
                     scene.set_paint(batch_color);
-                    report_glyph_errors(
-                        scene
-                            .glyph_run(resources, font)
-                            .font_size(font_size)
-                            .atlas_cache(atlas_for(font, false))
-                            .fill_glyphs(batch.into_iter()),
-                    );
+                    run_glyphs.fill(scene, resources, batch.into_iter());
                 }
+                // New: the underline and strikethrough a `style_spans` range asks for (a run
+                // with none draws nothing).
+                let run_color = resolve_brush(glyph_run.style().brush, text_color);
+                paint_decorations(scene, &glyph_run, at.x, at.y, run_color);
             }
         }
 
@@ -1756,12 +1832,19 @@ impl TextRenderer {
         &mut self,
         state: &TextFieldState,
         at: TextPlacement,
+        placeholder: bool,
     ) -> FieldGeometry {
         let preedit = state.preedit.as_deref().filter(|p| !p.is_empty());
-        let folded_content = elide_folded_ranges(&state.content, &state.folded_ranges).into_owned();
+        let marker = marker_of(state);
+        let folded_content =
+            elide_folded_ranges(&state.content, &state.folded_ranges, marker).into_owned();
         let glyphs = Glyphs::of(state);
-        let showing_placeholder =
-            state.content.is_empty() && preedit.is_none() && !state.placeholder.is_empty();
+        // New: `placeholder` is `false` for the line metrics, which are those of the text, not of
+        // the hint shown in its place.
+        let showing_placeholder = placeholder
+            && state.content.is_empty()
+            && preedit.is_none()
+            && !state.placeholder.is_empty();
         let (display, map): (String, Box<dyn Fn(usize) -> usize>) = if showing_placeholder {
             (state.placeholder.clone(), Box::new(|_| 0))
         } else if let Some(preedit) = preedit {
@@ -1779,25 +1862,34 @@ impl TextRenderer {
                 }),
             )
         } else {
-            let content_len = state.content.len();
-            let folded_ranges = state.folded_ranges.clone();
-            let folded_for_map = folded_content.clone();
+            let display_map = DisplayMap::new(
+                state.content.len(),
+                &state.folded_ranges,
+                marker,
+                Cow::Owned(folded_content.clone()),
+                glyphs,
+            );
             let display = if glyphs.active() {
                 substitute(&folded_content, glyphs)
             } else {
                 folded_content
             };
-            (
-                display,
-                Box::new(move |offset| {
-                    let folded = to_display_offset_folded(content_len, &folded_ranges, offset);
-                    if glyphs.active() {
-                        to_display_offset(&folded_for_map, folded, glyphs)
-                    } else {
-                        folded
+            (display, Box::new(move |offset| display_map.map(offset)))
+        };
+        let spans = if showing_placeholder {
+            Vec::new()
+        } else {
+            field_text_spans(state, preedit.is_none(), || {
+                |offset: usize, starts: bool| match preedit {
+                    // What is after the composition moves by its length, and a range that starts
+                    // at the cursor starts after it.
+                    Some(p) if offset > state.cursor || (starts && offset == state.cursor) => {
+                        offset + p.len()
                     }
-                }),
-            )
+                    Some(_) => offset,
+                    None => map(offset),
+                }
+            })
         };
         let layout = self.build_field_layout(
             &display,
@@ -1806,6 +1898,7 @@ impl TextRenderer {
             state.font_size,
             (state.letter_spacing, state.line_height),
             field_max_width(state, at.max_width),
+            &spans,
         );
         // While composing, the caret sits at the end of the composition.
         let caret_at = match preedit {
@@ -1815,12 +1908,125 @@ impl TextRenderer {
         (layout, map, caret_at)
     }
 
+    /// New: where each logical line of text input `node_id` sits, shaped like the text it paints
+    /// (so after a fold, a wrap or a bold range) and kept until what shapes it changes. Shaped
+    /// fresh when asked, so it is right straight after an edit.
+    fn field_line_blocks(
+        &mut self,
+        node_id: NodeId,
+        state: &TextFieldState,
+        at: TextPlacement,
+    ) -> &FieldLineBlocks {
+        let stamp = lines_stamp(state, field_max_width(state, at.max_width));
+        if self
+            .line_cache
+            .get(&node_id)
+            .is_none_or(|cached| cached.stamp != stamp)
+        {
+            let blocks = if state.obscured {
+                // Every character, line feeds too, is shown as a bullet: there are no lines.
+                FieldLineBlocks {
+                    stamp,
+                    height: 0.0,
+                    lines: vec![None; state.line_count()],
+                    shown: Vec::new(),
+                }
+            } else {
+                let (layout, map, _) = self.field_geometry_layout(state, at, false);
+                let composing = state.preedit.as_deref().is_some_and(|p| !p.is_empty());
+                FieldLineBlocks::build(state, &layout, !composing, &map, stamp)
+            };
+            self.line_cache.insert(node_id, blocks);
+        }
+        &self.line_cache[&node_id]
+    }
+
+    /// New: the block of logical line `line` (0-based) of text input `node_id` -- from the top of
+    /// its first visual row to the bottom of its last, so all of a wrapped line -- as `(y, height)`
+    /// in the node's own coordinates: `at` places the text in the node, scroll offsets and
+    /// vertical alignment in it. `None` for a line a fold hides, and for one the text does not have.
+    pub fn field_line_rect(
+        &mut self,
+        node_id: NodeId,
+        state: &TextFieldState,
+        at: TextPlacement,
+        line: usize,
+    ) -> Option<(f64, f64)> {
+        let blocks = self.field_line_blocks(node_id, state, at);
+        let (top, bottom) = (*blocks.lines.get(line)?)?;
+        let at = aligned(at, state.effective_vertical_align(), blocks.height);
+        Some((at.y + f64::from(top), f64::from(bottom - top)))
+    }
+
+    /// New: the first and last logical lines of text input `node_id` whose blocks intersect the
+    /// vertical range `view` (top, bottom, in the node's own coordinates: its content box),
+    /// placed as `field_line_rect` places them. Lines a fold hides are not counted. When no block
+    /// intersects the range (it is empty, or nothing is shown) both are the line nearest its top.
+    pub fn field_visible_lines(
+        &mut self,
+        node_id: NodeId,
+        state: &TextFieldState,
+        at: TextPlacement,
+        view: (f64, f64),
+    ) -> (usize, usize) {
+        let blocks = self.field_line_blocks(node_id, state, at);
+        let offset = aligned(at, state.effective_vertical_align(), blocks.height).y;
+        let block = |line: usize| blocks.lines[line].unwrap_or((0.0, 0.0));
+        let first = blocks
+            .shown
+            .partition_point(|&line| offset + f64::from(block(line).1) <= view.0);
+        let past = blocks
+            .shown
+            .partition_point(|&line| offset + f64::from(block(line).0) < view.1);
+        match (blocks.shown.get(first), past.checked_sub(1)) {
+            (Some(&top), Some(last)) if first <= last => (top, blocks.shown[last]),
+            _ => {
+                let line = blocks
+                    .shown
+                    .get(first.min(blocks.shown.len().saturating_sub(1)))
+                    .copied()
+                    .unwrap_or(0);
+                (line, line)
+            }
+        }
+    }
+
+    /// New: the fills text input `node_id` paints behind its lines, as `(y, height, color)` in the
+    /// node's own coordinates, in paint order: its `current_line_fill` on the caret's line while
+    /// `focused`, then each of its `line_fills` (a line the text does not have, or a fold hides,
+    /// has none). Nothing -- and no shaping -- for an input with neither.
+    pub fn field_line_fills(
+        &mut self,
+        node_id: NodeId,
+        state: &TextFieldState,
+        at: TextPlacement,
+        focused: bool,
+    ) -> Vec<(f64, f64, Color)> {
+        let current = state.current_line_fill().filter(|_| focused);
+        let fills = state.line_fills();
+        if current.is_none() && fills.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(fills.len() + 1);
+        if let Some(color) = current
+            && let Some((y, height)) = self.field_line_rect(node_id, state, at, state.caret_line())
+        {
+            out.push((y, height, color));
+        }
+        for &(line, color) in fills {
+            if let Some((y, height)) = self.field_line_rect(node_id, state, at, line) {
+                out.push((y, height, color));
+            }
+        }
+        out
+    }
+
     /// 0.5.6 (#165): the caret's rectangle in the field's own coordinates
     /// (`at` placing the text in the node, scroll offsets already in it): the
     /// bar's, with `state.caret_width`. While composing it is at the end of the
     /// composition. Shaped fresh, so it is right straight after an edit.
     pub fn field_caret_rect(&mut self, state: &TextFieldState, at: TextPlacement) -> Rect {
-        let (layout, map, caret_at) = self.field_geometry_layout(state, at);
+        let (layout, map, caret_at) = self.field_geometry_layout(state, at, true);
         let at_offset = if state.preedit.as_deref().is_some_and(|p| !p.is_empty()) {
             caret_at
         } else {
@@ -1844,13 +2050,24 @@ impl TextRenderer {
         if state.preedit.as_deref().is_some_and(|p| !p.is_empty()) {
             return None;
         }
-        let folded = elide_folded_ranges(&state.content, &state.folded_ranges).into_owned();
+        let marker = marker_of(state);
+        let folded = elide_folded_ranges(&state.content, &state.folded_ranges, marker).into_owned();
         let glyphs = Glyphs::of(state);
         let display = if glyphs.active() {
             substitute(&folded, glyphs)
         } else {
             folded.clone()
         };
+        let spans = field_text_spans(state, true, || {
+            let map = DisplayMap::new(
+                state.content.len(),
+                &state.folded_ranges,
+                marker,
+                Cow::Borrowed(folded.as_str()),
+                glyphs,
+            );
+            move |offset, _| map.map(offset)
+        });
         let layout = self.build_field_layout(
             &display,
             &state.font_family,
@@ -1858,6 +2075,7 @@ impl TextRenderer {
             state.font_size,
             (state.letter_spacing, state.line_height),
             max_width,
+            &spans,
         );
         Some(RowsLayout {
             layout,
@@ -1866,6 +2084,7 @@ impl TextRenderer {
             glyphs,
             content_len: state.content.len(),
             folded_ranges: state.folded_ranges.clone(),
+            marker: marker.to_string(),
         })
     }
 
@@ -1996,7 +2215,7 @@ impl TextRenderer {
             color: peniko::Color::TRANSPARENT,
             box_height: None,
         };
-        let (layout, map, caret_at) = self.field_geometry_layout(state, at);
+        let (layout, map, caret_at) = self.field_geometry_layout(state, at, true);
         let at_offset = if state.preedit.as_deref().is_some_and(|p| !p.is_empty()) {
             caret_at
         } else {
@@ -2068,7 +2287,7 @@ impl TextRenderer {
             color: peniko::Color::TRANSPARENT,
             box_height: None,
         };
-        let (layout, _, _) = self.field_geometry_layout(state, at);
+        let (layout, _, _) = self.field_geometry_layout(state, at, true);
         let width = if state.wraps() {
             f64::from(viewport.0)
         } else {
@@ -2086,7 +2305,7 @@ impl TextRenderer {
         start: usize,
         end: usize,
     ) -> Vec<Rect> {
-        let (layout, map, _) = self.field_geometry_layout(state, at);
+        let (layout, map, _) = self.field_geometry_layout(state, at, true);
         let at = aligned(at, state.effective_vertical_align(), layout.height());
         let at_offset =
             |offset: usize| Cursor::from_byte_index(&layout, map(offset), Affinity::Downstream);
@@ -2495,6 +2714,9 @@ fn follow_stamp(
         .map(engine_core::FieldOverflow::name)
         .hash(&mut h);
     state.preedit.hash(&mut h);
+    // New: what a fold shows, and the styled ranges' weights and italics, shape the text.
+    state.fold_marker().hash(&mut h);
+    hash_style_shapes(state, &mut h);
     (viewport.0.to_bits(), viewport.1.to_bits()).hash(&mut h);
     if !state.bar_on() {
         (horizontal.to_bits(), vertical.to_bits()).hash(&mut h);
@@ -2511,6 +2733,8 @@ fn extent_stamp(state: &TextFieldState, width: f32) -> u64 {
     state.preedit.hash(&mut h);
     state.placeholder.hash(&mut h);
     state.folded_ranges.hash(&mut h);
+    state.fold_marker().hash(&mut h);
+    hash_style_shapes(state, &mut h);
     (state.show_whitespace, state.obscured, state.multiline).hash(&mut h);
     state.font_family.hash(&mut h);
     state.font_weight.to_bits().hash(&mut h);
@@ -2604,12 +2828,14 @@ struct RowsLayout {
     glyphs: Glyphs,
     content_len: usize,
     folded_ranges: Vec<Range<usize>>,
+    marker: String,
 }
 
 impl RowsLayout {
     /// A byte offset in `content` as one in the shaped text.
     fn display_offset(&self, offset: usize) -> usize {
-        let folded = to_display_offset_folded(self.content_len, &self.folded_ranges, offset);
+        let folded =
+            to_display_offset_folded(self.content_len, &self.folded_ranges, &self.marker, offset);
         if self.glyphs.active() {
             to_display_offset(&self.folded, folded, self.glyphs)
         } else {
@@ -2624,7 +2850,7 @@ impl RowsLayout {
         } else {
             display_offset
         };
-        from_display_offset_folded(self.content_len, &self.folded_ranges, folded)
+        from_display_offset_folded(self.content_len, &self.folded_ranges, &self.marker, folded)
     }
 
     /// The row a caret at shaped offset `d` is in: at a wrap it is the row that starts there.
@@ -2735,7 +2961,12 @@ fn from_display_offset(content: &str, display_offset: usize, glyphs: Glyphs) -> 
 /// visible marker a folded range collapses to (`⋯`, U+22EF MIDLINE
 /// HORIZONTAL ELLIPSIS, the same real "something is hidden here" glyph
 /// convention VS Code/Sublime Text both use, not a silent vanish).
-const FOLD_MARKER: char = '\u{22EF}';
+const FOLD_MARKER: &str = "\u{22EF}";
+
+/// New: what a fold shows in `state`: its own `fold_marker`, else the default.
+fn marker_of(state: &TextFieldState) -> &str {
+    state.fold_marker().unwrap_or(FOLD_MARKER)
+}
 
 /// One real stretch of `content` on the real content-to-display
 /// mapping every fold-aware function below walks identically --
@@ -2783,7 +3014,11 @@ fn fold_segments(content_len: usize, folded: &[Range<usize>]) -> Vec<FoldSegment
 /// only a real, non-empty fold set pays the real `String::with_
 /// capacity`/copy this always paid unconditionally before -- found and
 /// adversarially verified by a `/review-project` pass.
-fn elide_folded_ranges<'a>(content: &'a str, folded: &[Range<usize>]) -> Cow<'a, str> {
+fn elide_folded_ranges<'a>(
+    content: &'a str,
+    folded: &[Range<usize>],
+    marker: &str,
+) -> Cow<'a, str> {
     if folded.is_empty() {
         return Cow::Borrowed(content);
     }
@@ -2791,7 +3026,7 @@ fn elide_folded_ranges<'a>(content: &'a str, folded: &[Range<usize>]) -> Cow<'a,
     for segment in fold_segments(content.len(), folded) {
         match segment {
             FoldSegment::Verbatim(range) => out.push_str(&content[range]),
-            FoldSegment::Folded(_) => out.push(FOLD_MARKER),
+            FoldSegment::Folded(_) => out.push_str(marker),
         }
     }
     Cow::Owned(out)
@@ -2812,7 +3047,12 @@ fn elide_folded_ranges<'a>(content: &'a str, folded: &[Range<usize>]) -> Cow<'a,
 /// `Tree::set_text_field_cursor`'s own hit-test, a programmatic move,
 /// or a future caller this file can't see), not dead code once those
 /// four keys became fold-aware.
-fn to_display_offset_folded(content_len: usize, folded: &[Range<usize>], offset: usize) -> usize {
+fn to_display_offset_folded(
+    content_len: usize,
+    folded: &[Range<usize>],
+    marker: &str,
+    offset: usize,
+) -> usize {
     let mut display = 0;
     for segment in fold_segments(content_len, folded) {
         match segment {
@@ -2824,9 +3064,9 @@ fn to_display_offset_folded(content_len: usize, folded: &[Range<usize>], offset:
             }
             FoldSegment::Folded(range) => {
                 if offset < range.end {
-                    return display + FOLD_MARKER.len_utf8();
+                    return display + marker.len();
                 }
-                display += FOLD_MARKER.len_utf8();
+                display += marker.len();
             }
         }
     }
@@ -2843,6 +3083,7 @@ fn to_display_offset_folded(content_len: usize, folded: &[Range<usize>], offset:
 fn from_display_offset_folded(
     content_len: usize,
     folded: &[Range<usize>],
+    marker: &str,
     display_offset: usize,
 ) -> usize {
     let mut display = 0;
@@ -2856,14 +3097,304 @@ fn from_display_offset_folded(
                 display += len;
             }
             FoldSegment::Folded(range) => {
-                if display_offset < display + FOLD_MARKER.len_utf8() {
+                if display_offset < display + marker.len() {
                     return range.start;
                 }
-                display += FOLD_MARKER.len_utf8();
+                display += marker.len();
             }
         }
     }
     content_len
+}
+
+/// New: the map from a byte offset in a text input's `content` to the same place in what is
+/// shaped (folds collapsed, then whitespace or bullets shown), built once for a call that maps
+/// many offsets (the spans): the folds are segmented once and found by binary search, and the
+/// one-character-for-one-character substitution is a running sum over the text made on first
+/// use. Gives what `to_display_offset_folded` and then `to_display_offset` give, offset by offset.
+struct DisplayMap<'a> {
+    segments: Vec<FoldSegment>,
+    /// Where each segment starts in the folded text.
+    starts: Vec<usize>,
+    /// The folded text's length: where an offset past every segment lands.
+    folded_len: usize,
+    marker_len: usize,
+    folded: Cow<'a, str>,
+    glyphs: Glyphs,
+    /// `sums[k]`: the shaped length of the folded text's characters that start before byte `k`.
+    sums: std::cell::OnceCell<Vec<usize>>,
+}
+
+impl<'a> DisplayMap<'a> {
+    fn new(
+        content_len: usize,
+        folded_ranges: &[Range<usize>],
+        marker: &str,
+        folded: Cow<'a, str>,
+        glyphs: Glyphs,
+    ) -> Self {
+        let segments = fold_segments(content_len, folded_ranges);
+        let mut starts = Vec::with_capacity(segments.len());
+        let mut at = 0;
+        for segment in &segments {
+            starts.push(at);
+            at += match segment {
+                FoldSegment::Verbatim(range) => range.end - range.start,
+                FoldSegment::Folded(_) => marker.len(),
+            };
+        }
+        Self {
+            segments,
+            starts,
+            folded_len: at,
+            marker_len: marker.len(),
+            folded,
+            glyphs,
+            sums: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// `to_display_offset_folded`: an offset in `content` as one in the folded text.
+    fn folded(&self, offset: usize) -> usize {
+        let at = self.segments.partition_point(|segment| match segment {
+            FoldSegment::Verbatim(range) => offset > range.end,
+            FoldSegment::Folded(range) => offset >= range.end,
+        });
+        match self.segments.get(at) {
+            Some(FoldSegment::Verbatim(range)) => {
+                self.starts[at] + offset.saturating_sub(range.start)
+            }
+            Some(FoldSegment::Folded(_)) => self.starts[at] + self.marker_len,
+            None => self.folded_len,
+        }
+    }
+
+    /// An offset in `content` as one in the shaped text.
+    fn map(&self, offset: usize) -> usize {
+        let folded = self.folded(offset);
+        if !self.glyphs.active() {
+            return folded;
+        }
+        let sums = self.sums.get_or_init(|| {
+            let mut sums = vec![0; self.folded.len() + 1];
+            let mut shaped = 0;
+            for (at, c) in self.folded.char_indices() {
+                shaped += self.glyphs.glyph(c).len_utf8();
+                for sum in &mut sums[at + 1..=at + c.len_utf8()] {
+                    *sum = shaped;
+                }
+            }
+            sums
+        });
+        sums[folded.min(self.folded.len())]
+    }
+}
+
+/// New: a text input's `style_spans`, and the colour of its fold markers, as spans over the shaped
+/// text. `make_map` makes, only if there is anything to map, the function that takes a byte offset
+/// in `content` to the same place in the shaped text (its flag is whether the offset starts a
+/// range: a composition spliced in at the caret goes before a range that starts there, and inside
+/// one that spans it); `folds` is `false` while a composition is spliced in (the folds are not
+/// applied then). A range outside the text or inside a character is skipped. Empty, and free, for
+/// an input with neither.
+fn field_text_spans<M: Fn(usize, bool) -> usize>(
+    state: &TextFieldState,
+    folds: bool,
+    make_map: impl FnOnce() -> M,
+) -> Vec<TextSpan> {
+    let styled = state.style_spans();
+    let marker_color = state
+        .fold_marker_color()
+        .filter(|_| folds && !state.folded_ranges.is_empty());
+    if styled.is_empty() && marker_color.is_none() {
+        return Vec::new();
+    }
+    let map = make_map();
+    let content = &state.content;
+    let mut out = Vec::with_capacity(styled.len());
+    for span in styled {
+        let range = &span.range;
+        if range.start >= range.end
+            || range.end > content.len()
+            || !content.is_char_boundary(range.start)
+            || !content.is_char_boundary(range.end)
+        {
+            continue;
+        }
+        out.push(TextSpan {
+            start: map(range.start, true),
+            end: map(range.end, false),
+            color: span.color,
+            weight: span.weight,
+            italic: span.italic,
+            underline: span.underline,
+            strikethrough: span.strikethrough,
+            ..TextSpan::default()
+        });
+    }
+    // The marker's own colour goes last, so it wins over every range that covers the fold.
+    if let Some(color) = marker_color {
+        for segment in fold_segments(content.len(), &state.folded_ranges) {
+            if let FoldSegment::Folded(range) = segment {
+                out.push(TextSpan {
+                    start: map(range.start, true),
+                    end: map(range.end, false),
+                    color: Some(color),
+                    ..TextSpan::default()
+                });
+            }
+        }
+    }
+    out
+}
+
+/// New: where each logical line of a text input sits in its shaped text: see
+/// `TextRenderer::field_line_rect`.
+struct FieldLineBlocks {
+    /// What the blocks were worked out from (`lines_stamp`).
+    stamp: u64,
+    /// The height of the whole shaped text, which its vertical alignment places by.
+    height: f32,
+    /// Per logical line, its block's `(top, bottom)` in the shaped text's own coordinates: from
+    /// the top of its first visual row to the bottom of its last. `None` for a line a fold hides.
+    lines: Vec<Option<(f32, f32)>>,
+    /// The lines that are not hidden, in order (so their blocks are too).
+    shown: Vec<usize>,
+}
+
+impl FieldLineBlocks {
+    /// The blocks of every logical line of `state`'s content in `layout`, with `map` taking a byte
+    /// offset in `content` to one in the shaped text.
+    ///
+    /// A line is hidden when the line feed before it is inside a fold: the shaped text then
+    /// continues the row of the line the fold began on, whose block runs on down to the next line
+    /// that is not hidden. So a fold from the middle of line 3 to the middle of line 7 hides lines
+    /// 4 to 7, and line 3 is as tall as the rows it now shows.
+    fn build(
+        state: &TextFieldState,
+        layout: &parley::Layout<[u8; 4]>,
+        folds: bool,
+        map: &dyn Fn(usize) -> usize,
+        stamp: u64,
+    ) -> Self {
+        let content = state.content.as_bytes();
+        let mut starts = vec![0usize];
+        starts.extend(
+            content
+                .iter()
+                .enumerate()
+                .filter(|&(_, &b)| b == b'\n')
+                .map(|(at, _)| at + 1),
+        );
+        let height = layout.height();
+        if layout.is_empty() {
+            // An empty text has no rows but one line, as tall as the caret there.
+            let caret =
+                Cursor::from_byte_index(layout, 0, Affinity::Downstream).geometry(layout, 0.0);
+            return Self {
+                stamp,
+                height,
+                lines: vec![Some((caret.y0 as f32, caret.y1 as f32)); starts.len()],
+                shown: (0..starts.len()).collect(),
+            };
+        }
+        let folded: Vec<Range<usize>> = if folds {
+            fold_segments(content.len(), &state.folded_ranges)
+                .into_iter()
+                .filter_map(|segment| match segment {
+                    FoldSegment::Folded(range) => Some(range),
+                    FoldSegment::Verbatim(_) => None,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // The shown lines, each with the row it starts on.
+        let rows = layout.len();
+        // The first row that ends after `d`, by binary search over the rows (they ascend).
+        let row_of = |d: usize| {
+            let (mut low, mut high) = (0, rows);
+            while low < high {
+                let mid = low + (high - low) / 2;
+                if layout.get(mid).is_some_and(|l| l.text_range().end <= d) {
+                    low = mid + 1;
+                } else {
+                    high = mid;
+                }
+            }
+            low.min(rows - 1)
+        };
+        let mut shown: Vec<(usize, usize)> = Vec::new();
+        let mut fold = 0;
+        for (line, &start) in starts.iter().enumerate() {
+            let hidden = line > 0 && {
+                let feed = start - 1;
+                while fold < folded.len() && folded[fold].end <= feed {
+                    fold += 1;
+                }
+                fold < folded.len() && folded[fold].start <= feed
+            };
+            if !hidden {
+                shown.push((line, row_of(map(start))));
+            }
+        }
+        let top_of = |row: usize| layout.get(row).map_or(0.0, |l| l.metrics().block_min_coord);
+        let bottom_of = |row: usize| layout.get(row).map_or(0.0, |l| l.metrics().block_max_coord);
+        let mut lines = vec![None; starts.len()];
+        for (at, &(line, row)) in shown.iter().enumerate() {
+            let top = top_of(row);
+            // A block ends where the next one begins, so they tile (a row's own extent is
+            // rounded out and overlaps its neighbors' by a pixel); the last one at its last row.
+            let bottom = match shown.get(at + 1) {
+                Some(&(_, next)) if top_of(next) > top => top_of(next),
+                Some(&(_, next)) => bottom_of(next.saturating_sub(1).max(row)),
+                None => bottom_of(rows - 1),
+            };
+            lines[line] = Some((top, bottom));
+        }
+        Self {
+            stamp,
+            height,
+            lines,
+            shown: shown.into_iter().map(|(line, _)| line).collect(),
+        }
+    }
+}
+
+/// New: what `FieldLineBlocks` of text input `state` shaped in `width` are worked out from: what
+/// shapes its text (the text, what is shown in its place, the font, the styled ranges' weights and
+/// italics, the wrap and the width it breaks at), not the caret or any colour.
+fn lines_stamp(state: &TextFieldState, width: f32) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    state.content.hash(&mut h);
+    state.folded_ranges.hash(&mut h);
+    state.fold_marker().hash(&mut h);
+    (state.show_whitespace, state.obscured, state.multiline).hash(&mut h);
+    state.font_family.hash(&mut h);
+    state.font_weight.to_bits().hash(&mut h);
+    state.font_size.to_bits().hash(&mut h);
+    (state.wraps(), width.to_bits()).hash(&mut h);
+    (
+        state.letter_spacing.to_bits(),
+        state.line_height.map(f32::to_bits),
+    )
+        .hash(&mut h);
+    hash_style_shapes(state, &mut h);
+    let preedit = state.preedit.as_deref().filter(|p| !p.is_empty());
+    preedit.hash(&mut h);
+    preedit.map(|_| state.cursor).hash(&mut h);
+    h.finish() | 1
+}
+
+/// New: the part of `state`'s `style_spans` that changes how wide its text is.
+fn hash_style_shapes(state: &TextFieldState, h: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    for span in state.style_spans() {
+        (span.range.start, span.range.end).hash(h);
+        span.weight.map(f32::to_bits).hash(h);
+        span.italic.hash(h);
+    }
 }
 
 /// 0.6.11: the three colours a text input paints besides its text: what `draw_field_with` takes.
@@ -3697,16 +4228,16 @@ mod tests {
     fn elide_folded_ranges_collapses_each_real_range_to_one_marker() {
         // "0123456789" with 3..6 ("345") folded.
         assert_eq!(
-            elide_folded_ranges("0123456789", &[3..6]),
+            elide_folded_ranges("0123456789", &[3..6], FOLD_MARKER),
             "012\u{22EF}6789"
         );
         // Two real, non-adjacent folds.
         assert_eq!(
-            elide_folded_ranges("0123456789", &[1..3, 7..9]),
+            elide_folded_ranges("0123456789", &[1..3, 7..9], FOLD_MARKER),
             "0\u{22EF}3456\u{22EF}9"
         );
         // No real folds at all -- byte-for-byte unchanged.
-        assert_eq!(elide_folded_ranges("hello", &[]), "hello");
+        assert_eq!(elide_folded_ranges("hello", &[], FOLD_MARKER), "hello");
     }
 
     /// M67 (§8): the actual real point of Cow-ifying this function --
@@ -3715,15 +4246,90 @@ mod tests {
     /// `content` with zero allocation, not merely *equal* it after
     /// still copying. A real, non-empty fold set must still allocate,
     /// since it genuinely produces different content.
+    /// New: `DisplayMap` gives, offset by offset, what the two functions it replaces gave in
+    /// sequence: folds with a marker of any length, malformed folds, visible whitespace and
+    /// bullets, multi-byte characters, offsets past the end.
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)]
+    fn display_map_matches_the_fold_and_substitution_functions() {
+        let content = "a b\tc\u{e9} d\nef gh  ij";
+        let whitespace = Glyphs {
+            whitespace: true,
+            obscured: false,
+        };
+        let obscured = Glyphs {
+            whitespace: false,
+            obscured: true,
+        };
+        let none = Glyphs {
+            whitespace: false,
+            obscured: false,
+        };
+        let fold_sets: [Vec<Range<usize>>; 5] = [
+            vec![],
+            vec![2..5],
+            vec![1..3, 8..12],
+            vec![3..5, 4..5, 0..0, 5..9, 40..50],
+            vec![0..content.len()],
+        ];
+        for folds in &fold_sets {
+            for marker in ["\u{22EF}", "[..]", "x"] {
+                for glyphs in [none, whitespace, obscured] {
+                    let folded = elide_folded_ranges(content, folds, marker);
+                    let map = DisplayMap::new(content.len(), folds, marker, folded.clone(), glyphs);
+                    for offset in 0..content.len() + 4 {
+                        let by_folds =
+                            to_display_offset_folded(content.len(), folds, marker, offset);
+                        let expected = if glyphs.active() {
+                            to_display_offset(&folded, by_folds, glyphs)
+                        } else {
+                            by_folds
+                        };
+                        assert_eq!(
+                            map.map(offset),
+                            expected,
+                            "offset {offset}, folds {folds:?}, marker {marker:?}"
+                        );
+                    }
+                }
+            }
+        }
+        let empty = DisplayMap::new(0, &[], "x", Cow::Borrowed(""), none);
+        assert_eq!(empty.map(0), 0);
+    }
+
+    /// New: a field's own `fold_marker` is what elision shows, and the offset maps count its
+    /// bytes, not the default marker's.
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)]
+    fn a_custom_fold_marker_is_what_elision_and_the_offset_maps_use() {
+        let marker = "[..]";
+        let folded = [3..6];
+        assert_eq!(
+            elide_folded_ranges("0123456789", &folded, marker),
+            "012[..]6789"
+        );
+        let at = |offset| to_display_offset_folded(10, &folded, marker, offset);
+        assert_eq!((at(3), at(4), at(6), at(7)), (3, 7, 7, 8));
+        let back = |display| from_display_offset_folded(10, &folded, marker, display);
+        assert_eq!((back(3), back(5), back(7), back(8)), (3, 3, 6, 7));
+    }
+
     #[test]
     #[allow(clippy::single_range_in_vec_init)]
     fn elide_folded_ranges_borrows_when_nothing_is_folded_and_owns_when_something_is() {
         assert!(
-            matches!(elide_folded_ranges("hello", &[]), Cow::Borrowed(_)),
+            matches!(
+                elide_folded_ranges("hello", &[], FOLD_MARKER),
+                Cow::Borrowed(_)
+            ),
             "an empty fold set must borrow, not allocate a copy"
         );
         assert!(
-            matches!(elide_folded_ranges("0123456789", &[3..6]), Cow::Owned(_)),
+            matches!(
+                elide_folded_ranges("0123456789", &[3..6], FOLD_MARKER),
+                Cow::Owned(_)
+            ),
             "a real, non-empty fold set genuinely produces different content and must own it"
         );
     }
@@ -3735,11 +4341,17 @@ mod tests {
         // inverted (end <= start), and out of bounds -- each must be
         // skipped, not panic or corrupt the real unfolded remainder.
         assert_eq!(
-            elide_folded_ranges("0123456789", &[3..6, 4..5]),
+            elide_folded_ranges("0123456789", &[3..6, 4..5], FOLD_MARKER),
             "012\u{22EF}6789"
         );
-        assert_eq!(elide_folded_ranges("0123456789", &[5..5]), "0123456789");
-        assert_eq!(elide_folded_ranges("0123456789", &[8..100]), "0123456789");
+        assert_eq!(
+            elide_folded_ranges("0123456789", &[5..5], FOLD_MARKER),
+            "0123456789"
+        );
+        assert_eq!(
+            elide_folded_ranges("0123456789", &[8..100], FOLD_MARKER),
+            "0123456789"
+        );
     }
 
     #[test]
@@ -3751,8 +4363,9 @@ mod tests {
             if (3..6).contains(&byte_offset) {
                 continue; // real, deliberate v1 clamp -- tested separately below.
             }
-            let display = to_display_offset_folded(content.len(), &folded, byte_offset);
-            let back = from_display_offset_folded(content.len(), &folded, display);
+            let display =
+                to_display_offset_folded(content.len(), &folded, FOLD_MARKER, byte_offset);
+            let back = from_display_offset_folded(content.len(), &folded, FOLD_MARKER, display);
             assert_eq!(
                 back, byte_offset,
                 "byte offset {byte_offset} outside any real fold must round-trip unchanged, \
@@ -3772,11 +4385,11 @@ mod tests {
         // distinguish a position inside genuinely hidden content"
         // reasoning `to_display_offset_folded`'s own doc comment
         // states.
-        let at_3 = to_display_offset_folded(content.len(), &folded, 3);
-        let at_4 = to_display_offset_folded(content.len(), &folded, 4);
-        let at_5 = to_display_offset_folded(content.len(), &folded, 5);
-        assert_eq!(at_4, at_3 + FOLD_MARKER.len_utf8());
-        assert_eq!(at_5, at_3 + FOLD_MARKER.len_utf8());
+        let at_3 = to_display_offset_folded(content.len(), &folded, FOLD_MARKER, 3);
+        let at_4 = to_display_offset_folded(content.len(), &folded, FOLD_MARKER, 4);
+        let at_5 = to_display_offset_folded(content.len(), &folded, FOLD_MARKER, 5);
+        assert_eq!(at_4, at_3 + FOLD_MARKER.len());
+        assert_eq!(at_5, at_3 + FOLD_MARKER.len());
     }
 
     #[test]
@@ -3784,9 +4397,9 @@ mod tests {
     fn from_folded_display_offset_inside_the_marker_lands_at_the_folds_own_real_start() {
         let content = "0123456789";
         let folded = [3..6];
-        let marker_start = to_display_offset_folded(content.len(), &folded, 3);
+        let marker_start = to_display_offset_folded(content.len(), &folded, FOLD_MARKER, 3);
         assert_eq!(
-            from_display_offset_folded(content.len(), &folded, marker_start),
+            from_display_offset_folded(content.len(), &folded, FOLD_MARKER, marker_start),
             3,
             "a real display offset landing on the marker's own glyph must resolve to the \
              fold's own real start byte"
@@ -3815,6 +4428,7 @@ mod tests {
                 16.0,
                 (0.0, None),
                 f32::MAX,
+                &[],
             )
             .width();
         let i_width = renderer
@@ -3825,6 +4439,7 @@ mod tests {
                 16.0,
                 (0.0, None),
                 f32::MAX,
+                &[],
             )
             .width();
         assert!(
@@ -3834,10 +4449,10 @@ mod tests {
         );
 
         let roboto_m_width = renderer
-            .build_field_layout("M", "Roboto", 400.0, 16.0, (0.0, None), f32::MAX)
+            .build_field_layout("M", "Roboto", 400.0, 16.0, (0.0, None), f32::MAX, &[])
             .width();
         let roboto_i_width = renderer
-            .build_field_layout("i", "Roboto", 400.0, 16.0, (0.0, None), f32::MAX)
+            .build_field_layout("i", "Roboto", 400.0, 16.0, (0.0, None), f32::MAX, &[])
             .width();
         assert!(
             (roboto_m_width - roboto_i_width).abs() > 1.0,

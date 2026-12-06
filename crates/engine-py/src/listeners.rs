@@ -159,10 +159,13 @@ pub(crate) enum EventType {
     /// 0.6.12: the chosen rows of a `virtual_list` with a `selection_mode` changed; carries
     /// `selection`, `ranges`, `count`, `anchor` and `source`.
     SelectionChange,
+    /// New: a text input's scroll offsets changed; carries `x`, `y` (the new offsets) and
+    /// `old_value`/`new_value` (`(x, y)` before and after).
+    TextScroll,
 }
 
 impl EventType {
-    const ALL: [EventType; 42] = [
+    const ALL: [EventType; 43] = [
         Self::PointerEnter,
         Self::PointerLeave,
         Self::PointerDown,
@@ -205,6 +208,7 @@ impl EventType {
         Self::Layout,
         Self::TerminalEscape,
         Self::SelectionChange,
+        Self::TextScroll,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -251,6 +255,7 @@ impl EventType {
             Self::Layout => "layout",
             Self::TerminalEscape => "terminal_escape",
             Self::SelectionChange => "selection_change",
+            Self::TextScroll => "text_scroll",
         }
     }
 
@@ -274,6 +279,7 @@ impl EventType {
                 | Self::OverwriteChange
                 | Self::Layout
                 | Self::SelectionChange
+                | Self::TextScroll
         )
     }
 
@@ -673,6 +679,23 @@ pub(crate) fn fire_scroll_changes(ctx: &NodeContext<'_>, py: Python<'_>) {
             e.new_value = pyo3::IntoPyObjectExt::into_py_any(change.new, py).ok();
             e.x = Some(change.x);
             e.y = Some(change.y);
+        });
+    }
+    fire_text_scroll_changes(ctx, py);
+}
+
+/// New: a `text_scroll` event for every watched text input whose scroll offsets changed since
+/// the last call (`Tree::take_text_scroll_changes`), from any cause. `x`/`y` are the offsets
+/// after the change, in pixels, and `old_value`/`new_value` the `(x, y)` before and after. Called
+/// with `fire_scroll_changes`, and after the scroll a caret's following gave an input.
+pub(crate) fn fire_text_scroll_changes(ctx: &NodeContext<'_>, py: Python<'_>) {
+    let changes = ctx.tree.borrow_mut().take_text_scroll_changes();
+    for (input, old, new) in changes {
+        deliver(ctx, py, EventType::TextScroll, input, None, |e| {
+            e.x = Some(new.0);
+            e.y = Some(new.1);
+            e.old_value = pyo3::IntoPyObjectExt::into_py_any(old, py).ok();
+            e.new_value = pyo3::IntoPyObjectExt::into_py_any(new, py).ok();
         });
     }
 }

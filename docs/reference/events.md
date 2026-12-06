@@ -42,6 +42,7 @@ listing the valid ones.
 | `submit` | Enter in a single-line text input (0.5.6) | no |
 | `compose_start`, `compose_update`, `compose_end` | An IME composition began, changed or ended in a text input; `text` is the preedit text and `preedit_cursor` the IME's cursor range. The commit follows as `input` and `change` (0.5.6) | no |
 | `caret_move` | A text input's caret moved or its text changed by a key, click or drag; `caret` is its rectangle and `inserted` the bytes an edit inserted. Not for `set` (0.5.6) | no |
+| `text_scroll` | A text input's text scrolled, by any cause: the wheel, the caret following, `set`, a scrollbar drag, an edit that moved it. `x`/`y` are the new offsets in pixels (positive: scrolled right and down) and `old_value`/`new_value` the `(x, y)` before and after. Once a frame or call at most, and not when nothing moved. Only an input with a listener is watched. See [A code editor from a text input](../guide/text.md#a-code-editor-from-a-text-input) (new) | no |
 | `overwrite_change` | The user toggled a text input's overwrite mode with the Insert key; `old_value` and `new_value` are the modes. Not for `set(overwrite=...)` (0.6.7) | no |
 | `terminal_escape` | A focused terminal's `escape_chord` or `escape_chord_reverse` was pressed: the key was not sent to the shell and focus moved on; `key` is the chord (`"ctrl+shift+escape"`), `related_target` the node that took focus (0.6.11) | yes |
 | `selection_change` | The chosen rows of a `virtual_list`, or (0.6.13) the chosen children of a box, container or scroll view, with a `selection_mode` changed by a click, a key or a `set` (on a container `selection` and `anchor` are child nodes); once for each, with the whole set: `selection` (keys, ascending), `ranges`, `count`, `anchor` and `selection_source` (`"pointer"`, `"keyboard"`, `"api"`). See [Selecting rows of a virtual list](../guide/nodes-and-layout.md#selecting-rows-of-a-virtual-list) (0.6.12) | no |
@@ -214,7 +215,7 @@ hardware; the Windows and macOS code is compiled for those targets and untested.
 | `type` | every event |
 | `target` | every node event — where it happened |
 | `current` | node listener events — the node whose listener is running |
-| `x`, `y` | pointer and wheel events — local to `current`; `scroll` — how far the content is scrolled right and down after the change (0.6.11) |
+| `x`, `y` | pointer and wheel events — local to `current`; `scroll` — how far the content is scrolled right and down after the change (0.6.11); `text_scroll` — a text input's offsets after the change, in pixels (new) |
 | `window_x`, `window_y` | pointer and wheel events — in the window |
 | `button` | pointer events and pointer clicks — `"primary"`, `"secondary"`, `"middle"`, or the mouse's side buttons `"back"` and `"forward"` (0.4.1; they make no `click`) |
 | `delta_x`, `delta_y` | `wheel` — pixels, positive scrolling right and down; with Shift held, a wheel with no horizontal part arrives as `delta_x` (0.4.3) |
@@ -231,7 +232,7 @@ hardware; the Windows and macOS code is compiled for those targets and untested.
 | `key`, `repeat` | `key_down`, `key_up` (`terminal_escape`: `key` is the chord) |
 | `shift`, `ctrl`, `alt`, `meta` | pointer, wheel, key, and click events |
 | `text` | `input` |
-| `old_value`, `new_value` | `change` — the text; `scroll` — the offset of the view's main axis, which is its own on a `"vertical"` or `"horizontal"` view and the vertical one on a `"both"` view; `layout` — the `(width, height)` size before (`None` the first time) and after |
+| `old_value`, `new_value` | `change` — the text; `scroll` — the offset of the view's main axis, which is its own on a `"vertical"` or `"horizontal"` view and the vertical one on a `"both"` view; `layout` — the `(width, height)` size before (`None` the first time) and after; `text_scroll` — the `(x, y)` offsets before and after (new) |
 | `action`, `value` | `a11y_action` |
 | `related_target` | `focus`, `unfocus` — the node on the other side of the move; `terminal_escape` — the node that took focus |
 | `focus_visible` | `focus` — whether focus arrived by keyboard |

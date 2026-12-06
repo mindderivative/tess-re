@@ -50,7 +50,7 @@ mod layout;
 mod list_selection;
 pub use layout::{FIT_CONTENT_SLACK, LayoutChange, TextMeasure};
 pub use list_selection::{ListKey, SelectionChange};
-pub use text_editing::{FieldRows, RowAnswer, RowQuery};
+pub use text_editing::{FieldRows, RowAnswer, RowQuery, TextScrollChange};
 mod nodes;
 mod region;
 mod scroll;
@@ -119,6 +119,9 @@ pub struct Tree {
     /// size last reported for it (`None` until its first layout is reported).
     /// Empty for most trees, which then pay nothing.
     layout_watch: std::collections::HashMap<NodeId, Option<(f32, f32)>>,
+    /// New: the text inputs with a `text_scroll` listener, each with the offsets `(x, y)` last
+    /// reported for it. Empty for most trees, which then pay nothing.
+    text_scroll_watch: std::collections::HashMap<NodeId, (f64, f64)>,
     /// §14 step 7: which node `TreeUpdate.focus` reports. Moved by
     /// `move_focus` (M4 Phase 1 step 1, §10) in real Tab/Shift-Tab tree
     /// order, not left as inert plain data anymore.
@@ -359,6 +362,7 @@ impl Tree {
             anchored_nodes: Vec::new(),
             anchor_conflicts: Vec::new(),
             layout_watch: std::collections::HashMap::new(),
+            text_scroll_watch: std::collections::HashMap::new(),
             focused: None,
             hovered: None,
             state_layer_pending: Vec::new(),

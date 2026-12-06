@@ -2008,6 +2008,15 @@ impl App {
                     &runtime.handles.tree,
                     runtime.gpu.renderer.text(),
                 );
+                // New: and a `text_scroll` for the scroll that gave an input.
+                crate::listeners::fire_text_scroll_changes(
+                    &crate::event::NodeContext {
+                        tree: &runtime.handles.tree,
+                        handlers: &runtime.handles.handlers,
+                        completions: &runtime.handles.completions,
+                    },
+                    py,
+                );
 
                 // 0.5.8 (#204): an `input_region="auto"` surface follows what is drawn.
                 #[cfg(target_os = "linux")]

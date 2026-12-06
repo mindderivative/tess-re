@@ -300,6 +300,10 @@ field.on("change", lambda e: validate(e.new_value))
 | `caret_visible`, `caret_width`, `caret_shape` | (0.5.6) draw the caret or leave it to you, its width in pixels (an underline's thickness; default `1.5`), and `"bar"`, `"block"` or `"underline"` |
 | `caret_blink` | (0.5.6) milliseconds between the caret going off and on, or `None` for steady. A keystroke or click restarts it, so it is solid while you type, and an idle field wakes only at each edge |
 | `syntax_spans` | `[(start, end, color), ...]` byte ranges to color |
+| `style_spans` | (new) `[(start, end, style), ...]`: bold, italic, underline, strikethrough and color for byte ranges; see [A code editor from a text input](#a-code-editor-from-a-text-input) |
+| `current_line_fill`, `line_fills` | (new) a fill behind the caret's line (while focused) and behind named lines |
+| `fold_marker`, `fold_marker_color` | (new) what a folded range shows (default "⋯") and its color |
+| `line_count`, `text_scroll`, `first_visible_line`, `last_visible_line` | (new) read only: the logical lines, the scroll in pixels and the lines that show; and `line_rect(line)` below |
 | `folded_ranges` | `[(start, end), ...]` byte ranges drawn as "…" |
 | `show_whitespace` | draw spaces and tabs as marks |
 
@@ -466,6 +470,67 @@ editor.set(syntax_spans=[(0, 3, (0xB5, 0x3F, 0x8C, 0xFF))])  # "def"
 
 Its events — `input` and `change` — are on
 [Events and Input](events-and-input.md#text-input).
+
+### A code editor from a text input
+
+New: a text input has the hooks an editor needs, all native (nothing runs per frame in Python) and all
+off until set. Your tokenizer sets the spans; the engine shapes, paints and measures them.
+
+```python
+editor = window.create("text_input", text=source, multiline=True, wrap="none",
+                       font_family=tess_re.MONOSPACE_FONT_FAMILY, font_size=13,
+                       width=600, height=400)
+
+# Tokens: color from the highlighter, weight/italic/underline for the rest.
+editor.set(
+    syntax_spans=[(0, 3, (0xB5, 0x3F, 0x8C, 0xFF))],         # color only
+    style_spans=[(0, 3, {"weight": 700}),                    # "def" in bold
+                 (4, 7, {"color": (0x1F, 0x6F, 0xEB, 0xFF), "italic": True}),
+                 (9, 12, {"underline": True})],
+    current_line_fill=(0x00, 0x00, 0x00, 0x10),              # the caret's line
+    line_fills=[(41, (0xE5, 0x39, 0x35, 0x30))],             # e.g. an error line
+    fold_marker=" … ", fold_marker_color=(0x80, 0x80, 0x80, 0xFF),
+)
+```
+
+- **Spans** are in the same shaped layout as the text, so a bold span, which changes the letters'
+  widths, keeps the caret, the selection, clicks and the IME's area exactly where the text is
+  painted. Where `style_spans` and `syntax_spans` both color a byte, `style_spans` wins; for
+  overlapping `style_spans` the later one does. Offsets are UTF-8 bytes; a range outside the text
+  or inside a character is skipped when painting, never an error. Spans follow the text through
+  `show_whitespace` and folds. While an IME composition is in progress, a range that starts exactly
+  at the caret starts after the composition and does not style it.
+- **The current line** is the whole logical line the caret is on: all the rows of a wrapped line,
+  from the box's left edge to its right edge, under the selection and the text. It is drawn
+  **only while the input is focused**; `line_fills` are drawn focused or not, over it.
+- **Folds** keep `folded_ranges`: set the ranges, and `fold_marker` (a non-empty one-line string)
+  replaces the default "⋯", measured by the caret, clicks and `line_rect` like any text.
+
+**A gutter** is a column of numbers beside the input that follows its scroll. The input measures
+its own lines, so nothing here estimates a font:
+
+```python
+def draw_gutter(*_):
+    first, last = editor.get("first_visible_line"), editor.get("last_visible_line")
+    for line in range(first, last + 1):
+        rect = editor.line_rect(line)              # (y, height) in the editor's coordinates
+        if rect is not None:                       # None: a fold hides this line
+            numbers[line % len(numbers)].set(text=str(line + 1), y=rect[0], height=rect[1])
+editor.on("text_scroll", draw_gutter)              # x, y: the new offsets in pixels
+editor.on("change", draw_gutter)
+```
+
+| | |
+| --- | --- |
+| `editor.line_rect(line)` | `(y, height)` of logical line `line` (0-based) in the node's own coordinates, with padding, scroll and `vertical_align` in it. A line that wraps is the whole block of its rows. A fold moves later lines up; a line a fold hides (the fold swallows the line feed before it) is `None`. An `obscured` (password) input has no lines to measure: `None` for every line. A `line` outside `0` to `line_count - 1` raises `ValueError`. Right straight after `set(text=...)`, with no frame in between |
+| `get("line_count")` | The logical lines: one more than the line feeds, so `"a\n"` has 2 and an empty text 1 |
+| `get("text_scroll")` | `(x, y)` pixels the text is scrolled right and down |
+| `get("first_visible_line")`, `get("last_visible_line")` | The first and last logical lines whose block intersects the content box, hidden lines skipped; a half-visible line counts. `0` and `0` for an empty text; if no block intersects the box, both are the line nearest its top |
+| `on("text_scroll", fn)` | Fires when the text's offsets change from any cause (wheel, caret following, `set`, a scrollbar drag, an edit); `event.x`, `event.y` are the new offsets, `event.old_value`/`event.new_value` the `(x, y)` before and after. At most once a frame or call, and not when nothing moved |
+
+`line_rect` and the visible lines share one measurement that is kept until the text, the font, the
+spans' weights, the folds or the width change, so a gutter asking for every visible line shapes
+the text once.
 
 ## Terminal
 

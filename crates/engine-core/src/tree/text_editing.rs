@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// New: a watched text input's scroll offsets changed (`Tree::take_text_scroll_changes`):
+/// `(input, old, new)`, each offset `(x, y)` in pixels.
+pub type TextScrollChange = (NodeId, (f64, f64), (f64, f64));
+
 /// #288: a question about the rows a text input's shaped text shows, which `engine-core`
 /// (with no font) puts to whatever the window installed (`Tree::set_field_rows`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -188,6 +192,56 @@ impl Tree {
         if moved {
             self.dirty = true;
         }
+    }
+
+    /// New: starts (or, with `false`, stops) reporting text input `id`'s scroll offsets through
+    /// `take_text_scroll_changes`. A node that is not a text input is not watched. Watching a
+    /// node again keeps what was last reported for it.
+    pub fn watch_text_scroll(&mut self, id: NodeId, on: bool) {
+        if !on {
+            self.text_scroll_watch.remove(&id);
+        } else if let Some(NodeKind::TextField(state)) = self.nodes.get(id).map(|n| &n.kind) {
+            let offsets = (
+                state.horizontal_scroll_offset.current,
+                state.scroll_offset.current,
+            );
+            self.text_scroll_watch.entry(id).or_insert(offsets);
+        }
+    }
+
+    /// New: every watched text input whose scroll offsets changed since this was last asked, as
+    /// `(input, old, new)`, each `(x, y)` -- by comparison, as `take_scroll_changes` does, so no cause is missed: the
+    /// wheel, the caret following, `set`, a thumb drag, an edit. Inputs since removed are dropped.
+    pub fn take_text_scroll_changes(&mut self) -> Vec<TextScrollChange> {
+        let mut changes = Vec::new();
+        if self.text_scroll_watch.is_empty() {
+            return changes;
+        }
+        self.text_scroll_watch.retain(|&id, _| {
+            matches!(
+                self.nodes.get(id).map(|n| &n.kind),
+                Some(NodeKind::TextField(_))
+            )
+        });
+        let mut watched: Vec<NodeId> = self.text_scroll_watch.keys().copied().collect();
+        // A fixed order, so two inputs that moved together report the same way every time.
+        watched.sort_by_key(|&id| node_id_as_u64(id));
+        for id in watched {
+            let Some(NodeKind::TextField(state)) = self.nodes.get(id).map(|n| &n.kind) else {
+                continue;
+            };
+            let now = (
+                state.horizontal_scroll_offset.current,
+                state.scroll_offset.current,
+            );
+            if let Some(reported) = self.text_scroll_watch.get_mut(&id)
+                && *reported != now
+            {
+                changes.push((id, *reported, now));
+                *reported = now;
+            }
+        }
+        changes
     }
 
     pub(super) fn dispatch_text_field_key(

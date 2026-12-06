@@ -362,6 +362,51 @@ fn focusing_a_text_input_damages_it_for_the_caret() {
     ));
 }
 
+/// New: each code-editor hook of a text input repaints it when set, changed or cleared.
+#[test]
+fn setting_a_code_editor_hook_of_a_text_input_damages_it() {
+    let mut s = Scene::new();
+    let field = s.add(
+        s.root,
+        NodeKind::TextField(Box::new(TextFieldState::new(
+            "a\nbb\nccc",
+            "Roboto",
+            400.0,
+            14.0,
+        ))),
+        20.0,
+        200.0,
+        120.0,
+        60.0,
+    );
+    s.settle();
+    let hooks: [&dyn Fn(&mut engine_core::EditorHooks); 5] = [
+        &|h| {
+            h.style_spans = vec![engine_core::FieldSpan {
+                range: 0..1,
+                weight: Some(700.0),
+                ..Default::default()
+            }]
+        },
+        &|h| h.current_line_fill = Some(RED),
+        &|h| h.line_fills = vec![(1, BLUE)],
+        &|h| h.fold_marker = Some("..".to_string()),
+        &|h| h.fold_marker_color = Some(RED),
+    ];
+    for hook in hooks {
+        if let NodeKind::TextField(state) = &mut s.tree.get_mut(field).unwrap().kind {
+            state.edit_hooks(hook);
+        }
+        assert!(covers(&s.frame(), Rect::new(20.0, 200.0, 140.0, 260.0)));
+        // Unchanged, the next frame has nothing to repaint.
+        assert_eq!(s.frame(), Damage::None, "a settled input repaints nothing");
+        if let NodeKind::TextField(state) = &mut s.tree.get_mut(field).unwrap().kind {
+            state.edit_hooks(|h| *h = Default::default());
+        }
+        assert!(covers(&s.frame(), Rect::new(20.0, 200.0, 140.0, 260.0)));
+    }
+}
+
 #[test]
 fn a_new_image_frame_damages_the_image() {
     let frame = |byte: u8| peniko::ImageData {

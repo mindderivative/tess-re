@@ -250,6 +250,37 @@ pub(crate) fn field_caret_rect(
     }))
 }
 
+/// New: the block of logical line `line` of text input `id` as `(y, height)` in the node's
+/// coordinates: `None` if the input is gone, `Some(None)` for a line a fold hides.
+pub(crate) fn field_line_rect(
+    tree: &Rc<RefCell<Tree>>,
+    id: NodeId,
+    line: usize,
+) -> Option<Option<(f64, f64)>> {
+    let tree = tree.borrow();
+    let at = field_placement(&tree, id)?;
+    let NodeKind::TextField(state) = &tree.get(id)?.kind else {
+        return None;
+    };
+    Some(crate::shaper::with(|shaper| {
+        shaper.field_line_rect(id, state, at, line)
+    }))
+}
+
+/// New: the first and last logical lines of text input `id` that show in its content box.
+pub(crate) fn field_visible_lines(tree: &Rc<RefCell<Tree>>, id: NodeId) -> Option<(usize, usize)> {
+    let tree = tree.borrow();
+    let at = field_placement(&tree, id)?;
+    let NodeKind::TextField(state) = &tree.get(id)?.kind else {
+        return None;
+    };
+    let top = f64::from(tree.layout(id).padding.top);
+    let (_, height) = content_box(&tree, id);
+    Some(crate::shaper::with(|shaper| {
+        shaper.field_visible_lines(id, state, at, (top, top + f64::from(height)))
+    }))
+}
+
 /// 0.5.6 (#165): the rectangles of `start..end` of text input `id`'s text.
 pub(crate) fn field_range_rects(
     tree: &Rc<RefCell<Tree>>,
@@ -486,6 +517,15 @@ pub(crate) fn process(
             |e| e.href = Some(click.href),
         );
     }
+    // New: and the scroll that following gave an input.
+    crate::listeners::fire_text_scroll_changes(
+        &crate::event::NodeContext {
+            tree: &handles.tree,
+            handlers: &handles.handlers,
+            completions: &handles.completions,
+        },
+        py,
+    );
     // 0.5.6 (#165): a click or drag in a text input moved its caret.
     crate::listeners::fire_caret_changes(
         &crate::event::NodeContext {
