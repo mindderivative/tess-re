@@ -1698,6 +1698,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn outline_when_inactive(&self) -> bool` |  |
 | `fn overlay_meta(&self, id: NodeId) -> Option<&OverlayMeta>` | Returns the settings of an open overlay, if the node is one. |
 | `fn pointer_capture(&self) -> Option<NodeId>` | Returns the node that currently captures pointer events, if any. |
+| `fn pointer_over_scrollbar(&self) -> bool` | Whether the pointer is over a scrollbar thumb (its hit area) or is dragging one. |
 | `fn position_overlay_over(&mut self, content: NodeId, rect: Rect)` | Positions an overlay's content so it covers a given rectangle. |
 | `fn reduced_motion(&self) -> bool` | Whether motion is reduced: the window's own say (`Window.reduced_motion`) if it has one, else the OS's. |
 | `fn reduced_motion_override(&self) -> Option<bool>` | The window's own say, if it has one. |

@@ -691,6 +691,19 @@ impl Tree {
         moved
     }
 
+    /// Whether the pointer is over a scrollbar thumb (its hit area) or is dragging one. A scrollbar
+    /// is the engine's own control: the pointer over it is the arrow, whatever shape the node that
+    /// carries it (a text input's I-beam, say) asks for over its text.
+    pub fn pointer_over_scrollbar(&self) -> bool {
+        self.scrollbar_hover.is_some()
+            || self.dragging.is_some_and(|id| {
+                self.nodes
+                    .get(id)
+                    .and_then(|node| node.kind.scroller())
+                    .is_some_and(|scroller| scroller.bar().drag_anchor.is_some())
+            })
+    }
+
     /// 0.6.11: the thumb of a scroller the pointer is over -- its hit area, the
     /// nearest scroller first -- walking up from `from`, the node under it.
     fn scrollbar_under(&self, from: Option<NodeId>, point: Point) -> Option<(NodeId, ScrollAxis)> {

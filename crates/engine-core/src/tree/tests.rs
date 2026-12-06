@@ -9797,6 +9797,25 @@ mod two_axis_scroll {
     }
 
     #[test]
+    fn the_pointer_is_over_a_scrollbar_on_its_thumb_and_through_a_drag_of_it() {
+        let (mut tree, view, _) = both_view((200.0, 100.0), (800.0, 400.0));
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        move_to(&mut tree, view, 50.0, 50.0, t0);
+        assert!(!tree.pointer_over_scrollbar(), "over the content");
+        move_to(&mut tree, view, 194.0, 18.0, t0 + ms(10));
+        assert!(tree.pointer_over_scrollbar(), "over the thumb");
+        press(&mut tree, view, 194.0, 18.0, t0 + ms(20));
+        move_to(&mut tree, view, 60.0, 60.0, t0 + ms(30));
+        assert!(
+            tree.pointer_over_scrollbar(),
+            "a drag that has left the thumb is still the bar's"
+        );
+        release(&mut tree, view, 60.0, 60.0, t0 + ms(40));
+        assert!(!tree.pointer_over_scrollbar(), "released away from it");
+    }
+
+    #[test]
     fn a_thumb_with_no_other_to_fade_keeps_the_ticker_busy_only_while_it_moves() {
         let (mut tree, view, _) = both_view((200.0, 100.0), (800.0, 400.0));
         let t0 = Instant::now();

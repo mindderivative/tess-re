@@ -639,6 +639,10 @@ impl GpuState {
 /// M94: the pointer shape for `position` -- the capturing node's, or the
 /// node under the pointer's, or the nearest ancestor's that sets one.
 fn cursor_at(tree: &Tree, root: NodeId, position: Point) -> Cursor {
+    // A scrollbar thumb (or a drag of one) is the arrow, not the I-beam or whatever its node asks for.
+    if tree.pointer_over_scrollbar() {
+        return Cursor::Default;
+    }
     let mut current = tree
         .pointer_capture()
         .or_else(|| tree.hit_test(root, position));
