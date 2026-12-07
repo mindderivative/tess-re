@@ -244,6 +244,11 @@ pub struct Tree {
     /// Whether the last primary press was taken by a scrollbar (a thumb, a lane or an arrow):
     /// what is under the bar then does not take the press.
     scrollbar_pressed: bool,
+    /// The text input a primary press has just focused, until the text interaction that
+    /// follows the press has put its caret where the pointer was (`end_text_press`). Its
+    /// scroll is not made to follow its caret meanwhile: the caret is where it was, not where
+    /// the press puts it, and following it would scroll the text under the pointer.
+    text_press: Option<NodeId>,
     /// 0.5.4 (#150): how many `Image` and `Svg` nodes the tree holds, so a
     /// per-frame consumer of them can skip scanning a tree that has none.
     image_count: usize,
@@ -388,6 +393,7 @@ impl Tree {
             virtual_list_count: 0,
             terminal_count: 0,
             scrollbar_pressed: false,
+            text_press: None,
             image_count: 0,
             text_field_count: 0,
             svg_count: 0,
@@ -1133,6 +1139,21 @@ impl Tree {
     /// whatever sits under the bar (a terminal's cell selection) is not to start from it.
     pub fn scrollbar_pressed(&self) -> bool {
         self.scrollbar_pressed
+    }
+
+    /// Whether a primary press has just focused text input `id` and has not placed its caret yet.
+    /// Until `end_text_press` its scroll stays what the pointer is over: the text interaction
+    /// that resolves the press (`engine-py`, which has the text renderer) runs after the
+    /// listeners of the focus, and one of them asking for the input's scroll must not make the
+    /// input follow the old caret.
+    pub fn text_press_pending(&self, id: NodeId) -> bool {
+        self.text_press == Some(id)
+    }
+
+    /// Ends `text_press_pending`: the press has placed its caret, or placed none.
+    /// The input follows its caret again.
+    pub fn end_text_press(&mut self) {
+        self.text_press = None;
     }
 
     /// 0.5.4 (#116): how many nodes the tree holds.

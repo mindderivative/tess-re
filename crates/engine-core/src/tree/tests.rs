@@ -4746,6 +4746,71 @@ fn pointer_right_click_on_a_text_field_also_moves_focus_there() {
     );
 }
 
+/// A primary press that gives a text input the focus leaves it waiting for the caret the press
+/// places (`text_press_pending`), so what runs between the two (a `focus` listener asking for
+/// the input's scroll) does not scroll the text to the old caret under the pointer.
+#[test]
+fn a_primary_press_that_focuses_a_text_input_holds_its_caret_follow_until_the_press_ends() {
+    fn scene() -> (Tree, NodeId, NodeId) {
+        let mut tree = Tree::new();
+        let size = Style {
+            size: Size {
+                width: length(120.0),
+                height: length(24.0),
+            },
+            ..Default::default()
+        };
+        let (_, _, root_paint) = leaf(0.0, 0.0);
+        let root = tree.insert(NodeKind::Container, size.clone(), root_paint);
+        let field = tree.insert(
+            NodeKind::TextField(Box::new(TextFieldState::new("hi", "Roboto", 400.0, 16.0))),
+            size,
+            PaintProperties::new(Color::from_rgba8(0xEE, 0xEE, 0xEE, 0xFF), 0.0, 1.0),
+        );
+        tree.add_child(root, field);
+        tree.compute_layout(
+            root,
+            Size {
+                width: AvailableSpace::Definite(120.0),
+                height: AvailableSpace::Definite(24.0),
+            },
+        );
+        (tree, root, field)
+    }
+    let press = |button| InputEvent::PointerPressed {
+        position: Point::new(10.0, 10.0),
+        button,
+    };
+
+    let (mut tree, root, field) = scene();
+    assert!(!tree.text_press_pending(field));
+    tree.dispatch(root, press(PointerButton::Primary), Instant::now());
+    assert_eq!(tree.focused(), Some(field));
+    assert!(
+        tree.text_press_pending(field),
+        "the press has not placed its caret yet"
+    );
+    tree.end_text_press();
+    assert!(!tree.text_press_pending(field));
+
+    // Already focused: nothing to wait for.
+    tree.dispatch(root, press(PointerButton::Primary), Instant::now());
+    assert!(!tree.text_press_pending(field));
+
+    // A right-click focuses it but places no caret: no wait.
+    let (mut tree, root, field) = scene();
+    tree.dispatch(root, press(PointerButton::Secondary), Instant::now());
+    assert_eq!(tree.focused(), Some(field));
+    assert!(!tree.text_press_pending(field));
+
+    // Focus moving on ends the wait.
+    let (mut tree, root, field) = scene();
+    tree.dispatch(root, press(PointerButton::Primary), Instant::now());
+    assert!(tree.text_press_pending(field));
+    tree.clear_focus();
+    assert!(!tree.text_press_pending(field));
+}
+
 #[test]
 fn pointer_press_on_a_non_text_field_does_not_move_focus() {
     let mut tree = Tree::new();

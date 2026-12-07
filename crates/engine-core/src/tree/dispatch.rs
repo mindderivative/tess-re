@@ -286,6 +286,21 @@ impl Tree {
                         focus_target.filter(|&target| !self.in_unselectable_item(target));
                     let focus_transition =
                         focus_target.and_then(|target| self.set_focus_to(target));
+                    // A primary press that gave a text input the focus is about to put its
+                    // caret under the pointer (the text interaction after this dispatch, which
+                    // needs the text renderer). Until then the caret is where it was, and a
+                    // listener of the focus that asks for the input's scroll must not see the
+                    // text scrolled to it: it would move under the pointer, and the press would
+                    // land on another line (`text_press_pending`).
+                    if button == PointerButton::Primary
+                        && let Some((_, Some(new))) = focus_transition
+                        && matches!(
+                            self.nodes.get(new).map(|n| &n.kind),
+                            Some(NodeKind::TextField(_))
+                        )
+                    {
+                        self.text_press = Some(new);
+                    }
                     match focus_transition {
                         Some((old, new)) => DispatchOutcome::FocusChanged { old, new },
                         None => DispatchOutcome::None,

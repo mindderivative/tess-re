@@ -1666,6 +1666,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn detach_collectible(&mut self, id: NodeId)` | Detaches a node from its parent and keeps it alive until it is collected. |
 | `fn dispatch(&mut self, root: NodeId, event: InputEvent, now: Instant) -> DispatchOutcome` | Handles one input event for a root and returns what the host must act on. |
 | `fn edit_state_layer(&mut self, id: NodeId, edit: impl FnOnce(&mut StateLayer))` | Edits `id`'s state layers through `edit` (given the existing ones, or fresh defaults, with which a node starts having any) and looks at them again… |
+| `fn end_text_press(&mut self)` | Ends `text_press_pending`: the press has placed its caret, or placed none. |
 | `fn extend_static_selection(&mut self, key: Key) -> bool` | `extend_static_selection_by` by one character. |
 | `fn extend_static_selection_by(&mut self, key: Key, by_word: bool) -> bool` | Shift+Left, Shift+Right, Shift+Home or Shift+End in static text (`by_word`: with Ctrl, Left and Right move a word): moves the selection's focus end… |
 | `fn extend_terminal_selection(&mut self, id: NodeId, row: u16, col: u16) -> bool` | Moves the end of a terminal selection to a cell, growing the selection. |
@@ -1803,6 +1804,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn text_field_selected_text(&self, field: NodeId) -> Option<String>` | Returns the text selected in a text field, if any. |
 | `fn text_link_at(&self, id: NodeId, offset: usize) -> Option<&str>` | The link at byte `offset` of text node `id` (the last span covering it that has one), if any. |
 | `fn text_nodes_needing_access_lines(&self) -> Vec<NodeId>` | The text nodes that are exposed as text containers, which are the ones `set_text_access_lines` wants lines for. |
+| `fn text_press_pending(&self, id: NodeId) -> bool` | Whether a primary press has just focused text input `id` and has not placed its caret yet. |
 | `fn text_selected_text(&self, id: NodeId) -> Option<String>` | The selected text of text node `id`, if any is selected. |
 | `fn tick_all(&mut self, now: Instant) -> (bool, Vec<CompletionHandle>)` | Advances every animation to the given time and returns finished ones. |
 | `fn try_add_child(&mut self, parent: NodeId, child: NodeId) -> bool` | Attaches a child under a parent unless that would create a cycle. |

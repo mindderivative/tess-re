@@ -166,7 +166,15 @@ pub(crate) fn follow_fields(tree: &Rc<RefCell<Tree>>, text: &mut TextRenderer) {
                 continue;
             };
             if state.follows_caret(tree.focused() == Some(id)) {
-                text.follow_caret(state, content_box(&tree, id))
+                // A press that just focused the input has not placed its caret yet: the scroll
+                // stays what the pointer is over, and follows the caret the press gives it
+                // (a `focus` listener that reads `text_scroll` or `line_rect` comes through
+                // here, before the press is resolved).
+                if tree.text_press_pending(id) {
+                    None
+                } else {
+                    text.follow_caret(state, content_box(&tree, id))
+                }
             } else if state.resets_when_unfocused()
                 && (state.horizontal_scroll_offset.current != 0.0
                     || state.scroll_offset.current != 0.0)
@@ -497,6 +505,8 @@ pub(crate) fn process(
             }
         }
     }
+    // The press is resolved: from here on the input follows its caret.
+    handles.tree.borrow_mut().end_text_press();
     // 0.5.4 (#154): Shift+Up and Shift+Down in static text.
     text_key_input(event, &handles.tree, text);
     // #285: an edit, a key or a click moved a caret: scroll to keep it in view.
@@ -1844,5 +1854,124 @@ mod tests {
             scrolled > unscrolled,
             "scrolled content: line {scrolled} vs {unscrolled}"
         );
+    }
+
+    /// A wrapped multiline input of 60 lines, 100 px tall, scrolled to `scroll`, with its caret
+    /// at the end of the text (where `set(text=...)` leaves it) and no focus.
+    fn long_unfocused_field(
+        scroll: f64,
+    ) -> (std::rc::Rc<std::cell::RefCell<Tree>>, engine_core::NodeId) {
+        let mut tree = Tree::new();
+        let content = (0..60)
+            .map(|i| format!("line{i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut state = engine_core::TextFieldState::new(content, "Roboto", 400.0, 14.0);
+        state.multiline = true;
+        state.wrap = Some(true);
+        state.scroll_offset.current = scroll;
+        let field = tree.insert(
+            NodeKind::TextField(Box::new(state)),
+            Style {
+                size: Size {
+                    width: length(200.0),
+                    height: length(100.0),
+                },
+                ..Default::default()
+            },
+            PaintProperties::new(Color::from_rgba8(0, 0, 0, 255), 0.0, 1.0),
+        );
+        tree.compute_layout(
+            field,
+            Size {
+                width: AvailableSpace::Definite(200.0),
+                height: AvailableSpace::Definite(100.0),
+            },
+        );
+        (std::rc::Rc::new(std::cell::RefCell::new(tree)), field)
+    }
+
+    fn scroll_of(tree: &std::rc::Rc<std::cell::RefCell<Tree>>, field: engine_core::NodeId) -> f64 {
+        let tree = tree.borrow();
+        let Some(NodeKind::TextField(state)) = tree.get(field).map(|n| &n.kind) else {
+            unreachable!()
+        };
+        state.scroll_offset.current
+    }
+
+    /// The first click in an input that has not had the focus: the press focuses it, a `focus`
+    /// listener may ask for its scroll (`text_scroll`, `line_rect`: `follow_fields`) before the
+    /// press has put the caret under the pointer, and that used to scroll the text to the old
+    /// caret (the end of a text just set), so the click landed on another line than the one
+    /// pressed, and the text jumped. The press is resolved against what was painted, and the
+    /// input follows its caret again once it is.
+    #[test]
+    fn the_first_click_in_an_unfocused_input_lands_where_it_was_pressed_whatever_the_focus_reads() {
+        let pressed = Point::new(5.0, 50.0);
+        // What a click on an input that is already focused does: the line under the pointer.
+        let (reference, field) = long_unfocused_field(300.0);
+        let mut text = engine_render::TextRenderer::new();
+        let mut drags = (None, None);
+        text_pointer_input(
+            &press(pressed),
+            &reference,
+            field,
+            &mut text,
+            &mut drags.0,
+            &mut drags.1,
+            &mut TextClicks::default(),
+            std::time::Instant::now(),
+        );
+        let expected = state_of_field(&reference, field);
+        assert!(expected > 100, "the click is far down the text: {expected}");
+
+        // The first click: dispatch focuses the input, the listener asks for its scroll, then
+        // the text interaction places the caret.
+        let (tree, field) = long_unfocused_field(300.0);
+        let outcome = tree
+            .borrow_mut()
+            .dispatch(field, press(pressed), std::time::Instant::now());
+        assert_eq!(
+            outcome,
+            engine_core::DispatchOutcome::FocusChanged {
+                old: None,
+                new: Some(field)
+            }
+        );
+        assert!(tree.borrow().text_press_pending(field));
+        follow_fields(&tree, &mut text);
+        assert_eq!(
+            scroll_of(&tree, field),
+            300.0,
+            "the text did not move under the pointer"
+        );
+        let mut drags = (None, None);
+        text_pointer_input(
+            &press(pressed),
+            &tree,
+            field,
+            &mut text,
+            &mut drags.0,
+            &mut drags.1,
+            &mut TextClicks::default(),
+            std::time::Instant::now(),
+        );
+        assert_eq!(
+            state_of_field(&tree, field),
+            expected,
+            "the caret is under the pointer"
+        );
+        tree.borrow_mut().end_text_press();
+        follow_fields(&tree, &mut text);
+        assert_eq!(
+            scroll_of(&tree, field),
+            300.0,
+            "the caret is in view: the text stays"
+        );
+
+        // And the input follows its caret again from here on.
+        tree.borrow_mut().set_text_field_cursor(field, 0);
+        follow_fields(&tree, &mut text);
+        assert!(scroll_of(&tree, field) < 1.0, "a moved caret is followed");
     }
 }
