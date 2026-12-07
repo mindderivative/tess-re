@@ -392,13 +392,30 @@ padding, so ten screens of text is a thumb of a tenth of the lane (32 px if that
 | Page Up, Page Down | left to the scroll view around it | as many rows as the box shows, keeping the column; at the first or last row to the start or end |
 | Ctrl+Home, Ctrl+End | the start and end of the whole text | the same |
 | Ctrl+Left, Ctrl+Right | by word (a run of letters and digits, or of punctuation, then the spaces after it) | the same |
-| Ctrl+Backspace, Ctrl+Delete | delete back to the start of the word, or on to the next | the same |
+| Ctrl+Backspace, Ctrl+Delete | delete a token back or forward, never past a line break except as below; see "Deleting a word" below | the same |
 | Shift with any of these | extends the selection from its fixed end: it shrinks when the direction reverses and, past the end, selects on the other side | the same, by row |
 | Insert | toggles overwrite mode (below) | the same |
 
 Backspace and Delete remove one character before and after the caret, or the selection; at the
 start of a row they remove the last character of the row above (the space a wrap fell on, or the line
 break, which joins two lines), and nothing at the very start or end of the text.
+
+**Deleting a word.** Ctrl+Backspace and Ctrl+Delete delete to the next token boundary, as a code editor
+does. A token is a run of one kind of character: letters, digits and the underscore; spaces; or any other
+characters (`===`, `.`, `->`). A selection is deleted instead, as with Backspace.
+
+- *Ctrl+Backspace*: at the start of a line, only the line feed before it (the line joins the one above and
+  the word before it stays). Otherwise the spaces right before the caret and then the token before them, never
+  past the start of the line; if only spaces are before the caret on the line, those.
+- *Ctrl+Delete*: at the end of a line (the next character is a line feed), the line feed, the spaces that begin
+  the next line and its first token, so one press does not leave a dangling join (an empty next line is just
+  the line feed). Otherwise the spaces after the caret and then the token after them, never past the end of
+  the line; if only spaces are left on the line, those.
+
+A single-line input has no line breaks, so it deletes a space run and a token each time. Shift changes
+nothing here: Shift+Backspace and Shift+Delete are plain Backspace and Delete. The `folded_ranges`,
+`syntax_spans` and `style_spans` move with the edit like with any other. A layer surface sends the same events
+as a window does.
 
 **The column is held** across a run of Up, Down, Page Up and Page Down, so passing a short row
 does not lose it. **A `wrap` of either value** gives the multiline input these exact row keys

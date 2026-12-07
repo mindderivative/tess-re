@@ -261,7 +261,7 @@ def test_ctrl_backspace_and_ctrl_delete_remove_a_word():
     window, node = field("hello world foo")
     place(node, 6)
     press(window, "delete", ctrl=True)
-    assert node.get("text") == "hello foo"
+    assert node.get("text") == "hello  foo", "the word after the caret, not the space after it"
     window, node = field("hello world")
     place(node, 2, 7)
     press(window, "backspace", ctrl=True)

@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use engine_core::{InputEvent, PointerButton, ScrollDelta, TouchPhase, ctrl_shortcut};
+use engine_core::{InputEvent, PointerButton, ScrollDelta, TouchPhase};
 use peniko::kurbo::Point;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
 use smithay_client_toolkit::seat::relative_pointer::{
@@ -1212,45 +1212,11 @@ impl State {
         let keysym = xkb.keysym(code);
         let text = xkb.utf8(code);
         let modifiers = xkb.modifiers();
-        let shift = modifiers.shift;
-        let mut events = Vec::new();
-        if let Some(name) = layer_keys::key_name(keysym, &text) {
-            events.push(InputEvent::Key {
-                name,
-                pressed,
-                repeat,
-            });
-        }
-        if let Some(key) = layer_keys::engine_key(keysym) {
-            events.push(if pressed {
-                InputEvent::KeyPressed { key, shift }
-            } else {
-                InputEvent::KeyReleased { key, shift }
-            });
-        } else if pressed
-            && modifiers.ctrl
-            && let Some(letter) = ascii_letter(keysym)
-            && let Some(event) = ctrl_shortcut(letter, shift)
-        {
-            events.push(event);
-        } else if pressed
-            && modifiers.types_text()
-            && !text.is_empty()
-            && !text.chars().any(char::is_control)
-        {
-            events.push(InputEvent::TextInput(text));
-        }
+        let events = layer_keys::key_events(keysym, &text, modifiers, pressed, repeat);
         for event in events {
             self.input(id, event);
         }
     }
-}
-
-fn ascii_letter(keysym: u32) -> Option<char> {
-    u8::try_from(keysym)
-        .ok()
-        .map(char::from)
-        .filter(char::is_ascii_alphabetic)
 }
 
 fn button_of(code: u32) -> Option<PointerButton> {

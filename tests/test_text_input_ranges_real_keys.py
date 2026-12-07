@@ -142,11 +142,14 @@ CASES = [
     ("type-over-a-selection", BASE, (3, 7), (3, 7), (4, 6), 5, 1, typed("XY"), "aXYef\ngh", (3, 5), (3, 5), (3, 4)),
     # Ctrl+Backspace and Ctrl+Delete delete a word, and the ranges move with that edit.
     ("ctrl-backspace-after-a-span", WORDS, (8, 15), (4, 7), (12, 15), 7, None, ctrl_backspace, "foo \nbaz qux\nend", (5, 12), None, (9, 12)),
-    ("ctrl-backspace-at-the-fold-start", WORDS, (8, 15), (4, 7), (12, 15), 8, None, ctrl_backspace, "foo baz qux\nend", (4, 11), None, (8, 11)),
+    # At a line start only the line feed goes (the line joins the one above); the word before it stays.
+    ("ctrl-backspace-at-the-fold-start-joins-the-line", WORDS, (8, 15), (4, 7), (12, 15), 8, None, ctrl_backspace, "foo barbaz qux\nend", (7, 14), (4, 7), (11, 14)),
     ("ctrl-backspace-at-the-fold-end", WORDS, (8, 15), (4, 7), (12, 15), 15, None, ctrl_backspace, "foo bar\nbaz \nend", (8, 12), (4, 7), None),
-    ("ctrl-delete-before-everything", WORDS, (8, 15), (4, 7), (12, 15), 0, None, ctrl_delete, "bar\nbaz qux\nend", (4, 11), (0, 3), (8, 11)),
-    ("ctrl-delete-across-a-span-end", WORDS, (8, 15), (4, 7), (12, 15), 5, None, ctrl_delete, "foo bbaz qux\nend", (5, 12), (4, 5), (9, 12)),
-    ("ctrl-delete-at-the-fold-end", WORDS, (8, 15), (4, 7), (12, 15), 15, None, ctrl_delete, "foo bar\nbaz quxend", (8, 15), (4, 7), (12, 15)),
+    ("ctrl-delete-at-the-start", WORDS, (8, 15), (4, 7), (12, 15), 0, None, ctrl_delete, " bar\nbaz qux\nend", (5, 12), (1, 4), (9, 12)),
+    ("ctrl-delete-across-a-span-end", WORDS, (8, 15), (4, 7), (12, 15), 5, None, ctrl_delete, "foo b\nbaz qux\nend", (6, 13), (4, 5), (10, 13)),
+    # At a line end: the line feed and the next line's first token; the ranges before the edit stay.
+    ("ctrl-delete-at-the-fold-end-takes-the-next-line-start", WORDS, (8, 15), (4, 7), (12, 15), 15, None, ctrl_delete, "foo bar\nbaz qux", (8, 15), (4, 7), (12, 15)),
+    ("ctrl-delete-at-a-line-end-before-the-fold", WORDS, (8, 15), (4, 7), (12, 15), 7, None, ctrl_delete, "foo bar qux\nend", (7, 11), (4, 7), (8, 11)),
     # A selection goes first for Ctrl+Backspace as for Backspace.
     ("ctrl-backspace-with-a-selection", WORDS, (8, 15), (4, 7), (12, 15), 6, 2, ctrl_backspace, "for\nbaz qux\nend", (4, 11), (2, 3), (8, 11)),
 ]
@@ -185,7 +188,7 @@ def test_a_run_of_keys_keeps_every_range_on_its_text_and_none_empty():
     # Space at 3 -> the span 4..7 is after it; everything from there moves by 1.
     space(window)
     check(field, "foo  bar\nbaz qux\nend", (9, 16), (5, 8), (13, 16))
-    # Ctrl+Backspace at 4 removes "foo " plus the space typed (back over whitespace, then the word).
+    # Ctrl+Backspace at 4 removes the space before the caret and the word before it.
     ctrl_backspace(window)
     check(field, " bar\nbaz qux\nend", (5, 12), (1, 4), (9, 12))
     # End of the first line, then Enter: an insertion at 4 (the span's end is at 4: unchanged span,
@@ -248,19 +251,19 @@ def test_ctrl_delete_deletes_the_word_after_the_caret_and_plain_delete_one_chara
     window, field = plain("hello world", 0, **props)
     key(window, "delete")
     assert (field.get("text"), field.get("selection")) == ("ello world", (0, 0))
-    key(window, "delete", ctrl=True)
-    assert (field.get("text"), field.get("selection")) == ("world", (0, 0))
+    key(window, "delete", ctrl=True)  # the word only: the space after it stays
+    assert (field.get("text"), field.get("selection")) == (" world", (0, 0))
     key(window, "delete", ctrl=True)
     assert (field.get("text"), field.get("selection")) == ("", (0, 0))
 
 
-def test_ctrl_backspace_and_ctrl_delete_go_over_a_line_break_in_a_multiline_input():
+def test_ctrl_backspace_and_ctrl_delete_at_a_line_break_in_a_multiline_input():
     window, field = plain("first line\nsecond line", 11, multiline=True)  # the start of line 2
-    key(window, "backspace", ctrl=True)  # whitespace (the line feed), then the word "line"
-    assert field.get("text") == "first second line"
-    window, field = plain("first line\nsecond line", 10, multiline=True)  # the end of line 1
-    key(window, "delete", ctrl=True)  # whitespace only here: just the line feed goes
+    key(window, "backspace", ctrl=True)  # only the line feed: the word before it stays
     assert field.get("text") == "first linesecond line"
+    window, field = plain("first line\nsecond line", 10, multiline=True)  # the end of line 1
+    key(window, "delete", ctrl=True)  # the line feed and the first token of the next line
+    assert field.get("text") == "first line line"
 
 
 def test_the_ctrl_word_delete_is_the_ctrl_key_held_by_simulate_and_nothing_else():

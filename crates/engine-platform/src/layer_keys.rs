@@ -232,6 +232,58 @@ pub(crate) fn engine_key(keysym: u32) -> Option<engine_core::Key> {
     })
 }
 
+/// The engine events one key press or release on a layer surface produces, in order, as the
+/// `winit` path produces them for a window: the named key (`InputEvent::Key`), then the engine's
+/// own narrow key (`KeyPressed` or `KeyReleased`, with Shift) or, for Ctrl plus a letter, the
+/// clipboard or control shortcut, or, for a character, its text -- but no text for a chord with
+/// Ctrl, Alt or Meta held. Ctrl itself reaches the tree as `ModifiersChanged`, not here, so
+/// Ctrl+Backspace is a `KeyPressed` Backspace with Ctrl held.
+pub(crate) fn key_events(
+    keysym: u32,
+    text: &str,
+    modifiers: Modifiers,
+    pressed: bool,
+    repeat: bool,
+) -> Vec<engine_core::InputEvent> {
+    use engine_core::InputEvent;
+    let shift = modifiers.shift;
+    let mut events = Vec::new();
+    if let Some(name) = key_name(keysym, text) {
+        events.push(InputEvent::Key {
+            name,
+            pressed,
+            repeat,
+        });
+    }
+    if let Some(key) = engine_key(keysym) {
+        events.push(if pressed {
+            InputEvent::KeyPressed { key, shift }
+        } else {
+            InputEvent::KeyReleased { key, shift }
+        });
+    } else if pressed
+        && modifiers.ctrl
+        && let Some(letter) = ascii_letter(keysym)
+        && let Some(event) = engine_core::ctrl_shortcut(letter, shift)
+    {
+        events.push(event);
+    } else if pressed
+        && modifiers.types_text()
+        && !text.is_empty()
+        && !text.chars().any(char::is_control)
+    {
+        events.push(InputEvent::TextInput(text.to_string()));
+    }
+    events
+}
+
+fn ascii_letter(keysym: u32) -> Option<char> {
+    u8::try_from(keysym)
+        .ok()
+        .map(char::from)
+        .filter(char::is_ascii_alphabetic)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,5 +319,87 @@ mod tests {
         assert_eq!(engine_key(k::KP_Enter), Some(Key::Enter));
         assert_eq!(engine_key(k::a), None);
         assert_eq!(engine_key(k::F5), None);
+    }
+
+    #[test]
+    fn backspace_and_the_delete_keys_map_to_the_engines_keys() {
+        use engine_core::Key;
+        assert_eq!(engine_key(k::BackSpace), Some(Key::Backspace));
+        assert_eq!(engine_key(k::Delete), Some(Key::Delete));
+        assert_eq!(engine_key(k::KP_Delete), Some(Key::Delete));
+    }
+
+    #[test]
+    fn ctrl_backspace_and_ctrl_delete_are_a_key_press_and_no_text_as_on_a_window() {
+        use engine_core::{InputEvent, Key};
+        let ctrl = Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        };
+        // The text xkbcommon gives for BackSpace is the control character; Delete gives 0x7f.
+        for (keysym, text, name, key) in [
+            (k::BackSpace, "\u{8}", "backspace", Key::Backspace),
+            (k::Delete, "\u{7f}", "delete", Key::Delete),
+            (k::KP_Delete, "\u{7f}", "delete", Key::Delete),
+        ] {
+            assert_eq!(
+                key_events(keysym, text, ctrl, true, false),
+                vec![
+                    InputEvent::Key {
+                        name: name.to_string(),
+                        pressed: true,
+                        repeat: false
+                    },
+                    InputEvent::KeyPressed { key, shift: false },
+                ],
+                "{name} with Ctrl: the key, no text"
+            );
+        }
+        // Shift is carried (Shift+Backspace stays a plain Backspace for the tree); a repeat and a
+        // release keep the key.
+        let both = Modifiers {
+            ctrl: true,
+            shift: true,
+            ..Modifiers::default()
+        };
+        assert_eq!(
+            key_events(k::BackSpace, "\u{8}", both, true, true),
+            vec![
+                InputEvent::Key {
+                    name: "backspace".to_string(),
+                    pressed: true,
+                    repeat: true
+                },
+                InputEvent::KeyPressed {
+                    key: Key::Backspace,
+                    shift: true
+                },
+            ]
+        );
+        assert_eq!(
+            key_events(k::Delete, "\u{7f}", ctrl, false, false).last(),
+            Some(&InputEvent::KeyReleased {
+                key: Key::Delete,
+                shift: false
+            })
+        );
+    }
+
+    #[test]
+    fn a_chord_with_ctrl_types_no_text_and_a_plain_character_does() {
+        use engine_core::InputEvent;
+        let ctrl = Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        };
+        assert!(
+            !key_events(k::bracketleft, "[", ctrl, true, false)
+                .iter()
+                .any(|e| matches!(e, InputEvent::TextInput(_)))
+        );
+        assert!(
+            key_events(k::a, "a", Modifiers::default(), true, false)
+                .contains(&InputEvent::TextInput("a".to_string()))
+        );
     }
 }

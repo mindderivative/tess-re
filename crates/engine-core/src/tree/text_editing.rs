@@ -633,11 +633,11 @@ impl Tree {
                 }
                 let (start, end) = if key == Key::Backspace {
                     (
-                        word_start_before(&state.content, state.cursor),
+                        word_delete_start(&state.content, state.cursor),
                         state.cursor,
                     )
                 } else {
-                    (state.cursor, word_start_after(&state.content, state.cursor))
+                    (state.cursor, word_delete_end(&state.content, state.cursor))
                 };
                 if start == end {
                     return Some(DispatchOutcome::None);
@@ -1569,6 +1569,59 @@ fn word_start_before(content: &str, from: usize) -> usize {
     start
 }
 
+/// Whitespace that is not a line break: what a word delete skips without leaving the line.
+fn inline_space(c: char) -> bool {
+    c != '\n' && word_class(c) == 1
+}
+
+/// Ctrl+Backspace: where the deletion from `from` back starts. At the start of a line, only the
+/// line feed before it (the line joins the one above); otherwise the spaces right before the
+/// caret and then the token before them -- a run of word characters or a run of other
+/// punctuation -- never past the start of the line. Only spaces before the caret up to the line
+/// start: those go. A token is a run of one `word_class`.
+fn word_delete_start(content: &str, from: usize) -> usize {
+    let before = &content[..from];
+    if before.ends_with('\n') {
+        return from - 1;
+    }
+    let mut chars = before.char_indices().rev().peekable();
+    let mut start = from;
+    while let Some((i, _)) = chars.next_if(|&(_, c)| inline_space(c)) {
+        start = i;
+    }
+    let Some(&(_, last)) = chars.peek() else {
+        return start;
+    };
+    if last == '\n' {
+        return start;
+    }
+    let class = word_class(last);
+    while let Some((i, _)) = chars.next_if(|&(_, c)| word_class(c) == class) {
+        start = i;
+    }
+    start
+}
+
+/// Ctrl+Delete: where the deletion from `from` forward ends. At the end of a line (the next
+/// character is a line feed): the line feed, the spaces that start the next line and its first
+/// token, so one press never leaves a dangling join. Otherwise the spaces after the caret and
+/// then the token after them, never past the end of the line; with only spaces left, those.
+fn word_delete_end(content: &str, from: usize) -> usize {
+    let rest = &content[from..];
+    let mut chars = rest.char_indices().peekable();
+    if chars.next_if(|&(_, c)| c == '\n').is_some() && chars.peek().is_none() {
+        return from + 1;
+    }
+    while chars.next_if(|&(_, c)| inline_space(c)).is_some() {}
+    if let Some(&(_, first)) = chars.peek()
+        && first != '\n'
+    {
+        let class = word_class(first);
+        while chars.next_if(|&(_, c)| word_class(c) == class).is_some() {}
+    }
+    chars.peek().map_or(content.len(), |&(i, _)| from + i)
+}
+
 /// #288: the kind of a character for a double click: a word character (letters, digits, the
 /// underscore: Unicode ones too), a space, or any other ("special").
 fn click_class(c: char) -> u8 {
@@ -1696,5 +1749,113 @@ mod unit_tests {
             "\u{e9}\u{1f600}",
             "by character"
         );
+    }
+
+    #[test]
+    fn ctrl_backspace_deletes_the_spaces_and_the_token_before_the_caret_inside_a_line() {
+        let back = |text: &str, at: usize| word_delete_start(text, at);
+        assert_eq!(back("hello world", 11), 6, "mid-text, after a word");
+        assert_eq!(back("hello wor", 9), 6);
+        assert_eq!(back("hello world", 8), 6, "inside a word");
+        assert_eq!(
+            back("hello world", 6),
+            0,
+            "after a space: the space and the word"
+        );
+        assert_eq!(
+            back("hello   world", 8),
+            0,
+            "a run of spaces and the word before"
+        );
+        assert_eq!(back("a === b", 5), 2, "a run of punctuation is one token");
+        assert_eq!(back("a === b", 6), 2, "spaces, then the punctuation run");
+        assert_eq!(
+            back("foo_bar9", 8),
+            0,
+            "underscore and digits are word characters"
+        );
+        assert_eq!(back("foo.bar", 4), 3, "punctuation before a word");
+        assert_eq!(back("foo.bar", 3), 0);
+        assert_eq!(back("x", 0), 0);
+        assert_eq!(back("", 0), 0);
+        // Multibyte: by character, on boundaries.
+        let text = "na\u{ef}ve \u{4f60}\u{597d}";
+        assert_eq!(
+            back(text, text.len()),
+            7,
+            "two three-byte letters, one word"
+        );
+        assert_eq!(
+            back("\u{1f600}\u{1f600}", 8),
+            0,
+            "emoji are one punctuation run"
+        );
+    }
+
+    #[test]
+    fn ctrl_backspace_at_a_line_start_deletes_only_the_line_feed_and_never_crosses_one() {
+        let back = |text: &str, at: usize| word_delete_start(text, at);
+        assert_eq!(back("foo\nbar", 4), 3, "the line feed only");
+        assert_eq!(back("foo bar\n", 8), 7);
+        assert_eq!(back("foo\n\nbar", 5), 4, "an empty line goes alone");
+        assert_eq!(
+            back("foo\n  bar", 6),
+            4,
+            "spaces to the line start, not the line feed"
+        );
+        assert_eq!(
+            back("foo\n  bar", 9),
+            6,
+            "the word, not past the spaces before it"
+        );
+        assert_eq!(back("foo\nbar", 7), 4, "the word on its own line");
+        assert_eq!(back("foo  \n  ", 8), 6, "only spaces up to the line start");
+    }
+
+    #[test]
+    fn ctrl_delete_deletes_the_spaces_and_the_token_after_the_caret_inside_a_line() {
+        let fwd = |text: &str, at: usize| word_delete_end(text, at);
+        assert_eq!(fwd("hello world", 0), 5, "the word, not the space after it");
+        assert_eq!(fwd("hello world", 2), 5, "inside a word: the rest of it");
+        assert_eq!(fwd("hello world", 5), 11, "the space and the next word");
+        assert_eq!(fwd("hello   world foo", 5), 13);
+        assert_eq!(fwd("a === b", 1), 5, "spaces, then the punctuation run");
+        assert_eq!(fwd("a === b", 2), 5);
+        assert_eq!(fwd("foo.bar", 3), 4);
+        assert_eq!(fwd("foo   ", 3), 6, "only spaces left: they go");
+        assert_eq!(fwd("foo", 3), 3, "at the end: nothing");
+        assert_eq!(fwd("", 0), 0);
+        let text = "\u{4f60}\u{597d} na\u{ef}ve";
+        assert_eq!(fwd(text, 0), 6);
+        assert_eq!(fwd(text, 6), text.len());
+        assert_eq!(fwd("foo  \nbar", 3), 5, "stops at the line end");
+    }
+
+    #[test]
+    fn ctrl_delete_at_a_line_end_takes_the_line_feed_the_next_lines_spaces_and_its_first_token() {
+        let fwd = |text: &str, at: usize| word_delete_end(text, at);
+        assert_eq!(
+            fwd("foo\nbar baz", 3),
+            7,
+            "the line feed and the first token"
+        );
+        assert_eq!(
+            fwd("foo\n    bar baz", 3),
+            11,
+            "the next line's indentation too"
+        );
+        assert_eq!(
+            fwd("foo\n\nbar", 3),
+            4,
+            "an empty next line: only the line feed"
+        );
+        assert_eq!(
+            fwd("foo\n  \nbar", 3),
+            6,
+            "a blank next line: its spaces, not its line feed"
+        );
+        assert_eq!(fwd("foo\n", 3), 4, "a last empty line");
+        assert_eq!(fwd("foo\n== x", 3), 6, "a punctuation run is the token");
+        assert_eq!(fwd("foo\nbar\nbaz", 3), 7);
     }
 }
