@@ -563,6 +563,46 @@ editor.on("change", draw_gutter)
 spans' weights, the folds or the width change, so a gutter asking for every visible line shapes
 the text once.
 
+### Undo and redo
+
+New: `history=True` gives a text input an undo history of the edits the engine makes (typing, Enter, Tab,
+Space, Backspace, Delete, Ctrl+Backspace and Ctrl+Delete, paste, cut, an input method's commit, and
+overwrite mode). It is off by default, and while it is off nothing is recorded and Ctrl+Z is not bound,
+so an app with its own undo is unaffected.
+
+```python
+editor = window.create("text_input", multiline=True, history=True, width=600, height=400)
+# Ctrl+Z undoes, Ctrl+Shift+Z and Ctrl+Y redo; from code:
+if editor.get("can_undo"):
+    editor.undo()           # True if something was undone; `change` fires as for any edit
+editor.redo()
+editor.clear_history()      # e.g. after loading a file; set(text=...) of a different text does it too
+```
+
+**What one undo takes back.** An edit joins the one before it (so a run of typing is one undo step) unless:
+
+- it is of a different kind: typing, Backspace, Delete, a paste (or any commit of more than one
+  character) and a cut are kinds, and a paste and a cut never join anything; Backspace followed by Delete
+  (or the reverse) is a new step;
+- it types whitespace (a space, Tab or Enter) and the one before did not, or the other way round: so typing
+  `hello world` undoes as `world`, then the space, then `hello`; a run of typed whitespace is one step;
+- the caret or the selection is not where the last edit left it: an arrow key, Home, End, a click, a drag,
+  Shift+click or `set(selection=...)` since then ends the step;
+- 400 ms or more passed since the last edit (the window's clock, so `window.advance` drives it in tests);
+- an undo or redo happened since: the next edit always starts a new step.
+
+A new edit empties the redo stack. Undo and redo are not themselves recorded. Undo puts back the text
+**and the selection as it was before the step's first edit** (so undoing a typed-over selection selects it
+again); redo puts back the selection from after its last edit, clamped to the text and to character
+boundaries. `folded_ranges`, `syntax_spans` and `style_spans` move with undo and redo exactly as they do with
+any edit, so a range that lay wholly inside text an edit deleted stays dropped when that deletion is undone
+(re-set the ranges from the app, as after any edit). A `read_only` input takes no undo.
+The history keeps at most 1000 steps and 4 MiB of edited text,
+dropping the oldest.
+
+Undo and redo fire `change` (the text before and after) and `caret_move`; they fire no `input`, which is for
+typed text.
+
 ## Terminal
 
 A `"terminal"` runs a shell on a pseudo-terminal and emulates its screen:

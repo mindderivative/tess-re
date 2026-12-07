@@ -16,7 +16,9 @@ use crate::node_layout::lookup;
 use crate::node_props::{color_to_py, parse_color, parse_non_negative};
 
 /// Every kind-specific property this module handles, in error order.
-pub(crate) const KIND_PROPS: [&str; 59] = [
+pub(crate) const KIND_PROPS: [&str; 60] = [
+    // New: undo and redo of a text input's edits, opt in.
+    "history",
     "text",
     "font_family",
     "font_weight",
@@ -412,7 +414,7 @@ fn applies(name: &str) -> (&'static str, fn(&NodeKind) -> bool) {
         "wrap" | "overflow" => ("a text or text_input", text_like),
         "multiline" | "overwrite" | "tab_navigates" | "show_whitespace" | "syntax_spans"
         | "folded_ranges" | "selection_start" | "selection_end" | "style_spans"
-        | "current_line_fill" | "line_fills" | "fold_marker" | "fold_marker_color" => {
+        | "current_line_fill" | "line_fills" | "fold_marker" | "fold_marker_color" | "history" => {
             ("a text_input", text_input)
         }
         "selection" => ("a text, text_input or terminal", selectable),
@@ -520,6 +522,8 @@ fn parse_known(
                     state.cursor = text.len();
                     state.selection_anchor = None;
                     state.content = text;
+                    // A different text is a new document: there is nothing to undo back to.
+                    state.clear_history();
                 }
                 _ => {}
             })
@@ -761,6 +765,14 @@ fn parse_known(
             })
         }
         // #288: overwrite mode; the Insert key toggles it and fires `overwrite_change`.
+        "history" => {
+            let on = boolean(value, name)?;
+            change(move |node| {
+                if let NodeKind::TextField(state) = &mut node.kind {
+                    state.set_history(on);
+                }
+            })
+        }
         "overwrite" => {
             let on = boolean(value, name)?;
             change(move |node| {
@@ -1574,6 +1586,7 @@ fn read_known(name: &str, kind: &NodeKind, py: Python<'_>) -> PyResult<Py<PyAny>
             }
             to_py(out, py)
         }
+        ("history", NodeKind::TextField(s)) => to_py(s.history.is_some(), py),
         ("current_line_fill", NodeKind::TextField(s)) => match s.current_line_fill() {
             Some(color) => color_to_py(color, py),
             None => Ok(py.None()),

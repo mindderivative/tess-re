@@ -2055,6 +2055,8 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
         folded_ranges,
         // 0.6.17: hashed below.
         editor: _,
+        // New: the undo stacks paint nothing.
+        history: _,
         // Where Up/Down aim; the caret's drawn position is `cursor`.
         goal_column: _,
         scroll_offset,

@@ -915,14 +915,65 @@ impl Tree {
     pub fn cut_text_field_selection(&mut self, field: NodeId) -> Option<String> {
         self.dirty = true;
         let text = self.text_field_selected_text(field)?;
+        let clock = self.clock;
         let NodeKind::TextField(state) = &mut self.nodes[field].kind else {
             return None;
         };
         // 0.5.6 (#162): a read-only field copies and does not delete.
         if !state.read_only {
+            state.history_begin(crate::history::EditKind::Cut, false, clock);
             Self::delete_selection(state);
+            state.history_end();
         }
         Some(text)
+    }
+
+    /// New: starts recording `event` as one action of the focused text input's history, if it
+    /// has one: the selection before the event is what undo restores. The input's id, for
+    /// `history_end` after the event.
+    pub(super) fn begin_history_action(
+        &mut self,
+        event: &InputEvent,
+        now: Instant,
+    ) -> Option<NodeId> {
+        let field = self.focused?;
+        let Some(NodeKind::TextField(state)) = self.nodes.get_mut(field).map(|n| &mut n.kind)
+        else {
+            return None;
+        };
+        state.history.as_ref()?;
+        let (kind, whitespace) = crate::history::action_for(event);
+        state.history_begin(kind, whitespace, now);
+        Some(field)
+    }
+
+    /// New: undoes the newest edit of text input `field`'s history (see `TextFieldState::undo`),
+    /// scrolls the caret into view and notes the caret's move. Whether anything was undone.
+    pub fn undo_text_field(&mut self, field: NodeId) -> bool {
+        self.replay_text_field(field, false)
+    }
+
+    /// New: redoes what `undo_text_field` undid.
+    pub fn redo_text_field(&mut self, field: NodeId) -> bool {
+        self.replay_text_field(field, true)
+    }
+
+    fn replay_text_field(&mut self, field: NodeId, forward: bool) -> bool {
+        let before = self.caret_of(field);
+        let Some(NodeKind::TextField(state)) = self.nodes.get_mut(field).map(|n| &mut n.kind)
+        else {
+            return false;
+        };
+        let done = if forward { state.redo() } else { state.undo() };
+        if !done {
+            return false;
+        }
+        // The restored caret is never inside a fold the edits left.
+        state.cursor = Self::snap_out_of_fold(state.cursor, &state.content, &state.folded_ranges);
+        self.dirty = true;
+        self.scroll_text_field_caret_into_view(field);
+        self.note_caret(field, before);
+        true
     }
 
     /// M18 Phase 1 (§8, §10, §11.9, §11.10): the real, pure `engine-core`

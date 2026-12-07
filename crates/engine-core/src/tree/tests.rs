@@ -11546,3 +11546,384 @@ fn visible_center_of_a_fully_clipped_node_is_its_whole_box_center() {
     assert_eq!(tree.visible_center(hidden), Point::new(35.0, 25.0));
     assert_eq!(tree.hit_test(root, tree.visible_center(hidden)), Some(root));
 }
+
+// --- undo and redo ------------------------------------------------------------------------------
+
+/// A focused multiline field of `content` with `history` on and the caret at its end.
+fn history_scene(content: &str) -> (Tree, NodeId, NodeId) {
+    let (mut tree, root, field) = multiline_field_scene(content);
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.set_history(true);
+    }
+    (tree, root, field)
+}
+
+fn ms(t0: Instant, n: u64) -> Instant {
+    t0 + std::time::Duration::from_millis(n)
+}
+
+/// Types each character of `text` as its own `TextInput`, 50 ms apart from `*clock`.
+fn type_run(tree: &mut Tree, root: NodeId, t0: Instant, clock: &mut u64, text: &str) {
+    for c in text.chars() {
+        *clock += 50;
+        tree.dispatch(root, InputEvent::TextInput(c.to_string()), ms(t0, *clock));
+    }
+}
+
+fn press(tree: &mut Tree, root: NodeId, t0: Instant, clock: &mut u64, key: Key) {
+    *clock += 50;
+    tree.dispatch(
+        root,
+        InputEvent::KeyPressed { key, shift: false },
+        ms(t0, *clock),
+    );
+}
+
+fn text_and_caret(tree: &Tree, field: NodeId) -> (String, usize, Option<usize>) {
+    let s = field_state(tree, field);
+    (s.content.clone(), s.cursor, s.selection_anchor)
+}
+
+#[test]
+fn history_is_inert_while_it_is_off() {
+    let (mut tree, root, field) = multiline_field_scene("");
+    let (t0, mut clock) = (Instant::now(), 0);
+    type_run(&mut tree, root, t0, &mut clock, "abc");
+    assert!(field_state(&tree, field).history.is_none());
+    assert!(!field_state(&tree, field).can_undo() && !field_state(&tree, field).can_redo());
+    assert!(!tree.undo_text_field(field) && !tree.redo_text_field(field));
+    assert_eq!(field_state(&tree, field).content, "abc");
+}
+
+#[test]
+fn typing_hello_is_one_undo_and_world_after_a_space_is_two_more() {
+    let (mut tree, root, field) = history_scene("");
+    let (t0, mut clock) = (Instant::now(), 0);
+    type_run(&mut tree, root, t0, &mut clock, "hello");
+    assert!(tree.undo_text_field(field));
+    assert_eq!(text_and_caret(&tree, field), (String::new(), 0, None));
+    assert!(!tree.undo_text_field(field), "nothing left");
+    assert!(tree.redo_text_field(field));
+    assert_eq!(text_and_caret(&tree, field), ("hello".to_string(), 5, None));
+
+    // "hello world": undo takes "world", then the space, then "hello".
+    let (mut tree, root, field) = history_scene("");
+    let mut clock = 0;
+    type_run(&mut tree, root, t0, &mut clock, "hello");
+    press(&mut tree, root, t0, &mut clock, Key::Space);
+    type_run(&mut tree, root, t0, &mut clock, "world");
+    assert_eq!(field_state(&tree, field).content, "hello world");
+    for expected in ["hello ", "hello", ""] {
+        assert!(tree.undo_text_field(field));
+        assert_eq!(field_state(&tree, field).content, expected);
+    }
+    assert!(!field_state(&tree, field).can_undo());
+}
+
+#[test]
+fn enter_and_tab_are_whitespace_transactions_too() {
+    let (mut tree, root, field) = history_scene("");
+    let (t0, mut clock) = (Instant::now(), 0);
+    type_run(&mut tree, root, t0, &mut clock, "ab");
+    press(&mut tree, root, t0, &mut clock, Key::Enter);
+    press(&mut tree, root, t0, &mut clock, Key::Tab);
+    type_run(&mut tree, root, t0, &mut clock, "cd");
+    assert_eq!(field_state(&tree, field).content, "ab\n\tcd");
+    tree.undo_text_field(field);
+    assert_eq!(field_state(&tree, field).content, "ab\n\t");
+    tree.undo_text_field(field);
+    assert_eq!(
+        field_state(&tree, field).content,
+        "ab",
+        "Enter and Tab are one run"
+    );
+    tree.undo_text_field(field);
+    assert_eq!(field_state(&tree, field).content, "");
+}
+
+#[test]
+fn a_direction_switch_between_backspace_and_delete_is_a_new_transaction() {
+    let (mut tree, root, field) = history_scene("abcdef");
+    let (t0, mut clock) = (Instant::now(), 0);
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.cursor = 3;
+    }
+    press(&mut tree, root, t0, &mut clock, Key::Backspace); // "abdef", caret 2
+    press(&mut tree, root, t0, &mut clock, Key::Backspace); // "adef", caret 1
+    press(&mut tree, root, t0, &mut clock, Key::Delete); // "aef"
+    assert_eq!(text_and_caret(&tree, field), ("aef".to_string(), 1, None));
+    tree.undo_text_field(field);
+    assert_eq!(text_and_caret(&tree, field), ("adef".to_string(), 1, None));
+    tree.undo_text_field(field);
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("abcdef".to_string(), 3, None)
+    );
+    assert!(!field_state(&tree, field).can_undo());
+}
+
+#[test]
+fn a_pause_of_400_ms_by_the_dispatch_clock_starts_a_new_transaction() {
+    let (mut tree, root, field) = history_scene("");
+    let t0 = Instant::now();
+    tree.dispatch(root, InputEvent::TextInput("a".into()), ms(t0, 0));
+    tree.dispatch(root, InputEvent::TextInput("b".into()), ms(t0, 399));
+    tree.dispatch(root, InputEvent::TextInput("c".into()), ms(t0, 799)); // 400 ms after "b"
+    tree.undo_text_field(field);
+    assert_eq!(field_state(&tree, field).content, "ab");
+    tree.undo_text_field(field);
+    assert_eq!(field_state(&tree, field).content, "");
+}
+
+#[test]
+fn moving_the_caret_between_edits_splits_the_transaction() {
+    let (mut tree, root, field) = history_scene("");
+    let (t0, mut clock) = (Instant::now(), 0);
+    type_run(&mut tree, root, t0, &mut clock, "ab");
+    press(&mut tree, root, t0, &mut clock, Key::ArrowLeft);
+    press(&mut tree, root, t0, &mut clock, Key::ArrowRight);
+    type_run(&mut tree, root, t0, &mut clock, "cd");
+    // The caret came back to where it was, but a key moved it: still the same selection, so the
+    // typing joins (the rule compares the selection, not the keys).
+    assert_eq!(field_state(&tree, field).content, "abcd");
+    tree.undo_text_field(field);
+    assert_eq!(field_state(&tree, field).content, "");
+
+    let (mut tree, root, field) = history_scene("");
+    let mut clock = 0;
+    type_run(&mut tree, root, t0, &mut clock, "ab");
+    press(&mut tree, root, t0, &mut clock, Key::Home);
+    type_run(&mut tree, root, t0, &mut clock, "X");
+    // A set(selection)-style move through the field's own state splits too.
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.cursor = 3;
+    }
+    type_run(&mut tree, root, t0, &mut clock, "Y");
+    assert_eq!(field_state(&tree, field).content, "XabY");
+    tree.undo_text_field(field);
+    assert_eq!(field_state(&tree, field).content, "Xab");
+    tree.undo_text_field(field);
+    assert_eq!(field_state(&tree, field).content, "ab");
+    tree.undo_text_field(field);
+    assert_eq!(field_state(&tree, field).content, "");
+}
+
+#[test]
+fn undo_restores_the_selection_from_before_and_redo_the_one_from_after() {
+    let (mut tree, root, field) = history_scene("hello world");
+    let t0 = Instant::now();
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.selection_anchor = Some(6);
+        state.cursor = 11; // "world" selected
+    }
+    // Typing over the selection: a delete and an insert, one transaction.
+    tree.dispatch(root, InputEvent::TextInput("X".into()), ms(t0, 0));
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("hello X".to_string(), 7, None)
+    );
+    assert!(tree.undo_text_field(field));
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("hello world".to_string(), 11, Some(6)),
+        "the selection from before the edit"
+    );
+    assert!(tree.redo_text_field(field));
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("hello X".to_string(), 7, None)
+    );
+
+    // A backward selection comes back backward.
+    let (mut tree, root, field) = history_scene("abcdef");
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.selection_anchor = Some(4);
+        state.cursor = 1;
+    }
+    tree.dispatch(
+        root,
+        InputEvent::KeyPressed {
+            key: Key::Backspace,
+            shift: false,
+        },
+        ms(t0, 0),
+    );
+    assert_eq!(field_state(&tree, field).content, "aef");
+    tree.undo_text_field(field);
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("abcdef".to_string(), 1, Some(4))
+    );
+}
+
+#[test]
+fn a_new_edit_clears_the_redo_stack() {
+    let (mut tree, root, field) = history_scene("");
+    let (t0, mut clock) = (Instant::now(), 0);
+    type_run(&mut tree, root, t0, &mut clock, "ab");
+    tree.undo_text_field(field);
+    assert!(field_state(&tree, field).can_redo());
+    clock += 1000;
+    type_run(&mut tree, root, t0, &mut clock, "z");
+    assert!(!field_state(&tree, field).can_redo());
+    assert!(!tree.redo_text_field(field));
+    assert_eq!(field_state(&tree, field).content, "z");
+}
+
+#[test]
+fn typing_after_an_undo_is_a_new_transaction() {
+    let (mut tree, root, field) = history_scene("");
+    let (t0, mut clock) = (Instant::now(), 0);
+    type_run(&mut tree, root, t0, &mut clock, "abc");
+    press(&mut tree, root, t0, &mut clock, Key::Backspace);
+    tree.undo_text_field(field); // "abc" again
+    type_run(&mut tree, root, t0, &mut clock, "d");
+    assert_eq!(field_state(&tree, field).content, "abcd");
+    tree.undo_text_field(field);
+    assert_eq!(field_state(&tree, field).content, "abc", "the \"d\" alone");
+    tree.undo_text_field(field);
+    assert_eq!(field_state(&tree, field).content, "");
+}
+
+#[test]
+fn paste_and_cut_are_transactions_of_their_own() {
+    let (mut tree, root, field) = history_scene("");
+    let (t0, mut clock) = (Instant::now(), 0);
+    type_run(&mut tree, root, t0, &mut clock, "ab");
+    clock += 50;
+    tree.dispatch(root, InputEvent::TextInput("PASTED".into()), ms(t0, clock));
+    clock += 50;
+    tree.dispatch(root, InputEvent::TextInput("MORE".into()), ms(t0, clock));
+    assert_eq!(field_state(&tree, field).content, "abPASTEDMORE");
+    // Select "PASTED" and cut it.
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.selection_anchor = Some(2);
+        state.cursor = 8;
+    }
+    assert_eq!(
+        tree.cut_text_field_selection(field),
+        Some("PASTED".to_string())
+    );
+    assert_eq!(field_state(&tree, field).content, "abMORE");
+    tree.undo_text_field(field); // the cut
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("abPASTEDMORE".to_string(), 8, Some(2))
+    );
+    tree.undo_text_field(field); // the second paste
+    assert_eq!(field_state(&tree, field).content, "abPASTED");
+    tree.undo_text_field(field); // the first
+    assert_eq!(field_state(&tree, field).content, "ab");
+    tree.undo_text_field(field); // the typing
+    assert_eq!(field_state(&tree, field).content, "");
+}
+
+#[test]
+fn a_multi_byte_character_undoes_by_its_bytes() {
+    let (mut tree, root, field) = history_scene("");
+    let (t0, mut clock) = (Instant::now(), 0);
+    type_run(&mut tree, root, t0, &mut clock, "a\u{e9}\u{1f600}");
+    assert_eq!(field_state(&tree, field).cursor, 7);
+    tree.undo_text_field(field);
+    assert_eq!(text_and_caret(&tree, field), (String::new(), 0, None));
+    tree.redo_text_field(field);
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("a\u{e9}\u{1f600}".to_string(), 7, None)
+    );
+}
+
+#[test]
+fn undo_and_redo_move_folds_and_spans_like_any_edit() {
+    let (mut tree, root, field) = history_scene("ab\ncdef");
+    let t0 = Instant::now();
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.cursor = 1;
+        state.folded_ranges = vec![3..7];
+        state.syntax_spans = vec![(3..7, color(1))];
+    }
+    tree.dispatch(root, InputEvent::TextInput("XYZ".into()), ms(t0, 0));
+    assert_eq!(field_state(&tree, field).folded_ranges, vec![6..10]);
+    tree.undo_text_field(field);
+    assert_eq!(field_state(&tree, field).content, "ab\ncdef");
+    assert_eq!(field_state(&tree, field).folded_ranges, vec![3..7]);
+    assert_eq!(field_state(&tree, field).syntax_spans[0].0, 3..7);
+    tree.redo_text_field(field);
+    assert_eq!(field_state(&tree, field).folded_ranges, vec![6..10]);
+    assert_eq!(field_state(&tree, field).syntax_spans[0].0, 6..10);
+}
+
+#[test]
+fn undo_and_redo_record_nothing_and_a_read_only_input_takes_no_undo() {
+    let (mut tree, root, field) = history_scene("");
+    let (t0, mut clock) = (Instant::now(), 0);
+    type_run(&mut tree, root, t0, &mut clock, "ab");
+    tree.undo_text_field(field);
+    tree.redo_text_field(field);
+    tree.undo_text_field(field);
+    let (undo, redo) = field_state(&tree, field).history.as_ref().unwrap().len();
+    assert_eq!((undo, redo), (0, 1));
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.read_only = true;
+    }
+    assert!(!tree.redo_text_field(field));
+    assert!(field_state(&tree, field).can_redo(), "nothing was consumed");
+}
+
+#[test]
+fn clearing_the_history_and_turning_it_off_drop_it() {
+    let (mut tree, root, field) = history_scene("");
+    let (t0, mut clock) = (Instant::now(), 0);
+    type_run(&mut tree, root, t0, &mut clock, "ab");
+    assert!(field_state(&tree, field).can_undo());
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.clear_history();
+    }
+    assert!(!field_state(&tree, field).can_undo());
+    assert!(
+        field_state(&tree, field).history.is_some(),
+        "clearing keeps it on"
+    );
+    clock += 1000;
+    type_run(&mut tree, root, t0, &mut clock, "c");
+    assert!(field_state(&tree, field).can_undo());
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.set_history(false);
+    }
+    assert!(field_state(&tree, field).history.is_none());
+    assert!(!tree.undo_text_field(field));
+}
+
+#[test]
+fn a_refused_overwrite_edit_leaves_no_transaction() {
+    let (mut tree, root, field) = history_scene("abcdef");
+    let t0 = Instant::now();
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.cursor = 2;
+        state.overwrite = true;
+        state.max_length = Some(5); // over its limit: "Z" does not fit even after taking "c"
+    }
+    tree.dispatch(root, InputEvent::TextInput("Z".into()), ms(t0, 0));
+    assert_eq!(field_state(&tree, field).content, "abcdef");
+    assert!(
+        !field_state(&tree, field).can_undo(),
+        "the refused edit is not in the history"
+    );
+}
+
+#[test]
+fn an_edit_outside_the_key_path_still_undoes_as_its_own_transaction() {
+    let (mut tree, _root, field) = history_scene("abc");
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.cursor = 3;
+        state.insert(1, "XX");
+    }
+    assert_eq!(field_state(&tree, field).content, "aXXbc");
+    assert!(tree.undo_text_field(field));
+    assert_eq!(field_state(&tree, field).content, "abc");
+    assert_eq!(
+        field_state(&tree, field).cursor,
+        3,
+        "the selection from before it"
+    );
+}

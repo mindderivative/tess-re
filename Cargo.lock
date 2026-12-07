@@ -946,6 +946,7 @@ dependencies = [
  "engine-core",
  "engine-platform",
  "engine-render",
+ "libc",
  "peniko",
  "pollster",
  "portable-pty",

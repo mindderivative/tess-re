@@ -1201,6 +1201,16 @@ fn shortcuts(
                 process_input(ctx, io, root, &InputEvent::TextInput(text), py);
             }
         }
+        // New: Ctrl+Z undoes and Ctrl+Shift+Z or Ctrl+Y redoes in a focused text input that has
+        // `history` on (a focused terminal has taken these keys before this point). Without a
+        // history the key means what it did: nothing.
+        InputEvent::ControlChar(letter @ ('z' | 'y')) => {
+            let focused = ctx.tree.borrow().focused();
+            if let Some(field) = focused {
+                let forward = *letter == 'y' || listeners::modifiers().shift;
+                replay_history(ctx, field, forward, py);
+            }
+        }
         InputEvent::ControlChar('a') => {
             let focused = ctx.tree.borrow().focused();
             let in_input =
@@ -1427,6 +1437,38 @@ pub(crate) fn copy_focused_selection_to_clipboard(tree: &Rc<RefCell<Tree>>) -> b
         .and_then(|field| tree.borrow().text_field_selected_text(field))
         .or_else(|| tree.borrow().static_selected_text());
     selected.is_some_and(|text| write_clipboard(&text))
+}
+
+/// New: undoes (or, `forward`, redoes) the newest edit of text input `field`'s history and
+/// delivers what an edit delivers: `change`, with the text before and after (the caret's move is
+/// noted by the tree, for `caret_move`). Whether anything was replayed; `false` for any node
+/// without a history.
+pub(crate) fn replay_history(
+    ctx: &NodeContext<'_>,
+    field: NodeId,
+    forward: bool,
+    py: Python<'_>,
+) -> bool {
+    let has_history = matches!(
+        ctx.tree.borrow().get(field).map(|n| &n.kind),
+        Some(NodeKind::TextField(state)) if state.history.is_some() && !state.read_only
+    );
+    if !has_history {
+        return false;
+    }
+    let old = read_new_changed_value(&ctx.tree.borrow(), field, py)
+        .ok()
+        .flatten();
+    let done = if forward {
+        ctx.tree.borrow_mut().redo_text_field(field)
+    } else {
+        ctx.tree.borrow_mut().undo_text_field(field)
+    };
+    if done {
+        deliver_change(ctx, field, old, py);
+        listeners::fire_caret_changes(ctx, py);
+    }
+    done
 }
 
 /// `copy_focused_selection_to_clipboard`'s own real Cut sibling --

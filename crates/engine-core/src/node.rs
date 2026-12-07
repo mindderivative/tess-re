@@ -876,6 +876,10 @@ pub struct TextFieldState {
     /// `fold_marker`, `fold_marker_color`), boxed so a field that sets none pays one pointer
     /// (#106: how big a node is). `None` is every hook at its default.
     pub editor: Option<Box<EditorHooks>>,
+    /// New: the undo and redo stacks, `Some` while the app turned `history` on. `splice` records
+    /// every engine-side edit into it; see the `history` module. `None` (the default) records
+    /// nothing and costs a pointer.
+    pub history: Option<Box<crate::history::History>>,
     /// M38 Phase 2 (§5, §8): real "goal column" memory for consecutive
     /// `ArrowUp`/`ArrowDown` moves -- `Some(column)` while such a
     /// sequence is in progress, set to the cursor's own real column
@@ -1229,10 +1233,21 @@ impl TextFieldState {
     /// ranges.
     pub fn splice(&mut self, range: std::ops::Range<usize>, replacement: &str) {
         let (a, b, n) = (range.start, range.end, replacement.len());
-        self.content.replace_range(range, replacement);
         if a == b && n == 0 {
             return;
         }
+        if self.history.is_some() {
+            let edit = crate::history::Edit {
+                start: a,
+                removed: self.content[a..b].to_string(),
+                inserted: replacement.to_string(),
+            };
+            let current = self.sel();
+            if let Some(history) = self.history.as_deref_mut() {
+                history.record(edit, current);
+            }
+        }
+        self.content.replace_range(range, replacement);
         if !self.folded_ranges.is_empty() {
             self.folded_ranges = self
                 .folded_ranges
@@ -1281,6 +1296,9 @@ impl TextFieldState {
     /// ranges as `take_ranges` had them, for a refused edit.
     pub fn undo_edit(&mut self, at: usize, text: &str, ranges: Option<FieldRanges>) {
         self.content.insert_str(at, text);
+        if !text.is_empty() {
+            self.history_forget_last(text.len());
+        }
         if let Some(ranges) = ranges {
             self.folded_ranges = ranges.folded;
             self.syntax_spans = ranges.syntax;
@@ -1402,6 +1420,7 @@ impl TextFieldState {
             syntax_spans: Vec::new(),
             folded_ranges: Vec::new(),
             editor: None,
+            history: None,
             goal_column: None,
             scroll_offset: Animated::new(0.0),
             horizontal_scroll_offset: Animated::new(0.0),

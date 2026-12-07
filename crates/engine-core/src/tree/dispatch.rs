@@ -30,6 +30,8 @@ impl Tree {
                 | InputEvent::PointerPressed { .. }
         );
         let before = self.focused_caret();
+        // New: a text input with a history records what this event edits as one action.
+        let recording = self.begin_history_action(&event, now);
         if let Some(field) = self.focused {
             match self.nodes.get_mut(field).map(|n| &mut n.kind) {
                 Some(NodeKind::TextField(state)) => {
@@ -48,6 +50,11 @@ impl Tree {
             }
         }
         let outcome = self.dispatch_event(root, event, now);
+        if let Some(field) = recording
+            && let Some(NodeKind::TextField(state)) = self.nodes.get_mut(field).map(|n| &mut n.kind)
+        {
+            state.history_end();
+        }
         let after = self.focused_caret();
         if let (Some(before), Some(after)) = (&before, &after)
             && before.0 == after.0

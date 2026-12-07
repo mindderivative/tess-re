@@ -285,6 +285,21 @@ class Node:
         `vertical_align` (0.6.11). Shaped fresh, so it is right straight
         after an edit. Raises `ValueError` for any other node."""
         ...
+    def undo(self) -> bool:
+        """(new) Undoes the newest edit of a text input that has `history=True`: its text and the
+        selection from before the edit come back, `change` fires (with the text before and after)
+        and so does `caret_move`. Ctrl+Z does the same on a focused input. Returns whether
+        anything was undone: `False` with `history` off, nothing to undo, or `read_only`. Raises
+        `ValueError` for any other node."""
+        ...
+    def redo(self) -> bool:
+        """(new) Redoes what `undo` undid, restoring the selection from after the edit (Ctrl+Shift+Z
+        and Ctrl+Y on a focused input). As `undo`."""
+        ...
+    def clear_history(self) -> None:
+        """(new) Empties a text input's undo and redo stacks; it keeps recording. Nothing with
+        `history` off. Raises `ValueError` for any other node."""
+        ...
     def line_rect(self, line: int) -> tuple[float, float] | None:
         """(new) Where logical line `line` (0-based: the text split at line feeds, so a text
         ending in a line feed has an empty last line) of a text input sits, as `(y, height)` in
@@ -333,7 +348,9 @@ class Node:
         `last_visible_line` (the first and last logical lines whose block shows in its content box;
         both 0 for an empty text; lines a fold hides are skipped); the last three run any pending
         layout first. Its editor hooks read as set: `style_spans` and `line_fills` (`[]`),
-        `current_line_fill`, `fold_marker` and `fold_marker_color` (`None`). (0.6.12) A shown layer also reads
+        `current_line_fill`, `fold_marker` and `fold_marker_color` (`None`). (New) A text input also
+        reads `history` (as set, default `False`) and, read only, `can_undo` and `can_redo` (`False`
+        while `history` is off). (0.6.12) A shown layer also reads
         `layer_viewport_margin`, `layer_flip_threshold`, `layer_align`, `layer_flip`
         and `layer_shift` (the values in force, `None` on a node that is not a layer).
         Raises `ValueError` for an unknown name.

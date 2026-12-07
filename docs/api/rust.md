@@ -429,6 +429,27 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `offset` | `f32` |  |
 | `color` | `Color` |  |
 
+### History { #history }
+
+*struct.* A text input's undo and redo stacks.
+
+**Implements:** [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html)
+
+| Method | Description |
+| --- | --- |
+| `fn begin(&mut self, kind: EditKind, whitespace: bool, now: Instant, before: Sel)` | Starts an action of `kind` at `now`, with the selection `before` it. |
+| `fn can_redo(&self) -> bool` |  |
+| `fn can_undo(&self) -> bool` |  |
+| `fn clear(&mut self)` | Empties both stacks. |
+| `fn end(&mut self, after: Sel)` | Ends the action with the selection `after` it. |
+| `fn finish_redo(&mut self, t: Transaction)` | Puts a transaction `pop_redo` gave, now redone, back on the undo stack. |
+| `fn finish_undo(&mut self, t: Transaction)` | Puts a transaction `pop_undo` gave, now undone, on the redo stack. |
+| `fn forget_last(&mut self, edit_bytes: usize)` | Takes back the newest recorded edit of the open action (the caller put the text back; the edit was `edit_bytes` of recorded text), and with it the… |
+| `fn len(&self) -> (usize, usize)` | How many transactions are kept: `(undo, redo)`. |
+| `fn pop_redo(&mut self) -> Option<Transaction>` | Takes the newest transaction off the redo stack, to be applied again. |
+| `fn pop_undo(&mut self) -> Option<Transaction>` | Takes the newest transaction off the undo stack, to be applied backwards; give it to `finish_undo` after. |
+| `fn record(&mut self, edit: Edit, current: Sel)` | Records `edit`. |
+
 ### ImageState { #imagestate }
 
 *struct.* A file-backed or pixel-supplied image and how it fits its node.
@@ -1467,6 +1488,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `syntax_spans` | `Vec<(Range<usize>, Color)>` | Byte ranges with colors supplied by the app for syntax highlighting. |
 | `folded_ranges` | `Vec<Range<usize>>` | Byte ranges of the content that are hidden (folded) when painting. |
 | `editor` | `Option<Box<EditorHooks>>` | The code-editor hooks of the field (`style_spans`, `current_line_fill`, `line_fills`, `fold_marker`, `fold_marker_color`), boxed so a field that… |
+| `history` | `Option<Box<History>>` | New: the undo and redo stacks, `Some` while the app turned `history` on. |
 | `goal_column` | `Option<usize>` | The column kept while moving the caret up or down across lines. |
 | `scroll_offset` | `Animated<f64>` | The vertical scroll of an overflowing multiline field, animatable. |
 | `horizontal_scroll_offset` | `Animated<f64>` | The horizontal scroll of an overflowing line, animatable. |
@@ -1504,7 +1526,10 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Method | Description |
 | --- | --- |
 | `fn bar_on(&self) -> bool` | Whether the input's bar is on: a multiline input that has `scrollbar_show` set to something but `never`. |
+| `fn can_redo(&self) -> bool` | Whether there is an undone edit to redo. |
+| `fn can_undo(&self) -> bool` | Whether there is an edit to undo. |
 | `fn caret_line(&self) -> usize` | The 0-based logical line the caret is on. |
+| `fn clear_history(&mut self)` | Empties the history, if there is one. |
 | `fn clips(&self) -> bool` | Whether the painted text is clipped to the box (every input but a legacy single line, which wraps inside it). |
 | `fn current_line_fill(&self) -> Option<Color>` | The `current_line_fill` in force (`None` by default). |
 | `fn edit_hooks(&mut self, edit: impl FnOnce(&mut EditorHooks))` | Runs `edit` on the editor hooks, creating them if there were none and dropping them again if `edit` left every hook at its default. |
@@ -1513,17 +1538,23 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn fold_marker(&self) -> Option<&str>` | The `fold_marker` set, `None` for the default marker. |
 | `fn fold_marker_color(&self) -> Option<Color>` | The `fold_marker_color` set, `None` for the text's colour. |
 | `fn follows_caret(&self, focused: bool) -> bool` | Whether the scroll offsets follow the caret by the shaped layout (`follow_caret`), rather than the editor heuristic in… |
+| `fn history_begin(&mut self, kind: EditKind, whitespace: bool, now: Instant)` | Starts recording an action (see `History::begin`); nothing without a history. |
+| `fn history_end(&mut self)` | Ends the action, with the selection as it is now. |
 | `fn insert(&mut self, at: usize, text: &str)` | New: inserts `text` at byte `at`: `splice(at..at, text)`. |
 | `fn line_count(&self) -> usize` | How many logical lines the text has: one more than its line feeds, so a text that ends in "\n" has a last, empty line, as an editor counts. |
 | `fn line_fills(&self) -> &[(usize, Color)]` | The `line_fills` in force (none by default). |
 | `fn moves_by_rows(&self) -> bool` | Whether the caret keys move by the rows the shaped text shows (a multiline input that has a `wrap`, either value) and not by the logical lines of… |
 | `fn new(content: impl Into<String>, font_family: impl Into<String>, font_weight: f32, font_size: f32) -> Self` | Creates a field with the caret at the end of the content. |
+| `fn redo(&mut self) -> bool` | Redoes the newest undone transaction, then restores the selection from after it. |
 | `fn resets_when_unfocused(&self) -> bool` | Whether a single-line input goes back to its start when it loses the focus. |
 | `fn room(&self) -> usize` | How many more characters an insertion could add now, counting the selection as replaced. |
+| `fn sel(&self) -> Sel` | The selection as the history records it. |
+| `fn set_history(&mut self, on: bool)` | Turns undo and redo on (an empty history) or off (dropping it). |
 | `fn shaped_scroll(&self) -> bool` | Whether a multiline input's scroll follows its caret by the shaped layout: one that has a `wrap`, and one whose scrollbar is on (`bar_on`), whose… |
 | `fn splice(&mut self, range: Range<usize>, replacement: &str)` | New: replaces bytes `range` of `content` with `replacement`. |
 | `fn style_spans(&self) -> &[FieldSpan]` | The `style_spans` in force (none by default). |
 | `fn take_ranges(&self) -> FieldRanges` | New: a copy of the app's byte ranges, for an edit that may be taken back (empty ranges copy nothing). |
+| `fn undo(&mut self) -> bool` | Undoes the newest transaction: its edits backwards through `splice` (so the folds and spans move as for any edit), then the selection from before it. |
 | `fn undo_edit(&mut self, at: usize, text: &str, ranges: Option<FieldRanges>)` | New: puts back what an edit removed. |
 | `fn wraps(&self) -> bool` | Whether the input's lines are broken at its width (`true`) or each is laid out whole (`false`, and the box clips or scrolls it). |
 
@@ -1717,6 +1748,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn pointer_capture(&self) -> Option<NodeId>` | Returns the node that currently captures pointer events, if any. |
 | `fn pointer_over_scrollbar(&self) -> bool` | Whether the pointer is over a scrollbar thumb (its hit area) or is dragging one. |
 | `fn position_overlay_over(&mut self, content: NodeId, rect: Rect)` | Positions an overlay's content so it covers a given rectangle. |
+| `fn redo_text_field(&mut self, field: NodeId) -> bool` | New: redoes what `undo_text_field` undid. |
 | `fn reduced_motion(&self) -> bool` | Whether motion is reduced: the window's own say (`Window.reduced_motion`) if it has one, else the OS's. |
 | `fn reduced_motion_override(&self) -> Option<bool>` | The window's own say, if it has one. |
 | `fn refresh_selection_host(&mut self, id: NodeId)` | Keeps `selection_hosts` right about `id`, after a property of it changed or its change was reported: a container is in it while its mode is not… |
@@ -1808,6 +1840,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn text_selected_text(&self, id: NodeId) -> Option<String>` | The selected text of text node `id`, if any is selected. |
 | `fn tick_all(&mut self, now: Instant) -> (bool, Vec<CompletionHandle>)` | Advances every animation to the given time and returns finished ones. |
 | `fn try_add_child(&mut self, parent: NodeId, child: NodeId) -> bool` | Attaches a child under a parent unless that would create a cycle. |
+| `fn undo_text_field(&mut self, field: NodeId) -> bool` | New: undoes the newest edit of text input `field`'s history (see `TextFieldState::undo`), scrolls the caret into view and notes the caret's move. |
 | `fn update_hover(&mut self, root: NodeId, point: Point) -> Option<NodeId>` | Updates the hovered node from a pointer position and returns the old one if it changed. |
 | `fn update_layer(&mut self, id: NodeId, edit: impl FnOnce(&mut OverlayMeta)) -> bool` | Replaces the open layer `id`'s placement policy (`viewport_margin`, `flip_threshold`, `align`, `no_flip`, `no_shift`; the rest of its meta is kept)… |
 | `fn virtual_list_adopt(&mut self, list: NodeId, index: usize, row: NodeId) -> bool` | Attaches a caller-built node as a given row of a virtual list. |
@@ -2129,6 +2162,21 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- | --- |
 | `Near` |  |  |
 | `Far` |  |  |
+
+### EditKind { #editkind }
+
+*enum.* What made an edit: transactions of one kind that merge are told apart from the others.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `Typing` |  | A typed character, Enter, Tab or Space. |
+| `Backspace` |  |  |
+| `Delete` |  |  |
+| `Paste` |  | Several characters at once: a paste, or an input method's commit. |
+| `Cut` |  |  |
+| `Programmatic` |  | A change of the text with no key behind it. |
 
 ### FieldOverflow { #fieldoverflow }
 

@@ -25,6 +25,7 @@ mod dock;
 mod easing;
 mod gesture;
 mod gradient;
+mod history;
 mod input;
 mod layout_anim;
 mod node;
@@ -59,6 +60,7 @@ pub use gesture::{
     TouchPhase,
 };
 pub use gradient::{Gradient, GradientShape, GradientStop, Spread};
+pub use history::{EditKind, History};
 pub use input::{
     ChangedValue, ComposePhase, DispatchOutcome, InputEvent, Key, KeyChord, Modifiers,
     PointerButton, ScrollDelta, ctrl_shortcut,

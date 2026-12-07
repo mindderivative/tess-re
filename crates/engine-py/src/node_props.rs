@@ -2424,6 +2424,20 @@ impl Node {
                     let focused = tree.focused() == Some(self.id);
                     any(focused.into_pyobject(py)?.to_owned().into_any())
                 }
+                // New: whether a text input has something to undo or redo; false with `history` off.
+                "can_undo" | "can_redo" => {
+                    let NodeKind::TextField(state) = &node.kind else {
+                        return Err(PyValueError::new_err(format!(
+                            "node property `{name}` applies only to a text_input node"
+                        )));
+                    };
+                    let can = if name == "can_undo" {
+                        state.can_undo()
+                    } else {
+                        state.can_redo()
+                    };
+                    any(can.into_pyobject(py)?.to_owned().into_any())
+                }
                 // 0.6.17: what a text input's text measures, read only: its lines, how far it has
                 // scrolled, and which lines show.
                 "line_count" | "text_scroll" | "first_visible_line" | "last_visible_line" => {
@@ -2489,6 +2503,30 @@ impl Node {
         let rect = crate::text_interaction::field_caret_rect(&self.tree, self.id)
             .ok_or(crate::error::EngineError::Destroyed)?;
         Ok((rect.x0, rect.y0, rect.width(), rect.height()))
+    }
+
+    /// New: undoes the newest edit of a text input that has `history` on, putting back its text
+    /// and the selection from before it; `change` fires as for any edit (with the text before and
+    /// after), and `caret_move`. Returns whether anything was undone: `False` with `history` off,
+    /// nothing to undo, or `read_only`. Raises `ValueError` for any other kind of node.
+    fn undo(&self, py: Python<'_>) -> PyResult<bool> {
+        self.replay_history(false, py)
+    }
+
+    /// New: redoes what `undo` undid, restoring the selection from after the edit. As `undo`.
+    fn redo(&self, py: Python<'_>) -> PyResult<bool> {
+        self.replay_history(true, py)
+    }
+
+    /// New: empties a text input's undo and redo stacks (nothing, with `history` off).
+    fn clear_history(&self) -> PyResult<()> {
+        self.require_text_input("clear_history")?;
+        if let Some(NodeKind::TextField(state)) =
+            self.tree.borrow_mut().get_mut(self.id).map(|n| &mut n.kind)
+        {
+            state.clear_history();
+        }
+        Ok(())
     }
 
     /// 0.6.17: where logical line `line` (0-based, as the text is split at line feeds) of a text
@@ -2668,6 +2706,22 @@ impl Node {
 }
 
 impl Node {
+    /// New: `undo` and `redo` of the Python API: the same as Ctrl+Z and Ctrl+Shift+Z, which
+    /// `dispatch::shortcuts` routes through `dispatch::replay_history`.
+    fn replay_history(&self, forward: bool, py: Python<'_>) -> PyResult<bool> {
+        self.require_text_input(if forward { "redo" } else { "undo" })?;
+        Ok(crate::dispatch::replay_history(
+            &crate::event::NodeContext {
+                tree: &self.tree,
+                handlers: &self.handlers,
+                completions: &self.completions,
+            },
+            self.id,
+            forward,
+            py,
+        ))
+    }
+
     /// 0.4.2 M12: `scroll` events for any scroll view this call moved.
     fn fire_scroll_changes(&self, py: Python<'_>) {
         crate::listeners::fire_scroll_changes(

@@ -406,6 +406,7 @@ A handle to one node in a window's tree: properties, animation, events, structur
 | `capture_pointer() -> None` | Routes every later pointer event to this node until the button is released or `release_pointer()` is called. |
 | `caret_rect() -> tuple[float, float, float, float]` | A text input's caret as `(x, y, width, height)` in the node's coordinates, padding and scrolling included; at the end of the… |
 | `children() -> list[Node]` | This node's children, in order. |
+| `clear_history() -> None` | (new) Empties a text input's undo and redo stacks; it keeps recording. |
 | `destroy() -> None` | Frees this node and its whole subtree now, with their listeners; focus inside it gets `unfocus` first. |
 | `focus() -> None` | Moves keyboard focus to this node, firing `unfocus`/`focus`. |
 | `get(name: str) -> Any` | Reads one property: any property `set` accepts. |
@@ -415,6 +416,7 @@ A handle to one node in a window's tree: properties, animation, events, structur
 | `off(event: str) -> None` | Removes this node's listener for `event`, if any. |
 | `on(event: str, handler: Callable[..., object]) -> None` | Registers `handler` for `event`, replacing any earlier listener for it. |
 | `parent() -> Node \| None` | This node's parent, or `None` for the root or a detached node. |
+| `redo() -> bool` | (new) Redoes what `undo` undid, restoring the selection from after the edit (Ctrl+Shift+Z and Ctrl+Y on a focused input). |
 | `redraw() -> None` | Runs this canvas's `draw` callback now, replacing what it shows with what the callback draws. |
 | `release_pointer() -> None` | Ends this node's pointer capture, if it holds it. |
 | `remove() -> None` | Detaches this node from its parent. |
@@ -424,6 +426,7 @@ A handle to one node in a window's tree: properties, animation, events, structur
 | `set_children(children: Sequence[Node]) -> None` | Makes `children` this node's whole content, in that order, in one call. |
 | `stop_animation(name: str) -> None` | Stops `name`'s running animation where it is. |
 | `text_rects(start: int, end: int) -> list[tuple[float, float, float, float]]` | The rectangles covering bytes `start..end` of a text input's text, one per line, as `(x, y, width, height)` in the node's… |
+| `undo() -> bool` | (new) Undoes the newest edit of a text input that has `history=True`: its text and the selection from before the edit come back… |
 
 **Events** (`node.on(event, handler)`; a bubbling event runs the target's listener, then each ancestor's):
 
