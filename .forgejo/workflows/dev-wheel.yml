@@ -63,9 +63,10 @@ jobs:
           uv venv --python "${{ inputs.python }}" .venv
           uv pip install --python .venv/bin/python "maturin>=1.7,<2.0"
           export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
-          uv pip install --python .venv/bin/python ziglang
-          # zig cross-links against an old glibc, so the wheel is a real manylinux one (as the release's)
-          maturin build --release --zig --compatibility manylinux_2_28 -m crates/engine-py/Cargo.toml -o dist
+          # Plain `linux` tag, not manylinux: the extension links the CI image's libfontconfig (glibc 2.38), which
+          # manylinux_2_28 refuses; the release wheels are built in a manylinux container, this one is for installs on
+          # a machine like this one.
+          maturin build --release --compatibility linux -m crates/engine-py/Cargo.toml -o dist
           ls -la dist
       - name: Publish to the Forgejo PyPI registry
         env:
