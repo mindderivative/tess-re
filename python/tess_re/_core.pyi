@@ -1109,7 +1109,11 @@ class Window:
         and `recent` (the last 240 frames: `fps`, `total_ms` and `cpu_ms` as
         `mean`/`p95`/`max`, `stage_ms` per stage -- `tick`, `layout`, `configure`,
         `prepare`, `acquire`, `draw`, `present` -- and how many `redraws` were `nothing`,
-        `full` or `partial`). `acquire` and `present` are where the loop waits
+        `full` or `partial`). A frame dict (`last`, and the `frame` event's `stats`) also has (new)
+        `start` and `end` (when the frame began and when presenting returned) and `input` (when the
+        oldest input event since the previous drawn frame reached the engine, `None` if none did),
+        in seconds on `time.monotonic()`'s clock (`CLOCK_MONOTONIC`): key-to-present is
+        `end - input`. `acquire` and `present` are where the loop waits
         for the display; `cpu_ms` is a frame without them. `reset=True` clears
         the history after reading it. Nothing is recorded before `App.run()`
         opens the window. Also (0.5.4): `gpu_timing` (whether the adapter can time

@@ -165,6 +165,8 @@ mod tests {
         FrameRecord {
             index,
             at,
+            end: at,
+            input: None,
             tick: ms(1),
             layout: ms(2),
             configure: ms(0),

@@ -198,6 +198,9 @@ pub(crate) struct WindowHandles {
     pub(crate) files: Rc<RefCell<crate::files::FileDrops>>,
     /// 0.5.4 (#116): this window's recent frames' costs.
     pub(crate) frame_stats: crate::frame_stats::SharedStats,
+    /// New: when the oldest input event since the last drawn frame reached the engine (a frame
+    /// takes it, so it reports the input that led to it); `None` if there was none.
+    pub(crate) input_at: Cell<Option<std::time::Instant>>,
     /// 0.5.0 M3: how many pixels along each edge resize an undecorated
     /// window; 0 for none.
     pub(crate) resize_border: Rc<Cell<f64>>,
@@ -426,6 +429,7 @@ impl PyWindow {
                 sim_text: Rc::new(RefCell::new(None)),
                 files: Rc::new(RefCell::new(crate::files::FileDrops::default())),
                 frame_stats: Default::default(),
+                input_at: Cell::new(None),
                 resize_border: Rc::new(Cell::new(0.0)),
                 last_drag_press: Rc::new(Cell::new(None)),
                 system_menu: Rc::new(Cell::new(false)),

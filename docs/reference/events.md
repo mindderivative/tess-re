@@ -238,7 +238,7 @@ hardware; the Windows and macOS code is compiled for those targets and untested.
 | `focus_visible` | `focus` — whether focus arrived by keyboard |
 | `width`, `height` / `dark` / `scale_factor` | `resize` / `color_scheme` / `scale_factor` (and `layout` on a node: its new size) |
 | `reduced_motion` / `high_contrast` | `reduced_motion` / `high_contrast` — the new preference |
-| `stats` | `frame` — the frame's costs, the same dict as `window.frame_stats()["last"]` |
+| `stats` | `frame` — the frame's costs, the same dict as `window.frame_stats()["last"]`, with (new) `start`, `end` and `input` in seconds on `time.monotonic()`'s clock (see [`frame_stats`](window.md#frame_stats)) |
 | `maximized` / `active` | `maximized` / `active` — the window's new state |
 | `path`, `paths` | `file_hover`, `file_drop` — the dragged files' paths as `str`s; `path` is the first |
 | `href` | `link` — the clicked span's `link` string |

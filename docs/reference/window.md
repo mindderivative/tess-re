@@ -467,6 +467,27 @@ the scene, rendering and submitting), `present_ms` and `total_ms`, plus `cpu_ms`
 `damage_rects` and `damage_area` (the fraction of the window redrawn), `shader_passes`,
 `nodes` and `width`/`height`.
 
+A frame also has three timestamps (new), in seconds as floats, so an app can match frames
+with its own events and measure input to screen. They are on the kernel's monotonic clock
+(`CLOCK_MONOTONIC`), the one Python's `time.monotonic()` reads on Linux, so compare them with
+that and not with `time.time()`:
+
+- `start`: when the frame began; `end`: when presenting returned (so `end - start` is `total_ms`);
+- `input`: when the **oldest** input event handled since the previous drawn frame reached the
+  engine, or `None` for a frame no input led to (a timer or an animation). Key, text, IME,
+  pointer, wheel and touch events count; modifier changes and resizes do not.
+
+Key press to present is `end - input`; the frame's number is `frame`, so a handler can tell
+which frame showed the input.
+
+```python
+def on_frame(event):
+    s = event.stats
+    if s["input"] is not None:
+        print(f"frame {s['frame']}: input to present {(s['end'] - s['input']) * 1000:.1f} ms")
+window.on("frame", on_frame)
+```
+
 `recent` gives `count`, `fps` (frames a second over those frames), `total_ms` and
 `cpu_ms` each as `mean`, `p95` and `max`, `stage_ms` (each stage's mean), and
 `redraws`, how many of the frames were `nothing`, `full` or `partial`.

@@ -2340,6 +2340,8 @@ impl App {
                 let record = crate::frame_stats::FrameRecord {
                     index: 0,
                     at: frame_began,
+                    end: frame_ended,
+                    input: runtime.handles.input_at.take(),
                     tick: after_tick.saturating_duration_since(frame_began),
                     layout: configure_began.saturating_duration_since(after_tick),
                     configure: after_layout.saturating_duration_since(configure_began),
@@ -2461,6 +2463,27 @@ impl App {
                     runtime.handles.height.set(*height as u32);
                 }
                 let event = crate::scale::to_logical(event, runtime.handles.scale.get());
+
+                // New: the oldest input since the last frame, for `frame_stats()`'s `input`.
+                // Key, pointer, wheel, touch, text and IME events count; modifier changes,
+                // resizes and the like do not.
+                if matches!(
+                    event,
+                    InputEvent::KeyPressed { .. }
+                        | InputEvent::KeyReleased { .. }
+                        | InputEvent::Key { .. }
+                        | InputEvent::TextInput(_)
+                        | InputEvent::ImePreedit(..)
+                        | InputEvent::PointerMoved { .. }
+                        | InputEvent::PointerPressed { .. }
+                        | InputEvent::PointerReleased { .. }
+                        | InputEvent::Scroll { .. }
+                        | InputEvent::Touch { .. }
+                        | InputEvent::TrackpadPinch { .. }
+                ) && runtime.handles.input_at.get().is_none()
+                {
+                    runtime.handles.input_at.set(Some(Instant::now()));
+                }
 
                 // M94: modifier state is shared by every window's event
                 // routing (`listeners::modifiers`), nothing more to do.

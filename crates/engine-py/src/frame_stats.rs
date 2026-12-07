@@ -42,6 +42,11 @@ pub(crate) struct FrameRecord {
     pub(crate) index: u64,
     /// When it began.
     pub(crate) at: Instant,
+    /// New: when presenting returned: the frame's end.
+    pub(crate) end: Instant,
+    /// New: when the oldest input event handled since the previous drawn frame reached the
+    /// engine; `None` for a frame no input led to (a timer or an animation).
+    pub(crate) input: Option<Instant>,
     /// Animation ticks and timers.
     pub(crate) tick: Duration,
     /// Layout (and virtual lists' materializing).
@@ -385,10 +390,37 @@ impl StatsHandle {
     }
 }
 
+/// New: `at` as seconds on the kernel's monotonic clock (`CLOCK_MONOTONIC`), the one Python's
+/// `time.monotonic()` reads on Linux. `Instant` has no accessor, so the clock is read once, next
+/// to an `Instant`, and the difference to `at` is added to it (negative for an earlier `at`).
+pub(crate) fn monotonic_seconds(at: Instant) -> f64 {
+    static ANCHOR: std::sync::OnceLock<(Instant, f64)> = std::sync::OnceLock::new();
+    let &(anchor, seconds) = ANCHOR.get_or_init(|| (Instant::now(), clock_monotonic()));
+    match at.checked_duration_since(anchor) {
+        Some(after) => seconds + after.as_secs_f64(),
+        None => seconds - anchor.duration_since(at).as_secs_f64(),
+    }
+}
+
+/// The kernel's `CLOCK_MONOTONIC`, in seconds.
+fn clock_monotonic() -> f64 {
+    let mut t = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `t` is a valid timespec for the call to fill in.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
+    t.tv_sec as f64 + t.tv_nsec as f64 * 1e-9
+}
+
 /// A frame's costs as a Python dict, in milliseconds.
 pub(crate) fn record_dict<'py>(py: Python<'py>, r: &FrameRecord) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("frame", r.index)?;
+    // New: seconds on `time.monotonic()`'s clock.
+    d.set_item("start", monotonic_seconds(r.at))?;
+    d.set_item("end", monotonic_seconds(r.end))?;
+    d.set_item("input", r.input.map(monotonic_seconds))?;
     d.set_item("tick_ms", ms(r.tick))?;
     d.set_item("layout_ms", ms(r.layout))?;
     d.set_item("configure_ms", ms(r.configure))?;
@@ -560,6 +592,8 @@ mod tests {
         FrameRecord {
             index: 0,
             at,
+            end: at,
+            input: None,
             tick: d(1),
             layout: d(2),
             configure: d(0),
@@ -574,6 +608,53 @@ mod tests {
             size: (100, 100),
             gpu: None,
         }
+    }
+
+    #[test]
+    fn monotonic_seconds_is_monotone_and_on_the_kernels_clock() {
+        let (a, b) = (Instant::now(), Instant::now() + Duration::from_millis(50));
+        let (sa, sb) = (monotonic_seconds(a), monotonic_seconds(b));
+        assert!(sb > sa, "{sa} {sb}");
+        assert!(
+            (sb - sa - 0.05).abs() < 0.001,
+            "the difference is the instants': {}",
+            sb - sa
+        );
+        // An instant before the anchor maps below it.
+        assert!(monotonic_seconds(a - Duration::from_secs(1)) < sa);
+        // Within a few ms of a reading of the clock itself, taken right after.
+        let (before, reading) = (monotonic_seconds(Instant::now()), clock_monotonic());
+        let after = monotonic_seconds(Instant::now());
+        assert!(
+            reading > before - 0.005 && reading < after + 0.005,
+            "{before} <= {reading} <= {after}"
+        );
+    }
+
+    #[test]
+    fn a_frame_dict_has_start_end_and_input_on_one_clock() {
+        let start = Instant::now();
+        let mut r = record(start, 16, 0, Redraw::Full);
+        r.end = start + Duration::from_millis(16);
+        Python::attach(|py| {
+            let d = record_dict(py, &r).unwrap();
+            let get = |k: &str| d.get_item(k).unwrap().unwrap();
+            let (s, e): (f64, f64) = (
+                get("start").extract().unwrap(),
+                get("end").extract().unwrap(),
+            );
+            assert!(e >= s && (e - s - 0.016).abs() < 0.001, "{s} {e}");
+            assert!(get("input").is_none(), "no input led to this frame");
+
+            r.input = Some(start - Duration::from_millis(5));
+            let d = record_dict(py, &r).unwrap();
+            let input: f64 = d.get_item("input").unwrap().unwrap().extract().unwrap();
+            let e: f64 = d.get_item("end").unwrap().unwrap().extract().unwrap();
+            assert!(
+                input <= e && (e - input - 0.021).abs() < 0.001,
+                "{input} {e}"
+            );
+        });
     }
 
     #[test]
