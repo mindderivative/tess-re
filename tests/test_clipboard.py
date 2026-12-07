@@ -7,6 +7,8 @@ is reachable (some headless and sandboxed environments) the tests that need
 one skip (`needs_clipboard`). Select-all and typed input need none.
 """
 
+import time
+
 import pytest
 
 from tess_re import Window
@@ -17,6 +19,17 @@ def needs_clipboard(window, probe="tre-clipboard-probe"):
     """Skips unless the OS clipboard round-trips `probe`."""
     if not window.write_clipboard(probe) or window.read_clipboard() != probe:
         pytest.skip("no OS clipboard service reachable in this environment")
+
+
+def clipboard_is(window, expected, seconds=2.0):
+    """The clipboard's text once it reads `expected` (a write reaches the compositor's selection a moment later, so a
+    read right after it can still answer with the previous owner's text), or what it reads after `seconds`."""
+    deadline = time.monotonic() + seconds
+    text = window.read_clipboard()
+    while text != expected and time.monotonic() < deadline:
+        time.sleep(0.02)
+        text = window.read_clipboard()
+    return text
 
 
 def focused_field(text="hello"):
@@ -34,7 +47,7 @@ def test_write_then_read_round_trips_through_the_os_clipboard():
     window = Window(width=200, height=100)
     needs_clipboard(window)
     assert window.write_clipboard("round trip") is True
-    assert window.read_clipboard() == "round trip"
+    assert clipboard_is(window, "round trip") == "round trip"
 
 
 def test_ctrl_a_selects_the_focused_fields_whole_text():
@@ -58,7 +71,7 @@ def test_ctrl_c_copies_the_selection_without_editing_or_firing_change():
     field.on("change", lambda: changes.append(field.get("text")))
     ctrl(window, "a")
     ctrl(window, "c")
-    assert window.read_clipboard() == "hello"
+    assert clipboard_is(window, "hello") == "hello"
     assert field.get("text") == "hello"
     assert changes == []
 
@@ -77,7 +90,7 @@ def test_ctrl_x_moves_the_selection_to_the_clipboard_and_fires_change():
     field.on("change", lambda: changes.append(field.get("text")))
     ctrl(window, "a")
     ctrl(window, "x")
-    assert window.read_clipboard() == "hello"
+    assert clipboard_is(window, "hello") == "hello"
     assert field.get("text") == ""
     assert changes == [""]
 
