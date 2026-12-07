@@ -1,0 +1,28 @@
+# Its own file on purpose: when ci.yml (or any workflow) is invalid YAML, Forgejo starts NO job of that file, so no check
+# inside it can report the problem. This one is tiny and checks them all (tools/check_workflows.py).
+name: Workflow lint
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+concurrency:
+  group: lint-workflows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  workflows:
+    name: Workflow files are valid YAML
+    runs-on: ubuntu-latest
+    container:
+      image: localhost/tess-ci:24.04
+      options: --memory=1g
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check every workflow file
+        run: uv run --no-project --with pyyaml python tools/check_workflows.py
