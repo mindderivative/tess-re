@@ -253,6 +253,8 @@ def test_a_range_passes_unselectable_children_and_focus_never_lands_on_them(kind
     for i in (0, 2, 3):
         kids[i].set(item_selectable=False)
     click(window, kids[1])
+    kids[5].scroll_into_view()  # a scroll view clips: the last child is below its edge until then
+    window.advance(16)
     click(window, kids[5], shift=True)
     assert chosen(host, kids) == [1, 4, 5]
     click(window, kids[2])

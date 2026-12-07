@@ -981,4 +981,31 @@ impl Tree {
     pub fn local_to_window(&self, id: NodeId, point: Point) -> Point {
         self.composed_transform(id) * point
     }
+
+    /// The window-space center of the part of `id` that is shown: its box (bounding rectangle
+    /// under its transform) cut to the box of every ancestor that clips its children. Where
+    /// nothing of it is shown, the center of the whole box. Where a synthetic pointer event
+    /// aims at a node, so it lands on the node although its center is scrolled or clipped away.
+    pub fn visible_center(&self, id: NodeId) -> Point {
+        let bounds = |id: NodeId| {
+            let size = self.layout(id).size;
+            self.composed_transform(id).transform_rect_bbox(Rect::new(
+                0.0,
+                0.0,
+                f64::from(size.width),
+                f64::from(size.height),
+            ))
+        };
+        let whole = bounds(id);
+        let mut shown = whole;
+        for ancestor in self.ancestors(id).skip(1) {
+            if self.nodes[ancestor].clips_children() {
+                shown = shown.intersect(bounds(ancestor));
+            }
+        }
+        if shown.width() <= 0.0 || shown.height() <= 0.0 {
+            shown = whole;
+        }
+        shown.center()
+    }
 }

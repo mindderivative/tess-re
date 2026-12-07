@@ -539,6 +539,10 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `item_selectable` | `bool` | `item_selectable` — whether the node, as a child of a container with a `selection_mode`, can be chosen. |
 | `selection` | `Option<Box<SelectionState>>` | Which children of this box, container or scroll view are chosen (`selection_mode`, `selection`, ...); the keys are the children's indices. |
 
+| Method | Description |
+| --- | --- |
+| `fn clips_children(&self) -> bool` | Whether the node clips its children to its rounded box: scroll views and virtual lists always, anything with `clip_children` set. |
+
 ### NodeId { #nodeid }
 
 *struct.* A stable handle to a node, safe to hold after the node is removed.
@@ -1808,6 +1812,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn virtual_list_release_outside(&mut self, list: NodeId, keep: Range<usize>) -> Vec<NodeId>` | Detaches the list's rows outside a range and returns them, still alive. |
 | `fn virtual_list_selection(&self, list: NodeId) -> Option<&SelectionState>` | `list`'s selection, if it is a virtual list. |
 | `fn virtual_list_visible(&self, list: NodeId) -> Range<usize>` | Returns the range of rows a virtual list's viewport currently shows. |
+| `fn visible_center(&self, id: NodeId) -> Point` | The window-space center of the part of `id` that is shown: its box (bounding rectangle under its transform) cut to the box of every ancestor that… |
 | `fn watch_layout(&mut self, id: NodeId, on: bool)` | Starts (or, with `false`, stops) reporting `id`'s laid-out size through `take_layout_changes`. |
 | `fn watch_text_scroll(&mut self, id: NodeId, on: bool)` | Starts (or, with `false`, stops) reporting text input `id`'s scroll offsets through `take_text_scroll_changes`. |
 | `fn window_drag_allowed(&self) -> bool` |  |

@@ -209,7 +209,8 @@ fn with_modifiers<R>(modifiers: Modifiers, body: impl FnOnce() -> R) -> R {
     result
 }
 
-/// A simulated pointer position in window space: `node`'s center, or
+/// A simulated pointer position in window space: the center of the part of `node` that is
+/// shown (clipping ancestors cut it), or
 /// `x`/`y` local to `node`, or `x`/`y` in window space when there's no
 /// node.
 fn pointer_point(
@@ -220,13 +221,7 @@ fn pointer_point(
     event: &str,
 ) -> PyResult<Point> {
     match (node, x, y) {
-        (Some(id), None, None) => {
-            let size = tree.layout(id).size;
-            Ok(tree.local_to_window(
-                id,
-                Point::new(f64::from(size.width) / 2.0, f64::from(size.height) / 2.0),
-            ))
-        }
+        (Some(id), None, None) => Ok(tree.visible_center(id)),
         (Some(id), Some(x), Some(y)) => Ok(tree.local_to_window(id, Point::new(x, y))),
         (None, Some(x), Some(y)) => Ok(Point::new(x, y)),
         _ => Err(PyValueError::new_err(format!(

@@ -56,6 +56,24 @@ pub(super) fn shape_contains(paint: &PaintProperties, layout: &Layout, point: Po
     .contains(point)
 }
 
+/// Whether `point` (node-local) is inside the box a clipping node shows its children
+/// through: its box with the uniform `corner_radius` rounding, the shape painting clips to.
+pub(super) fn clip_contains(node: &Node, layout: &Layout, point: Point) -> bool {
+    if !rect_contains(layout, point) {
+        return false;
+    }
+    let radius = node.paint.corner_radius.current;
+    radius <= 0.0
+        || RoundedRect::new(
+            0.0,
+            0.0,
+            f64::from(layout.size.width),
+            f64::from(layout.size.height),
+            radius,
+        )
+        .contains(point)
+}
+
 /// Whether a node paints something a person could see and aim at: a box that has a fill,
 /// a gradient or a border, or any other kind of node.
 fn is_drawn(node: &Node) -> bool {
@@ -96,6 +114,55 @@ fn contours(elements: impl Iterator<Item = PathEl>, to_surface: Affine) -> Shape
         out.push(current);
     }
     out
+}
+
+/// Cuts every contour of `shapes[from..]` to the convex quadrilateral `clip` (Sutherland-Hodgman),
+/// dropping what is left empty.
+fn clip_shapes(shapes: &mut Vec<Shape2>, from: usize, clip: &[Point; 4]) {
+    // Which side of an edge is inside depends on the winding of the clip (a flip or a
+    // rotation of the node changes it).
+    let area: f64 = (0..4)
+        .map(|i| {
+            let (a, b) = (clip[i], clip[(i + 1) % 4]);
+            a.x * b.y - b.x * a.y
+        })
+        .sum();
+    if area == 0.0 {
+        shapes.truncate(from);
+        return;
+    }
+    let side = |a: Point, b: Point, p: Point| {
+        ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) * area.signum()
+    };
+    for shape in &mut shapes[from..] {
+        for contour in shape.iter_mut() {
+            for i in 0..4 {
+                let (a, b) = (clip[i], clip[(i + 1) % 4]);
+                let mut next: Vec<Point> = Vec::with_capacity(contour.len() + 2);
+                for j in 0..contour.len() {
+                    let (p, q) = (contour[j], contour[(j + 1) % contour.len()]);
+                    let (sp, sq) = (side(a, b, p), side(a, b, q));
+                    if sp >= 0.0 {
+                        next.push(p);
+                    }
+                    if (sp >= 0.0) != (sq >= 0.0) {
+                        next.push(p.lerp(q, sp / (sp - sq)));
+                    }
+                }
+                *contour = next;
+                if contour.is_empty() {
+                    break;
+                }
+            }
+        }
+        shape.retain(|contour| contour.len() >= 3);
+    }
+    let mut index = 0;
+    shapes.retain(|shape| {
+        let keep = index < from || !shape.is_empty();
+        index += 1;
+        keep
+    });
 }
 
 /// One edge of a contour, top to bottom, with the direction it was walked in.
@@ -320,8 +387,22 @@ impl Tree {
             * node
                 .paint
                 .local_transform(f64::from(layout.size.width), f64::from(layout.size.height));
+        let first_child_shape = out.len();
         for &child in self.children_in_paint_order(id).iter() {
             self.collect_shapes(child, composed, out);
+        }
+        // What overflows a clipping node is not shown, so it holds no input open: the
+        // children's shapes are cut to the node's box (a rectangle, even when painting
+        // rounds its corners: the region may cover a little too much, never too little).
+        if node.clips_children() {
+            let (w, h) = (f64::from(layout.size.width), f64::from(layout.size.height));
+            let clip = [
+                composed * Point::new(0.0, 0.0),
+                composed * Point::new(w, 0.0),
+                composed * Point::new(w, h),
+                composed * Point::new(0.0, h),
+            ];
+            clip_shapes(out, first_child_shape, &clip);
         }
         if node.hit_testable == Some(false) || !is_drawn(node) {
             return;

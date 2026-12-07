@@ -82,12 +82,6 @@ impl Tree {
                 .paint
                 .local_transform(f64::from(layout.size.width), f64::from(layout.size.height));
 
-        for &child in self.children_in_paint_order(id).iter().rev() {
-            if let Some(hit) = self.hit_test_at(child, point, composed) {
-                return Some(hit);
-            }
-        }
-
         // Map the caller's canvas-space `point` into this node's local
         // space via the inverse of its composed transform -- both the
         // rect default and any `CustomHitTest` below test against this
@@ -95,6 +89,20 @@ impl Tree {
         // `draw_own` draws into under the identical `composed`
         // transform (M5 Phase 1).
         let local_point = composed.inverse() * point;
+
+        // A node that clips its children shows them only inside its own
+        // (rounded) box, so a point outside it reaches none of its
+        // descendants, however far they overflow. Each clipping ancestor
+        // is tested in its own space as the walk descends, so nested
+        // clips and transforms compose with no clip rect carried down.
+        if !node.clips_children() || region::clip_contains(node, layout, local_point) {
+            for &child in self.children_in_paint_order(id).iter().rev() {
+                if let Some(hit) = self.hit_test_at(child, point, composed) {
+                    return Some(hit);
+                }
+            }
+        }
+
         // 0.5.1 (#53): a canvas's painter coordinates start at its padding,
         // and a custom hit shape is in those coordinates.
         let painter_point = {

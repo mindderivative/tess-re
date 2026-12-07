@@ -2349,6 +2349,19 @@ pub struct Node {
     pub selection: Option<Box<crate::selection::SelectionState>>,
 }
 
+impl Node {
+    /// Whether the node clips its children to its rounded box: scroll views
+    /// and virtual lists always, anything with `clip_children` set. Painting, change tracking,
+    /// hit testing and the input region all read this one answer, so a point the paint hides
+    /// is not a hit.
+    pub fn clips_children(&self) -> bool {
+        matches!(
+            self.kind,
+            NodeKind::VirtualList(_) | NodeKind::ScrollView(_)
+        ) || self.paint.clip_children
+    }
+}
+
 /// 0.5.7 (#179): a node placed against another node, wherever that is in the
 /// tree: after each layout the tree puts this node's box at `placement` of the
 /// `anchor`'s box (`offset` moves the point, in the anchor's own coordinates),

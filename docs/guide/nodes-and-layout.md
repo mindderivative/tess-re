@@ -286,7 +286,9 @@ automatically; `destroy()` frees one now. See
 `visible=False` hides a node and its subtree: it isn't painted, takes no
 layout space, can't be hit or focused, and leaves the accessibility tree.
 Siblings paint in order, later on top; `z_index` changes that without
-reordering. `clip_children=True` clips a node's children to its rounded box.
+reordering. `clip_children=True` clips a node's children to its rounded box, and
+what is clipped away is not hit either: a child overflowing a clipping node (or a
+scroll view or virtual list) gets no pointer, hover or wheel events outside the box.
 
 ## Scrolling
 

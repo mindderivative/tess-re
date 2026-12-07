@@ -11347,3 +11347,137 @@ fn set_text_from_the_app_replaces_the_text_and_leaves_its_ranges_alone() {
     }
     assert_eq!(ranges(&tree, field), (vec![1..3], vec![1..3], vec![1..3]));
 }
+
+// --- Hit testing respects an ancestor's clip --------------------------------
+
+/// The 400x400 scene with `child` overflowing `clip` on the left: the clip box is
+/// `x 100..200, y 0..100`, the child `x 20..170, y 10..40` in window space.
+fn clip_scene(clip_children: bool) -> (Tree, NodeId, NodeId, NodeId) {
+    let (mut tree, root) = region_scene(400.0);
+    let clip = placed(&mut tree, root, 100.0, 0.0, 100.0, 100.0, 0.0);
+    tree.nodes[clip].paint.clip_children = clip_children;
+    let child = placed(&mut tree, clip, -80.0, 10.0, 150.0, 30.0, 0.0);
+    laid_out(&mut tree, root, 400.0);
+    (tree, root, clip, child)
+}
+
+#[test]
+fn a_child_overflowing_a_clipping_parent_is_not_hit_outside_the_clip() {
+    let (tree, root, clip, child) = clip_scene(true);
+    // Outside the clip box, where the child is not painted.
+    assert_eq!(tree.hit_test(root, Point::new(60.0, 20.0)), Some(root));
+    assert_eq!(
+        tree.hit_test_local(root, Point::new(60.0, 20.0))
+            .map(|h| h.0),
+        Some(root)
+    );
+    // Inside: the child's visible part is hit, the clip box below it hits the clip itself.
+    assert_eq!(tree.hit_test(root, Point::new(150.0, 20.0)), Some(child));
+    assert_eq!(tree.hit_test(root, Point::new(100.5, 20.0)), Some(child));
+    assert_eq!(tree.hit_test(root, Point::new(150.0, 60.0)), Some(clip));
+    // The child's own box past the clip's right edge is clipped too (it ends at 170 here).
+    assert_eq!(tree.hit_test(root, Point::new(99.5, 20.0)), Some(root));
+}
+
+#[test]
+fn a_child_overflowing_an_unclipped_parent_is_still_hit_outside_it() {
+    let (tree, root, clip, child) = clip_scene(false);
+    assert_eq!(tree.hit_test(root, Point::new(60.0, 20.0)), Some(child));
+    assert_eq!(tree.hit_test(root, Point::new(150.0, 60.0)), Some(clip));
+}
+
+#[test]
+fn nested_clips_each_cut_their_descendants() {
+    let (mut tree, root) = region_scene(400.0);
+    let outer = placed(&mut tree, root, 0.0, 0.0, 100.0, 100.0, 0.0);
+    tree.nodes[outer].paint.clip_children = true;
+    // Window x 50..150: half of it is outside the outer clip.
+    let inner = placed(&mut tree, outer, 50.0, 0.0, 100.0, 100.0, 0.0);
+    tree.nodes[inner].paint.clip_children = true;
+    // Overflows the inner clip to the right (window x 50..250).
+    let leaf_node = placed(&mut tree, inner, 0.0, 10.0, 200.0, 20.0, 0.0);
+    laid_out(&mut tree, root, 400.0);
+    assert_eq!(tree.hit_test(root, Point::new(70.0, 20.0)), Some(leaf_node));
+    // Inside the outer clip, left of the inner one.
+    assert_eq!(tree.hit_test(root, Point::new(30.0, 20.0)), Some(outer));
+    // Past the outer clip, still inside the inner one's own box.
+    assert_eq!(tree.hit_test(root, Point::new(120.0, 20.0)), Some(root));
+    // Past the inner clip's box, where the leaf overflows.
+    assert_eq!(tree.hit_test(root, Point::new(200.0, 20.0)), Some(root));
+}
+
+#[test]
+fn a_scroll_view_does_not_hit_its_content_outside_its_viewport() {
+    let (mut tree, root) = region_scene(400.0);
+    let (_, mut style, paint) = leaf(100.0, 100.0);
+    style.position = Position::Absolute;
+    style.inset = TaffyRect {
+        left: length(50.0),
+        top: length(50.0),
+        right: auto(),
+        bottom: auto(),
+    };
+    let view = tree.insert(
+        NodeKind::ScrollView(ScrollViewState::new(false)),
+        style,
+        paint,
+    );
+    tree.add_child(root, view);
+    let (k, s, p) = leaf(100.0, 400.0);
+    let content = tree.insert(k, s, p);
+    tree.add_child(view, content);
+    laid_out(&mut tree, root, 400.0);
+    // The content runs to y 450; the viewport ends at 150.
+    assert_eq!(tree.hit_test(root, Point::new(80.0, 100.0)), Some(content));
+    assert_eq!(tree.hit_test(root, Point::new(80.0, 200.0)), Some(root));
+    tree.scroll_scroll_view_by(view, 150.0);
+    laid_out(&mut tree, root, 400.0);
+    assert_eq!(tree.hit_test(root, Point::new(80.0, 100.0)), Some(content));
+    assert_eq!(tree.hit_test(root, Point::new(80.0, 300.0)), Some(root));
+}
+
+#[test]
+fn a_clip_with_rounded_corners_does_not_show_a_child_in_its_corner() {
+    let (mut tree, root) = region_scene(400.0);
+    let clip = placed(&mut tree, root, 100.0, 100.0, 100.0, 100.0, 50.0);
+    tree.nodes[clip].paint.clip_children = true;
+    let child = placed(&mut tree, clip, 0.0, 0.0, 100.0, 100.0, 0.0);
+    laid_out(&mut tree, root, 400.0);
+    assert_eq!(tree.hit_test(root, Point::new(150.0, 150.0)), Some(child));
+    assert_eq!(tree.hit_test(root, Point::new(102.0, 102.0)), Some(root));
+}
+
+#[test]
+fn the_input_region_cuts_what_overflows_a_clipping_node() {
+    let (tree, root, _clip, _child) = clip_scene(true);
+    let rects = tree.input_region(root, (400.0, 400.0), 256);
+    assert!(!covered(&rects, 60, 20), "{rects:?}");
+    assert!(covered(&rects, 150, 20), "{rects:?}");
+    assert!(covered(&rects, 150, 60), "{rects:?}");
+    let (tree, root, _clip, _child) = clip_scene(false);
+    let rects = tree.input_region(root, (400.0, 400.0), 256);
+    assert!(covered(&rects, 60, 20), "{rects:?}");
+}
+
+#[test]
+fn visible_center_is_the_middle_of_what_clipping_ancestors_leave() {
+    let (tree, _root, clip, child) = clip_scene(true);
+    // The child spans x 20..170, y 10..40; the clip box starts at x 100: shown x 100..170.
+    assert_eq!(tree.visible_center(child), Point::new(135.0, 25.0));
+    // The clipping node itself is not cut by its own box.
+    assert_eq!(tree.visible_center(clip), Point::new(150.0, 50.0));
+    // Unclipped, the whole box.
+    let (tree, _root, _clip, child) = clip_scene(false);
+    assert_eq!(tree.visible_center(child), Point::new(95.0, 25.0));
+}
+
+#[test]
+fn visible_center_of_a_fully_clipped_node_is_its_whole_box_center() {
+    let (mut tree, root) = region_scene(400.0);
+    let clip = placed(&mut tree, root, 100.0, 0.0, 100.0, 100.0, 0.0);
+    tree.nodes[clip].paint.clip_children = true;
+    let hidden = placed(&mut tree, clip, -90.0, 10.0, 50.0, 30.0, 0.0);
+    laid_out(&mut tree, root, 400.0);
+    assert_eq!(tree.visible_center(hidden), Point::new(35.0, 25.0));
+    assert_eq!(tree.hit_test(root, tree.visible_center(hidden)), Some(root));
+}

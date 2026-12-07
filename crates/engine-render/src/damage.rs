@@ -1287,7 +1287,7 @@ fn blittable(tree: &Tree, scroller: NodeId) -> bool {
                 && n.paint.backdrop_blur.current <= 0.0
                 && n.paint.blend == engine_core::Blend::Normal
                 && n.paint.mask.is_none()
-                && !(crate::clips_children(n) && rounded(n))
+                && !(n.clips_children() && rounded(n))
         })
     })
 }

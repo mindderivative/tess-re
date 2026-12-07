@@ -119,7 +119,8 @@ def test_a_wheel_a_both_view_cannot_use_scrolls_the_view_around_it():
     inner.set(scroll_offset=150)  # its vertical end
     window.simulate("wheel", node=inner, x=20, y=20, delta_y=40.0)
     assert at(outer) == (0.0, 40.0), "it passed the vertical wheel on"
-    window.simulate("wheel", node=inner, x=20, y=20, delta_x=40.0)
+    # The outer view is scrolled by now, so the middle of `inner` is clipped: aim at the part that shows.
+    window.simulate("wheel", node=inner, delta_x=40.0)
     assert (inner.get("scroll_offset_x"), outer.get("scroll_offset_x")) == (40.0, 0.0), (
         "but kept the sideways one"
     )

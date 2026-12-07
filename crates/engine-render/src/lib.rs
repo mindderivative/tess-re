@@ -524,15 +524,6 @@ pub(crate) fn transformed_bounds(composed: Affine, rect: Rect) -> Rect {
     composed.transform_rect_bbox(rect)
 }
 
-/// Whether `node` clips its children to its rounded box: scroll views
-/// and virtual lists always, anything with `clip_children` set.
-pub(crate) fn clips_children(node: &engine_core::Node) -> bool {
-    matches!(
-        node.kind,
-        NodeKind::VirtualList(_) | NodeKind::ScrollView(_)
-    ) || node.paint.clip_children
-}
-
 /// `peniko`'s blend for a node's `Blend`: the mixing function over the
 /// backdrop (`SrcOver`).
 fn blend_mode(blend: engine_core::Blend) -> peniko::BlendMode {
@@ -706,7 +697,7 @@ impl<'t> walk::Visitor<'t> for Painter<'_> {
                     self.text, v.id, node, v.composed, v.w, v.h, v.bounds, v.visible,
                 );
                 let hit = rects.iter().any(|r| painted.overlaps(*r));
-                if !hit && clips_children(node) {
+                if !hit && node.clips_children() {
                     return false;
                 }
                 hit
@@ -863,7 +854,7 @@ impl<'t> walk::Visitor<'t> for Painter<'_> {
         // only `Affine::translate` this branch used to need for
         // `VirtualList` alone is gone: `composed` alone is now already
         // correct for it too, exactly like `ScrollView`.
-        let clipped = clips_children(node);
+        let clipped = node.clips_children();
         if clipped {
             let clip_radius = node.paint.corner_radius.current;
             let clip = self.geometry.rounded_rect_fill(v.id, v.w, v.h, clip_radius);

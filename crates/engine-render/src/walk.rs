@@ -13,7 +13,7 @@
 //!   skip, not a per-pixel clip, and nothing is encoded for it;
 //! - a fully transparent node (M95 group opacity) is skipped with its
 //!   subtree;
-//! - a node that clips its children (`clips_children`: scroll views,
+//! - a node that clips its children (`Node::clips_children`: scroll views,
 //!   virtual lists, `clip_children`) narrows the visible rect to its box
 //!   for them;
 //! - children are visited in paint order.
@@ -21,7 +21,7 @@
 use engine_core::{Node, NodeId, Tree};
 use peniko::kurbo::{Affine, Rect};
 
-use crate::{clips_children, composed_transform, transformed_bounds};
+use crate::{composed_transform, transformed_bounds};
 
 /// One node as the walk reaches it.
 pub(crate) struct Visit<'t> {
@@ -223,7 +223,7 @@ pub(crate) fn resolve<'t>(
 /// What a node leaves visible to its children: its own visible rect, narrowed
 /// to its box when it clips them.
 pub(crate) fn child_visible(here: &Visit<'_>) -> Rect {
-    if clips_children(here.node) {
+    if here.node.clips_children() {
         here.visible.intersect(here.bounds)
     } else {
         here.visible
