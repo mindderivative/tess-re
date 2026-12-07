@@ -470,14 +470,14 @@ impl Tree {
                 // (not a line break), so those are taken out first and the limit sees the room.
                 let old_content = state.content.clone();
                 let had_selection = state.selection_anchor.is_some_and(|a| a != state.cursor);
-                let replaced = if state.overwrite && !had_selection {
+                let (replaced, saved) = if state.overwrite && !had_selection {
                     Self::take_overwritten(state, text.chars().count())
                 } else {
-                    String::new()
+                    (String::new(), None)
                 };
                 let text = state.fit(&text).to_string();
                 if text.is_empty() {
-                    state.content.insert_str(state.cursor, &replaced);
+                    state.undo_edit(state.cursor, &replaced, saved);
                     state.preedit = None;
                     return DispatchOutcome::None;
                 }
@@ -487,7 +487,7 @@ impl Tree {
                 // via the identical shared helper.
                 Self::delete_selection(state);
                 state.last_inserted = Some(state.cursor..state.cursor + text.len());
-                state.content.insert_str(state.cursor, &text);
+                state.insert(state.cursor, &text);
                 state.cursor += text.len();
                 state.goal_column = None;
                 state.goal_x = None;

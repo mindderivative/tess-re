@@ -338,7 +338,7 @@ impl Tree {
                     .char_indices()
                     .next_back()
                     .map_or(0, |(i, _)| i);
-                state.content.replace_range(prev..state.cursor, "");
+                state.splice(prev..state.cursor, "");
                 state.cursor = prev;
                 Some(DispatchOutcome::Changed {
                     node: field,
@@ -360,7 +360,7 @@ impl Tree {
                     .char_indices()
                     .nth(1)
                     .map_or(state.content.len(), |(i, _)| state.cursor + i);
-                state.content.replace_range(state.cursor..next, "");
+                state.splice(state.cursor..next, "");
                 Some(DispatchOutcome::Changed {
                     node: field,
                     old_value: ChangedValue::Text(old_content),
@@ -498,18 +498,18 @@ impl Tree {
                 let old_content = state.content.clone();
                 // #288: in overwrite mode a space replaces the character after the caret.
                 let had_selection = state.selection_anchor.is_some_and(|a| a != state.cursor);
-                let replaced = if state.overwrite && !had_selection {
+                let (replaced, saved) = if state.overwrite && !had_selection {
                     Self::take_overwritten(state, 1)
                 } else {
-                    String::new()
+                    (String::new(), None)
                 };
                 if state.fit(" ").is_empty() {
-                    state.content.insert_str(state.cursor, &replaced);
+                    state.undo_edit(state.cursor, &replaced, saved);
                     return Some(DispatchOutcome::None);
                 }
                 Self::delete_selection(state);
                 state.last_inserted = Some(state.cursor..state.cursor + 1);
-                state.content.insert(state.cursor, ' ');
+                state.insert(state.cursor, " ");
                 state.cursor += 1;
                 Some(DispatchOutcome::Changed {
                     node: field,
@@ -532,7 +532,7 @@ impl Tree {
                     let old_content = state.content.clone();
                     Self::delete_selection(state);
                     state.last_inserted = Some(state.cursor..state.cursor + 1);
-                    state.content.insert(state.cursor, '\n');
+                    state.insert(state.cursor, "\n");
                     state.cursor += 1;
                     Some(DispatchOutcome::Changed {
                         node: field,
@@ -569,7 +569,7 @@ impl Tree {
                     let old_content = state.content.clone();
                     Self::delete_selection(state);
                     state.last_inserted = Some(state.cursor..state.cursor + 1);
-                    state.content.insert(state.cursor, '\t');
+                    state.insert(state.cursor, "\t");
                     state.cursor += 1;
                     Some(DispatchOutcome::Changed {
                         node: field,
@@ -589,8 +589,13 @@ impl Tree {
 
     /// #288: removes, for overwrite mode, up to `count` characters after the caret, stopping at a
     /// line break (a typed character does not eat the break) and at the end of the text, and
-    /// returns what it removed so a refused edit can put it back.
-    pub(super) fn take_overwritten(state: &mut TextFieldState, count: usize) -> String {
+    /// returns what it removed, with the app's ranges as they were, so a refused edit can put it
+    /// back (`TextFieldState::undo_edit`).
+    pub(super) fn take_overwritten(
+        state: &mut TextFieldState,
+        count: usize,
+    ) -> (String, Option<crate::FieldRanges>) {
+        let saved = state.take_ranges();
         let rest = &state.content[state.cursor..];
         let mut end = 0;
         for (taken, (i, c)) in rest.char_indices().enumerate() {
@@ -601,8 +606,8 @@ impl Tree {
         }
         let removed = rest[..end].to_string();
         let start = state.cursor;
-        state.content.replace_range(start..start + end, "");
-        removed
+        state.splice(start..start + end, "");
+        (removed, Some(saved))
     }
 
     /// #288: a caret key with Ctrl held, in any text input: by word, to the ends of the text, or
@@ -637,7 +642,7 @@ impl Tree {
                 if start == end {
                     return Some(DispatchOutcome::None);
                 }
-                state.content.replace_range(start..end, "");
+                state.splice(start..end, "");
                 state.cursor = start;
                 return Some(DispatchOutcome::Changed {
                     node: field,
@@ -754,8 +759,8 @@ impl Tree {
         } else {
             (state.cursor, anchor)
         };
-        state.content.replace_range(start..end, "");
-        state.cursor = start;
+        state.splice(start..end, "");
+        state.cursor = Self::snap_out_of_fold(start, &state.content, &state.folded_ranges);
         state.selection_anchor = None;
         state.goal_column = None;
         state.goal_x = None;
@@ -1678,16 +1683,16 @@ mod unit_tests {
     fn overwrite_takes_characters_after_the_caret_but_not_a_line_break() {
         let mut state = TextFieldState::new("ab\ncd", "Roboto", 400.0, 14.0);
         state.cursor = 1;
-        assert_eq!(Tree::take_overwritten(&mut state, 5), "b");
+        assert_eq!(Tree::take_overwritten(&mut state, 5).0, "b");
         assert_eq!(state.content, "a\ncd");
         state.cursor = 2;
-        assert_eq!(Tree::take_overwritten(&mut state, 1), "c");
+        assert_eq!(Tree::take_overwritten(&mut state, 1).0, "c");
         state.cursor = state.content.len();
-        assert_eq!(Tree::take_overwritten(&mut state, 3), "");
+        assert_eq!(Tree::take_overwritten(&mut state, 3).0, "");
         let mut wide = TextFieldState::new("\u{e9}\u{1f600}x", "Roboto", 400.0, 14.0);
         wide.cursor = 0;
         assert_eq!(
-            Tree::take_overwritten(&mut wide, 2),
+            Tree::take_overwritten(&mut wide, 2).0,
             "\u{e9}\u{1f600}",
             "by character"
         );

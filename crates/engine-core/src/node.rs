@@ -1175,7 +1175,121 @@ impl EditorHooks {
     }
 }
 
+/// New: where range `r` is after the text `a..b` was replaced by `n` bytes, or `None` if nothing
+/// of it is left.
+///
+/// With `delta = n - (b - a)`:
+/// 1. the edit ends at or before the range starts (`b <= s`, which includes an insertion exactly
+///    at `s`): both ends move by `delta`;
+/// 2. the edit starts at or after the range ends (`a >= e`, which includes an insertion exactly at
+///    `e`): unchanged;
+/// 3. the edit is strictly inside (`s < a`, `b < e`): the end moves by `delta`, so the range
+///    covers what was typed there and shrinks by what was deleted;
+/// 4. the edit overlaps one end: the range keeps what is outside the edit and none of the new text
+///    (`s < a`, `b >= e`: it ends at `a`; `a <= s`, `b < e`: it starts after the new text, at
+///    `a + n`); and one the edit covers completely (`a <= s`, `b >= e`) is dropped.
+fn shifted(
+    r: &std::ops::Range<usize>,
+    a: usize,
+    b: usize,
+    n: usize,
+) -> Option<std::ops::Range<usize>> {
+    let (s, e) = (r.start, r.end);
+    let shift = |x: usize| x + n - (b - a);
+    let out = if b <= s {
+        shift(s)..shift(e)
+    } else if a >= e {
+        s..e
+    } else if s < a && b < e {
+        s..shift(e)
+    } else if s < a {
+        s..a
+    } else if b < e {
+        a + n..shift(e)
+    } else {
+        return None;
+    };
+    (out.start < out.end).then_some(out)
+}
+
+/// New: the byte ranges an app supplies for a text input, as they were: what
+/// `TextFieldState::take_ranges` and `undo_edit` carry.
+pub struct FieldRanges {
+    folded: Vec<std::ops::Range<usize>>,
+    syntax: Vec<(std::ops::Range<usize>, Color)>,
+    style: Vec<FieldSpan>,
+}
+
 impl TextFieldState {
+    /// New: replaces bytes `range` of `content` with `replacement` -- the one place the engine
+    /// edits the text -- and moves the app's byte ranges (`folded_ranges`, `syntax_spans` and
+    /// `style_spans`) with it, so they stay on the same text between the edit and the app
+    /// setting them again: see `shifted` for the rules. A range nothing is left of is dropped.
+    /// The caret and the selection are the caller's. Costs nothing extra for a field with no
+    /// ranges.
+    pub fn splice(&mut self, range: std::ops::Range<usize>, replacement: &str) {
+        let (a, b, n) = (range.start, range.end, replacement.len());
+        self.content.replace_range(range, replacement);
+        if a == b && n == 0 {
+            return;
+        }
+        if !self.folded_ranges.is_empty() {
+            self.folded_ranges = self
+                .folded_ranges
+                .iter()
+                .filter_map(|r| shifted(r, a, b, n))
+                .collect();
+        }
+        if !self.syntax_spans.is_empty() {
+            self.syntax_spans = std::mem::take(&mut self.syntax_spans)
+                .into_iter()
+                .filter_map(|(r, color)| shifted(&r, a, b, n).map(|r| (r, color)))
+                .collect();
+        }
+        if let Some(hooks) = self.editor.as_deref_mut()
+            && !hooks.style_spans.is_empty()
+        {
+            hooks.style_spans = std::mem::take(&mut hooks.style_spans)
+                .into_iter()
+                .filter_map(|mut span| {
+                    span.range = shifted(&span.range, a, b, n)?;
+                    Some(span)
+                })
+                .collect();
+            if hooks.is_default() {
+                self.editor = None;
+            }
+        }
+    }
+
+    /// New: inserts `text` at byte `at`: `splice(at..at, text)`.
+    pub fn insert(&mut self, at: usize, text: &str) {
+        self.splice(at..at, text);
+    }
+
+    /// New: a copy of the app's byte ranges, for an edit that may be taken back (empty ranges
+    /// copy nothing).
+    pub fn take_ranges(&self) -> FieldRanges {
+        FieldRanges {
+            folded: self.folded_ranges.clone(),
+            syntax: self.syntax_spans.clone(),
+            style: self.style_spans().to_vec(),
+        }
+    }
+
+    /// New: puts back what an edit removed -- `text` at `at` -- and, if `ranges` are given, the
+    /// ranges as `take_ranges` had them, for a refused edit.
+    pub fn undo_edit(&mut self, at: usize, text: &str, ranges: Option<FieldRanges>) {
+        self.content.insert_str(at, text);
+        if let Some(ranges) = ranges {
+            self.folded_ranges = ranges.folded;
+            self.syntax_spans = ranges.syntax;
+            if !ranges.style.is_empty() || self.editor.is_some() {
+                self.edit_hooks(|hooks| hooks.style_spans = ranges.style);
+            }
+        }
+    }
+
     /// 0.6.17: runs `edit` on the editor hooks, creating them if there were none and dropping them
     /// again if `edit` left every hook at its default.
     pub fn edit_hooks(&mut self, edit: impl FnOnce(&mut EditorHooks)) {

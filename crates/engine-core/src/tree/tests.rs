@@ -1,3 +1,5 @@
+#![allow(clippy::single_range_in_vec_init)] // a fold or a span is one `Range`, as the field stores it
+
 use super::*;
 use crate::animation::MotionCurve;
 use crate::node::ScrollViewState;
@@ -11142,4 +11144,206 @@ fn a_menu_bar_its_titles_and_check_items_reach_the_access_tree() {
     assert_eq!(node(title).is_expanded(), Some(false));
     assert_eq!(node(check).role(), Role::MenuItemCheckBox);
     assert_eq!(node(check).toggled(), Some(Toggled::True));
+}
+
+// --- the app's byte ranges follow the engine's own edits ---------------------------------------
+
+fn color(r: u8) -> Color {
+    Color::from_rgba8(r, 0, 0, 0xFF)
+}
+
+/// A multiline field of `content` with the cursor at `cursor`, a fold, a syntax span and a style
+/// span on the given ranges.
+fn ranged_scene(
+    content: &str,
+    cursor: usize,
+    fold: std::ops::Range<usize>,
+    syntax: std::ops::Range<usize>,
+    style: std::ops::Range<usize>,
+) -> (Tree, NodeId, NodeId) {
+    let (mut tree, root, field) = multiline_field_scene(content);
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.cursor = cursor;
+        state.folded_ranges = vec![fold];
+        state.syntax_spans = vec![(syntax, color(1))];
+        state.edit_hooks(|h| {
+            h.style_spans = vec![crate::FieldSpan {
+                range: style,
+                underline: true,
+                ..Default::default()
+            }]
+        });
+    }
+    (tree, root, field)
+}
+
+type Ranges = Vec<std::ops::Range<usize>>;
+
+fn ranges(tree: &Tree, field: NodeId) -> (Ranges, Ranges, Ranges) {
+    let s = field_state(tree, field);
+    (
+        s.folded_ranges.clone(),
+        s.syntax_spans.iter().map(|(r, _)| r.clone()).collect(),
+        s.style_spans().iter().map(|sp| sp.range.clone()).collect(),
+    )
+}
+
+fn type_text(tree: &mut Tree, root: NodeId, text: &str) {
+    tree.dispatch(
+        root,
+        InputEvent::TextInput(text.to_string()),
+        Instant::now(),
+    );
+}
+
+#[test]
+fn typing_before_a_fold_and_its_spans_moves_them_all_together() {
+    // "ab" + fold "cdef" 3..7 after a newline; spans on the same bytes.
+    let (mut tree, root, field) = ranged_scene("ab\ncdef\ngh", 1, 3..7, 3..7, 4..6);
+    type_text(&mut tree, root, "XYZ");
+    assert_eq!(field_state(&tree, field).content, "aXYZb\ncdef\ngh");
+    assert_eq!(ranges(&tree, field), (vec![6..10], vec![6..10], vec![7..9]));
+    assert_eq!(field_state(&tree, field).cursor, 4);
+}
+
+#[test]
+fn enter_at_the_end_of_the_line_before_a_fold_shifts_the_whole_fold() {
+    // The fold starts right after the "\n" at byte 2; Enter at the end of line 0 inserts at 2.
+    let (mut tree, root, field) = ranged_scene("ab\ncdef", 2, 3..7, 3..7, 3..5);
+    dispatch_key(&mut tree, root, Key::Enter);
+    assert_eq!(field_state(&tree, field).content, "ab\n\ncdef");
+    assert_eq!(ranges(&tree, field), (vec![4..8], vec![4..8], vec![4..6]));
+    // An insertion exactly at the fold's start (3, after the line feed) shifts it too.
+    let (mut tree, root, field) = ranged_scene("ab\ncdef", 3, 3..7, 3..7, 3..5);
+    type_text(&mut tree, root, "Q");
+    assert_eq!(ranges(&tree, field), (vec![4..8], vec![4..8], vec![4..6]));
+}
+
+#[test]
+fn typing_after_a_range_leaves_it_alone_even_at_its_exact_end() {
+    let (mut tree, root, field) = ranged_scene("abcdef", 4, 0..2, 1..4, 1..4);
+    type_text(&mut tree, root, "Q"); // exactly at the end of 1..4
+    assert_eq!(field_state(&tree, field).content, "abcdQef");
+    assert_eq!(ranges(&tree, field), (vec![0..2], vec![1..4], vec![1..4]));
+    type_text(&mut tree, root, "R"); // well after
+    assert_eq!(ranges(&tree, field), (vec![0..2], vec![1..4], vec![1..4]));
+}
+
+#[test]
+fn typing_inside_a_span_grows_it_and_a_multi_byte_character_counts_its_bytes() {
+    let (mut tree, root, field) = ranged_scene("abcdef", 3, 0..1, 1..5, 2..5);
+    type_text(&mut tree, root, "\u{e9}"); // two bytes, strictly inside both spans
+    assert_eq!(field_state(&tree, field).content, "abc\u{e9}def");
+    assert_eq!(ranges(&tree, field), (vec![0..1], vec![1..7], vec![2..7]));
+    assert_eq!(field_state(&tree, field).cursor, 5);
+}
+
+#[test]
+fn backspace_and_delete_across_a_span_end_keep_only_what_is_outside_the_edit() {
+    // Backspace at 4 removes byte 3: the end of span 1..4 is cut back to 3, a span 2..3 is gone.
+    let (mut tree, root, field) = ranged_scene("abcdef", 4, 0..1, 1..4, 3..4);
+    dispatch_key(&mut tree, root, Key::Backspace);
+    assert_eq!(field_state(&tree, field).content, "abcef");
+    assert_eq!(ranges(&tree, field), (vec![0..1], vec![1..3], vec![]));
+    // Delete at 3 removes byte 3 ("e"): a span 1..4 shrinks to 1..3, one starting at 3 moves to 3..
+    let (mut tree, root, field) = ranged_scene("abcdef", 3, 0..1, 1..4, 3..6);
+    dispatch_key(&mut tree, root, Key::Delete);
+    assert_eq!(field_state(&tree, field).content, "abcef");
+    assert_eq!(ranges(&tree, field), (vec![0..1], vec![1..3], vec![3..5]));
+}
+
+#[test]
+fn deleting_a_selection_that_covers_a_fold_drops_it_and_one_that_overlaps_its_start_cuts_it() {
+    // Selection 2..8 covers the fold 3..7 and the spans inside it.
+    let (mut tree, root, field) = ranged_scene("abcdefghij", 8, 3..7, 4..6, 3..7);
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.selection_anchor = Some(2);
+    }
+    dispatch_key(&mut tree, root, Key::Backspace);
+    assert_eq!(field_state(&tree, field).content, "abij");
+    assert_eq!(ranges(&tree, field), (vec![], vec![], vec![]));
+    assert_eq!(field_state(&tree, field).cursor, 2);
+    // Selection 1..5 overlaps the start of fold/spans 3..8: they keep 5..8, which becomes 1..4.
+    let (mut tree, root, field) = ranged_scene("abcdefghij", 5, 3..8, 3..8, 4..9);
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.selection_anchor = Some(1);
+    }
+    dispatch_key(&mut tree, root, Key::Delete);
+    assert_eq!(field_state(&tree, field).content, "afghij");
+    assert_eq!(ranges(&tree, field), (vec![1..4], vec![1..4], vec![1..5]));
+}
+
+#[test]
+fn typing_over_a_selection_inside_a_fold_boundary_keeps_the_outside_and_none_of_the_new_text() {
+    // Select 5..9 and type "XY": the span 3..7 keeps 3..5 (the new text is not in it); the span
+    // 7..12 keeps 9..12, which starts after the new text.
+    let (mut tree, root, field) = ranged_scene("abcdefghijkl", 9, 3..7, 7..12, 0..12);
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.selection_anchor = Some(5);
+    }
+    type_text(&mut tree, root, "XY");
+    assert_eq!(field_state(&tree, field).content, "abcdeXYjkl");
+    assert_eq!(ranges(&tree, field), (vec![3..5], vec![7..10], vec![0..10]));
+}
+
+#[test]
+fn cut_and_paste_move_the_ranges_like_a_delete_and_an_insert() {
+    let (mut tree, root, field) = ranged_scene("abcdefgh", 4, 5..8, 5..8, 6..8);
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.selection_anchor = Some(1);
+    }
+    assert_eq!(
+        tree.cut_text_field_selection(field),
+        Some("bcd".to_string())
+    );
+    assert_eq!(field_state(&tree, field).content, "aefgh");
+    assert_eq!(ranges(&tree, field), (vec![2..5], vec![2..5], vec![3..5]));
+    // A paste is a text input at the caret (1): everything after it moves again.
+    type_text(&mut tree, root, "bcd");
+    assert_eq!(field_state(&tree, field).content, "abcdefgh");
+    assert_eq!(ranges(&tree, field), (vec![5..8], vec![5..8], vec![6..8]));
+}
+
+#[test]
+fn a_range_an_edit_leaves_empty_is_dropped_and_a_field_with_no_ranges_stays_that_way() {
+    let (mut tree, root, field) = ranged_scene("abcdef", 3, 1..3, 1..3, 1..3);
+    // Cursor 3, selection 1..3 backward: delete exactly the ranges' bytes.
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.selection_anchor = Some(1);
+    }
+    dispatch_key(&mut tree, root, Key::Backspace);
+    assert_eq!(ranges(&tree, field), (vec![], vec![], vec![]));
+    assert!(
+        field_state(&tree, field).editor.is_none(),
+        "the hooks box is dropped with its last span"
+    );
+
+    let (mut tree, root, field) = text_field_scene("ab");
+    type_text(&mut tree, root, "c");
+    dispatch_key(&mut tree, root, Key::Backspace);
+    let s = field_state(&tree, field);
+    assert!(s.folded_ranges.is_empty() && s.syntax_spans.is_empty() && s.editor.is_none());
+}
+
+#[test]
+fn a_refused_overwrite_edit_gives_the_text_and_the_ranges_back_as_they_were() {
+    let (mut tree, root, field) = ranged_scene("abcdef", 2, 2..4, 2..4, 1..3);
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.overwrite = true;
+        // Over its limit already: taking "c" out leaves no room for "Z", so the edit is refused.
+        state.max_length = Some(5);
+    }
+    type_text(&mut tree, root, "Z");
+    assert_eq!(field_state(&tree, field).content, "abcdef");
+    assert_eq!(ranges(&tree, field), (vec![2..4], vec![2..4], vec![1..3]));
+}
+
+#[test]
+fn set_text_from_the_app_replaces_the_text_and_leaves_its_ranges_alone() {
+    // The app's own `set(text=...)` writes `content` directly: no shifting, it re-sets them.
+    let (mut tree, _root, field) = ranged_scene("abcdef", 0, 1..3, 1..3, 1..3);
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.content = "xyz".to_string();
+    }
+    assert_eq!(ranges(&tree, field), (vec![1..3], vec![1..3], vec![1..3]));
 }

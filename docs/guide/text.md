@@ -503,6 +503,16 @@ editor.set(
 - **The current line** is the whole logical line the caret is on: all the rows of a wrapped line,
   from the box's left edge to its right edge, under the selection and the text. It is drawn
   **only while the input is focused**; `line_fills` are drawn focused or not, over it.
+- **Edits move the ranges.** When the engine edits the text itself (typing, Enter, Backspace,
+  Delete, cut, paste, an IME commit), it moves `folded_ranges`, `syntax_spans` and `style_spans`
+  with it, so a fold stays collapsed and a span stays on its token until you re-tokenize and set
+  them again (a `set(text=...)` replaces the text and leaves the ranges as they are: set them
+  too). For an edit replacing bytes `a..b` with `n` bytes: a range the edit lies wholly before
+  (including an insertion exactly at its start, so Enter at the end of the line above a fold
+  shifts the fold) moves by `n - (b - a)`; one wholly before the edit (including an insertion
+  exactly at its end) is unchanged; an edit strictly inside a range resizes it; an edit that
+  overlaps one end keeps the part outside it and none of the new text; a range the edit covers
+  completely is dropped, and so is any range left empty.
 - **Folds** keep `folded_ranges`: set the ranges, and `fold_marker` (a non-empty one-line string)
   replaces the default "⋯", measured by the caret, clicks and `line_rect` like any text.
 

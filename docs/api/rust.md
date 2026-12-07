@@ -311,6 +311,10 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- |
 | `fn is_default(&self) -> bool` | Whether every hook is at its default, so the box can be dropped. |
 
+### FieldRanges { #fieldranges }
+
+*struct.* New: the byte ranges an app supplies for a text input, as they were: what `TextFieldState::take_ranges` and `undo_edit` carry.
+
 ### FieldSpan { #fieldspan }
 
 *struct.* One styled byte range of a text input's content (`style_spans`): what a code editor asks of a token beyond a colour.
@@ -1505,6 +1509,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn fold_marker(&self) -> Option<&str>` | The `fold_marker` set, `None` for the default marker. |
 | `fn fold_marker_color(&self) -> Option<Color>` | The `fold_marker_color` set, `None` for the text's colour. |
 | `fn follows_caret(&self, focused: bool) -> bool` | Whether the scroll offsets follow the caret by the shaped layout (`follow_caret`), rather than the editor heuristic in… |
+| `fn insert(&mut self, at: usize, text: &str)` | New: inserts `text` at byte `at`: `splice(at..at, text)`. |
 | `fn line_count(&self) -> usize` | How many logical lines the text has: one more than its line feeds, so a text that ends in "\n" has a last, empty line, as an editor counts. |
 | `fn line_fills(&self) -> &[(usize, Color)]` | The `line_fills` in force (none by default). |
 | `fn moves_by_rows(&self) -> bool` | Whether the caret keys move by the rows the shaped text shows (a multiline input that has a `wrap`, either value) and not by the logical lines of… |
@@ -1512,7 +1517,10 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn resets_when_unfocused(&self) -> bool` | Whether a single-line input goes back to its start when it loses the focus. |
 | `fn room(&self) -> usize` | How many more characters an insertion could add now, counting the selection as replaced. |
 | `fn shaped_scroll(&self) -> bool` | Whether a multiline input's scroll follows its caret by the shaped layout: one that has a `wrap`, and one whose scrollbar is on (`bar_on`), whose… |
+| `fn splice(&mut self, range: Range<usize>, replacement: &str)` | New: replaces bytes `range` of `content` with `replacement`. |
 | `fn style_spans(&self) -> &[FieldSpan]` | The `style_spans` in force (none by default). |
+| `fn take_ranges(&self) -> FieldRanges` | New: a copy of the app's byte ranges, for an edit that may be taken back (empty ranges copy nothing). |
+| `fn undo_edit(&mut self, at: usize, text: &str, ranges: Option<FieldRanges>)` | New: puts back what an edit removed. |
 | `fn wraps(&self) -> bool` | Whether the input's lines are broken at its width (`true`) or each is laid out whole (`false`, and the box clips or scrolls it). |
 
 ### TextOptions { #textoptions }
