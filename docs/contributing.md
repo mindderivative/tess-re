@@ -338,6 +338,22 @@ they write, and the ones that change something (`pr_chain.py`, `board.py move`/`
 | `tools/graphify_agents.py`, `tools/graphify_refresh.sh` | Write the graphify section of `AGENTS.md` after a graphify upgrade; refresh the code graph when sources are newer (the `Stop` hook). |
 | `tools/gen_python_api.py`, `tools/gen_rust_api.py` | Regenerate `docs/api/python.md` (from `python/tess_re/_core.pyi`) and `docs/api/rust.md` (from rustdoc JSON); the CI docs job fails when either page is stale. |
 
+## Raw key log
+
+When a key does not arrive the way it should (a chord with no modifier, a key that turned into
+text), set `TESS_RE_KEYLOG=/path/to/file` before starting the app. Every raw keyboard event and
+modifiers change of a `winit` window is then appended to that file as one JSON line, flushed at
+once (unset, nothing is formatted or written). A key line is
+`{"mono": 12.5, "ev": "key", "state": "pressed", "repeat": false, "logical": "Named(Backspace)",
+"physical": "Code(Backspace)", "text": null, "text_all_mods": null, "key_no_mods": "Named(Backspace)",
+"mods": {"shift": false, "ctrl": true, "alt": false, "meta": false}, "sent": ["Key", "KeyPressed"]}`:
+`mono` is seconds on `CLOCK_MONOTONIC` (Python's `time.monotonic()` on Linux), `mods` the window's
+modifiers at that moment, `sent` the kinds of input event the engine forwarded for the key
+(`Key`, `KeyPressed`, `TextInput`, a clipboard event, ...; empty when it swallowed the key). A
+modifiers line is `{"mono": ..., "ev": "mods", "mods": {...}}`. The file holds what was typed:
+enable it only for a diagnosis. Layer surfaces read the keyboard through xkbcommon, not `winit`,
+and are not logged.
+
 ## Checking transparent windows on a new platform
 
 Transparency, blur-behind and click-through depend on the OS and compositor, and

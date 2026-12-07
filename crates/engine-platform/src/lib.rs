@@ -80,6 +80,7 @@
 
 pub mod appearance;
 pub mod cursors;
+mod keylog;
 #[cfg(target_os = "linux")]
 pub mod layer;
 #[cfg(target_os = "linux")]
@@ -276,6 +277,40 @@ fn translate_modifiers(state: ModifiersState) -> Modifiers {
         alt: state.alt_key(),
         meta: state.super_key(),
     }
+}
+
+/// Writes one raw key event to the `TESS_RE_KEYLOG` file (`keylog`).
+fn log_key(
+    sink: &std::sync::Mutex<std::fs::File>,
+    key_event: &winit::event::KeyEvent,
+    mods: Modifiers,
+    sent: &[String],
+) {
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+    let logical = format!("{:?}", key_event.logical_key);
+    let physical = format!("{:?}", key_event.physical_key);
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    let key_no_mods = Some(format!("{:?}", key_event.key_without_modifiers()));
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    let key_no_mods: Option<String> = None;
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    let text_all_mods = key_event.text_with_all_modifiers();
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    let text_all_mods: Option<&str> = None;
+    let line = keylog::key_line(&keylog::KeyRecord {
+        mono: keylog::monotonic_seconds(),
+        pressed: key_event.state == ElementState::Pressed,
+        repeat: key_event.repeat,
+        logical: &logical,
+        physical: &physical,
+        text: key_event.text.as_deref(),
+        text_all_mods,
+        key_no_mods: key_no_mods.as_deref(),
+        mods,
+        sent,
+    });
+    keylog::write_line(sink, &line);
 }
 
 /// M94: a window's lifecycle moments `run_windowed_multi`'s
@@ -1486,6 +1521,15 @@ where
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 win.modifiers = modifiers.state();
+                if let Some(sink) = keylog::sink() {
+                    keylog::write_line(
+                        sink,
+                        &keylog::mods_line(
+                            keylog::monotonic_seconds(),
+                            translate_modifiers(win.modifiers),
+                        ),
+                    );
+                }
                 on_input(
                     window_id,
                     InputEvent::ModifiersChanged(translate_modifiers(win.modifiers)),
@@ -1522,19 +1566,26 @@ where
             WindowEvent::KeyboardInput {
                 event: key_event, ..
             } => {
+                // The opt-in raw key log (`TESS_RE_KEYLOG`) records what the engine
+                // forwarded for the key; off, `sent` stays empty and nothing is formatted.
+                let keylog_sink = keylog::sink();
+                let mut sent: Vec<String> = Vec::new();
+                let mut send = |event: InputEvent| {
+                    if keylog_sink.is_some() {
+                        sent.push(keylog::kind(&event));
+                    }
+                    on_input(window_id, event);
+                };
                 // M94: every named or character key reaches Python as
                 // `key_down`/`key_up`, before (and independently of) the
                 // engine's own narrow key, clipboard, and text handling
                 // below.
                 if let Some(name) = key_name(&key_event.logical_key) {
-                    on_input(
-                        window_id,
-                        InputEvent::Key {
-                            name,
-                            pressed: key_event.state == ElementState::Pressed,
-                            repeat: key_event.repeat,
-                        },
-                    );
+                    send(InputEvent::Key {
+                        name,
+                        pressed: key_event.state == ElementState::Pressed,
+                        repeat: key_event.repeat,
+                    });
                 }
                 if let Some(key) = translate_key(&key_event.logical_key) {
                     let shift = win.modifiers.shift_key();
@@ -1542,7 +1593,7 @@ where
                         ElementState::Pressed => InputEvent::KeyPressed { key, shift },
                         ElementState::Released => InputEvent::KeyReleased { key, shift },
                     };
-                    on_input(window_id, event);
+                    send(event);
                 } else if key_event.state == ElementState::Pressed
                     && win.modifiers.control_key()
                     && let Some(clipboard_event) = translate_clipboard_shortcut(
@@ -1561,7 +1612,7 @@ where
                     // insert a literal "c" instead, a real latent bug
                     // this phase's own design surfaced and fixes as a
                     // side effect, not a separate patch.
-                    on_input(window_id, clipboard_event);
+                    send(clipboard_event);
                 } else if key_event.state == ElementState::Pressed
                     // A character made with Ctrl, Alt or Meta held (Ctrl+Shift+[ makes `{`) is a
                     // shortcut: the key event above is all it sends, no text.
@@ -1576,7 +1627,10 @@ where
                     // of the pinned `winit = "0.30.13"`), fired only on
                     // press (not release, which has no real "text
                     // input" meaning).
-                    on_input(window_id, InputEvent::TextInput(text.to_string()));
+                    send(InputEvent::TextInput(text.to_string()));
+                }
+                if let Some(sink) = keylog_sink {
+                    log_key(sink, &key_event, translate_modifiers(win.modifiers), &sent);
                 }
                 win.request_redraw();
             }
