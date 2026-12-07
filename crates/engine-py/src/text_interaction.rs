@@ -644,14 +644,27 @@ pub(crate) fn text_pointer_input(
             if !on_selectable {
                 tree.borrow_mut().clear_text_selection();
             }
-            let count = clicks.register(now, position);
+            // Shift+click extends the selection from its anchor to the click, so it is
+            // never a unit of a multi-click run and does not count toward one.
+            let shift = crate::listeners::modifiers().shift;
+            let count = if shift {
+                clicks.last = None;
+                1
+            } else {
+                clicks.register(now, position)
+            };
             clicks.link_press = hit
                 .and_then(|(id, point)| link_under(tree, text, id, point).map(|href| (id, href)));
             if let Some((hit, local_point)) = hit {
                 if let Some(offset) = static_text_hit_offset(tree, text, hit, local_point) {
                     // 0.5.4 (#131): a double click selects the word, a triple
                     // click the line; a single press starts a drag.
-                    if count >= 2 {
+                    if shift {
+                        // Keeps the anchor (or starts at the click if there is none), and a
+                        // drag that follows goes on from it.
+                        tree.borrow_mut().extend_text_selection(hit, offset);
+                        *text_drag = Some(hit);
+                    } else if count >= 2 {
                         let (start, end) =
                             static_text_range(tree, text, hit, local_point, count >= 3)
                                 .unwrap_or((offset, offset));
@@ -665,6 +678,13 @@ pub(crate) fn text_pointer_input(
                     // an arrow: a terminal's history bar, a text input's own) places no caret
                     // and selects no cells under it.
                 } else if let Some(offset) = text_field_hit_offset(tree, text, hit, local_point) {
+                    if shift {
+                        // Shift+click: the head goes to the click, the anchor stays (the caret
+                        // where the selection began if there is no selection yet).
+                        tree.borrow_mut().extend_text_field_selection(hit, offset);
+                        *text_drag = Some(hit);
+                        return link_click;
+                    }
                     tree.borrow_mut().set_text_field_cursor(hit, offset);
                     // #288: a double click selects the word under the pointer, a triple click
                     // the string up to the spaces, inside the visual row. Neither starts a
@@ -984,6 +1004,119 @@ mod tests {
             &mut drags,
         );
         assert_eq!(drags, (None, None), "a release ends the drag");
+    }
+
+    /// Runs `body` with Shift held, then lets go.
+    fn with_shift(body: impl FnOnce()) {
+        let held = |shift| engine_core::Modifiers {
+            shift,
+            ..Default::default()
+        };
+        crate::listeners::set_modifiers(held(true));
+        body();
+        crate::listeners::set_modifiers(held(false));
+    }
+
+    fn field_state(
+        tree: &std::rc::Rc<std::cell::RefCell<Tree>>,
+        field: engine_core::NodeId,
+    ) -> (Option<usize>, usize) {
+        match tree.borrow().get(field).map(|n| &n.kind) {
+            Some(NodeKind::TextField(state)) => (state.selection_anchor, state.cursor),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Shift+click in a text input moves the head to the click and keeps the anchor: the caret
+    /// where the selection began when there is none, the old anchor when there is one.
+    #[test]
+    fn a_shift_press_in_a_text_field_keeps_the_anchor_and_moves_the_head() {
+        let (tree, root, field, _) = field_and_terminal();
+        let mut drags = (None, None);
+        pointer(press(Point::new(40.0, 10.0)), &tree, root, &mut drags);
+        pointer(release(Point::new(40.0, 10.0)), &tree, root, &mut drags);
+        let (anchor, caret) = field_state(&tree, field);
+        assert_eq!(anchor, None);
+        assert!(caret > 0 && caret < 11, "the click landed inside the text");
+        with_shift(|| {
+            pointer(press(Point::new(190.0, 10.0)), &tree, root, &mut drags);
+            pointer(release(Point::new(190.0, 10.0)), &tree, root, &mut drags);
+        });
+        assert_eq!(field_state(&tree, field), (Some(caret), 11), "to the end");
+        // A second one on the other side of the anchor keeps the same anchor.
+        with_shift(|| {
+            pointer(press(Point::new(1.0, 10.0)), &tree, root, &mut drags);
+            pointer(release(Point::new(1.0, 10.0)), &tree, root, &mut drags);
+        });
+        assert_eq!(field_state(&tree, field), (Some(caret), 0), "back past it");
+        // Without Shift a press collapses it again, as before.
+        pointer(press(Point::new(40.0, 10.0)), &tree, root, &mut drags);
+        assert_eq!(field_state(&tree, field), (None, caret));
+    }
+
+    /// Two Shift presses on one spot are not a double click: no word is selected, the anchor
+    /// stays; and a drag with the button still down goes on from the same anchor.
+    #[test]
+    fn a_shift_press_is_not_a_multi_click_and_a_drag_after_it_keeps_the_anchor() {
+        let (tree, root, field, _) = field_and_terminal();
+        tree.borrow_mut().set_text_field_cursor(field, 2);
+        let mut drags = (None, None);
+        let mut text = engine_render::TextRenderer::new();
+        let mut clicks = super::TextClicks::default();
+        let now = std::time::Instant::now();
+        let mut feed = |event, i: u64| {
+            super::text_pointer_input(
+                &event,
+                &tree,
+                root,
+                &mut text,
+                &mut drags.0,
+                &mut drags.1,
+                &mut clicks,
+                now + std::time::Duration::from_millis(10 * i),
+            );
+        };
+        let at = Point::new(60.0, 10.0);
+        with_shift(|| {
+            feed(press(at), 0);
+            feed(release(at), 1);
+            feed(press(at), 2);
+        });
+        let (anchor, head) = field_state(&tree, field);
+        assert_eq!(anchor, Some(2), "the second press did not pick a word");
+        assert!(head > 2 && head < 11);
+        with_shift(|| {
+            feed(
+                engine_core::InputEvent::PointerMoved {
+                    position: Point::new(190.0, 10.0),
+                },
+                3,
+            );
+        });
+        assert_eq!(field_state(&tree, field), (Some(2), 11));
+    }
+
+    /// A Shift press in selectable static text extends from the selection's anchor the same way.
+    #[test]
+    fn a_shift_press_in_selectable_static_text_extends_from_the_selections_anchor() {
+        let (tree, root, selectable, _) = static_text_scene();
+        let mut drags = (None, None);
+        pointer(press(Point::new(60.0, 10.0)), &tree, root, &mut drags);
+        pointer(release(Point::new(60.0, 10.0)), &tree, root, &mut drags);
+        let (anchor, _) = selection_of(&tree, selectable).expect("a caret");
+        with_shift(|| {
+            pointer(press(Point::new(290.0, 10.0)), &tree, root, &mut drags);
+            pointer(release(Point::new(290.0, 10.0)), &tree, root, &mut drags);
+        });
+        assert_eq!(
+            selection_of(&tree, selectable),
+            Some((anchor, "Select this sentence".len()))
+        );
+        with_shift(|| {
+            pointer(press(Point::new(1.0, 10.0)), &tree, root, &mut drags);
+            pointer(release(Point::new(1.0, 10.0)), &tree, root, &mut drags);
+        });
+        assert_eq!(selection_of(&tree, selectable), Some((anchor, 0)));
     }
 
     /// The same for a terminal: a press starts a selection, a drag grows it.

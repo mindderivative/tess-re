@@ -421,6 +421,10 @@ space or on punctuation it selects that run of spaces or of punctuation. A tripl
 of the **visual row**, so a string that wraps is selected one row at a time, and neither
 starts a drag; click, hold and drag selects by character as before.
 
+**Shift+click.** A click with Shift held keeps the selection's anchor (where it began: the caret if nothing
+is selected) and moves its other end to the click, in a text input and in selectable text. A drag that follows,
+with the button still down, goes on from the same anchor. A Shift click is never part of a double or triple click.
+
 ### Submit, composition and the caret (0.5.6)
 
 - **`submit`** fires on Enter in a single-line input (a multiline one inserts a newline).
