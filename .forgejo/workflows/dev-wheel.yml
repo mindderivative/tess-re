@@ -20,7 +20,7 @@ env:
   CARGO_HOME: /cache/cargo
 defaults:
   run:
-    shell: runuser -u ubuntu -- env HOME=/home/ubuntu bash -e {0}
+    shell: runuser -u ubuntu -- env HOME=/home/ubuntu bash -eo pipefail {0}
 jobs:
   wheel:
     name: "Build and publish a dev wheel"

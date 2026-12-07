@@ -15,7 +15,7 @@ env:
   TESS_RE_DAMAGE_VERIFY: "1"
 defaults:
   run:
-    shell: runuser -u ubuntu -- env HOME=/home/ubuntu bash -e {0}
+    shell: runuser -u ubuntu -- env HOME=/home/ubuntu bash -eo pipefail {0}
 jobs:
   lint:
     name: "Quick checks: format, types, versions (no build)"
@@ -174,7 +174,11 @@ jobs:
         run: |
           export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
           export XDG_RUNTIME_DIR="$(mktemp -d)"; chmod 700 "$XDG_RUNTIME_DIR"
-          tools/with_adapter.sh lvp -- tools/sway_live.sh --renderer pixman -- python -m pytest $(tools/shard_tests.py 3 ${{ matrix.shard }}) -v -rs
+          # The shard's file list first, so a failing or empty list stops the job: inside `$(...)` its failure
+          # would be lost and pytest would run with no files (everything, or nothing).
+          FILES="$(tools/shard_tests.py 3 ${{ matrix.shard }})"
+          [ -n "$FILES" ] || { echo "empty test shard ${{ matrix.shard }}" >&2; exit 1; }
+          tools/with_adapter.sh lvp -- tools/sway_live.sh --renderer pixman -- python -m pytest $FILES -v -rs
   msrv:
     needs: lint
     name: "MSRV (Rust 1.90) check"
