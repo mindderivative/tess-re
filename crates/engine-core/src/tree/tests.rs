@@ -11927,3 +11927,253 @@ fn an_edit_outside_the_key_path_still_undoes_as_its_own_transaction() {
         "the selection from before it"
     );
 }
+
+// --- undo and redo: review follow-ups ------------------------------------------------------------
+
+#[test]
+fn an_ime_preedit_is_not_recorded_and_its_commit_is_one_edit_that_undo_takes_back() {
+    let (mut tree, root, field) = history_scene("hello world");
+    let t0 = Instant::now();
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.selection_anchor = Some(6);
+        state.cursor = 11; // "world" selected
+    }
+    for (i, preedit) in ["n", "ni", "nih"].into_iter().enumerate() {
+        dispatch_ime_preedit(&mut tree, root, preedit);
+        assert!(
+            !field_state(&tree, field).can_undo(),
+            "preedit {i} is not an edit"
+        );
+    }
+    assert_eq!(field_state(&tree, field).content, "hello world");
+    // The commit ends the composition and types over the selection: one edit (a delete and an
+    // insert), one transaction.
+    tree.dispatch(root, InputEvent::TextInput("\u{4f60}".into()), ms(t0, 0));
+    assert_eq!(field_state(&tree, field).content, "hello \u{4f60}");
+    assert_eq!(field_state(&tree, field).preedit, None);
+    assert_eq!(
+        field_state(&tree, field).history.as_ref().unwrap().len(),
+        (1, 0)
+    );
+    assert!(tree.undo_text_field(field));
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("hello world".to_string(), 11, Some(6)),
+        "the commit is gone and the selection is back"
+    );
+    assert!(!field_state(&tree, field).can_undo());
+    assert!(tree.redo_text_field(field));
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("hello \u{4f60}".to_string(), 9, None)
+    );
+}
+
+#[test]
+fn a_multi_character_ime_commit_is_a_paste_transaction() {
+    let (mut tree, root, field) = history_scene("");
+    let t0 = Instant::now();
+    dispatch_ime_preedit(&mut tree, root, "nihao");
+    tree.dispatch(
+        root,
+        InputEvent::TextInput("\u{4f60}\u{597d}".into()),
+        ms(t0, 0),
+    );
+    tree.dispatch(
+        root,
+        InputEvent::TextInput("\u{4e16}\u{754c}".into()),
+        ms(t0, 10),
+    );
+    assert_eq!(
+        field_state(&tree, field).history.as_ref().unwrap().len(),
+        (2, 0)
+    );
+    tree.undo_text_field(field);
+    assert_eq!(field_state(&tree, field).content, "\u{4f60}\u{597d}");
+}
+
+/// Every undo and redo leaves a valid selection on character boundaries, whatever the text holds.
+fn assert_valid_selection(tree: &Tree, field: NodeId) {
+    let s = field_state(tree, field);
+    assert!(s.content.is_char_boundary(s.cursor), "cursor {}", s.cursor);
+    if let Some(a) = s.selection_anchor {
+        assert!(s.content.is_char_boundary(a), "anchor {a}");
+    }
+}
+
+#[test]
+fn undo_and_redo_with_emoji_combining_marks_and_crlf_keep_a_valid_selection() {
+    let text = "a\u{1f600}b e\u{301}x\r\ny";
+    let (mut tree, root, field) = history_scene(text);
+    let t0 = Instant::now();
+    let mut clock = 0;
+    let len = text.len();
+    // Select the emoji and the "b" (bytes 1..6) and type over them.
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.selection_anchor = Some(1);
+        state.cursor = 6;
+    }
+    clock += 1000;
+    tree.dispatch(root, InputEvent::TextInput("Q".into()), ms(t0, clock));
+    assert_valid_selection(&tree, field);
+    // Backspace over the combining mark, then over the line feed of the CRLF (leaving the CR).
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.cursor = state.content.find('x').unwrap();
+        state.selection_anchor = None;
+    }
+    clock += 1000;
+    press(&mut tree, root, t0, &mut clock, Key::Backspace);
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.cursor = state.content.find('y').unwrap();
+    }
+    clock += 1000;
+    press(&mut tree, root, t0, &mut clock, Key::Backspace);
+    assert!(field_state(&tree, field).content.contains('\r'));
+    assert!(!field_state(&tree, field).content.contains('\n'));
+    assert_valid_selection(&tree, field);
+    // A typed emoji and a pasted CRLF block.
+    clock += 1000;
+    tree.dispatch(
+        root,
+        InputEvent::TextInput("\u{1f600}".into()),
+        ms(t0, clock),
+    );
+    clock += 1000;
+    tree.dispatch(
+        root,
+        InputEvent::TextInput("\r\n\u{1f468}\u{200d}\u{1f469}".into()),
+        ms(t0, clock),
+    );
+    let edited = field_state(&tree, field).content.clone();
+    let mut states = Vec::new();
+    while tree.undo_text_field(field) {
+        assert_valid_selection(&tree, field);
+        states.push(text_and_caret(&tree, field));
+    }
+    assert_eq!(states.len(), 5);
+    // The oldest step's "before": the emoji and the "b" selected.
+    assert_eq!(text_and_caret(&tree, field), (text.to_string(), 6, Some(1)));
+    assert_eq!(field_state(&tree, field).content.len(), len);
+    while tree.redo_text_field(field) {
+        assert_valid_selection(&tree, field);
+    }
+    assert_eq!(field_state(&tree, field).content, edited);
+}
+
+#[test]
+fn a_successful_overwrite_keystroke_is_one_undo_step() {
+    let (mut tree, root, field) = history_scene("abcdef");
+    let t0 = Instant::now();
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.cursor = 1;
+        state.overwrite = true;
+    }
+    tree.dispatch(root, InputEvent::TextInput("X".into()), ms(t0, 0));
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("aXcdef".to_string(), 2, None)
+    );
+    // It took "b" out and put "X" in: two edits in one transaction.
+    let (undo, _) = field_state(&tree, field).history.as_ref().unwrap().len();
+    assert_eq!(undo, 1);
+    assert!(tree.undo_text_field(field));
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("abcdef".to_string(), 1, None)
+    );
+    assert!(
+        !field_state(&tree, field).can_undo(),
+        "one step took back both edits"
+    );
+    assert!(tree.redo_text_field(field));
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("aXcdef".to_string(), 2, None)
+    );
+
+    // A Space in overwrite mode too, and two keystrokes in a row are one typing run.
+    let (mut tree, root, field) = history_scene("abcdef");
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.cursor = 1;
+        state.overwrite = true;
+    }
+    tree.dispatch(root, InputEvent::TextInput("X".into()), ms(t0, 0));
+    tree.dispatch(root, InputEvent::TextInput("Y".into()), ms(t0, 50));
+    assert_eq!(field_state(&tree, field).content, "aXYdef");
+    tree.undo_text_field(field);
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("abcdef".to_string(), 1, None)
+    );
+    let mut clock = 100;
+    press(&mut tree, root, t0, &mut clock, Key::Space);
+    assert_eq!(field_state(&tree, field).content, "a cdef");
+    tree.undo_text_field(field);
+    assert_eq!(field_state(&tree, field).content, "abcdef");
+}
+
+#[test]
+fn more_than_a_thousand_transactions_through_dispatch_drop_the_oldest() {
+    let (mut tree, root, field) = history_scene("");
+    let t0 = Instant::now();
+    // Every character 500 ms after the last: each is its own transaction.
+    let text: String = (0..1100)
+        .map(|i| char::from(b'a' + (i % 26) as u8))
+        .collect();
+    for (i, c) in text.chars().enumerate() {
+        tree.dispatch(
+            root,
+            InputEvent::TextInput(c.to_string()),
+            ms(t0, i as u64 * 500),
+        );
+    }
+    assert_eq!(field_state(&tree, field).content, text);
+    assert_eq!(
+        field_state(&tree, field).history.as_ref().unwrap().len(),
+        (1000, 0)
+    );
+    let mut undone = 0;
+    while tree.undo_text_field(field) {
+        undone += 1;
+    }
+    assert_eq!(undone, 1000);
+    // The 100 oldest edits are not undoable: they stay.
+    assert_eq!(field_state(&tree, field).content, text[..100]);
+    assert!(!field_state(&tree, field).can_undo());
+    assert_eq!(
+        field_state(&tree, field).history.as_ref().unwrap().len(),
+        (0, 1000)
+    );
+}
+
+#[test]
+fn more_than_four_mib_of_recorded_text_through_dispatch_drops_the_oldest() {
+    let (mut tree, root, field) = history_scene("");
+    let t0 = Instant::now();
+    let mib = |c: char| c.to_string().repeat(1024 * 1024);
+    // Four pastes of 1 MiB are exactly the cap; the fifth pushes the first out.
+    for (i, c) in ['a', 'b', 'c', 'd'].into_iter().enumerate() {
+        tree.dispatch(root, InputEvent::TextInput(mib(c)), ms(t0, i as u64 * 10));
+        assert_eq!(
+            field_state(&tree, field).history.as_ref().unwrap().len().0,
+            i + 1
+        );
+    }
+    tree.dispatch(root, InputEvent::TextInput(mib('e')), ms(t0, 100));
+    assert_eq!(
+        field_state(&tree, field).history.as_ref().unwrap().len(),
+        (4, 0),
+        "the oldest paste was dropped"
+    );
+    assert_eq!(field_state(&tree, field).content.len(), 5 * 1024 * 1024);
+    let mut undone = 0;
+    while tree.undo_text_field(field) {
+        undone += 1;
+    }
+    assert_eq!(undone, 4);
+    assert_eq!(
+        field_state(&tree, field).content,
+        mib('a'),
+        "the dropped paste cannot be undone"
+    );
+}

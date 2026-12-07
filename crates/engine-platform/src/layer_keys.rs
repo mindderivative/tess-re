@@ -385,6 +385,47 @@ mod tests {
         );
     }
 
+    /// Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y on a layer surface produce what the winit path produces
+    /// (`ctrl_shortcut`'s `ControlChar`, no text), in the same order, so the engine's undo and redo
+    /// shortcut (bound on `ControlChar('z' | 'y')`, Shift read from the modifiers, which the layer
+    /// sends as `ModifiersChanged` first) runs for a layer exactly as for a window.
+    #[test]
+    fn ctrl_z_ctrl_shift_z_and_ctrl_y_are_the_same_control_chars_as_on_a_window() {
+        use engine_core::InputEvent;
+        let ctrl = Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        };
+        let ctrl_shift = Modifiers {
+            ctrl: true,
+            shift: true,
+            ..Modifiers::default()
+        };
+        // xkbcommon gives the lower-case keysym without Shift and the upper-case one with it; the
+        // text of a Ctrl chord is a control character.
+        for (keysym, text, mods, letter, name) in [
+            (k::z, "\u{1a}", ctrl, 'z', "z"),
+            (k::Z, "\u{1a}", ctrl_shift, 'z', "Z"),
+            (k::y, "\u{19}", ctrl, 'y', "y"),
+        ] {
+            let events = key_events(keysym, text, mods, true, false);
+            let shortcut = engine_core::ctrl_shortcut(letter, mods.shift).unwrap();
+            assert_eq!(
+                shortcut,
+                InputEvent::ControlChar(letter),
+                "the window path's event"
+            );
+            assert_eq!(events.last(), Some(&shortcut), "{name}: the shortcut, last");
+            assert!(
+                !events.iter().any(|e| matches!(e, InputEvent::TextInput(_))),
+                "{name}: no text"
+            );
+            // A release is no shortcut.
+            let released = key_events(keysym, text, mods, false, false);
+            assert!(!released.contains(&shortcut), "{name}: not on release");
+        }
+    }
+
     #[test]
     fn a_chord_with_ctrl_types_no_text_and_a_plain_character_does() {
         use engine_core::InputEvent;

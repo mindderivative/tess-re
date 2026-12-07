@@ -1589,3 +1589,5 @@ emoji draw in colour (it said so; that was wrong) and says to register a COLR
 font. macOS's sbix is a bitmap format too: expected blank, not checked. The
 real fix is upstream (a bitmap-glyph path in `vello_gpu`) or our own drawing of
 the strike as an image: left out then, and done as #175 (above).
+
+**History review follow-ups (branch `test/history-gaps`; tests only, plus one doc line):** layer-surface parity for Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y (`layer_keys::key_events` gives the window path's `ControlChar`, no text, nothing on release); an IME preedit is not recorded and its commit is one transaction that undo takes back with the selection; undo and redo over emoji, combining marks and CRLF keep a selection on character boundaries (and `restore_selection` clamps any offset); a successful overwrite keystroke (two edits) is one undo step; and the 1000-transaction and 4 MiB caps hold through `Tree::dispatch`. The guide says the engine's undo shortcut runs after app key listeners and cannot be vetoed by one yet.

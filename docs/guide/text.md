@@ -603,6 +603,10 @@ dropping the oldest.
 Undo and redo fire `change` (the text before and after) and `caret_move`; they fire no `input`, which is for
 typed text.
 
+The engine's undo and redo shortcuts run **after** the app's key listeners, and a listener cannot veto them yet
+(a cancellable key hook, in a following change, will let it). An app that wants Ctrl+Z for something else on
+an input with `history=True` should leave `history` off until then.
+
 ## Terminal
 
 A `"terminal"` runs a shell on a pseudo-terminal and emulates its screen:

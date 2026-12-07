@@ -670,6 +670,31 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_selection_is_clamped_to_the_text_and_to_character_boundaries() {
+        // "a", an emoji (4 bytes), "e" and a combining acute (2 bytes), CR LF.
+        let mut state = TextFieldState::new("a\u{1f600}e\u{301}\r\n", "Roboto", 400.0, 14.0);
+        let len = state.content.len();
+        state.restore_selection(Sel {
+            anchor: 2,
+            head: 100,
+        }); // inside the emoji, past the end
+        assert_eq!((state.selection_anchor, state.cursor), (Some(1), len));
+        state.restore_selection(Sel { anchor: 7, head: 7 }); // inside the combining mark
+        assert_eq!((state.selection_anchor, state.cursor), (None, 6));
+        for anchor in 0..=len + 2 {
+            for head in 0..=len + 2 {
+                state.restore_selection(Sel { anchor, head });
+                assert!(state.content.is_char_boundary(state.cursor));
+                assert!(
+                    state
+                        .selection_anchor
+                        .is_none_or(|a| state.content.is_char_boundary(a))
+                );
+            }
+        }
+    }
+
+    #[test]
     fn events_map_to_their_kinds() {
         let key = |key| InputEvent::KeyPressed { key, shift: false };
         assert_eq!(
