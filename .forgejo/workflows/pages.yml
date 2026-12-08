@@ -1,0 +1,68 @@
+# Publishes the mkdocs site on the local git-pages server (the GitHub Pages equivalent):
+# main -> http://phil.pages.home.arpa/tess-re/, a pull request -> a preview at
+# http://phil.preview.pages.home.arpa/tess-re@<PR number>/ that expires after 7 days.
+# Its own file: a broken ci.yml must not block it. GitHub Pages (docs.yml on GitHub) is untouched.
+name: Pages
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+concurrency:
+  group: pages-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  HOME: /home/ubuntu
+defaults:
+  run:
+    shell: runuser -u ubuntu -- env HOME=/home/ubuntu bash -eo pipefail {0}
+jobs:
+  publish:
+    name: Publish the docs site
+    runs-on: ubuntu-latest
+    container:
+      image: localhost/tess-ci:24.04
+      options: --memory=2g
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Hand the workspace to the unprivileged user
+        shell: bash
+        run: chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
+      - name: Install the docs tools
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python mkdocs mkdocs-material
+      - name: Where the site is served (main and previews live under different paths)
+        env:
+          PR_NUMBER: ${{ github.event.number }}
+          EVENT: ${{ forgejo.event_name }}
+          REPO: ${{ forgejo.event.repository.name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            echo "PAGES_URL=http://phil.preview.pages.home.arpa/${REPO}@${PR_NUMBER}/" >> "$GITHUB_ENV"
+          else
+            echo "PAGES_URL=http://phil.pages.home.arpa/${REPO}/" >> "$GITHUB_ENV"
+          fi
+      - name: Build the site (strict, no web fonts; site_url is where it is served, so links and search resolve)
+        run: PAGES_SITE_URL="$PAGES_URL" .venv/bin/mkdocs build --strict -f mkdocs-pages.yml -d _site
+      - name: The built site links to neither the GitHub Pages host nor a web font host
+        run: "! grep -rIlE 'mindderivative.github.io|fonts.googleapis.com|fonts.gstatic.com' _site --include='*.html' --include='*.css' --include='*.js' --include='*.json' --include='*.xml' || { echo 'an absolute GitHub Pages or web font link in the site'; exit 1; }"
+      - name: Get git-pages-cli (pinned release, checksum-verified)
+        run: |
+          mkdir -p "$HOME/bin"
+          curl -fsSL -o "$HOME/bin/git-pages-cli" https://codeberg.org/git-pages/git-pages-cli/releases/download/v1.13.2/git-pages-cli.linux-amd64
+          echo "549b131635da3eb10c1779ffbfb2a6c473d7b4c0309a424a696bc3136fb220f3  $HOME/bin/git-pages-cli" | sha256sum -c -
+          chmod +x "$HOME/bin/git-pages-cli"
+      - name: Publish the main branch
+        if: ${{ forgejo.event_name == 'push' }}
+        env:
+          GIT_PAGES_TOKEN: ${{ forgejo.token }}
+        run: $HOME/bin/git-pages-cli "$PAGES_URL" --upload-dir _site --strict --comment ${{ forgejo.sha }}
+      - name: Publish a pull request preview (expires)
+        if: ${{ forgejo.event_name == 'pull_request' }}
+        env:
+          GIT_PAGES_TOKEN: ${{ forgejo.token }}
+        run: $HOME/bin/git-pages-cli "$PAGES_URL" --upload-dir _site --strict --expires 7 --comment ${{ forgejo.sha }}

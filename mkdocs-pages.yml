@@ -1,0 +1,6 @@
+# The build for the local git-pages server (.forgejo/workflows/pages.yml): mkdocs.yml plus no web
+# fonts (Material would load Google Fonts from the internet for a copy served on the LAN).
+# GitHub Pages keeps building mkdocs.yml unchanged.
+INHERIT: mkdocs.yml
+theme:
+  font: false
