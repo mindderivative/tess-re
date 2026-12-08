@@ -60,11 +60,9 @@ jobs:
           persist-credentials: false
       - name: Hand the workspace to the unprivileged user and point target/ at this job's cache
         shell: bash
-        run: |
-          chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
-          install -d -o ubuntu -g ubuntu /cache/target-rust /cache/cargo
-          ln -s /cache/target-rust "$GITHUB_WORKSPACE/target"
-          chown -h ubuntu:ubuntu "$GITHUB_WORKSPACE/target"
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: tools/ci_cache_dir.sh rust
       - name: Format check
         run: cargo fmt --check
       - name: Build workspace
@@ -92,11 +90,9 @@ jobs:
           persist-credentials: false
       - name: Hand the workspace to the unprivileged user and point target/ at this job's cache
         shell: bash
-        run: |
-          chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
-          install -d -o ubuntu -g ubuntu /cache/target-python /cache/cargo
-          ln -s /cache/target-python "$GITHUB_WORKSPACE/target"
-          chown -h ubuntu:ubuntu "$GITHUB_WORKSPACE/target"
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: tools/ci_cache_dir.sh python
       - name: Python 3.12 venv with maturin, pytest and mypy
         run: |
           uv venv --python 3.12 .venv
@@ -157,11 +153,9 @@ jobs:
           persist-credentials: false
       - name: Hand the workspace to the unprivileged user and point target/ at this job's cache
         shell: bash
-        run: |
-          chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
-          install -d -o ubuntu -g ubuntu /cache/target-live-${{ matrix.shard }} /cache/cargo
-          ln -s /cache/target-live-${{ matrix.shard }} "$GITHUB_WORKSPACE/target"
-          chown -h ubuntu:ubuntu "$GITHUB_WORKSPACE/target"
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: tools/ci_cache_dir.sh live-${{ matrix.shard }}
       - name: Python 3.12 venv with maturin, pytest and mypy
         run: |
           uv venv --python 3.12 .venv
@@ -195,11 +189,9 @@ jobs:
           persist-credentials: false
       - name: Hand the workspace to the unprivileged user and point target/ at this job's cache
         shell: bash
-        run: |
-          chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
-          install -d -o ubuntu -g ubuntu /cache/target-msrv /cache/cargo
-          ln -s /cache/target-msrv "$GITHUB_WORKSPACE/target"
-          chown -h ubuntu:ubuntu "$GITHUB_WORKSPACE/target"
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: tools/ci_cache_dir.sh msrv
       - name: Check the workspace on the MSRV
         run: cargo +1.90 check --workspace --all-targets
   docs:
@@ -217,11 +209,9 @@ jobs:
           persist-credentials: false
       - name: Hand the workspace to the unprivileged user and point target/ at this job's cache
         shell: bash
-        run: |
-          chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
-          install -d -o ubuntu -g ubuntu /cache/target-docs /cache/cargo
-          ln -s /cache/target-docs "$GITHUB_WORKSPACE/target"
-          chown -h ubuntu:ubuntu "$GITHUB_WORKSPACE/target"
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: tools/ci_cache_dir.sh docs
       - name: Install the docs tools
         run: |
           uv venv --python 3.12 .venv

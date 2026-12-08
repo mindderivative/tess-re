@@ -37,11 +37,9 @@ jobs:
           persist-credentials: false
       - name: Hand the workspace to the unprivileged user and point target/ at this job's cache
         shell: bash
-        run: |
-          chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
-          install -d -o ubuntu -g ubuntu /cache/target-devwheel /cache/cargo
-          ln -s /cache/target-devwheel "$GITHUB_WORKSPACE/target"
-          chown -h ubuntu:ubuntu "$GITHUB_WORKSPACE/target"
+        env:
+          WANTED: ${{ inputs.version }}
+        run: tools/ci_cache_dir.sh devwheel "dev-$WANTED"
       - name: Check the version (only X.Y.Z.devN on the current minor line) and set it in pyproject.toml (not committed)
         env:
           WANTED: ${{ inputs.version }}
