@@ -878,6 +878,19 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn set(&mut self, role: Role, color: Color)` |  |
 | `fn text(&self) -> Color` | The colour of the text a node with no `fill` paints. |
 
+### ScrollAnchor { #scrollanchor }
+
+*struct.* The scroll a multiline text input had, and the `wrap` and `overflow` it was shaped with, when one of those two changed…
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `horizontal` | `f64` |  |
+| `vertical` | `f64` |  |
+| `wrap` | `Option<bool>` |  |
+| `overflow` | `Option<FieldOverflow>` |  |
+
 ### ScrollChange { #scrollchange }
 
 *struct.* A scroll view's offset changed (`Tree::take_scroll_changes`): the main-axis offset before (`old`) and after (`new`), and where the content is now…
@@ -1527,6 +1540,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `wrap` | `Option<bool>` | `Some(true)` wraps a multiline input's lines at its width (by word); `Some(false)` keeps each line whole and scrolls sideways. |
 | `overflow` | `Option<FieldOverflow>` | How a single-line input shows a line longer than its box. |
 | `follow_stamp` | `u64` | What `follow_caret` last saw, so a field that did not change is not shaped again. |
+| `scroll_anchor` | `Option<ScrollAnchor>` | A multiline input's scroll as it was before a `wrap` or `overflow` change, until the window's text renderer has put the same text at the top of the… |
 | `overwrite` | `bool` | Overwrite mode (the Insert key toggles it): a typed character replaces the one after the caret instead of being added before it. |
 | `tab_navigates` | `bool` | T-018 (TRE-REQ-018): Tab and Shift+Tab move focus out of a multi-line input instead of typing a tab character, as they do from a single-line one. |
 | `goal_x` | `Option<f32>` | The x (in pixels along the text) Up, Down, Page Up and Page Down hold across a run of vertical moves, so passing a short row does not lose the column. |
@@ -1822,7 +1836,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn set_text_access_lines(&mut self, lines: HashMap<NodeId, Vec<AccessLine>>)` | Hands the tree the shaped lines of its text nodes, for their runs' bounds and character positions (the text renderer makes them; see `AccessLine`). |
 | `fn set_text_field_cursor(&mut self, field: NodeId, offset: usize) -> bool` | Moves a text field's cursor to a character offset and clears its selection. |
 | `fn set_text_field_extent(&mut self, id: NodeId, extent: (f64, f64), stamp: u64)` | Sets how big the shaped text of input `id` is, `(width, height)` in pixels, and the stamp of what it was measured from… |
-| `fn set_text_field_scroll(&mut self, id: NodeId, horizontal: f64, vertical: f64, stamp: u64)` | Sets text input `id`'s scroll offsets (and the stamp of what they were worked out from), touching the node only when something changed, so a settled… |
+| `fn set_text_field_scroll(&mut self, id: NodeId, horizontal: f64, vertical: f64, stamp: u64)` | Sets text input `id`'s scroll offsets (and the stamp of what they were worked out from) and ends its `scroll_anchor`. |
 | `fn set_text_measure(&mut self, measure: TextMeasure)` | Sets how text is measured for `FitContent`. |
 | `fn set_text_selection(&mut self, id: NodeId, anchor: usize, focus: usize) -> bool` | Selects `anchor..focus` (bytes, either order, clamped to character boundaries) in a text node, clearing any other selection first. |
 | `fn set_text_selection_from_access(&mut self, selection: &TextSelection) -> bool` | A screen reader's `SetTextSelection`: selects the range it names in the one text node both ends are in. |
@@ -3467,6 +3481,8 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn field_line_rect(&mut self, node_id: NodeId, state: &TextFieldState, at: TextPlacement, line: usize) -> Option<(f64, f64)>` | The block of logical line `line` (0-based) of text input `node_id`. |
 | `fn field_range_rects(&mut self, state: &TextFieldState, at: TextPlacement, start: usize, end: usize) -> Vec<Rect>` | The rectangles covering `start..end` (bytes of `state.content`), one per line it crosses, in the field's coordinates. |
 | `fn field_rows(&mut self, state: &TextFieldState, viewport: (f32, f32), query: RowQuery) -> Option<RowAnswer>` | Answers a `engine_core::RowQuery` about text input `state` shown in a content box of `viewport` (width, height), by the shaped rows (the same layout… |
+| `fn field_scroll_to_row(&mut self, state: &TextFieldState, viewport: (f32, f32), top: usize, follow: bool) -> (f64, f64, u64)` | The second half, run on the input as it is now: the offsets `(horizontal, vertical)` that put the row holding byte `top` of what is shaped… |
+| `fn field_top_row(&mut self, state: &TextFieldState, viewport: (f32, f32), scroll: (f64, f64)) -> (usize, bool)` | The first half of keeping a multiline input's view when its `wrap` changes, run on the input as it was shaped before the change (`state` carries the… |
 | `fn field_unit_at(&mut self, state: &TextFieldState, at: TextPlacement, point: Point) -> Option<(usize, usize, usize)>` | For a double or triple click at `point` (in the same space as `at`, which places the text in the node, scroll included): the byte offset in… |
 | `fn field_visible_lines(&mut self, node_id: NodeId, state: &TextFieldState, at: TextPlacement, view: (f64, f64)) -> (usize, usize)` | The first and last logical lines of text input `node_id` whose blocks intersect the vertical range `view` (top, bottom, in the node's own… |
 | `fn follow_caret(&mut self, state: &TextFieldState, viewport: (f32, f32)) -> Option<(f64, f64, u64)>` | Where text input `state`'s scroll offsets should be so its caret is in view, for a content box of `viewport` (width, height) and the offsets it has… |

@@ -152,6 +152,8 @@ impl Tree {
                 NodeKind::TextField(state) => {
                     state.follows_caret(focused == Some(*id))
                         || state.bar_on()
+                        // A `wrap` change waiting for the renderer to keep the view's top.
+                        || state.scroll_anchor.is_some()
                         // A single-line input that lost the focus goes back to its start.
                         || (state.resets_when_unfocused()
                             && (state.horizontal_scroll_offset.current != 0.0
@@ -164,7 +166,8 @@ impl Tree {
     }
 
     /// #285: sets text input `id`'s scroll offsets (and the stamp of what they were worked out
-    /// from), touching the node only when something changed, so a settled field costs no frame.
+    /// from) and ends its `scroll_anchor`. Touches the node only when the offsets changed, so a
+    /// settled field costs no frame.
     pub fn set_text_field_scroll(
         &mut self,
         id: NodeId,
@@ -172,9 +175,11 @@ impl Tree {
         vertical: f64,
         stamp: u64,
     ) {
-        let Some(NodeKind::TextField(state)) = self.nodes.get(id).map(|n| &n.kind) else {
+        let Some(NodeKind::TextField(state)) = self.nodes.get_mut(id).map(|n| &mut n.kind) else {
             return;
         };
+        // Whatever the anchor was for is done with, whether or not the offsets move.
+        state.scroll_anchor = None;
         if state.horizontal_scroll_offset.current == horizontal
             && state.scroll_offset.current == vertical
             && state.follow_stamp == stamp

@@ -978,6 +978,9 @@ pub struct TextFieldState {
     pub overflow: Option<FieldOverflow>,
     /// #285: what `follow_caret` last saw, so a field that did not change is not shaped again.
     pub follow_stamp: u64,
+    /// A multiline input's scroll as it was before a `wrap` or `overflow` change, until the
+    /// window's text renderer has put the same text at the top of the new layout.
+    pub scroll_anchor: Option<ScrollAnchor>,
     /// #288: overwrite mode (the Insert key toggles it): a typed character replaces the one
     /// after the caret instead of being added before it. Off by default.
     pub overwrite: bool,
@@ -1006,6 +1009,18 @@ pub struct TextFieldState {
     /// 0.6.13: what `content_extent` was last measured from, so a field that did not change is
     /// not shaped again.
     pub extent_stamp: u64,
+}
+
+/// The scroll a multiline text input had, and the `wrap` and `overflow` it was shaped with, when
+/// one of those two changed (`TextFieldState::scroll_anchor`). The text renderer finds the row at
+/// the top of the viewport in that old layout and scrolls the new one to the same row, so the
+/// view does not jump when the wrap is toggled.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollAnchor {
+    pub horizontal: f64,
+    pub vertical: f64,
+    pub wrap: Option<bool>,
+    pub overflow: Option<FieldOverflow>,
 }
 
 /// #285: how a single-line text input shows a line longer than its box (it is one line, however
@@ -1459,6 +1474,7 @@ impl TextFieldState {
             wrap: None,
             overflow: None,
             follow_stamp: 0,
+            scroll_anchor: None,
             overwrite: false,
             tab_navigates: false,
             goal_x: None,

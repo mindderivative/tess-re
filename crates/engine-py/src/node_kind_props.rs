@@ -699,15 +699,35 @@ fn parse_known(
             };
             change(move |node| {
                 if let NodeKind::TextField(state) = &mut node.kind {
+                    let before = (state.wrap, state.overflow);
                     if is_wrap {
                         state.wrap = wrap;
                     } else {
                         state.overflow = overflow;
                     }
-                    // The scroll was for the old layout: start from the top left.
-                    state.horizontal_scroll_offset.current = 0.0;
-                    state.scroll_offset.current = 0.0;
-                    state.follow_stamp = 0;
+                    let scrolled = state.horizontal_scroll_offset.current != 0.0
+                        || state.scroll_offset.current != 0.0;
+                    if state.multiline && scrolled {
+                        // The scroll was for the old layout: the text renderer keeps the row at
+                        // the top of the view there (`follow_fields`). The first change before
+                        // that is done keeps its scroll; later ones are for the same view.
+                        // An input that has not scrolled has no view to keep: it starts at the
+                        // top and follows its caret, as it always did.
+                        if before != (state.wrap, state.overflow) && state.scroll_anchor.is_none() {
+                            state.scroll_anchor = Some(engine_core::ScrollAnchor {
+                                horizontal: state.horizontal_scroll_offset.current,
+                                vertical: state.scroll_offset.current,
+                                wrap: before.0,
+                                overflow: before.1,
+                            });
+                        }
+                    } else {
+                        // Nothing to keep: start from the top left.
+                        state.scroll_anchor = None;
+                        state.horizontal_scroll_offset.current = 0.0;
+                        state.scroll_offset.current = 0.0;
+                        state.follow_stamp = 0;
+                    }
                 }
             })
         }

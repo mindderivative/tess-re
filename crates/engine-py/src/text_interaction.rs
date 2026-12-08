@@ -160,6 +160,7 @@ fn text_placement(tree: &Tree, id: NodeId) -> TextPlacement {
 pub(crate) fn follow_fields(tree: &Rc<RefCell<Tree>>, text: &mut TextRenderer) {
     let ids = tree.borrow().shaped_fields();
     for id in ids {
+        keep_view(tree, text, id);
         let next = {
             let tree = tree.borrow();
             let Some(NodeKind::TextField(state)) = tree.get(id).map(|n| &n.kind) else {
@@ -192,6 +193,65 @@ pub(crate) fn follow_fields(tree: &Rc<RefCell<Tree>>, text: &mut TextRenderer) {
         // The extent last: a text that got shorter pulls the scroll back to what is left.
         measure_field(tree, text, id);
     }
+}
+
+/// Input `id` had its `wrap` or `overflow` changed (`TextFieldState::scroll_anchor`): scrolls its
+/// new layout so the row that was at the top of the view stays there, instead of starting from the
+/// top and showing the caret. The caret is followed only if the change moved it out of a view it
+/// was in; a caret the user had scrolled away from stays away. Nothing for an input with no
+/// change waiting.
+fn keep_view(tree: &Rc<RefCell<Tree>>, text: &mut TextRenderer, id: NodeId) {
+    let mut tree_mut = tree.borrow_mut();
+    let focused = tree_mut.focused() == Some(id);
+    let pressing = tree_mut.text_press_pending(id);
+    let viewport = content_box(&tree_mut, id);
+    let Some(NodeKind::TextField(state)) = tree_mut.get(id).map(|n| &n.kind) else {
+        return;
+    };
+    let Some(anchor) = state.scroll_anchor else {
+        return;
+    };
+    if (
+        state.horizontal_scroll_offset.current,
+        state.scroll_offset.current,
+    ) != (anchor.horizontal, anchor.vertical)
+    {
+        // Something scrolled the input since the change (a wheel, the bar, `set`, an edit): the
+        // view it left is the one to keep, and the anchor is for a view that is gone.
+        if let Some(NodeKind::TextField(state)) = tree_mut.get_mut(id).map(|n| &mut n.kind) {
+            state.scroll_anchor = None;
+        }
+        return;
+    }
+    let next = if state.shaped_scroll() {
+        let top = {
+            let Some(NodeKind::TextField(state)) = tree_mut.get_mut(id).map(|n| &mut n.kind) else {
+                return;
+            };
+            // The old layout: shaped as it was before the change.
+            let now = (state.wrap, state.overflow);
+            (state.wrap, state.overflow) = (anchor.wrap, anchor.overflow);
+            let top = text.field_top_row(state, viewport, (anchor.horizontal, anchor.vertical));
+            (state.wrap, state.overflow) = now;
+            top
+        };
+        let Some(NodeKind::TextField(state)) = tree_mut.get(id).map(|n| &n.kind) else {
+            return;
+        };
+        let (horizontal, vertical, stamp) = text.field_scroll_to_row(state, viewport, top.0, top.1);
+        // An input that is not following its caret (no focus, or a press to be resolved) works
+        // the caret out when it is: the stamp is not claimed for it.
+        let stamp = if state.follows_caret(focused) && !pressing {
+            stamp
+        } else {
+            0
+        };
+        (horizontal, vertical, stamp)
+    } else {
+        // The scroll heuristic without a shaped layout starts from the top left, as it did.
+        (0.0, 0.0, 0)
+    };
+    tree_mut.set_text_field_scroll(id, next.0, next.1, next.2);
 }
 
 /// 0.6.13: measures the shaped text of every multiline input whose scrollbar is on, for a caller

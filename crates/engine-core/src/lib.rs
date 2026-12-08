@@ -71,7 +71,7 @@ pub use node::{
     EditorHooks, FieldOverflow, FieldRanges, FieldSpan, FitContent, ImageSampling, ImageState,
     InputMode, ItemExtent, Mask, Node, NodeId, NodeKind, NodeTransform, PaintProperties,
     ResolvedPalette, SCROLLBAR_GRAB_SLOP, SCROLLBAR_MARGIN, SCROLLBAR_MIN_LENGTH,
-    SCROLLBAR_THICKNESS, ScrollViewState, Shadow, Shadows, SnapAlign, TerminalCell,
+    SCROLLBAR_THICKNESS, ScrollAnchor, ScrollViewState, Shadow, Shadows, SnapAlign, TerminalCell,
     TerminalPalette, TerminalState, TextAlign, TextFieldState, TextOptions, TextSpan, TextState,
     UnfocusedCursor, VerticalAlign, VirtualListState, WindowRegion,
 };

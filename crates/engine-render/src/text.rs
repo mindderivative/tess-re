@@ -2242,49 +2242,127 @@ impl TextRenderer {
         } else {
             map(caret_at)
         };
-        let caret = Cursor::from_byte_index(&layout, at_offset, Affinity::Downstream)
-            .geometry(&layout, state.caret_width.max(0.0));
-        let (vw, vh) = (f64::from(viewport.0), f64::from(viewport.1));
-        let follow = |scroll: f64, lo: f64, hi: f64, extent: f64, view: f64| {
-            let mut scroll = scroll;
-            if lo < scroll {
-                scroll = lo;
-            } else if hi > scroll + view {
-                scroll = hi - view;
-            }
-            scroll.clamp(0.0, (extent - view).max(0.0))
-        };
-        let horizontal = if state.wraps() {
-            0.0
-        } else {
-            follow(
+        let (horizontal, vertical) = follow_in(
+            state,
+            viewport,
+            &layout,
+            at_offset,
+            (
                 state.horizontal_scroll_offset.current,
-                caret.x0,
-                caret.x1,
-                // Room for the caret after the last character, so the end of the text can be
-                // reached with the caret in view, and stays so when the caret moves back.
-                (f64::from(layout.full_width()) + f64::from(state.caret_width.max(0.0)))
-                    .max(caret.x1),
-                vw,
-            )
-        };
-        let vertical = if state.multiline {
-            follow(
                 state.scroll_offset.current,
-                caret.y0,
-                caret.y1,
-                f64::from(layout.height()).max(caret.y1),
-                vh,
-            )
-        } else {
-            state.scroll_offset.current
-        };
+            ),
+        );
         // What the stamp must say next time is the stamp of the *new* offsets.
         Some((
             horizontal,
             vertical,
             follow_stamp(state, viewport, horizontal, vertical),
         ))
+    }
+
+    /// The first half of keeping a multiline input's view when its `wrap` changes, run on the
+    /// input as it was shaped before the change (`state` carries the old `wrap` and `overflow`):
+    /// where the row at the top of the viewport starts, as a byte offset in what is shaped (which
+    /// does not depend on the wrap), and whether the caret was in view. `scroll` is the offsets
+    /// `(horizontal, vertical)` the old layout was shown at.
+    pub fn field_top_row(
+        &mut self,
+        state: &TextFieldState,
+        viewport: (f32, f32),
+        scroll: (f64, f64),
+    ) -> (usize, bool) {
+        let at = TextPlacement {
+            x: 0.0,
+            y: 0.0,
+            max_width: viewport.0,
+            color: peniko::Color::TRANSPARENT,
+            box_height: None,
+        };
+        let (layout, map, caret_at) = self.field_geometry_layout(state, at, true);
+        let at_offset = if state.preedit.as_deref().is_some_and(|p| !p.is_empty()) {
+            caret_at
+        } else {
+            map(caret_at)
+        };
+        // The row at the top is the first one that ends below the top edge, a row ending where the
+        // next begins (a row's own extent overlaps its neighbors' by a pixel, so the extent
+        // would name the row above one that starts exactly at the edge): as the line blocks
+        // `first_visible_line` is read from tile.
+        let rows: Vec<_> = layout.lines().collect();
+        let top = rows
+            .iter()
+            .enumerate()
+            .find(|&(at, row)| {
+                let end = rows
+                    .get(at + 1)
+                    .map_or(row.metrics().block_max_coord, |next| {
+                        next.metrics().block_min_coord
+                    });
+                f64::from(end) > scroll.1
+            })
+            .or_else(|| rows.iter().enumerate().next_back())
+            .map_or(0, |(_, row)| row.text_range().start);
+        // The caret is in view when following it would not move the view (the test `follow_caret`
+        // makes, so the two cannot disagree), give or take the pixel a row overlaps by.
+        let followed = follow_in(state, viewport, &layout, at_offset, scroll);
+        let in_view =
+            (followed.0 - scroll.0).abs() <= ROW_SLOP && (followed.1 - scroll.1).abs() <= ROW_SLOP;
+        (top, in_view)
+    }
+
+    /// The second half, run on the input as it is now: the offsets `(horizontal, vertical)` that
+    /// put the row holding byte `top` of what is shaped (`field_top_row`) at the top of the new
+    /// layout, as far as the text allows, and the stamp of them. Sideways it starts at the left
+    /// edge. With `follow` (the caret was in view before the change) it is then brought into
+    /// view if the new layout moved it out, as far as it needs; without it the view stays where
+    /// the row put it, as the change did not hide a caret that was already out of view.
+    pub fn field_scroll_to_row(
+        &mut self,
+        state: &TextFieldState,
+        viewport: (f32, f32),
+        top: usize,
+        follow: bool,
+    ) -> (f64, f64, u64) {
+        let at = TextPlacement {
+            x: 0.0,
+            y: 0.0,
+            max_width: viewport.0,
+            color: peniko::Color::TRANSPARENT,
+            box_height: None,
+        };
+        let (layout, map, caret_at) = self.field_geometry_layout(state, at, true);
+        let at_offset = if state.preedit.as_deref().is_some_and(|p| !p.is_empty()) {
+            caret_at
+        } else {
+            map(caret_at)
+        };
+        let row_top = layout
+            .lines()
+            .find(|line| line.text_range().end > top)
+            .or_else(|| layout.lines().last())
+            .map_or(0.0, |line| f64::from(line.metrics().block_min_coord));
+        let room = (f64::from(layout.height()) - f64::from(viewport.1)).max(0.0);
+        let anchored = (0.0, row_top.clamp(0.0, room));
+        let (horizontal, vertical) = if follow {
+            // A caret within a pixel of the edge is in view: the caret of the row at the top
+            // starts a pixel above the row's block, and must not pull the view up a row.
+            let followed = follow_in(state, viewport, &layout, at_offset, anchored);
+            let keep = |anchored: f64, followed: f64| {
+                if (followed - anchored).abs() <= ROW_SLOP {
+                    anchored
+                } else {
+                    followed
+                }
+            };
+            (keep(anchored.0, followed.0), keep(anchored.1, followed.1))
+        } else {
+            anchored
+        };
+        (
+            horizontal,
+            vertical,
+            follow_stamp(state, viewport, horizontal, vertical),
+        )
     }
 
     /// 0.6.13: how big the shaped text of input `state` is, `(width, height)` in pixels, for a
@@ -2705,6 +2783,59 @@ impl TextRenderer {
 /// `Option`-typed plumbing through `shaped_layout`/`build_field_
 /// layout`'s own existing `f32` parameter, just the right value at
 /// the two real call sites that know `state.multiline`.
+/// How far, in pixels, a caret may be outside the box and still count as in view when a `wrap`
+/// change keeps the scroll: a row's extent, and the caret drawn on it, overlap their neighbors'.
+const ROW_SLOP: f64 = 1.0;
+
+/// #285: the scroll offsets `(horizontal, vertical)` that bring the caret, at byte `at_offset` of
+/// `layout`, into the content box of `viewport`, from the offsets `from`: moved only as far as the
+/// caret needs, and never past the text's own extent.
+fn follow_in(
+    state: &TextFieldState,
+    viewport: (f32, f32),
+    layout: &parley::Layout<[u8; 4]>,
+    at_offset: usize,
+    from: (f64, f64),
+) -> (f64, f64) {
+    let caret = Cursor::from_byte_index(layout, at_offset, Affinity::Downstream)
+        .geometry(layout, state.caret_width.max(0.0));
+    let (vw, vh) = (f64::from(viewport.0), f64::from(viewport.1));
+    let follow = |scroll: f64, lo: f64, hi: f64, extent: f64, view: f64| {
+        let mut scroll = scroll;
+        if lo < scroll {
+            scroll = lo;
+        } else if hi > scroll + view {
+            scroll = hi - view;
+        }
+        scroll.clamp(0.0, (extent - view).max(0.0))
+    };
+    let horizontal = if state.wraps() {
+        0.0
+    } else {
+        follow(
+            from.0,
+            caret.x0,
+            caret.x1,
+            // Room for the caret after the last character, so the end of the text can be
+            // reached with the caret in view, and stays so when the caret moves back.
+            (f64::from(layout.full_width()) + f64::from(state.caret_width.max(0.0))).max(caret.x1),
+            vw,
+        )
+    };
+    let vertical = if state.multiline {
+        follow(
+            from.1,
+            caret.y0,
+            caret.y1,
+            f64::from(layout.height()).max(caret.y1),
+            vh,
+        )
+    } else {
+        from.1
+    };
+    (horizontal, vertical)
+}
+
 /// #285: what `follow_caret` worked an input's scroll out from -- its text, caret, font, wrap
 /// mode and box, and the offsets in force -- so an input that did not change is not shaped again.
 /// 0.6.13: with the input's scrollbar on the offsets are not in it: a scrollbar or a wheel that
@@ -4877,5 +5008,158 @@ mod tests {
             .follow_caret(&state, (100.0, 40.0))
             .expect("must scroll back");
         assert_eq!(back, 0.0);
+    }
+
+    /// A 40-line multiline input (each line wraps to several rows at 100 px), the byte offset
+    /// each line starts at, and the box it is shown in.
+    fn wrap_toggle_field(wrap: bool) -> (TextRenderer, TextFieldState, Vec<usize>, (f32, f32)) {
+        let lines: Vec<String> = (0..40)
+            .map(|i| format!("line {i} the quick brown fox jumps over the lazy dog"))
+            .collect();
+        let mut starts = Vec::new();
+        let mut at = 0;
+        for line in &lines {
+            starts.push(at);
+            at += line.len() + 1;
+        }
+        let mut state = TextFieldState::new(lines.join("\n"), "Roboto", 400.0, 14.0);
+        state.multiline = true;
+        state.wrap = Some(wrap);
+        state.cursor = 0;
+        (TextRenderer::new(), state, starts, (100.0, 120.0))
+    }
+
+    /// Where the caret at `cursor` is, `(top, bottom)`, with the text scrolled to the top.
+    fn caret_span(
+        renderer: &mut TextRenderer,
+        state: &mut TextFieldState,
+        cursor: usize,
+        width: f32,
+    ) -> (f64, f64) {
+        state.cursor = cursor;
+        let rect = renderer.field_caret_rect(
+            state,
+            TextPlacement {
+                x: 0.0,
+                y: 0.0,
+                max_width: width,
+                color: peniko::Color::TRANSPARENT,
+                box_height: None,
+            },
+        );
+        (rect.y0, rect.y1)
+    }
+
+    /// Switches `state` to the other wrap and returns the offsets the view gets, as the engine's
+    /// `follow_fields` does: the top row from the old layout, then the new one scrolled to it.
+    fn toggle_wrap(
+        renderer: &mut TextRenderer,
+        state: &mut TextFieldState,
+        viewport: (f32, f32),
+        scroll: (f64, f64),
+        wrap: bool,
+    ) -> (f64, f64, u64) {
+        let (top, in_view) = renderer.field_top_row(state, viewport, scroll);
+        state.wrap = Some(wrap);
+        renderer.field_scroll_to_row(state, viewport, top, in_view)
+    }
+
+    /// Toggling `wrap` keeps the row at the top of the view there, however far the view was
+    /// scrolled into it, and a caret that stays in view does not move it.
+    #[test]
+    fn toggling_wrap_keeps_the_first_visible_line_at_the_top() {
+        let (mut renderer, mut state, starts, viewport) = wrap_toggle_field(false);
+        let (top, _) = caret_span(&mut renderer, &mut state, starts[20], viewport.0);
+        // The view is a little way into line 20, which is the first one showing; the caret is
+        // on the line below it, in view before and after.
+        let scroll = (0.0, top + 3.0);
+        state.cursor = starts[21];
+        let (top_row, in_view) = renderer.field_top_row(&state, viewport, scroll);
+        assert_eq!(
+            top_row, starts[20],
+            "the row under the top edge of the view"
+        );
+        assert!(in_view, "the caret is in view");
+        state.wrap = Some(true);
+        let (h, v, _) = renderer.field_scroll_to_row(&state, viewport, top_row, in_view);
+        let (want, _) = caret_span(&mut renderer, &mut state, starts[20], viewport.0);
+        assert_eq!(h, 0.0, "a wrapped input never scrolls sideways");
+        assert!(
+            want > 100.0 && (v - want).abs() < 0.01,
+            "line 20 is at the top of the wrapped view: {v} vs {want}"
+        );
+        // And back: line 20 is the top of the unwrapped view again.
+        state.cursor = starts[21];
+        let (back_h, back, _) = toggle_wrap(&mut renderer, &mut state, viewport, (0.0, v), false);
+        let (want, _) = caret_span(&mut renderer, &mut state, starts[20], viewport.0);
+        assert_eq!(back_h, 0.0);
+        assert!((back - want).abs() < 0.01, "{back} vs {want}");
+        // A view that starts exactly where a row does names that row as its top, not the one
+        // above (rows overlap by a pixel), and a caret on it is in view.
+        state.cursor = starts[20];
+        let (row, in_view) = renderer.field_top_row(&state, viewport, (0.0, back));
+        assert_eq!(row, starts[20]);
+        assert!(in_view);
+        let (settled, _, _) = renderer.field_scroll_to_row(&state, viewport, row, in_view);
+        assert_eq!(settled, 0.0);
+    }
+
+    /// A caret that was in view and is pushed out of it by the new layout is followed, by the
+    /// least scroll that shows it.
+    #[test]
+    fn toggling_wrap_follows_a_caret_the_new_layout_moves_out_of_view() {
+        let (mut renderer, mut state, starts, viewport) = wrap_toggle_field(false);
+        let (top, _) = caret_span(&mut renderer, &mut state, starts[10], viewport.0);
+        // Line 15 is five lines down: in view without wrapping (7 lines show), far below once
+        // each line takes several rows.
+        state.cursor = starts[15];
+        let (h, v, _) = toggle_wrap(&mut renderer, &mut state, viewport, (0.0, top), true);
+        let (_, bottom) = caret_span(&mut renderer, &mut state, starts[15], viewport.0);
+        assert_eq!(h, 0.0);
+        assert!(
+            (v - (bottom - f64::from(viewport.1))).abs() < 0.01,
+            "scrolled just far enough to show the caret's row at the bottom: {v}, caret ends at {bottom}"
+        );
+    }
+
+    /// A caret the view was already scrolled away from is not chased by a `wrap` change.
+    #[test]
+    fn toggling_wrap_does_not_chase_a_caret_that_was_out_of_view() {
+        let (mut renderer, mut state, starts, viewport) = wrap_toggle_field(false);
+        let (top, _) = caret_span(&mut renderer, &mut state, starts[30], viewport.0);
+        state.cursor = starts[2];
+        let (top_row, in_view) = renderer.field_top_row(&state, viewport, (0.0, top));
+        assert_eq!(top_row, starts[30]);
+        assert!(!in_view, "the caret is lines above the view");
+        state.wrap = Some(true);
+        let (_, v, stamp) = renderer.field_scroll_to_row(&state, viewport, top_row, in_view);
+        let (want, _) = caret_span(&mut renderer, &mut state, starts[30], viewport.0);
+        assert!(
+            (v - want).abs() < 0.01,
+            "line 30 stays at the top: {v} vs {want}"
+        );
+        // The view is settled there: following the caret does not pull it away until it moves.
+        state.cursor = starts[2];
+        state.scroll_offset.current = v;
+        state.follow_stamp = stamp;
+        assert_eq!(renderer.follow_caret(&state, viewport), None);
+    }
+
+    /// Wrapping to none shortens the text, so the old top row's place is clamped to what is left:
+    /// the view ends at the end of the text instead of past it.
+    #[test]
+    fn toggling_wrap_clamps_to_the_end_of_the_new_layout() {
+        let (mut renderer, mut state, starts, viewport) = wrap_toggle_field(true);
+        let last = starts[39];
+        state.cursor = state.content.len();
+        let (_, end, _) = renderer
+            .follow_caret(&state, viewport)
+            .expect("the caret at the end scrolls down");
+        let (_, v, _) = toggle_wrap(&mut renderer, &mut state, viewport, (0.0, end), false);
+        let (_, bottom) = caret_span(&mut renderer, &mut state, last, viewport.0);
+        assert!(
+            (v - (bottom - f64::from(viewport.1))).abs() < 0.5,
+            "line 39 is the last row of the unwrapped text and ends the view: {v} vs {bottom}"
+        );
     }
 }

@@ -3786,6 +3786,29 @@ fn dispatch_shift_key(tree: &mut Tree, root: NodeId, key: Key) -> DispatchOutcom
     )
 }
 
+/// A `wrap` change leaves a `scroll_anchor` for the text renderer: the field is one it must shape
+/// for whether or not it has the focus, and setting its scroll ends the anchor.
+#[test]
+fn a_scroll_anchor_makes_a_field_shaped_and_set_text_field_scroll_ends_it() {
+    let (mut tree, _root, field) = text_field_scene("a\nb");
+    tree.clear_focus();
+    assert!(tree.shaped_fields().is_empty(), "nothing to shape for");
+    let NodeKind::TextField(state) = &mut tree.get_mut(field).unwrap().kind else {
+        panic!("expected a TextField node");
+    };
+    state.scroll_anchor = Some(crate::ScrollAnchor {
+        horizontal: 0.0,
+        vertical: 40.0,
+        wrap: Some(false),
+        overflow: None,
+    });
+    assert_eq!(tree.shaped_fields(), vec![field]);
+    // The same offsets and stamp as it has: the anchor still ends.
+    tree.set_text_field_scroll(field, 0.0, 0.0, 0);
+    assert!(field_state(&tree, field).scroll_anchor.is_none());
+    assert!(tree.shaped_fields().is_empty());
+}
+
 #[test]
 fn text_input_with_no_focused_field_is_a_true_no_op() {
     let mut tree = Tree::new();

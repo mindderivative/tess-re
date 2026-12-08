@@ -2083,7 +2083,8 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
         obscured,
         wrap,
         overflow,
-        follow_stamp: _, // bookkeeping, not paint
+        follow_stamp: _,  // bookkeeping, not paint
+        scroll_anchor: _, // bookkeeping for a scroll to come, not paint
         overwrite,
         tab_navigates: _,  // what Tab does, not what is drawn
         goal_x: _,         // where a vertical run holds the caret, not what is drawn
