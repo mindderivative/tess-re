@@ -25,9 +25,9 @@ save = window.create("box", width=96, height=40, corner_radius=20,
   `level`. Keep them current as the widget changes: a switch sets
   `checked` each time it toggles. They are for assistive technology:
   `disabled` doesn't stop the node taking focus, clicks, or keys — the widget
-  does that. **Platform gap (AT-SPI, AccessKit 0.20):** the Linux adapter does not map `expanded` (no expandable or
-  expanded state, no change event) or `level` (no attribute); both are sent to AccessKit, so they reach a platform that
-  maps them (and a test through `a11y_action`), but a screen reader on Linux does not hear them today.
+  does that. `expanded`, `level` (one-based, like aria-level) and a
+  row's own `set_size` reach AT-SPI on Linux through the vendored, patched adapter (`third_party/accesskit_atspi_common`,
+  see its `PATCHED.md`; upstream AccessKit 0.20 drops them, and the patch goes once upstream has it).
 - Value — `value` (a string or number), with `value_min`, `value_max`, and
   `value_step` for a range such as a slider or progress bar.
 - More state (0.5.6) — `pressed` (a toggle button, with `"mixed"`), `invalid`

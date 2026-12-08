@@ -63,9 +63,10 @@ def crates() -> list[dict]:
         for dep in nodes[pid]["deps"]:
             if any(k["kind"] is None for k in dep["dep_kinds"]):  # normal, not dev or build
                 stack.append(dep["pkg"])
-    # Our own workspace crates are covered by the project LICENSE.
+    # Our own workspace crates are covered by the project LICENSE; a vendored crate (a path package
+    # under third_party/) is not ours, so it is listed like a registry crate.
     return sorted(
-        (by_id[p] for p in seen if by_id[p]["source"] is not None),
+        (p_ for p in seen if (p_ := by_id[p])["source"] is not None or "/third_party/" in p_["manifest_path"]),
         key=lambda p: (p["name"], p["version"]),
     )
 

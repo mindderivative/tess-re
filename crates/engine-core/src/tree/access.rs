@@ -323,7 +323,9 @@ impl Tree {
             access_node.set_expanded(expanded);
         }
         if let Some(level) = access.level {
-            access_node.set_level(level);
+            // AccessKit's level is zero-based (the patched AT-SPI adapter adds one); `level` is the
+            // app's one-based aria-level.
+            access_node.set_level(level.saturating_sub(1));
         }
         // A status is a polite live region and an alert an assertive one, unless the app says
         // otherwise (AccessKit and AT-SPI derive no politeness from the role).

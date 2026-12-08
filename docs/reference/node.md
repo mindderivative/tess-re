@@ -31,7 +31,7 @@ thumb.set(role="slider", label="Volume", value=0.4, value_min=0.0,
 | `describedby`, `controls` | a `Node`, a list of `Node`s, or `None` (0.5.6) — nodes that describe this one, and nodes it controls. They must belong to the same window. `get` returns the list of nodes still alive; one that is hidden or removed is left out of what assistive technology sees |
 | `current` | `"page"`, `"step"`, `"location"`, `"date"`, `"time"`, `True`, `False`, or `None` (0.5.6) — the current item in a set |
 | `value_now`, `value_text` | number or `None`; `str` or `None` (0.5.6) — `value_now` is the number of `value` (setting one sets the other), `value_text` is how the value is said ("40 percent") |
-| `level` | positive `int` or `None` — a heading's level |
+| `level` | positive `int` or `None` — a heading's or tree row's level, one-based like aria-level (1 for a root) |
 | `live` | `"off"`, `"polite"`, `"assertive"`, or `None` — how changes are announced |
 | `a11y_hidden` | `bool` — hidden from assistive technology |
 | `set_size`, `pos_in_set` | positive `int` or `None`, default `None` (0.6.11) — how many items the set holds (put it on the container: AccessKit and the platforms read it from the nearest ancestor that has one) and this node's 1-based place in it (`"3 of 12"`). A `virtual_list` with none set says its `item_count`, and each built row its index plus one; a value you set wins. `get` returns what you set, not the derived number |

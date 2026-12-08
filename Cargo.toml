@@ -6,6 +6,9 @@ members = [
     "crates/engine-platform",
     "crates/engine-py",
 ]
+# Vendored, patched copy of an upstream crate (see its PATCHED.md): not a member, so
+# workspace-wide test/clippy runs do not build or lint it.
+exclude = ["third_party/accesskit_atspi_common"]
 
 [workspace.package]
 version = "0.6.17"
@@ -55,6 +58,11 @@ wgpu = "30.0.1"
 # Already in the lock at this version through `wgpu` and `vello_gpu_shaders`;
 # a direct dependency adds no new crate.
 naga = { version = "30.0.1", default-features = false, features = ["wgsl-in"] }
+
+# Patched adapter (expanded, level, own set_size reach AT-SPI): see
+# third_party/accesskit_atspi_common/PATCHED.md; drop when upstream has it.
+[patch.crates-io]
+accesskit_atspi_common = { path = "third_party/accesskit_atspi_common" }
 
 # Debug builds grew `target/debug` to 462 GB (full debug info in every test
 # and example binary, plus the incremental cache). Line tables keep file and

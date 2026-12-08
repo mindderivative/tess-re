@@ -3,14 +3,10 @@
 read over a private AT-SPI bus (`atspi_env`). Acceptance: AC-TRE-01, AC-TRE-09, AC-TRE-10, AC-TRE-11, AC-LST-01,
 AC-LST-07, AC-SLT-8, AC-SLT-9 and rule 13 of the UX spec "Selection".
 
-What reaches the wire today is asserted normally: roles, `posinset` per row, `selected`/`selectable`/
-`multiselectable`, StateChanged(selected), announcements. Three things the engine sets do NOT reach AT-SPI, because
-accesskit_atspi_common 0.20 does not map them, and each has its own `xfail(strict=True)` test (it flips to a failure,
-XPASS, once upstream or a patch of ours delivers it, so the marker must then be removed): `level` (no attribute at all),
-`expanded` (no EXPANDABLE or EXPANDED state, no StateChanged) and a row's own `set_size` (`setsize` is read from the
-nearest ancestor that has one, never from the row). ADR-0028 / AC-TRE-10 is therefore not met on the wire for those
-three; the normal tests pin today's reality (rows report no `setsize` here, a leaf and a closed branch are not
-EXPANDED).
+`level` (one-based, as the app sets it), `expanded` (EXPANDABLE on branches, EXPANDED on open ones, StateChanged on
+expand and collapse) and a row's own `set_size` reach AT-SPI through the vendored, patched adapter
+(`third_party/accesskit_atspi_common`, see its PATCHED.md; upstream 0.20 drops all three), next to roles, `posinset`
+per row, `selected`/`selectable`/`multiselectable`, StateChanged(selected) and announcements.
 
 Needs a Wayland compositor (run it with `tools/sway_live.sh`), `dbus-daemon`, `busctl`, `at-spi2-registryd` and
 `dbus-fast`. Without them the tests skip, except with `TESS_RE_CI=1` (the live-sway CI job), where they fail: a CI image
@@ -19,7 +15,7 @@ that lost one of those must not turn the conformance run into a silent pass. The
 so a run shows a mismatch in numbers or attribute names at once.
 
 One child process builds one window with a tree, a multiselect tree, lists and a container that announces its count;
-the test reads it once, then tells the child over stdin to change selections (`code`, `burst`, `single`), always with
+the test reads it once, then tells the child over stdin to change selections or open and close a branch (`code`, `burst`, `single`, `expand`, `collapse`), always with
 the `busctl monitor` already running: a monitor only yields its output when it ends, so each log is read once.
 """
 
@@ -69,7 +65,7 @@ docs = row(files, "Docs", role="treeitem", level=1, set_size=3, pos_in_set=1, ex
 row(files, "Notes", role="treeitem", level=2, set_size=2, pos_in_set=1, expanded=True)
 row(files, "Draft", role="treeitem", level=3, set_size=1, pos_in_set=1)
 todo = row(files, "Todo", role="treeitem", level=2, set_size=2, pos_in_set=2)
-row(files, "Pictures", role="treeitem", level=1, set_size=3, pos_in_set=2, expanded=False)
+pictures = row(files, "Pictures", role="treeitem", level=1, set_size=3, pos_in_set=2, expanded=False)
 row(files, "Holiday", role="treeitem", level=2, set_size=1, pos_in_set=1, visible=False)
 row(files, "Readme", role="treeitem", level=1, set_size=3, pos_in_set=3)
 files.set(selection=[todo])
@@ -120,7 +116,15 @@ def single():
     w.simulate("click", node=docs)
 
 
-COMMANDS = {"code": code, "burst": burst, "single": single}
+def expand():
+    pictures.set(expanded=True)
+
+
+def collapse():
+    pictures.set(expanded=False)
+
+
+COMMANDS = {"code": code, "burst": burst, "single": single, "expand": expand, "collapse": collapse}
 handle = app.thread_handle()
 
 
@@ -305,28 +309,11 @@ def test_a_tree_row_is_a_treeitem_with_its_place_among_its_siblings(scene, name,
 
 
 @pytest.mark.parametrize("name, level, posinset, setsize", FLAT_ROWS)
-def test_a_tree_row_reads_its_setsize_from_the_container_not_from_itself(scene, name, level, posinset, setsize):
-    # Today's reality on the wire: accesskit_atspi_common takes `setsize` from the nearest ANCESTOR that has a size
-    # (`size_of_set_from_container`), never from the row. The tree container has no `set_size`, so no row reports one,
-    # whatever `set_size` the row itself carries.
-    assert "setsize" not in scene.node(name)["attributes"], scene.says(name)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="AccessKit atspi 0.20 does not expose a row's own set_size (it reads `setsize` from the nearest ancestor): "
-    "the per-sibling-set size of ADR-0028 / AC-TRE-10 is not met on the wire (upstream gap)",
-)
-@pytest.mark.parametrize("name, level, posinset, setsize", FLAT_ROWS)
 def test_a_tree_row_says_the_size_of_its_own_sibling_set(scene, name, level, posinset, setsize):
+    # The tree container has no `set_size`; each row reports the one it carries.
     assert scene.node(name)["attributes"].get("setsize") == setsize, scene.says(name)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="AccessKit atspi 0.20 does not expose `level` (no attribute at all): the `aria-level` of ADR-0028 / "
-    "AC-TRE-10 is not met on the wire (upstream gap)",
-)
 @pytest.mark.parametrize("name, level, posinset, setsize", FLAT_ROWS)
 def test_a_tree_row_says_its_level(scene, name, level, posinset, setsize):
     assert scene.node(name)["attributes"].get("level") == level, scene.says(name)
@@ -336,21 +323,11 @@ BRANCHES = ["Docs", "Notes", "Pictures"]
 LEAVES = ["Draft", "Todo", "Readme"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="AccessKit atspi 0.20 maps no `expanded` to the EXPANDABLE state: a branch is not marked expandable on the "
-    "wire (ADR-0028 / AC-TRE-10; upstream gap)",
-)
 @pytest.mark.parametrize("name", BRANCHES)
 def test_a_branch_is_expandable(scene, name):
     assert EXPANDABLE in scene.node(name)["states"], scene.says(name)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="AccessKit atspi 0.20 maps no `expanded` to the EXPANDED state: an open branch does not say it is open on "
-    "the wire (ADR-0028 / AC-TRE-10; upstream gap)",
-)
 @pytest.mark.parametrize("name", ["Docs", "Notes"])
 def test_an_open_branch_is_expanded(scene, name):
     assert EXPANDED in scene.node(name)["states"], scene.says(name)
@@ -450,3 +427,15 @@ def test_a_single_selection_change_is_a_selected_state_change_of_the_rows(scene,
     selected = [(value, path) for kind, value, path in signals if kind == "selected"]
     assert (1, scene.node("Docs")["path"]) in selected, (selected, signals)
     assert (0, scene.node("Todo")["path"]) in selected, (selected, signals)
+
+
+def test_expanding_and_collapsing_a_branch_is_an_expanded_state_change_and_announces_nothing(scene, single_change):
+    heard_log = scene.env.monitor("Announcement")
+    state_log = scene.env.monitor("StateChanged")
+    time.sleep(1.0)
+    command(scene, "expand")
+    command(scene, "collapse")
+    path = scene.node("Pictures")["path"]
+    expanded = [value for kind, value, p in state_log.signals() if kind == "expanded" and p == path]
+    assert expanded == [1, 0], (expanded, state_log.signals())
+    assert heard_log.announcements() == [], heard_log.announcements()

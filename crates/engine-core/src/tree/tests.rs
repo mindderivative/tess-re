@@ -1112,6 +1112,21 @@ fn a_press_focuses_the_nearest_focusable_ancestor() {
 }
 
 #[test]
+fn the_app_level_is_passed_to_accesskit_zero_based() {
+    let (mut tree, root, [a, ..]) = three_focusable();
+    for (app, access_kit) in [(1, 0), (3, 2)] {
+        tree.get_mut(a).unwrap().access.level = Some(app);
+        let update = tree.build_access_update(root);
+        let (_, node) = update
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == to_access_id(a))
+            .unwrap();
+        assert_eq!(node.level(), Some(access_kit));
+    }
+}
+
+#[test]
 fn explicit_accessibility_fields_reach_the_access_tree() {
     use crate::access::{AccessValue, Action, Live, Role};
     let (mut tree, root, [a, ..]) = three_focusable();
@@ -1138,7 +1153,11 @@ fn explicit_accessibility_fields_reach_the_access_tree() {
     assert_eq!(node.max_numeric_value(), Some(10.0));
     assert_eq!(node.numeric_value_step(), Some(1.0));
     assert_eq!(node.is_expanded(), Some(false));
-    assert_eq!(node.level(), Some(2));
+    assert_eq!(
+        node.level(),
+        Some(1),
+        "AccessKit's level is zero-based, the app's is one-based"
+    );
     assert_eq!(node.live(), Some(Live::Polite));
     assert!(node.is_hidden());
     for action in [
