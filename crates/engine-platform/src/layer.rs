@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::coalesce::PendingMove;
 use engine_core::{InputEvent, PointerButton, ScrollDelta, TouchPhase};
 use peniko::kurbo::Point;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
@@ -726,6 +727,11 @@ struct State {
     /// How many `commit` requests were sent: the protocol's serial.
     ime_commits: u32,
     ime_session: ImeSession,
+    /// The latest pointer move not yet sent, and the surface it is for: a fast mouse sends
+    /// hundreds a second, so a batch becomes one `PointerMoved` at its latest position. Sent
+    /// before any other event (the order is kept) and when a dispatch batch ends.
+    pending_move: PendingMove,
+    pending_move_id: u64,
     alive: bool,
 }
 
@@ -766,6 +772,36 @@ impl State {
     }
 
     fn emit(&mut self, event: LayerEvent) {
+        if let LayerEvent::Input {
+            id,
+            event: InputEvent::PointerMoved { position },
+        } = event
+        {
+            // Another surface's move cannot replace this one's: send it first.
+            if self.pending_move_id != id {
+                self.flush_move();
+            }
+            self.pending_move_id = id;
+            self.pending_move.push(position);
+            return;
+        }
+        // Any other event: the move before it goes first, so a press sees its position.
+        self.flush_move();
+        self.send(event);
+    }
+
+    /// Sends the pending coalesced pointer move, if any.
+    fn flush_move(&mut self) {
+        if let Some(position) = self.pending_move.take() {
+            let id = self.pending_move_id;
+            self.send(LayerEvent::Input {
+                id,
+                event: InputEvent::PointerMoved { position },
+            });
+        }
+    }
+
+    fn send(&mut self, event: LayerEvent) {
         if !(self.on_event)(event) {
             self.alive = false;
         }
@@ -2415,6 +2451,8 @@ fn run(
         ime_sent: None,
         ime_commits: 0,
         ime_session: ImeSession::default(),
+        pending_move: PendingMove::default(),
+        pending_move_id: 0,
         alive: true,
     };
     // Learn the outputs and seats before anything is asked of them.
@@ -2515,10 +2553,13 @@ fn run(
         if queue.dispatch_pending(&mut state).is_err() {
             break;
         }
+        state.flush_move();
         if !state.closing.is_empty() {
             let _ = queue.roundtrip(&mut state);
             state.settle_closed();
         }
+        // The roundtrip dispatched more events: a motion among them must not wait for the poll.
+        state.flush_move();
         let timeout = state.repeat.as_ref().map_or(-1, |r| {
             r.next
                 .saturating_duration_since(Instant::now())
@@ -2551,10 +2592,13 @@ fn run(
         if queue.dispatch_pending(&mut state).is_err() {
             break;
         }
+        state.flush_move();
         if !state.closing.is_empty() {
             let _ = queue.roundtrip(&mut state);
             state.settle_closed();
         }
+        // The roundtrip dispatched more events: a motion among them must not wait for the poll.
+        state.flush_move();
     }
     // Every surface is destroyed before the thread (and its queue) goes.
     let ids: Vec<u64> = state.surfaces.keys().copied().collect();

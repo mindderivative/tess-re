@@ -79,6 +79,7 @@
 //! update_if_active`, which already gates on activation state.
 
 pub mod appearance;
+mod coalesce;
 pub mod cursors;
 mod keylog;
 #[cfg(target_os = "linux")]
@@ -115,6 +116,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::coalesce::PendingMove;
 use engine_core::{InputEvent, Key, Modifiers, PointerButton, ScrollDelta};
 use peniko::kurbo::Point;
 use winit::application::ApplicationHandler;
@@ -931,6 +933,11 @@ struct PerWindow {
     /// put the pointer -- so this is tracked here and read when
     /// translating a press/release into an `InputEvent`.
     last_cursor_position: Point,
+    /// The latest `CursorMoved` not yet dispatched. A fast mouse sends hundreds a second and
+    /// each dispatch costs a hit test and the app's listeners, so a batch of moves becomes one
+    /// `PointerMoved` with the latest position. Flushed before any other event of this window,
+    /// before a frame is drawn, and in `about_to_wait` (see `coalesce`).
+    pending_move: PendingMove,
     /// 0.5.4 (#115): the OS preferences as last seen, to report a change when
     /// the window regains focus (Windows and macOS announce none).
     reduced_motion: Option<bool>,
@@ -983,6 +990,19 @@ struct MultiWindowApp<C, F, A, N, X, L> {
 }
 
 impl<C, F, A, N, X, L> MultiWindowApp<C, F, A, N, X, L> {
+    /// Dispatches every window's pending coalesced pointer move (see `PerWindow::pending_move`).
+    fn flush_moves(&mut self)
+    where
+        N: FnMut(WindowId, InputEvent),
+    {
+        for (id, win) in &mut self.windows {
+            if let Some(position) = win.pending_move.take() {
+                (self.on_input)(*id, InputEvent::PointerMoved { position });
+                win.request_redraw();
+            }
+        }
+    }
+
     /// Takes back what `park` gave up, if it did. Every handler starts with
     /// this, so a callback never runs while the host's lock is released,
     /// whatever order the platform delivers the loop's events in.
@@ -1059,6 +1079,8 @@ where
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         cursors::flush(event_loop);
+        // The end of the batch: a move no later event or frame flushed is dispatched now.
+        self.flush_moves();
         self.run_layer_frames(event_loop);
         // 0.6.10 (#247): the pass's redraws came before this; a wake no frame answered runs the
         // host's queued work here, drawing nothing.
@@ -1093,6 +1115,7 @@ where
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: PlatformEvent) {
         cursors::flush(event_loop);
         self.attach();
+        self.flush_moves();
         match event {
             PlatformEvent::OpenWindow(request, optional) => {
                 // accesskit_winit's own hard requirement: the adapter
@@ -1205,6 +1228,7 @@ where
                         max_frames: request.config.max_frames,
                         modifiers: ModifiersState::empty(),
                         last_cursor_position: Point::ZERO,
+                        pending_move: PendingMove::default(),
                         reduced_motion: None,
                         high_contrast: None,
                         animating: true,
@@ -1386,6 +1410,14 @@ where
             return;
         };
         win.access_adapter.process_event(&win.window, &event);
+        // Order is kept: any event but a move first dispatches the move that preceded it, at
+        // its latest position, so a press sees where the pointer really was.
+        if let Some(position) = win
+            .pending_move
+            .due_before(matches!(event, WindowEvent::CursorMoved { .. }))
+        {
+            on_input(window_id, InputEvent::PointerMoved { position });
+        }
 
         match event {
             // M94: the app decides -- `on_lifecycle` returning `false`
@@ -1465,7 +1497,8 @@ where
             WindowEvent::CursorMoved { position, .. } => {
                 let position = Point::new(position.x, position.y);
                 win.last_cursor_position = position;
-                on_input(window_id, InputEvent::PointerMoved { position });
+                // Dispatched with the latest position of the batch (see `pending_move`).
+                win.pending_move.push(position);
                 // M29 Phase 2 (§5, §6): a waiting loop only wakes for a
                 // real event like this one -- nothing else will ask for
                 // the next redraw on its own anymore, so every real

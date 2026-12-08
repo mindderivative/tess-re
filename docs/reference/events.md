@@ -19,7 +19,7 @@ listing the valid ones.
 | Event | Fires when | Bubbles |
 | --- | --- | --- |
 | `pointer_enter`, `pointer_leave` | The pointer enters or leaves the node's **subtree** — not when it moves between the node and its own descendants, and `pointer_leave` also fires when the pointer leaves the window | no |
-| `pointer_down`, `pointer_move`, `pointer_up` | A button is pressed, the pointer moves, a button is released | yes |
+| `pointer_down`, `pointer_move`, `pointer_up` | A button is pressed, the pointer moves, a button is released. At most one `pointer_move` per frame batch of OS events: intermediate positions are dropped and the latest is delivered, before any later press, release, key or wheel | yes |
 | `pointer_cancel` | A press was taken by the OS — to move the window from a drag region, toggle maximize, or show the window menu — so no `pointer_up` or click follows, and any pointer capture is released (0.5.0). Also (0.6.12) **Escape during a gesture**: a captured pointer, a scrollbar thumb drag or a dock drag ends, once, on the node that held the capture (else the one pressed); no `pointer_up`, no `click`, and Escape goes no further (no `key_down`, no terminal byte, no overlay `dismiss`). Without a gesture Escape is unchanged | yes |
 | `click` | Primary press and release on the same node, or keyboard activation | yes |
 | `secondary_click` | Secondary press and release on the same node | yes |

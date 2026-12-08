@@ -62,6 +62,8 @@ handle.on("pointer_move", lambda e: resize_to(e.window_x))
 
 Capture ends when the button is released, or on `release_pointer()`.
 
+**Moves are coalesced.** A fast mouse sends hundreds of moves a second, so a window gets at most one `pointer_move` per batch of OS events, at the latest position; the positions in between are dropped, as a browser does for `pointermove`. Order is kept: a press, release, key or wheel that follows a move always sees that move's final position first. Use positions, not the count of moves; `Window.simulate("pointer_move")` is never coalesced.
+
 **Cancelling a drag (0.6.12).** Escape while a gesture is held — a captured pointer, a scrollbar thumb drag, a
 [dock drag](docking.md) — ends it: the node that held the capture gets one `pointer_cancel` (no `pointer_up`, no
 `click`; the later release reaches nothing), a thumb drag puts its view back where it started, and a dock drag
