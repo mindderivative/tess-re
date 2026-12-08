@@ -33,8 +33,9 @@ listing the valid ones.
 | `pinch` | Two fingers moving together or apart, or a trackpad pinch; carries `scale` and `scale_delta` (0.5.4) | yes |
 | `rotate` | Two fingers turning about their midpoint, once past about 7 degrees; carries `rotation` and `rotation_delta` in radians (0.5.8) | yes |
 | `swipe` | A pan that lifted fast (600 px/s) and far (40 px) enough: `direction` is `"left"`, `"right"`, `"up"` or `"down"`, after the pan's own `ended` (0.5.8) | yes |
-| `key_down`, `key_up` | A key is pressed or released while the node, or a descendant, has focus (the root gets keys when nothing is focused). A `key_down` listener on a node **between the focused node and a scroll view, list or container that scrolls or chooses by keys** keeps every key from it (the engine's keyboard scrolling and `selection_mode` keys step aside; the event cannot be cancelled to give one back): listen on the scroll view, list or container itself, or above it, to hear keys without blocking them (see [keyboard scrolling](../guide/nodes-and-layout.md#keyboard-scrolling) and [selecting rows](../guide/nodes-and-layout.md)) | yes |
+| `key_down`, `key_up` | A key is pressed or released while the node, or a descendant, has focus (the root gets keys when nothing is focused). A `key_down` listener on a node **between the focused node and a scroll view, list or container that scrolls or chooses by keys** keeps every key from it (the engine's keyboard scrolling and `selection_mode` keys step aside; `prevent_default()` does not give one back): listen on the scroll view, list or container itself, or above it, to hear keys without blocking them (see [keyboard scrolling](../guide/nodes-and-layout.md#keyboard-scrolling) and [selecting rows](../guide/nodes-and-layout.md)). **Cancelable (new):** a `key_down` press (not a `key_up`) heard while a **text input** has focus can call `event.prevent_default()`; the engine then does not handle that key at all: no typing, deletion, caret move, select-all, undo or redo, paste or cut, no Tab in the field or focus traversal from it. The listener runs before the engine handles the key, so `node.get("text")` and `get("selection")` still read what they were before it, and a key nobody prevents is handled exactly as before. For any other focused node `prevent_default()` does nothing | yes |
 | `input` | Committed text arrives for the focused text field | yes |
+| `before_input` | **Cancelable (new).** A text input is about to edit its text: typing (including Space, and Enter and Tab in a multiline input, and an input method's commit), a paste, a cut, Backspace or Delete (with Ctrl, a word), Ctrl+Z and Ctrl+Y or Ctrl+Shift+Z. It fires before the engine changes anything, so `node.get("text")` is still the text before; `event.prevent_default()` cancels the edit entirely (no text change, no `input`, `change` or `caret_move`, nothing recorded for undo, the caret and selection as they were). `text` is what it inserts (`""` for a deletion), `start` and `end` the UTF-8 byte range of the current text it replaces (equal for a plain insertion; the same units as `selection`), `origin` what made it — `"typing"`, `"paste"`, `"cut"`, `"delete"`, `"undo"` or `"redo"` — and `selection` the `(anchor, caret)` before it. It fires only for an edit that would change something (not for a Backspace at the start, a read-only input, or text a `max_length` has no room for; `text` is the part that fits) and only on an input with a listener; it does not bubble and is not fired for `node.set(text=...)` or `node.undo()`/`redo()`. See [Cancelable key and edit hooks](../guide/text.md#cancelable-key-and-edit-hooks) | no |
 | `focus`, `unfocus` | A node gains or loses keyboard focus | yes |
 | `change` | A text field's text was changed by the user | no |
 | `scroll` | A scroll view's or (0.6.11) virtual list's offset changed, by any cause: wheel, keys, `scroll_into_view`, focus, `set`, a thumb drag or page, or an animation, once a frame (0.4.2); on either axis of a `"both"` view, with `x` and `y` the offsets after it (0.6.11) | no |
@@ -222,6 +223,7 @@ hardware; the Windows and macOS code is compiled for those targets and untested.
 | `pointer_id` | `touch_*` — which finger |
 | `phase` | `pan`, `pinch` — `"began"`, `"changed"`, `"ended"`, `"cancelled"` |
 | `count` | `tap` — 1, or 2 for a double tap; `selection_change` — how many rows are chosen |
+| `start`, `end`, `origin` | `before_input` — the byte range of the current text the edit replaces, and what made it (`"typing"`, `"paste"`, `"cut"`, `"delete"`, `"undo"`, `"redo"`); `selection` is the `(anchor, caret)` before it (new) |
 | `selection`, `ranges`, `anchor`, `selection_source` | `selection_change` — the chosen rows' keys (ascending; on a container, the chosen child nodes), the same set as half-open `(start, end)` pairs of indices, the row a range starts from (or `None`; on a container, that child node), and `"pointer"`, `"keyboard"` or `"api"` |
 | `scale`, `scale_delta` | `pinch` — the distance between fingers over what it was at the start, and over what it was at the last event |
 | `rotation`, `rotation_delta` | `rotate` — the angle the fingers have turned from where they started, and since the last event, in radians (positive is clockwise on the screen); the first event carries the whole turn so far |
@@ -231,7 +233,7 @@ hardware; the Windows and macOS code is compiled for those targets and untested.
 | `velocity_x`, `velocity_y` | `pan` when it ends — the speed the finger lifted at, in pixels a second |
 | `key`, `repeat` | `key_down`, `key_up` (`terminal_escape`: `key` is the chord) |
 | `shift`, `ctrl`, `alt`, `meta` | pointer, wheel, key, and click events |
-| `text` | `input` |
+| `text` | `input` — the committed text; `before_input` — the text the edit inserts (new) |
 | `old_value`, `new_value` | `change` — the text; `scroll` — the offset of the view's main axis, which is its own on a `"vertical"` or `"horizontal"` view and the vertical one on a `"both"` view; `layout` — the `(width, height)` size before (`None` the first time) and after; `text_scroll` — the `(x, y)` offsets before and after (new) |
 | `action`, `value` | `a11y_action` |
 | `related_target` | `focus`, `unfocus` — the node on the other side of the move; `terminal_escape` — the node that took focus |
@@ -248,8 +250,11 @@ hardware; the Windows and macOS code is compiled for those targets and untested.
 | `side` | `dock_target`, `dock_drop` — the dock zone under the pointer, or `None` |
 | `panel` | `dock_drop`, `dock_cancel` — the dragged panel |
 
-Methods: `stop()` ends propagation; `cancel()` prevents `close_requested`'s
-default (any other event raises `ValueError`).
+Methods: `stop()` ends propagation; `prevent_default()` prevents the default of
+a cancelable event: `close_requested` leaves the window open, a `key_down` in a
+focused text input is not handled by the engine, `before_input` cancels the
+edit (new; any other event raises `ValueError`). `cancel()` is the same call.
+`default_prevented` reads whether a listener has called it (new).
 
 Key names are snake_case (`"enter"`, `"escape"`, `"arrow_left"`, `"page_up"`,
 `"f5"`) for named keys, and the produced character (`"a"`, or `"A"` with Shift)

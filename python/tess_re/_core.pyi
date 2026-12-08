@@ -119,7 +119,8 @@ class Event:
     alt: bool | None
     meta: bool | None
     text: str | None
-    """`input`: the committed text."""
+    """`input`: the committed text. `before_input` (new): the text the edit inserts (`""` for a
+    deletion)."""
     action: str | None
     """`a11y_action`: the requested action."""
     value: Any | None
@@ -188,15 +189,24 @@ class Event:
     """`pan` and `pinch`: `"began"`, `"changed"`, `"ended"` or `"cancelled"`."""
     count: int | None
     """`tap`: 1, or 2 for a double tap. `selection_change` (0.6.12): how many rows are chosen."""
-    selection: list[int] | list[Node] | None
+    selection: list[int] | list[Node] | tuple[int, int] | None
     """`selection_change` (0.6.12): the keys of the chosen rows, ascending; the whole set. (0.6.13)
-    On a box, container or scroll view: the chosen child nodes, in order."""
+    On a box, container or scroll view: the chosen child nodes, in order. `before_input` (new): the
+    text input's `(anchor, caret)` byte offsets before the edit."""
     ranges: list[tuple[int, int]] | None
     """`selection_change` (0.6.12): the same set as half-open `(start, end)` ranges, ascending
     (0.6.13: of the children's indices on a container)."""
     anchor: int | Node | None
     """`selection_change` (0.6.12): the row a range starts from, or `None`. (0.6.13) On a box,
     container or scroll view: that child node."""
+    start: int | None
+    """`before_input` (new): the UTF-8 byte offset in the text now where the edit starts replacing."""
+    end: int | None
+    """`before_input` (new): where it stops (`start == end` for a plain insertion)."""
+    origin: str | None
+    """`before_input` (new): what made the edit: `"typing"` (a character, Space, Enter, Tab, an input
+    method's commit), `"paste"`, `"cut"`, `"delete"` (Backspace, Delete, a word delete), `"undo"` or
+    `"redo"`."""
     selection_source: str | None
     """`selection_change` (0.6.12): what changed the set: `"pointer"`, `"keyboard"` or `"api"`."""
     scale: float | None
@@ -230,11 +240,19 @@ class Event:
     def stop(self) -> None:
         """Ends propagation: no listener on a further ancestor runs."""
         ...
-    def cancel(self) -> None:
-        """Prevents a cancellable event's default -- only the window's
-        `close_requested`, which then leaves the window open. Raises
-        `ValueError` for any other event."""
+    def prevent_default(self) -> None:
+        """Prevents a cancelable event's default: the window's `close_requested`
+        leaves the window open; a `key_down` press heard while a text input has
+        focus is not handled by the engine at all (no typing, deletion, caret
+        move, shortcut or Tab; it does nothing for another focused node);
+        `before_input` cancels the edit. Raises `ValueError` for any other
+        event, and for a `key_up`. (new)"""
         ...
+    def cancel(self) -> None:
+        """The same as `prevent_default()`."""
+        ...
+    default_prevented: bool
+    """Whether a listener has called `prevent_default()` on this event. (new)"""
 
 @final
 class Node:
@@ -517,6 +535,10 @@ class Node:
         `event.property` and `event.finished`), `submit` (Enter in a single-line
         text input), `compose_start`/`compose_update`/`compose_end` (an IME
         composition) and `caret_move` (a text input's caret moved).
+        (new) Also `before_input` (a text input is about to edit its text; cancelable with
+        `event.prevent_default()`: `event.text`, `event.start`, `event.end` (UTF-8 bytes),
+        `event.origin`, `event.selection`; it does not bubble), and `key_down` can now be prevented in
+        a focused text input.
         (0.6.17) Also `text_scroll` (a text input's text scrolled, from any cause: `event.x`,
         `event.y` the new offsets in pixels, `event.old_value`/`event.new_value` the `(x, y)`
         before and after; at most once per frame or call, and not when nothing moved; only an
@@ -536,7 +558,7 @@ class Node:
         `event.new_value` as `(width, height)`; only a node with a listener is
         watched).
         All but `pointer_enter`/`pointer_leave`/
-        `change`/`dismiss`/`scroll`/`animation_end`/`layout`/`selection_change`/`text_scroll` bubble to ancestors
+        `change`/`before_input`/`dismiss`/`scroll`/`animation_end`/`layout`/`selection_change`/`text_scroll` bubble to ancestors
         until a listener calls `event.stop()`. `handler` receives an
         `Event`, or nothing if it takes no parameters. Raises
         `ValueError` for an unknown event.

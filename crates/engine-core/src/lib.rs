@@ -60,7 +60,7 @@ pub use gesture::{
     TouchPhase,
 };
 pub use gradient::{Gradient, GradientShape, GradientStop, Spread};
-pub use history::{EditKind, History};
+pub use history::{Edit, EditKind, History};
 pub use input::{
     ChangedValue, ComposePhase, DispatchOutcome, InputEvent, Key, KeyChord, Modifiers,
     PointerButton, ScrollDelta, ctrl_shortcut,

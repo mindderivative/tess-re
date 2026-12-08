@@ -64,7 +64,9 @@ LAYER_CHILD = HEAD + textwrap.dedent(
     bar.root.set(fill=FILL)
     app.add_window(bar)
     bar.on("closed", lambda e: mark("closed " + e.reason))
-    bar.after(1500, lambda: (bar.set(keyboard="on_demand"), mark("set")))
+    # The mark comes first: the layer thread logs the request as soon as `set` sends it, so a mark after
+    # it could land after the request in the shared stderr.
+    bar.after(1500, lambda: (mark("set"), bar.set(keyboard="on_demand")))
     for at, name in ((3000, "check"), (6000, "late")):
         bar.after(at, lambda name=name: mark(name))
     def go():

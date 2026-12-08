@@ -437,8 +437,9 @@ A handle to one node in a window's tree: properties, animation, events, structur
 | `pointer_cancel` | yes | The OS took a press (window move, maximize, menu); no `pointer_up` follows. |
 | `click`, `secondary_click` | yes | Primary or secondary press and release on the same node, or keyboard activation. |
 | `wheel` | yes | A wheel or trackpad scroll. |
-| `key_down`, `key_up` | yes | A key is pressed or released while the node or a descendant has focus. |
+| `key_down`, `key_up` | yes | A key is pressed or released while the node or a descendant has focus; a `key_down` in a focused text input can be prevented (new). |
 | `input` | yes | Committed text arrives for the focused text input. |
+| `before_input` | no | A text input is about to edit its text; `event.prevent_default()` cancels it (new); `text`, `start`, `end`, `origin`, `selection`. |
 | `focus`, `unfocus` | yes | A node gains or loses keyboard focus. |
 | `change` | no | A text input's text was changed by the user. |
 | `scroll` | no | A scroll view's offset changed, once a frame. |
@@ -509,9 +510,12 @@ What a listener receives when it takes one argument; never constructed directly.
 | `pointer_id` | `int \| None` |  |
 | `phase` | `str \| None` |  |
 | `count` | `int \| None` |  |
-| `selection` | `list[int] \| list[Node] \| None` |  |
+| `selection` | `list[int] \| list[Node] \| tuple[int, int] \| None` |  |
 | `ranges` | `list[tuple[int, int]] \| None` |  |
 | `anchor` | `int \| Node \| None` |  |
+| `start` | `int \| None` |  |
+| `end` | `int \| None` |  |
+| `origin` | `str \| None` |  |
 | `selection_source` | `str \| None` |  |
 | `scale` | `float \| None` |  |
 | `scale_delta` | `float \| None` |  |
@@ -525,15 +529,17 @@ What a listener receives when it takes one argument; never constructed directly.
 | `velocity_x` | `float \| None` |  |
 | `velocity_y` | `float \| None` |  |
 | `panel` | `Node \| None` | The dragged panel on `dock_drop`. |
+| `default_prevented` | `bool` |  |
 
 **Methods:**
 
 | Method | Description |
 | --- | --- |
-| `cancel() -> None` | Keeps a window open: prevents `close_requested`'s default. |
+| `cancel() -> None` | The same as `prevent_default()`. |
+| `prevent_default() -> None` | Cancels a cancelable event: keeps a window open on `close_requested`, stops the engine handling a `key_down` in a focused text input, cancels a `before_input` edit. |
 | `stop() -> None` | Ends propagation: no listener on a further ancestor runs. |
 
-**Events:** this is what the events above deliver. `stop()` ends propagation; `cancel()` keeps a window open on `close_requested`.
+**Events:** this is what the events above deliver. `stop()` ends propagation; `prevent_default()` cancels `close_requested`, a `key_down` in a focused text input, or a `before_input` edit.
 
 ## Painter { #painter }
 

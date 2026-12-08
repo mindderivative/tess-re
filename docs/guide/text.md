@@ -603,9 +603,70 @@ dropping the oldest.
 Undo and redo fire `change` (the text before and after) and `caret_move`; they fire no `input`, which is for
 typed text.
 
-The engine's undo and redo shortcuts run **after** the app's key listeners, and a listener cannot veto them yet
-(a cancellable key hook, in a following change, will let it). An app that wants Ctrl+Z for something else on
-an input with `history=True` should leave `history` off until then.
+### Cancelable key and edit hooks
+
+New: two ways to take a key or an edit away from a text input before the engine acts on it, with no other
+change for an input that uses neither.
+
+**`key_down` + `prevent_default()`.** A `key_down` listener (on the input, or on any ancestor it bubbles to)
+that calls `event.prevent_default()` keeps the engine from handling that key press in a focused text input: no
+character typed, no Backspace, Delete or word delete, no caret or selection move, no Home/End, no Ctrl+A,
+Ctrl+Z, Ctrl+Y, Ctrl+V or Ctrl+X, no Tab inserted in a multiline input or moving focus from a single-line one,
+no Enter submit. The focus, the text and the caret stay as they were. Nothing fires after it that the key would
+have: no `input`, `change` or `caret_move`.
+
+The listener runs **before** the engine handles the key (the engine's own handling follows the named key event),
+so inside it `node.get("text")` and `node.get("selection")` read the state from before the key. A key that no
+listener prevents is handled as it always was. Only a press can be prevented (`key_up` raises `ValueError`),
+and only in a focused `text_input`: for any other focused node `prevent_default()` does nothing. A `LayerWindow`
+behaves the same, and so does `Window.simulate("key_down", ...)`.
+
+**`before_input`.** Fires on a text input before the engine makes any edit of its text, whatever caused it, with
+the edit worked out in advance:
+
+| Field | Meaning |
+| --- | --- |
+| `text` | what the edit inserts; `""` for a pure deletion |
+| `start`, `end` | the **UTF-8 byte** range of the current text it replaces (`start == end` for an insertion): the same units as `selection`, `inserted` and `syntax_spans` |
+| `origin` | `"typing"` (a character, Space, Enter, Tab, an input method's commit), `"paste"`, `"cut"`, `"delete"` (Backspace, Delete, Ctrl+Backspace, Ctrl+Delete), `"undo"` or `"redo"` |
+| `selection` | the `(anchor, caret)` before the edit |
+
+```python
+def guard(e):
+    # keep digits only
+    if e.origin in ("typing", "paste") and not e.text.isdigit():
+        e.prevent_default()      # the text, the caret and the history stay as they were
+
+field.on("before_input", guard)
+```
+
+`prevent_default()` cancels the edit entirely: the text, the selection, the undo history and the caret stay as
+they were, and no `input`, `change` or `caret_move` fires. What a cancelled edit means per origin: a typed
+character, Space, Enter or Tab is not inserted (a selection is not replaced); a paste inserts nothing; a **cut
+copies nothing and removes nothing** (the clipboard is untouched); a delete deletes nothing; a refused undo or
+redo leaves the history where it was (the step stays on its stack). A refused input method commit leaves the
+text alone and ends any composition still showing.
+
+Which edits fire it: only ones that would change something. Not a Backspace at the start of the text, Enter in
+a single-line input (that is `submit`), a read-only input (it takes no edit), or typing a `max_length` has no
+room for. When a `max_length` cuts the text, `text` is the part that fits. Overwrite mode counts the characters
+it replaces in `start`..`end`. A cut fires it only with a selection (and not in a read-only or password input,
+which cut nothing). For undo and redo the event describes the **net change of the step** as the smallest
+differing span: `start`..`end` of the current text becomes `text`, so a step whose edits cancel out reports an
+empty range and no text. A step is a whole run of typing, so `text` can be several characters. `before_input`
+does not bubble. It costs nothing on an input with no `before_input` listener. It does not fire for
+`set(text=...)`, nor for `node.undo()` and `node.redo()`, nor for any other call from code that changes the text
+(there is no `node.edit` in this release): those are the app's own edits, not input. `start` and `end` are worked
+out before the listener runs, so a listener that changes the same input's text itself (`set(text=...)`) leaves
+them stale: it should prevent the edit if it replaces it with its own.
+
+**On a layer surface** `key_down` also fires for Ctrl+letter chords, which a `LayerWindow` used to leave unnamed
+(so an earlier handler that tests only `e.key == "c"` without `e.ctrl` now also fires on Ctrl+C). The key is named by
+its keysym, as on a window: Ctrl+Z is `"z"`, Ctrl+Shift+Z is `"Z"`, and with Caps Lock on Ctrl+C reports `"C"` with
+`shift` false. A key whose keysym is not ASCII under Ctrl (a non-Latin layout) still fires no `key_down` there.
+
+Order for one key press: `key_down`, then `before_input`, then the edit, then `input`, `change` and
+`caret_move`.
 
 ## Terminal
 

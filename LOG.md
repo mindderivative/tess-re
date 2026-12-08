@@ -1590,6 +1590,41 @@ font. macOS's sbix is a bitmap format too: expected blank, not checked. The
 real fix is upstream (a bitmap-glyph path in `vello_gpu`) or our own drawing of
 the strike as an image: left out then, and done as #175 (above).
 
+## Cancelable key hooks (branch `feat/key-hooks`; New, not yet released)
+
+**`prevent_default()` on `key_down`, and a cancelable `before_input` (code-editor design, part "cancellable key hooks").**
+`event.prevent_default()` (new; `cancel()` is the same call, `event.default_prevented` reads it) on a `key_down`
+press heard while a **text input** has focus makes the engine skip that key altogether: no typing, deletion, word
+delete, caret or selection move, Ctrl+A, Ctrl+Z/Y, paste or cut, Tab, Enter submit; text, selection and focus stay as
+they were, and no `input`, `change` or `caret_move` follows. How: a key press reaches the pipeline as the named `Key`
+event first (`key_down` is routed from it, before the engine acts) and then as one narrow event (`KeyPressed`, a
+Ctrl shortcut, or `TextInput`); a prevented press sets the existing `KEY_SWALLOW` flag (renamed from the terminal's
+`ESCAPE_SWALLOW`) and the narrow event is dropped by `terminal_escape`'s swallow arm. Winit windows, layer surfaces
+(`layer_keys::key_events`, same order, pinned by a new test) and `Window.simulate` share `process_input`, so one
+mechanism serves all three. One layer-path difference is fixed: Ctrl+letter on a layer surface made a control character
+that `key_name` refused to name, so no `key_down` fired for Ctrl+Z, Ctrl+V and the like (a window's winit path names them
+`z`, `v`); `layer_keys::key_name` now names such a key by its own character, so the hook can see and prevent them.
+Behavior change: a layer surface's `key_down` now fires for Ctrl+letter chords, so a handler that tests only
+`e.key == "c"` without `e.ctrl` fires on Ctrl+C there (as on a window). The name is the keysym's character (Caps Lock:
+`"C"` with `shift` false); a non-ASCII keysym under Ctrl still fires none. A press the listener prevented only swallows
+the next engine event if focus is still on that input and the key is not a modifier or lock key. What a `key_down` listener sees was already the state before the engine's handling, and is
+unchanged. `key_up`, and a `key_down` for a node that is not a text input, are not affected (`prevent_default()` on a
+`key_up` raises `ValueError`; on a `key_down` elsewhere it does nothing).
+
+`before_input` (new node event, does not bubble, only worked out when the input has a listener) fires before any engine
+edit of a text input's text: typing, Space, Enter/Tab in a multiline input, an input method's commit (`"typing"`), a
+paste (`"paste"`), a cut (`"cut"`), Backspace, Delete and their Ctrl word forms (`"delete"`), Ctrl+Z (`"undo"`) and
+Ctrl+Y/Ctrl+Shift+Z (`"redo"`). Payload: `text` (what is inserted, `""` for a deletion), `start`/`end` (the range of
+the current text it replaces, UTF-8 **bytes**, the unit of `selection`), `origin`, `selection` (`(anchor, caret)`
+before). `prevent_default()` cancels the edit entirely: nothing changes, nothing is recorded for undo, no `change`; a
+cancelled cut copies nothing either. Undo and redo report the net change of the history step as the smallest differing
+span (`TextFieldState::replay_preview`). The edit is worked out by new `Tree::pending_edit`, `pending_cut` and
+`pending_replay` (engine-core), which mirror the edit's own rules (selection, overwrite mode, `max_length`, read-only,
+word delete) and are tested against the real edits (`text_input_pending_edit.rs`); a refused edit is simply not
+dispatched. Not fired for `node.set(text=...)` or the `undo()`/`redo()` calls. Tests: `tests/test_text_input_key_hooks.py`
+(every case on a `Window` and a headless `LayerWindow`). Docs: `docs/guide/text.md` ("Cancelable key and edit hooks"),
+`docs/reference/events.md`, stub and `docs/api/python.md`.
+
 **History review follow-ups (branch `test/history-gaps`; tests only, plus one doc line):** layer-surface parity for Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y (`layer_keys::key_events` gives the window path's `ControlChar`, no text, nothing on release); an IME preedit is not recorded and its commit is one transaction that undo takes back with the selection; undo and redo over emoji, combining marks and CRLF keep a selection on character boundaries (and `restore_selection` clamps any offset); a successful overwrite keystroke (two edits) is one undo step; and the 1000-transaction and 4 MiB caps hold through `Tree::dispatch`. The guide says the engine's undo shortcut runs after app key listeners and cannot be vetoed by one yet.
 
 **Pointer moves are coalesced (branch `perf/pointer-coalesce`; the owner's real KWin run: a fast selection drag in a 364-line `text_input` lagged and caught up seconds later):** every winit `CursorMoved` was its own `PointerMoved` dispatch (about 3.6 ms headless: hit test, selection extension, Python delivery) and a 500-1000 Hz mouse delivered hundreds a second, so the loop spent its turns in input and frames starved. A window now keeps only the latest move (`PendingMove` in `engine-platform`) and dispatches it once per batch: before any other event of that window (a press sees the final position of the move before it), before a frame is drawn, and in `about_to_wait`; positions in between are dropped. The layer-surface thread does the same (its `emit` holds the latest move and sends it before any other event and when a Wayland dispatch batch ends). Touch events, `simulate("pointer_move")` and the gesture recognizer (touch only, timestamps per event) are untouched. Guide and events reference say so.

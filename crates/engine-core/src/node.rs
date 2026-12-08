@@ -1363,6 +1363,12 @@ impl TextFieldState {
     /// 0.5.6 (#162): how many more characters an insertion could add now,
     /// counting the selection as replaced.
     pub fn room(&self) -> usize {
+        self.room_after_removing(0)
+    }
+
+    /// New: `room` as it is once `removed` more characters (those overwrite mode takes out) are
+    /// gone from the text.
+    pub fn room_after_removing(&self, removed: usize) -> usize {
         let Some(max) = self.max_length else {
             return usize::MAX;
         };
@@ -1370,13 +1376,22 @@ impl TextFieldState {
             let (a, b) = (anchor.min(self.cursor), anchor.max(self.cursor));
             self.content.get(a..b).map_or(0, |s| s.chars().count())
         });
-        let have = self.content.chars().count().saturating_sub(selected);
+        let have = self
+            .content
+            .chars()
+            .count()
+            .saturating_sub(selected + removed);
         max.saturating_sub(have)
     }
 
     /// 0.5.6 (#162): `text` cut to what `room` allows, on a character boundary.
     pub fn fit<'a>(&self, text: &'a str) -> &'a str {
-        let room = self.room();
+        self.fit_after_removing(text, 0)
+    }
+
+    /// New: `fit` with `removed` characters out of the text first (see `room_after_removing`).
+    pub fn fit_after_removing<'a>(&self, text: &'a str, removed: usize) -> &'a str {
+        let room = self.room_after_removing(removed);
         match text.char_indices().nth(room) {
             Some((end, _)) => &text[..end],
             None => text,

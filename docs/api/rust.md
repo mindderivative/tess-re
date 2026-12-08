@@ -293,6 +293,18 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- |
 | `fn all(distance: f64) -> Self` | The same distance on every side. |
 
+### Edit { #edit }
+
+*struct.* One splice: at `start`, `removed` was replaced by `inserted`.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `start` | `usize` |  |
+| `removed` | `String` |  |
+| `inserted` | `String` |  |
+
 ### EditorHooks { #editorhooks }
 
 *struct.* A text input's code-editor hooks, all off by default (see `TextFieldState::editor`).
@@ -446,6 +458,8 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn finish_undo(&mut self, t: Transaction)` | Puts a transaction `pop_undo` gave, now undone, on the redo stack. |
 | `fn forget_last(&mut self, edit_bytes: usize)` | Takes back the newest recorded edit of the open action (the caller put the text back; the edit was `edit_bytes` of recorded text), and with it the… |
 | `fn len(&self) -> (usize, usize)` | How many transactions are kept: `(undo, redo)`. |
+| `fn peek_redo(&self) -> Option<&Transaction>` | The transaction `redo` would apply next, without taking it. |
+| `fn peek_undo(&self) -> Option<&Transaction>` | The transaction `undo` would apply next, without taking it. |
 | `fn pop_redo(&mut self) -> Option<Transaction>` | Takes the newest transaction off the redo stack, to be applied again. |
 | `fn pop_undo(&mut self) -> Option<Transaction>` | Takes the newest transaction off the undo stack, to be applied backwards; give it to `finish_undo` after. |
 | `fn record(&mut self, edit: Edit, current: Sel)` | Records `edit`. |
@@ -1535,6 +1549,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn edit_hooks(&mut self, edit: impl FnOnce(&mut EditorHooks))` | Runs `edit` on the editor hooks, creating them if there were none and dropping them again if `edit` left every hook at its default. |
 | `fn effective_vertical_align(&self) -> VerticalAlign` | The vertical alignment in force: what was set, or `Center` for a single-line input (text in a field taller than its line sits in the middle, as in… |
 | `fn fit<'a>(&self, text: &'a str) -> &'a str` | `text` cut to what `room` allows, on a character boundary. |
+| `fn fit_after_removing<'a>(&self, text: &'a str, removed: usize) -> &'a str` | New: `fit` with `removed` characters out of the text first (see `room_after_removing`). |
 | `fn fold_marker(&self) -> Option<&str>` | The `fold_marker` set, `None` for the default marker. |
 | `fn fold_marker_color(&self) -> Option<Color>` | The `fold_marker_color` set, `None` for the text's colour. |
 | `fn follows_caret(&self, focused: bool) -> bool` | Whether the scroll offsets follow the caret by the shaped layout (`follow_caret`), rather than the editor heuristic in… |
@@ -1546,8 +1561,10 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn moves_by_rows(&self) -> bool` | Whether the caret keys move by the rows the shaped text shows (a multiline input that has a `wrap`, either value) and not by the logical lines of… |
 | `fn new(content: impl Into<String>, font_family: impl Into<String>, font_weight: f32, font_size: f32) -> Self` | Creates a field with the caret at the end of the content. |
 | `fn redo(&mut self) -> bool` | Redoes the newest undone transaction, then restores the selection from after it. |
+| `fn replay_preview(&self, forward: bool) -> Option<Edit>` | New: the net change `undo` (or, `forward`, `redo`) would make to the text, without making it, as the smallest differing span: bytes `start..start +… |
 | `fn resets_when_unfocused(&self) -> bool` | Whether a single-line input goes back to its start when it loses the focus. |
 | `fn room(&self) -> usize` | How many more characters an insertion could add now, counting the selection as replaced. |
+| `fn room_after_removing(&self, removed: usize) -> usize` | New: `room` as it is once `removed` more characters (those overwrite mode takes out) are gone from the text. |
 | `fn sel(&self) -> Sel` | The selection as the history records it. |
 | `fn set_history(&mut self, on: bool)` | Turns undo and redo on (an empty history) or off (dropping it). |
 | `fn shaped_scroll(&self) -> bool` | Whether a multiline input's scroll follows its caret by the shaped layout: one that has a `wrap`, and one whose scrollbar is on (`bar_on`), whose… |
@@ -1745,6 +1762,9 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn outline_of(&self, id: NodeId) -> Option<Outline>` | The outline `id` draws now, if any: its `focus_outline_*` while it has keyboard focus that is visible, else its `outline_*`. |
 | `fn outline_when_inactive(&self) -> bool` |  |
 | `fn overlay_meta(&self, id: NodeId) -> Option<&OverlayMeta>` | Returns the settings of an open overlay, if the node is one. |
+| `fn pending_cut(&self, field: NodeId) -> Option<Edit>` | New: `pending_edit` for the Cut of the selected text of `field`: the selection, removed. |
+| `fn pending_edit(&self, field: NodeId, event: &InputEvent) -> Option<Edit>` | New: the text edit `event` is about to make to text input `field`, worked out without making it, by the rules the edit itself follows: `Edit {… |
+| `fn pending_replay(&self, field: NodeId, forward: bool) -> Option<Edit>` | New: `pending_edit` for undo (or, `forward`, redo) of `field`'s history: the net change of the transaction as the smallest differing span… |
 | `fn pointer_capture(&self) -> Option<NodeId>` | Returns the node that currently captures pointer events, if any. |
 | `fn pointer_over_scrollbar(&self) -> bool` | Whether the pointer is over a scrollbar thumb (its hit area) or is dragging one. |
 | `fn position_overlay_over(&mut self, content: NodeId, rect: Rect)` | Positions an overlay's content so it covers a given rectangle. |

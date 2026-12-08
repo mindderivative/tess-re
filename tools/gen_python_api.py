@@ -189,8 +189,9 @@ NODE_EVENTS = [
     ("`pointer_cancel`", "yes", "The OS took a press (window move, maximize, menu); no `pointer_up` follows."),
     ("`click`, `secondary_click`", "yes", "Primary or secondary press and release on the same node, or keyboard activation."),
     ("`wheel`", "yes", "A wheel or trackpad scroll."),
-    ("`key_down`, `key_up`", "yes", "A key is pressed or released while the node or a descendant has focus."),
+    ("`key_down`, `key_up`", "yes", "A key is pressed or released while the node or a descendant has focus; a `key_down` in a focused text input can be prevented (new)."),
     ("`input`", "yes", "Committed text arrives for the focused text input."),
+    ("`before_input`", "no", "A text input is about to edit its text; `event.prevent_default()` cancels it (new); `text`, `start`, `end`, `origin`, `selection`."),
     ("`focus`, `unfocus`", "yes", "A node gains or loses keyboard focus."),
     ("`change`", "no", "A text input's text was changed by the user."),
     ("`scroll`", "no", "A scroll view's offset changed, once a frame."),
@@ -308,7 +309,8 @@ OVERRIDES: dict[str, str] = {
     "ShaderError.line": "The 1-based line in your WGSL, or `None` when the problem has no position.",
     "ShaderError.column": "The 1-based column in that line, or `None`.",
     "ShaderError.source_line": "The text of that line, or `None`.",
-    "Event.cancel": "Keeps a window open: prevents `close_requested`'s default.",
+    "Event.cancel": "The same as `prevent_default()`.",
+    "Event.prevent_default": "Cancels a cancelable event: keeps a window open on `close_requested`, stops the engine handling a `key_down` in a focused text input, cancels a `before_input` edit.",
 }
 
 
@@ -428,7 +430,7 @@ def class_section(cls: ast.ClassDef, lines: list[str]) -> None:
         lines += table(["Event", "Payload", "Fires when"], [list(r) for r in WINDOW_EVENTS])
     elif name == "Event":
         lines += ["**Events:** this is what the events above deliver. `stop()` ends propagation; "
-                  "`cancel()` keeps a window open on `close_requested`.", ""]
+                  "`prevent_default()` cancels `close_requested`, a `key_down` in a focused text input, or a `before_input` edit.", ""]
     else:
         lines += ["**Events:** none.", ""]
 

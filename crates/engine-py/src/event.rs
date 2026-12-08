@@ -259,6 +259,16 @@ pub struct Event {
     pub(crate) anchor: Option<Py<PyAny>>,
     #[pyo3(get)]
     pub(crate) selection_source: Option<String>,
+    /// New: `before_input`: the bytes of the text now that the edit replaces (`start..end`, equal
+    /// for a pure insertion), and what made the edit: `"typing"`, `"paste"`, `"cut"`, `"delete"`,
+    /// `"undo"` or `"redo"`. `text` is what it inserts, and `selection` the `(anchor, caret)`
+    /// before it.
+    #[pyo3(get)]
+    pub(crate) start: Option<usize>,
+    #[pyo3(get)]
+    pub(crate) end: Option<usize>,
+    #[pyo3(get)]
+    pub(crate) origin: Option<String>,
     pub(crate) stopped: bool,
     pub(crate) cancelled: bool,
     pub(crate) cancellable: bool,
@@ -272,17 +282,31 @@ impl Event {
         self.stopped = true;
     }
 
-    /// Prevents a cancellable event's default -- today only the window's
-    /// `close_requested`, which then leaves the window open.
-    fn cancel(&mut self) -> PyResult<()> {
+    /// Prevents a cancelable event's default: `close_requested` leaves the
+    /// window open, `key_down` on a focused text input stops the engine
+    /// handling the key, and `before_input` cancels the edit. Raises
+    /// `ValueError` for any other event. `cancel()` is the same call.
+    fn prevent_default(&mut self) -> PyResult<()> {
         if !self.cancellable {
             return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                "`{}` can't be cancelled -- only `close_requested` can",
+                "`{}` can't be cancelled -- only `close_requested`, a `key_down` press and `before_input` can",
                 self.event_type
             )));
         }
         self.cancelled = true;
         Ok(())
+    }
+
+    /// The same as `prevent_default()`.
+    fn cancel(&mut self) -> PyResult<()> {
+        self.prevent_default()
+    }
+
+    /// Whether a listener has called `prevent_default()` (or `cancel()`) on
+    /// this event -- `False` for an event that can't be.
+    #[getter]
+    fn default_prevented(&self) -> bool {
+        self.cancelled
     }
 }
 
@@ -378,6 +402,9 @@ impl Event {
             ranges: None,
             anchor: None,
             selection_source: None,
+            start: None,
+            end: None,
+            origin: None,
             stopped: false,
             cancelled: false,
             cancellable: false,

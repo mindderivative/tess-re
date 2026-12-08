@@ -204,6 +204,13 @@ pub(crate) fn key_name(keysym: u32, text: &str) -> Option<String> {
     let mut chars = text.chars();
     match (chars.next(), chars.next()) {
         (Some(c), None) if !c.is_control() => Some(text.to_string()),
+        // A letter pressed with Ctrl makes a control character, which is no name: the key's own
+        // character names it, as `winit`'s `logical_key` does (Ctrl+Z is "z", Ctrl+Shift+Z "Z"), so
+        // `key_down` (and its `prevent_default()`) is the same on both paths.
+        (Some(_), None) => u8::try_from(keysym)
+            .ok()
+            .filter(|b| b.is_ascii_graphic())
+            .map(|b| char::from(b).to_string()),
         _ => None,
     }
 }
@@ -307,8 +314,10 @@ mod tests {
         assert_eq!(key_name(k::a, "a").as_deref(), Some("a"));
         assert_eq!(key_name(k::A, "A").as_deref(), Some("A"));
         assert_eq!(key_name(0, ""), None);
-        // A control character is not a name.
-        assert_eq!(key_name(k::c, "\u{3}"), None);
+        // A control character is not a name; what Ctrl made of a letter is named by the key itself.
+        assert_eq!(key_name(k::c, "\u{3}").as_deref(), Some("c"));
+        assert_eq!(key_name(k::C, "\u{3}").as_deref(), Some("C"));
+        assert_eq!(key_name(0, "\u{3}"), None);
     }
 
     #[test]
@@ -385,6 +394,122 @@ mod tests {
         );
     }
 
+    /// A `key_down` listener's `prevent_default()` drops what the same press produces *after* the
+    /// named key, so the layer path must send the named key first, then at most one more event: the
+    /// engine's key, the shortcut or the text (as the winit path does).
+    #[test]
+    fn the_named_key_comes_first_and_one_event_follows_it() {
+        use engine_core::InputEvent;
+        let ctrl = Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        };
+        for (keysym, text, modifiers) in [
+            (k::BackSpace, "\u{8}", Modifiers::default()),
+            (k::BackSpace, "\u{8}", ctrl),
+            (k::Tab, "\t", Modifiers::default()),
+            (k::a, "a", Modifiers::default()),
+            (k::z, "\u{1a}", ctrl),
+            (k::v, "\u{16}", ctrl),
+        ] {
+            let events = key_events(keysym, text, modifiers, true, false);
+            assert!(
+                matches!(events.first(), Some(InputEvent::Key { pressed: true, .. })),
+                "{keysym:#x}: {events:?}"
+            );
+            assert_eq!(events.len(), 2, "{keysym:#x}: {events:?}");
+        }
+    }
+
+    fn named(name: &str) -> engine_core::InputEvent {
+        engine_core::InputEvent::Key {
+            name: name.to_string(),
+            pressed: true,
+            repeat: false,
+        }
+    }
+
+    /// What each kind of chord sends on this path, so a `key_down` listener (and its
+    /// `prevent_default()`) sees what it sees on a window.
+    #[test]
+    fn chords_send_the_named_key_then_their_one_event() {
+        use engine_core::{InputEvent, Key};
+        let mods = |ctrl, shift, alt| Modifiers {
+            ctrl,
+            shift,
+            alt,
+            ..Modifiers::default()
+        };
+        // Ctrl+Shift+C is a terminal's copy, Ctrl+Shift+Z a redo: named by the shifted letter.
+        assert_eq!(
+            key_events(k::C, "\u{3}", mods(true, true, false), true, false),
+            vec![named("C"), InputEvent::TerminalCopyRequested]
+        );
+        assert_eq!(
+            key_events(k::Z, "\u{1a}", mods(true, true, false), true, false),
+            vec![named("Z"), InputEvent::ControlChar('z')]
+        );
+        // With Caps Lock the keysym is the capital while Shift is up: key "C", shift false.
+        assert_eq!(
+            key_events(k::C, "\u{3}", mods(true, false, false), true, false),
+            vec![named("C"), InputEvent::Copy]
+        );
+        // Ctrl+[ is named by its character and is no letter shortcut.
+        assert_eq!(
+            key_events(
+                k::bracketleft,
+                "\u{1b}",
+                mods(true, false, false),
+                true,
+                false
+            ),
+            vec![named("[")]
+        );
+        // Ctrl+Shift+Escape: the same as before.
+        assert_eq!(
+            key_events(k::Escape, "\u{1b}", mods(true, true, false), true, false),
+            vec![
+                named("escape"),
+                InputEvent::KeyPressed {
+                    key: Key::Escape,
+                    shift: true
+                }
+            ]
+        );
+        // Alt alone types no text; Ctrl+Alt still is the Ctrl shortcut, as on a window.
+        assert_eq!(
+            key_events(k::a, "a", mods(false, false, true), true, false),
+            vec![named("a")]
+        );
+        assert_eq!(
+            key_events(k::a, "\u{1}", mods(true, false, true), true, false),
+            vec![named("a"), InputEvent::ControlChar('a')]
+        );
+        // AltGr is a third-level shift, no modifier here: its character types.
+        assert_eq!(
+            key_events(k::q, "@", Modifiers::default(), true, false),
+            vec![named("@"), InputEvent::TextInput("@".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_chord_with_ctrl_types_no_text_and_a_plain_character_does() {
+        use engine_core::InputEvent;
+        let ctrl = Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        };
+        assert!(
+            !key_events(k::bracketleft, "[", ctrl, true, false)
+                .iter()
+                .any(|e| matches!(e, InputEvent::TextInput(_)))
+        );
+        assert!(
+            key_events(k::a, "a", Modifiers::default(), true, false)
+                .contains(&InputEvent::TextInput("a".to_string()))
+        );
+    }
+
     /// Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y on a layer surface produce what the winit path produces
     /// (`ctrl_shortcut`'s `ControlChar`, no text), in the same order, so the engine's undo and redo
     /// shortcut (bound on `ControlChar('z' | 'y')`, Shift read from the modifiers, which the layer
@@ -424,23 +549,5 @@ mod tests {
             let released = key_events(keysym, text, mods, false, false);
             assert!(!released.contains(&shortcut), "{name}: not on release");
         }
-    }
-
-    #[test]
-    fn a_chord_with_ctrl_types_no_text_and_a_plain_character_does() {
-        use engine_core::InputEvent;
-        let ctrl = Modifiers {
-            ctrl: true,
-            ..Modifiers::default()
-        };
-        assert!(
-            !key_events(k::bracketleft, "[", ctrl, true, false)
-                .iter()
-                .any(|e| matches!(e, InputEvent::TextInput(_)))
-        );
-        assert!(
-            key_events(k::a, "a", Modifiers::default(), true, false)
-                .contains(&InputEvent::TextInput("a".to_string()))
-        );
     }
 }

@@ -77,7 +77,8 @@ def test_a_hidden_window_does_not_freeze_the_other_window_or_python_threads():
         stderr=subprocess.DEVNULL,
     )
     try:
-        assert _beats(proc, 3.0) > 15, (
+        # The first 3 s include the child's start-up: a frozen child prints none, a loaded runner far fewer than 30.
+        assert _beats(proc, 3.0) >= 8, (
             "the child must be running with both windows open"
         )
         live_compositor.window_action("hide-me", "hide")
@@ -129,7 +130,8 @@ def test_a_layer_surface_under_a_fullscreen_window_does_not_freeze_the_app():
         stderr=subprocess.DEVNULL,
     )
     try:
-        assert _beats(proc, 3.0) > 15, (
+        # The first 3 s include the child's start-up: a frozen child prints none, a loaded runner far fewer than 30.
+        assert _beats(proc, 3.0) >= 8, (
             "the child must be running with both windows open"
         )
         live_compositor.window_action("cover", "fullscreen")

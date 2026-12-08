@@ -283,6 +283,16 @@ impl History {
         self.undo.push_back(t);
     }
 
+    /// The transaction `undo` would apply next, without taking it.
+    pub fn peek_undo(&self) -> Option<&Transaction> {
+        self.undo.back()
+    }
+
+    /// The transaction `redo` would apply next, without taking it.
+    pub fn peek_redo(&self) -> Option<&Transaction> {
+        self.redo.last()
+    }
+
     /// Drops the oldest transactions past the limits.
     fn trim(&mut self) {
         while self.undo.len() + self.redo.len() > MAX_TRANSACTIONS || self.bytes > MAX_BYTES {
@@ -475,6 +485,60 @@ impl TextFieldState {
         if let Some(history) = self.history.as_deref_mut() {
             history.forget_last(edit_bytes);
         }
+    }
+
+    /// New: the net change `undo` (or, `forward`, `redo`) would make to the text, without making
+    /// it, as the smallest differing span: bytes `start..start + removed.len()` of the text now
+    /// are replaced by `inserted`. `None` where `undo`/`redo` would change nothing: no history,
+    /// nothing to replay, a read-only input, or a history out of step with the text. A transaction
+    /// whose edits cancel out is `Some` with both texts empty.
+    pub fn replay_preview(&self, forward: bool) -> Option<Edit> {
+        if self.read_only {
+            return None;
+        }
+        let history = self.history.as_deref()?;
+        let t = if forward {
+            history.peek_redo()
+        } else {
+            history.peek_undo()
+        }?;
+        if !self.fits(t, forward) {
+            return None;
+        }
+        let mut new = self.content.clone();
+        let mut apply = |start: usize, old_len: usize, text: &str| -> Option<()> {
+            let end = start.checked_add(old_len)?;
+            (new.is_char_boundary(start) && new.is_char_boundary(end))
+                .then(|| new.replace_range(start..end, text))
+        };
+        if forward {
+            for e in &t.edits {
+                apply(e.start, e.removed.len(), &e.inserted)?;
+            }
+        } else {
+            for e in t.edits.iter().rev() {
+                apply(e.start, e.inserted.len(), &e.removed)?;
+            }
+        }
+        let old = &self.content;
+        let prefix: usize = old
+            .chars()
+            .zip(new.chars())
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a.len_utf8())
+            .sum();
+        let suffix: usize = old[prefix..]
+            .chars()
+            .rev()
+            .zip(new[prefix..].chars().rev())
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a.len_utf8())
+            .sum();
+        Some(Edit {
+            start: prefix,
+            removed: old[prefix..old.len() - suffix].to_string(),
+            inserted: new[prefix..new.len() - suffix].to_string(),
+        })
     }
 }
 

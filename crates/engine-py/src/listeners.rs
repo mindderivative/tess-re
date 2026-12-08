@@ -105,6 +105,9 @@ pub(crate) enum EventType {
     KeyDown,
     KeyUp,
     Input,
+    /// New: a text input is about to edit its text (typing, a paste, a cut, a delete, an undo or
+    /// redo); cancelable. Carries `text`, `start`, `end`, `origin` and `selection`.
+    BeforeInput,
     Focus,
     Unfocus,
     Change,
@@ -165,7 +168,7 @@ pub(crate) enum EventType {
 }
 
 impl EventType {
-    const ALL: [EventType; 43] = [
+    const ALL: [EventType; 44] = [
         Self::PointerEnter,
         Self::PointerLeave,
         Self::PointerDown,
@@ -177,6 +180,7 @@ impl EventType {
         Self::KeyDown,
         Self::KeyUp,
         Self::Input,
+        Self::BeforeInput,
         Self::Focus,
         Self::Unfocus,
         Self::Change,
@@ -224,6 +228,7 @@ impl EventType {
             Self::KeyDown => "key_down",
             Self::KeyUp => "key_up",
             Self::Input => "input",
+            Self::BeforeInput => "before_input",
             Self::Focus => "focus",
             Self::Unfocus => "unfocus",
             Self::Change => "change",
@@ -268,6 +273,7 @@ impl EventType {
             Self::PointerEnter
                 | Self::PointerLeave
                 | Self::Change
+                | Self::BeforeInput
                 | Self::Dismiss
                 | Self::Scroll
                 | Self::AnimationEnd
@@ -452,13 +458,15 @@ pub(crate) fn target_before(tree: &Tree, root: NodeId, event: &InputEvent) -> Op
 }
 
 /// Delivers a raw input event to listeners, starting at `target` (from
-/// `target_before`). Releases pointer capture after a `pointer_up`.
+/// `target_before`). Releases pointer capture after a `pointer_up`. Returns
+/// whether a `key_down` listener prevented the press's default.
 pub(crate) fn route_input(
     ctx: &NodeContext<'_>,
     target: Option<NodeId>,
     event: &InputEvent,
     py: Python<'_>,
-) {
+) -> bool {
+    let mut prevented = false;
     if let Some(target) = target {
         match event {
             InputEvent::PointerPressed { position, button } => {
@@ -521,9 +529,12 @@ pub(crate) fn route_input(
                 } else {
                     EventType::KeyUp
                 };
-                deliver(ctx, py, event_type, target, None, |e| {
+                // A press can be prevented (the keys then do nothing in a focused text
+                // input); a release cannot.
+                prevented = deliver(ctx, py, event_type, target, None, |e| {
                     e.key = Some(name.clone());
                     e.repeat = Some(*repeat);
+                    e.cancellable = *pressed;
                     stamp_modifiers(e);
                 });
             }
@@ -538,6 +549,7 @@ pub(crate) fn route_input(
     if matches!(event, InputEvent::PointerReleased { .. }) {
         ctx.tree.borrow_mut().set_pointer_capture(None);
     }
+    prevented
 }
 
 /// `pointer_enter`/`pointer_leave` for a hover change from `old` to `new`:
@@ -760,6 +772,8 @@ pub(crate) fn stamp_modifiers(event: &mut Event) {
 /// listening) and shared by every listener, with `current`, and for a
 /// pointer event `x`/`y`, updated to each listener's own node.
 /// `window_point` is the event's window-space position, if it has one.
+/// Returns whether a listener called `prevent_default()` -- only an event
+/// `fill` made `cancellable` can be.
 pub(crate) fn deliver(
     ctx: &NodeContext<'_>,
     py: Python<'_>,
@@ -767,11 +781,11 @@ pub(crate) fn deliver(
     target: NodeId,
     window_point: Option<Point>,
     fill: impl FnOnce(&mut Event),
-) {
+) -> bool {
     let path = {
         let tree = ctx.tree.borrow();
         if tree.get(target).is_none() {
-            return;
+            return false;
         }
         if event_type.bubbles() {
             // M96: an event inside a layer bubbles to the layer and stops
@@ -794,7 +808,7 @@ pub(crate) fn deliver(
         path.iter().any(|&id| handlers.contains_key(&(id, key)))
     };
     if !listening {
-        return;
+        return false;
     }
 
     let event = match Event::for_node(py, event_type.name(), target, ctx) {
@@ -812,7 +826,7 @@ pub(crate) fn deliver(
         Ok(event) => event,
         Err(err) => {
             log_uncaught_exception(&err, py);
-            return;
+            return false;
         }
     };
 
@@ -860,6 +874,7 @@ pub(crate) fn deliver(
             break;
         }
     }
+    event.borrow(py).cancelled
 }
 
 /// 0.5.0 M2 (issue #28): records a window state's new `value` in `cell`

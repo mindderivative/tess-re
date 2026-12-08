@@ -596,6 +596,16 @@ impl Tree {
         count: usize,
     ) -> (String, Option<crate::FieldRanges>) {
         let saved = state.take_ranges();
+        let end = Self::overwritten_len(state, count);
+        let removed = state.content[state.cursor..state.cursor + end].to_string();
+        let start = state.cursor;
+        state.splice(start..start + end, "");
+        (removed, Some(saved))
+    }
+
+    /// #288: how many bytes after the caret overwrite mode takes out for `count` typed characters
+    /// (`take_overwritten`'s own rule).
+    fn overwritten_len(state: &TextFieldState, count: usize) -> usize {
         let rest = &state.content[state.cursor..];
         let mut end = 0;
         for (taken, (i, c)) in rest.char_indices().enumerate() {
@@ -604,10 +614,132 @@ impl Tree {
             }
             end = i + c.len_utf8();
         }
-        let removed = rest[..end].to_string();
-        let start = state.cursor;
-        state.splice(start..start + end, "");
-        (removed, Some(saved))
+        end
+    }
+
+    /// New: the text edit `event` is about to make to text input `field`, worked out without
+    /// making it, by the rules the edit itself follows: `Edit { start, removed, inserted }` replaces
+    /// bytes `start..start + removed.len()`. `event` is a `TextInput` (typing, a paste, an input
+    /// method's commit) or a `KeyPressed` that edits: Space, and Enter or Tab in a multiline input
+    /// that takes them, insert; Backspace and Delete (with Ctrl, a word) delete. `None` for any other
+    /// event, a node that is not a text input, a read-only input, and an edit that would change
+    /// nothing (a Backspace at the start, text a `max_length` leaves no room for). Held modifiers are
+    /// the tree's (`set_held_modifiers`), as for the edit itself.
+    pub fn pending_edit(&self, field: NodeId, event: &InputEvent) -> Option<crate::history::Edit> {
+        let NodeKind::TextField(state) = &self.nodes.get(field)?.kind else {
+            return None;
+        };
+        if state.read_only {
+            return None;
+        }
+        let ctrl = self.held.ctrl && !self.held.alt;
+        match event {
+            InputEvent::TextInput(text) => Self::pending_insert(state, text, true),
+            InputEvent::KeyPressed { key, .. } => match key {
+                Key::Space => Self::pending_insert(state, " ", true),
+                Key::Enter if state.multiline => Self::pending_insert(state, "\n", false),
+                Key::Tab if state.multiline && !state.tab_navigates => {
+                    Self::pending_insert(state, "\t", false)
+                }
+                Key::Backspace | Key::Delete => Self::pending_delete(state, *key, ctrl),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// New: `pending_edit` for the Cut of the selected text of `field`: the selection, removed.
+    /// `None` with no selection, in an obscured input (it cuts nothing) and in a read-only one
+    /// (it only copies).
+    pub fn pending_cut(&self, field: NodeId) -> Option<crate::history::Edit> {
+        let NodeKind::TextField(state) = &self.nodes.get(field)?.kind else {
+            return None;
+        };
+        if state.read_only {
+            return None;
+        }
+        let removed = self.text_field_selected_text(field)?;
+        let start = state.selection_anchor?.min(state.cursor);
+        Some(crate::history::Edit {
+            start,
+            removed,
+            inserted: String::new(),
+        })
+    }
+
+    /// New: `pending_edit` for undo (or, `forward`, redo) of `field`'s history: the net change of
+    /// the transaction as the smallest differing span (`TextFieldState::replay_preview`).
+    pub fn pending_replay(&self, field: NodeId, forward: bool) -> Option<crate::history::Edit> {
+        let NodeKind::TextField(state) = &self.nodes.get(field)?.kind else {
+            return None;
+        };
+        state.replay_preview(forward)
+    }
+
+    /// `pending_edit` for inserting `text`: over the selection if there is one, else (`overwrite`
+    /// and the input is in overwrite mode) over the characters after the caret it takes out.
+    fn pending_insert(
+        state: &TextFieldState,
+        text: &str,
+        overwrite: bool,
+    ) -> Option<crate::history::Edit> {
+        let selection = state
+            .selection_anchor
+            .filter(|&anchor| anchor != state.cursor)
+            .map(|anchor| (anchor.min(state.cursor), anchor.max(state.cursor)));
+        let taken = if overwrite && state.overwrite && selection.is_none() {
+            Self::overwritten_len(state, text.chars().count())
+        } else {
+            0
+        };
+        let (start, end) = selection.unwrap_or((state.cursor, state.cursor + taken));
+        let taken_chars = state.content[state.cursor..state.cursor + taken]
+            .chars()
+            .count();
+        let inserted = state.fit_after_removing(text, taken_chars);
+        if inserted.is_empty() {
+            return None;
+        }
+        Some(crate::history::Edit {
+            start,
+            removed: state.content[start..end].to_string(),
+            inserted: inserted.to_string(),
+        })
+    }
+
+    /// `pending_edit` for Backspace or Delete: the selection, else a character or (`ctrl`) a word.
+    fn pending_delete(
+        state: &TextFieldState,
+        key: Key,
+        ctrl: bool,
+    ) -> Option<crate::history::Edit> {
+        let content = &state.content;
+        let (start, end) = match state.selection_anchor.filter(|&a| a != state.cursor) {
+            Some(anchor) => (anchor.min(state.cursor), anchor.max(state.cursor)),
+            None if ctrl && key == Key::Backspace => {
+                (word_delete_start(content, state.cursor), state.cursor)
+            }
+            None if ctrl => (state.cursor, word_delete_end(content, state.cursor)),
+            None if key == Key::Backspace => (
+                content[..state.cursor]
+                    .char_indices()
+                    .next_back()
+                    .map_or(0, |(i, _)| i),
+                state.cursor,
+            ),
+            None => (
+                state.cursor,
+                content[state.cursor..]
+                    .char_indices()
+                    .nth(1)
+                    .map_or(content.len(), |(i, _)| state.cursor + i),
+            ),
+        };
+        (start < end).then(|| crate::history::Edit {
+            start,
+            removed: content[start..end].to_string(),
+            inserted: String::new(),
+        })
     }
 
     /// #288: a caret key with Ctrl held, in any text input: by word, to the ends of the text, or

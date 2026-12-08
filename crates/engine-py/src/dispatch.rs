@@ -476,7 +476,7 @@ fn cancel_gesture_on_escape(
         .cancel_gesture(crate::clock::now(ctx.tree));
     io.window.press_cancelled.set(true);
     // The rest of this key press (its engine key, its control byte) is dropped too.
-    ESCAPE_SWALLOW.with(|s| s.set(true));
+    KEY_SWALLOW.with(|s| s.set(true));
     if let Some((panel, last)) = dock::cancel(io.dock, ctx.tree) {
         if last.is_some() {
             listeners::deliver_window(io.listeners, py, WindowEventType::DockTarget, |_| {});
@@ -536,11 +536,51 @@ pub(crate) fn follow_edge_scroll(
     dock_drag(ctx, io.dock, io.listeners, root, &moved, py);
 }
 
+/// Whether `name` (an `InputEvent::Key` name) is a modifier or lock key, which no narrow event
+/// follows.
+fn is_modifier_key(name: &str) -> bool {
+    matches!(
+        name,
+        "shift"
+            | "control"
+            | "alt"
+            | "alt_graph"
+            | "super"
+            | "meta"
+            | "hyper"
+            | "caps_lock"
+            | "num_lock"
+            | "scroll_lock"
+            | "fn"
+            | "fn_lock"
+            | "symbol"
+    )
+}
+
+/// Sets `PASTING` while it lives, and clears it however the paste ends.
+struct PastingGuard;
+
+impl PastingGuard {
+    fn new() -> Self {
+        PASTING.with(|p| p.set(true));
+        Self
+    }
+}
+
+impl Drop for PastingGuard {
+    fn drop(&mut self) {
+        PASTING.with(|p| p.set(false));
+    }
+}
+
 thread_local! {
-    /// Set when a terminal's escape chord was taken: the events the same key
-    /// press goes on to produce (its engine key, its control byte) are dropped,
-    /// not sent to the shell. Cleared once one is dropped, or by the next key press or click.
-    static ESCAPE_SWALLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Set when a key press was taken -- a terminal's escape chord, or a `key_down` listener's
+    /// `prevent_default()` in a focused text input: the events the same key press goes on to
+    /// produce (its engine key, its control byte, its text) are dropped, not sent to the shell
+    /// or handled by the engine. Cleared once one is dropped, or by the next key press, release or click.
+    static KEY_SWALLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Set while a paste's text is delivered as typing, so `before_input` says `"paste"`.
+    static PASTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// 0.6.11 (UXREQ-006, WCAG 2.1.2): while a terminal has focus, its
@@ -561,7 +601,7 @@ fn terminal_escape(
             pressed: true,
             ..
         } => {
-            ESCAPE_SWALLOW.with(|s| s.set(false));
+            KEY_SWALLOW.with(|s| s.set(false));
             let held = listeners::modifiers();
             let (terminal, chord, reverse) = {
                 let tree = ctx.tree.borrow();
@@ -586,7 +626,7 @@ fn terminal_escape(
                     (terminal, c.name(), true)
                 }
             };
-            ESCAPE_SWALLOW.with(|s| s.set(true));
+            KEY_SWALLOW.with(|s| s.set(true));
             // The chord is a keyboard act, though it carries Ctrl: focus_visible is on.
             listeners::set_keyboard_modality(true);
             let outcome = process_input_inner(
@@ -626,17 +666,20 @@ fn terminal_escape(
         | InputEvent::PasteRequested
         | InputEvent::TerminalCopyRequested
         | InputEvent::TextInput(_)
-            if ESCAPE_SWALLOW.with(|s| s.get()) =>
+            if KEY_SWALLOW.with(|s| s.get()) =>
         {
-            ESCAPE_SWALLOW.with(|s| s.set(false));
+            KEY_SWALLOW.with(|s| s.set(false));
             Some(DispatchOutcome::None)
         }
+        // A press with nothing to drop (a key with no narrow event) ends with its release.
+        InputEvent::Key { pressed: false, .. } | InputEvent::KeyReleased { .. } => {
+            KEY_SWALLOW.with(|s| s.set(false));
+            None
+        }
+        InputEvent::ModifiersChanged(_) => None,
         // Anything else (a click, a wheel) is a new act: the swallow ends.
-        InputEvent::Key { .. }
-        | InputEvent::KeyReleased { .. }
-        | InputEvent::ModifiersChanged(_) => None,
         _ => {
-            ESCAPE_SWALLOW.with(|s| s.set(false));
+            KEY_SWALLOW.with(|s| s.set(false));
             None
         }
     }
@@ -705,6 +748,10 @@ fn process_input_inner(
     ctx.tree
         .borrow_mut()
         .set_drag_start_px(io.window.pointer.drag_start_px());
+    // New: an edit of a text input's text can be refused by a `before_input` listener.
+    if before_input_refuses(ctx, root, event, py) {
+        return DispatchOutcome::None;
+    }
     let shifted = shift_wheel(event);
     let delivered = shifted.as_ref().unwrap_or(event);
     let target = listeners::target_before(&ctx.tree.borrow(), root, delivered);
@@ -725,7 +772,27 @@ fn process_input_inner(
     // 0.6.12 (P6): the moves of a press that has not gone `drag_start_px` yet.
     let held = io.window.pointer.holds_move(delivered);
     if !swallowed && !held {
-        listeners::route_input(ctx, target, delivered, py);
+        let prevented = listeners::route_input(ctx, target, delivered, py);
+        // New: a `key_down` listener that prevented a press in a focused text input takes the
+        // key: the engine key, shortcut or text the same press produces next is dropped
+        // (`terminal_escape` does the dropping). The press itself was heard before any of them.
+        // Only if focus is still where the press went (a listener may have moved it: the next
+        // event is then the new focus's), and the key can produce a narrow event at all.
+        if prevented
+            && let InputEvent::Key {
+                name,
+                pressed: true,
+                ..
+            } = delivered
+            && !is_modifier_key(name)
+            && target.is_some_and(|id| {
+                let tree = ctx.tree.borrow();
+                tree.focused() == Some(id)
+                    && matches!(tree.get(id).map(|n| &n.kind), Some(NodeKind::TextField(_)))
+            })
+        {
+            KEY_SWALLOW.with(|s| s.set(true));
+        }
     }
     window_drag(ctx, io, delivered, target, py);
     margin_drag(ctx, io, delivered, target, py);
@@ -1198,6 +1265,7 @@ fn shortcuts(
         }
         InputEvent::PasteRequested => {
             if let Some(text) = read_clipboard() {
+                let _pasting = PastingGuard::new();
                 process_input(ctx, io, root, &InputEvent::TextInput(text), py);
             }
         }
@@ -1208,7 +1276,9 @@ fn shortcuts(
             let focused = ctx.tree.borrow().focused();
             if let Some(field) = focused {
                 let forward = *letter == 'y' || listeners::modifiers().shift;
-                replay_history(ctx, field, forward, py);
+                if !replay_refused(ctx, field, forward, py) {
+                    replay_history(ctx, field, forward, py);
+                }
             }
         }
         InputEvent::ControlChar('a') => {
@@ -1439,6 +1509,102 @@ pub(crate) fn copy_focused_selection_to_clipboard(tree: &Rc<RefCell<Tree>>) -> b
     selected.is_some_and(|text| write_clipboard(&text))
 }
 
+/// New: whether text input `field` has a `before_input` listener (the event does not bubble).
+fn listens_before_input(ctx: &NodeContext<'_>, field: NodeId) -> bool {
+    ctx.handlers.borrow().contains_key(&(
+        field,
+        HandlerKey::Listener(listeners::EventType::BeforeInput),
+    ))
+}
+
+/// New: delivers `before_input` for the edit `edit` is about to make to text input `field`:
+/// `text` is what it inserts, `start..end` the bytes of the text now it replaces (UTF-8 byte
+/// offsets, as for `selection`), `origin` what made it and `selection` the `(anchor, caret)`
+/// before it. Whether a listener called `prevent_default()`, which refuses the edit.
+fn deliver_before_input(
+    ctx: &NodeContext<'_>,
+    field: NodeId,
+    edit: &engine_core::Edit,
+    origin: &str,
+    py: Python<'_>,
+) -> bool {
+    let selection = match ctx.tree.borrow().get(field).map(|n| &n.kind) {
+        Some(NodeKind::TextField(state)) => {
+            Some((state.selection_anchor.unwrap_or(state.cursor), state.cursor))
+        }
+        _ => None,
+    };
+    listeners::deliver(
+        ctx,
+        py,
+        listeners::EventType::BeforeInput,
+        field,
+        None,
+        |e| {
+            e.cancellable = true;
+            e.text = Some(edit.inserted.clone());
+            e.start = Some(edit.start);
+            e.end = Some(edit.start + edit.removed.len());
+            e.origin = Some(origin.to_string());
+            e.selection =
+                selection.and_then(|range| pyo3::IntoPyObjectExt::into_py_any(range, py).ok());
+        },
+    )
+}
+
+/// New: whether a `before_input` listener refuses the edit `event` (a `TextInput` or an editing
+/// `KeyPressed`) is about to make to the focused text input. With no listener it costs a map
+/// lookup. A refused commit ends a composition still in progress, as the commit would have.
+fn before_input_refuses(
+    ctx: &NodeContext<'_>,
+    root: NodeId,
+    event: &InputEvent,
+    py: Python<'_>,
+) -> bool {
+    let origin = match event {
+        InputEvent::TextInput(_) if PASTING.with(|p| p.get()) => "paste",
+        InputEvent::TextInput(_) => "typing",
+        InputEvent::KeyPressed { key, .. } => match key {
+            Key::Backspace | Key::Delete => "delete",
+            Key::Space | Key::Enter | Key::Tab => "typing",
+            _ => return false,
+        },
+        _ => return false,
+    };
+    let focused = ctx.tree.borrow().focused();
+    let Some(field) = focused.filter(|&f| listens_before_input(ctx, f)) else {
+        return false;
+    };
+    let edit = ctx.tree.borrow().pending_edit(field, event);
+    if !edit.is_some_and(|edit| deliver_before_input(ctx, field, &edit, origin, py)) {
+        return false;
+    }
+    if matches!(event, InputEvent::TextInput(_)) {
+        let composing = matches!(
+            ctx.tree.borrow().get(field).map(|n| &n.kind),
+            Some(NodeKind::TextField(state)) if state.preedit.is_some()
+        );
+        if composing {
+            let end = InputEvent::ImePreedit(String::new(), None);
+            let now = crate::clock::now(ctx.tree);
+            let outcome = ctx.tree.borrow_mut().dispatch(root, end, now);
+            run_dispatch_outcome(ctx.handlers, ctx.tree, ctx.completions, &outcome, None, py);
+        }
+    }
+    true
+}
+
+/// New: `before_input_refuses` for Ctrl+Z (or, `forward`, Ctrl+Shift+Z and Ctrl+Y): origin
+/// `"undo"` or `"redo"`, the net change of the transaction it would replay.
+fn replay_refused(ctx: &NodeContext<'_>, field: NodeId, forward: bool, py: Python<'_>) -> bool {
+    if !listens_before_input(ctx, field) {
+        return false;
+    }
+    let edit = ctx.tree.borrow().pending_replay(field, forward);
+    let origin = if forward { "redo" } else { "undo" };
+    edit.is_some_and(|edit| deliver_before_input(ctx, field, &edit, origin, py))
+}
+
 /// New: undoes (or, `forward`, redoes) the newest edit of text input `field`'s history and
 /// delivers what an edit delivers: `change`, with the text before and after (the caret's move is
 /// noted by the tree, for `caret_move`). Whether anything was replayed; `false` for any node
@@ -1499,6 +1665,13 @@ pub(crate) fn cut_focused_selection_to_clipboard(
     let Some((field, text)) = field_and_text else {
         return false;
     };
+    // New: a `before_input` listener may refuse the cut; nothing is then copied or removed.
+    if listens_before_input(&ctx, field) {
+        let edit = tree.borrow().pending_cut(field);
+        if edit.is_some_and(|edit| deliver_before_input(&ctx, field, &edit, "cut", py)) {
+            return false;
+        }
+    }
     // A failed write leaves the selection untouched.
     if !write_clipboard(&text) {
         return false;
