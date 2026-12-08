@@ -576,7 +576,7 @@ rows = window.create("virtual_list", item_count=len(items), item_extent=32,
 | `select_all_key` | (0.6.12) `True` lets Ctrl+A choose every selectable row while focus is in a `"multiple"` list and not in a text input. Default `False` |
 | `select_on_focus` | (0.6.12) `True` makes Up, Down, Home, End, Page Up and Page Down also choose the row focus lands on. Default `False` |
 | `unselectable_keys` | (0.6.12) Keys that no click, key, range or Ctrl+A chooses and that focus never lands on by a key; a list of keys, default `[]`. (0.6.13) Tab and a click do not focus such a row either |
-| `selection_announce`, `selection_announce_ms` | (0.6.13) A text with `{count}` in it, or `None` (default: no announcement), and a delay in milliseconds, 0 to a minute (300). See [Selecting children](#selecting-the-children-of-a-box-container-or-scroll-view-0613) |
+| `selection_announce`, `selection_announce_ms` | (0.6.13) A text with `{count}` in it, or `None` (default: no announcement), and a delay in milliseconds, 0 to a minute (300). Not for changes made from code (`selection=`, ...): only clicks and keys are announced. See [Selecting children](#selecting-the-children-of-a-box-container-or-scroll-view-0613) |
 
 Tesserae Engine keeps exactly the rows the viewport shows built: whenever layout runs —
 each frame, `window.advance`, `window.simulate`, and any `layout_*` read — it

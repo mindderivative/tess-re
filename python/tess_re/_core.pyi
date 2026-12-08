@@ -490,7 +490,8 @@ class Node:
         multiselectable. `selection_announce` (a text with `{count}`, default `None`: no
         announcement) and `selection_announce_ms` (300) on a list or container make one polite
         announcement once the set has stopped changing for that long: ten changes within it are
-        announced once, with the count at that time. See the guide "Selecting rows".
+        announced once, with the count at that time. A set assigned from code is not announced.
+        See the guide "Selecting rows".
         """
         ...
     def redraw(self) -> None:

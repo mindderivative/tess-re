@@ -611,3 +611,15 @@ def test_the_row_that_held_focus_is_released_once_focus_has_moved_off_it():
     row(lst, 0).focus()
     key(window, "end")
     assert built_rows(lst) <= 100 // 20 + 1
+
+
+def test_a_selection_set_from_code_is_reported_as_api_and_a_click_after_it_as_pointer():
+    """AC-SLT-9: the announcement of a code-set selection is skipped (engine unit test, and the live
+    AT-SPI test `test_tree_list_atspi_live.py`); here only that the change itself is still reported."""
+    window = Window(width=800, height=600)
+    lst = make_list(window, count=10, selection_announce="{count} selected")
+    lst.set(selection=[0, 1, 2, 3])
+    window.advance(16)
+    assert log(lst)[-1] == ([0, 1, 2, 3], 0, "api")
+    click(window, lst, 1)
+    assert log(lst)[-1][2] == "pointer" and lst.get("selection_announce") == "{count} selected"

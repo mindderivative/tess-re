@@ -25,7 +25,9 @@ save = window.create("box", width=96, height=40, corner_radius=20,
   `level`. Keep them current as the widget changes: a switch sets
   `checked` each time it toggles. They are for assistive technology:
   `disabled` doesn't stop the node taking focus, clicks, or keys — the widget
-  does that.
+  does that. **Platform gap (AT-SPI, AccessKit 0.20):** the Linux adapter does not map `expanded` (no expandable or
+  expanded state, no change event) or `level` (no attribute); both are sent to AccessKit, so they reach a platform that
+  maps them (and a test through `a11y_action`), but a screen reader on Linux does not hear them today.
 - Value — `value` (a string or number), with `value_min`, `value_max`, and
   `value_step` for a range such as a slider or progress bar.
 - More state (0.5.6) — `pressed` (a toggle button, with `"mixed"`), `invalid`
@@ -107,7 +109,9 @@ sheet.set(role="dialog", label="Rename", modal=True)
   size, and each built row says its index plus one, so the rows that are not
   built are still counted. A value you set wins; `get` returns only what you
   set. Seen over AT-SPI: a built row has the attribute `posinset` and the
-  list's rows `setsize`, read from the list.
+  list's rows `setsize`, read from the list. **A row's own `set_size` does not reach AT-SPI** (the adapter reads
+  `setsize` from the nearest ancestor only), so a flat tree's per-sibling-set sizes ("2 of 3" under each parent) are
+  not heard on Linux today; `pos_in_set` is. `tests/test_tree_list_atspi_live.py` pins this with strict `xfail` tests.
 - `checked` — `True`, `False`, `"mixed"` or `None`. `pressed` takes the same
   values and wins where both are set.
 - `a11y_orientation` — (named so because a `scroll_view` already has an
@@ -281,6 +285,8 @@ toolkit no longer sets `selected` by hand:
   replaces a `selected` the app set on those nodes; a node of a list or container whose mode is `"none"` keeps its own.
 - `selection_announce="{count} selected"` makes one polite announcement after the set stops changing for
   `selection_announce_ms` (300): ten changes in that time are announced once. The text is the app's own (translate it);
-  `Window.announce` is the same channel.
+  `Window.announce` is the same channel. Only what the user does (pointer or keyboard) is announced: a `selection` you set
+  from code announces nothing (AC-SLT-9; the reader hears the new `selected` states), and a change from code does not
+  cancel or delay an announcement already waiting for a user's change.
 
 Give the items a role (`"option"`, `"listitem"`, `"treeitem"`) and a `label`: the engine does not guess them.

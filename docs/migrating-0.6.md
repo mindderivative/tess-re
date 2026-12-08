@@ -749,7 +749,8 @@ is drawn**).
 
 - **`selection_announce` and `selection_announce_ms` (new; AC-SLT-9).** On a `virtual_list` and on a container:
   `selection_announce="{count} selected"` makes one polite announcement once the set has stopped changing for
-  `selection_announce_ms` (300); ten changes within that time are announced once. Default `None`: nothing.
+  `selection_announce_ms` (300); ten changes within that time are announced once. Default `None`: nothing. Only clicks and
+  keys are announced: a `selection` (or `selection_mode`, `unselectable_keys`, `item_count`) set from code announces nothing.
 
 - **Behaviour to know, for a list or container with a `selection_mode` only (AC-SLT-5).** Tab passes over an unselectable
   item, and a click on one neither chooses it nor focuses it (before, a click on an unselectable row focused it, and Tab

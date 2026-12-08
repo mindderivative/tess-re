@@ -1070,7 +1070,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn last_selectable(&self, count: usize) -> Option<usize>` |  |
 | `fn nearest_selectable(&self, i: usize, count: usize, forward: bool) -> Option<usize>` | The selectable row nearest `i` going `forward` (or back). |
 | `fn next_selectable(&self, from: usize, count: usize) -> Option<usize>` | The first selectable row after `from`. |
-| `fn note_reported(&mut self, now: Instant)` | A change was reported at `now`: the announcement, if the state has one and chooses, is due `announce_ms` after it (a later change moves it back). |
+| `fn note_reported(&mut self, now: Instant, source: SelectionSource)` | A change made by `source` was reported at `now`: the announcement, if the state has one and chooses, is due `announce_ms` after it (a later change… |
 | `fn prev_selectable(&self, from: usize) -> Option<usize>` | The last selectable row before `from`. |
 | `fn select_all(&mut self, count: usize, source: SelectionSource)` | Chooses every selectable row. |
 | `fn select_only(&mut self, i: usize, count: usize, source: SelectionSource)` | Chooses row `i` and nothing else; it is the anchor. |

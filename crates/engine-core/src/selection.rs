@@ -288,10 +288,13 @@ impl SelectionState {
         self.pending.is_some()
     }
 
-    /// A change was reported at `now`: the announcement, if the state has one and chooses, is due
-    /// `announce_ms` after it (a later change moves it back).
-    pub fn note_reported(&mut self, now: Instant) {
-        if self.announce.is_some() && self.mode != SelectionMode::None {
+    /// A change made by `source` was reported at `now`: the announcement, if the state has one and
+    /// chooses, is due `announce_ms` after it (a later change moves it back). Only what the user
+    /// did (`Pointer`, `Keyboard`) is announced: a selection set from code (`Api`) is not
+    /// (AC-SLT-9), and it leaves an announcement already waiting as it is.
+    pub fn note_reported(&mut self, now: Instant, source: SelectionSource) {
+        let by_user = source != SelectionSource::Api;
+        if by_user && self.announce.is_some() && self.mode != SelectionMode::None {
             self.announce_due = Some(now + Duration::from_millis(u64::from(self.announce_ms)));
         }
     }
@@ -597,6 +600,41 @@ mod tests {
         assert_eq!((chosen(&s), s.anchor()), (vec![1, 2, 3, 4], Some(4)));
         s.select_range(2, 5, false, p); // shift+click C: E..C replaces
         assert_eq!((chosen(&s), s.anchor()), (vec![2, 3, 4], Some(4)));
+    }
+
+    /// The pending change is reported at `now`, as `Tree::take_selection_changes` does.
+    fn report(s: &mut SelectionState, now: Instant) {
+        let source = s.take_pending().unwrap();
+        s.note_reported(now, source);
+    }
+
+    #[test]
+    fn only_what_the_user_did_schedules_the_announcement() {
+        let now = Instant::now();
+        let mut s = SelectionState {
+            mode: SelectionMode::Multiple,
+            ..SelectionState::default()
+        };
+        s.set_announce(Some("{count} selected".to_string()));
+        s.set_selected(set(&[0, 1, 2, 3]), SelectionSource::Api);
+        report(&mut s, now);
+        assert!(!s.announce_waiting(), "a selection set from code is silent");
+        s.select_only(5, 8, SelectionSource::Pointer);
+        report(&mut s, now);
+        assert!(s.announce_waiting());
+        s.set_selected(set(&[1, 2]), SelectionSource::Api);
+        report(&mut s, now + Duration::from_millis(100));
+        assert_eq!(
+            s.take_announcement(now + Duration::from_millis(300)),
+            Some("2 selected".to_string()),
+            "a later change from code neither cancels nor moves the waiting announcement"
+        );
+        s.select_range(3, 8, false, KEY);
+        report(&mut s, now);
+        assert!(
+            s.announce_waiting(),
+            "the keyboard is announced like the pointer"
+        );
     }
 
     #[test]

@@ -654,7 +654,8 @@ half-open `(start, end)` pairs, which stays small for any size), `event.count`, 
 **Announcing the count (0.6.13).** `selection_announce="{count} selected"` (default `None`: nothing is announced) makes the
 list say it politely to assistive technology once the set has stopped changing for `selection_announce_ms` (300): ten
 changes within that time are one announcement, with the count at the end. The wording is yours (translate it); the engine
-only counts and waits. The same two properties work on a container.
+only counts and waits. A set you assign from code (`selection=`, `selection_mode`, `unselectable_keys`, a changed
+`item_count`) is not announced (AC-SLT-9); only clicks and keys are. The same two properties work on a container.
 
 ### Selecting the children of a container
 

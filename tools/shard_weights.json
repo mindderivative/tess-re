@@ -18,6 +18,7 @@
  "tests/test_cross_window_redraw_live.py": 12,
  "tests/test_state_layers.py": 10,
  "tests/test_text_input_wrap.py": 8,
+ "tests/test_tree_list_atspi_live.py": 8,
  "tests/test_layer_key_modifiers_live.py": 7,
  "tests/test_paint_hooks.py": 7,
  "tests/test_a11y_roles_setsize_live.py": 6,

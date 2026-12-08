@@ -289,7 +289,7 @@ impl Tree {
                     anchor: sel.anchor(),
                     source,
                 });
-                self.note_selection_reported(list);
+                self.note_selection_reported(list, source);
             }
             self.refresh_selection_host(list);
         }

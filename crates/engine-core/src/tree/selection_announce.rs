@@ -7,14 +7,18 @@
 use super::*;
 
 impl Tree {
-    /// A change of `host`'s chosen set was reported: its announcement, if it has a template, is
-    /// due after the delay, counted from now.
-    pub(super) fn note_selection_reported(&mut self, host: NodeId) {
+    /// A change of `host`'s chosen set, made by `source`, was reported: its announcement, if it
+    /// has a template and the user made the change, is due after the delay, counted from now.
+    pub(super) fn note_selection_reported(
+        &mut self,
+        host: NodeId,
+        source: crate::selection::SelectionSource,
+    ) {
         let now = self.clock;
         let Some((sel, _)) = self.selection_mut(host) else {
             return;
         };
-        sel.note_reported(now);
+        sel.note_reported(now, source);
         if sel.announce_waiting() && !self.announce_waiting.contains(&host) {
             self.announce_waiting.push(host);
         }

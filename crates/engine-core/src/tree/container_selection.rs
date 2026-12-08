@@ -599,6 +599,34 @@ mod tests {
         assert!(heard(&tree, host).is_empty());
     }
 
+    /// AC-SLT-9: a selection set from code announces nothing; a user's change still does, once.
+    #[test]
+    fn a_selection_set_from_code_is_not_announced() {
+        let (mut tree, host, kids) = make_box(6, SelectionMode::Multiple);
+        let state = tree
+            .get_mut(host)
+            .unwrap()
+            .selection
+            .as_deref_mut()
+            .unwrap();
+        state.set_announce(Some("{count} selected".to_string()));
+        state.set_selected(RangeSet::from_indices([0, 1, 2, 3]), SelectionSource::Api);
+        let start = Instant::now();
+        tree.clock = start;
+        let changes = tree.take_selection_changes();
+        assert_eq!(changes.len(), 1, "the change itself is still reported");
+        assert_eq!(changes[0].source, SelectionSource::Api);
+        let (active, _) = tree.tick_all(start + Duration::from_secs(5));
+        assert!(!active && !tree.has_pending_announcements());
+        assert!(heard(&tree, host).is_empty());
+        let later = start + Duration::from_secs(6);
+        tree.clock = later;
+        press(&mut tree, kids[5], false, false);
+        tree.take_selection_changes();
+        tree.tick_all(later + Duration::from_millis(u64::from(DEFAULT_ANNOUNCE_MS)));
+        assert_eq!(heard(&tree, host), ["1 selected"]);
+    }
+
     /// A scroll view has one child, its content: the items are the content's children.
     #[test]
     fn the_items_of_a_scroll_view_are_the_children_of_its_content() {
