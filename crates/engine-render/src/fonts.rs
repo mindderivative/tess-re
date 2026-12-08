@@ -154,6 +154,11 @@ pub fn all_fonts() -> (u64, Vec<Arc<Vec<u8>>>) {
     (generation, fonts)
 }
 
+/// Tests that read how many layouts a renderer shaped hold this, and so do the tests that register
+/// a font: a registration bumps the process-wide `generation`, which a layout memo is keyed by.
+#[cfg(test)]
+pub(crate) static REGISTRY_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,6 +167,9 @@ mod tests {
 
     #[test]
     fn registering_a_real_font_returns_its_real_family_name() {
+        let _guard = REGISTRY_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let names = register_font(HACK.to_vec()).expect("a real font");
         assert_eq!(names, vec!["Hack Nerd Font Mono".to_string()]);
     }
@@ -175,6 +183,9 @@ mod tests {
 
     #[test]
     fn registering_identical_bytes_twice_stores_them_once() {
+        let _guard = REGISTRY_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         register_font(HACK.to_vec()).unwrap();
         register_font(HACK.to_vec()).unwrap();
         let (_, _, all) = registered_since(0);
