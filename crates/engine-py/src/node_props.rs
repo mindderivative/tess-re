@@ -2518,6 +2518,93 @@ impl Node {
         self.replay_history(true, py)
     }
 
+    /// New: edits a text input's text by ranges, atomically: `edits` is one `(start, end, text)`
+    /// or a list of them, offsets in UTF-8 bytes of the text as it is now, applied as one edit
+    /// (one undo step with `history` on). Everything is checked first and a bad call raises
+    /// `ValueError` naming the edit, leaving the text, the selection and the history as they were:
+    /// an offset past the end or inside a character, `start` after `end`, two edits overlapping,
+    /// a bad `selection`, a `read_only` input, or a result longer than `max_length`. Folds and
+    /// spans move as for typing. `selection=(start, end)` is the selection afterwards, in the
+    /// offsets of the new text; without it the old one is moved through the edits. `group` is
+    /// `"new"` (always its own undo step) or `"merge"` (joins the newest step if that was an
+    /// `edit` too, is still open and the caret is where it left it). Fires `change` and
+    /// `caret_move`, but not `before_input`, which is for the user's input. Returns `None`.
+    #[pyo3(signature = (edits, selection = None, group = "new"))]
+    fn edit(
+        &self,
+        edits: &Bound<'_, PyAny>,
+        selection: Option<&Bound<'_, PyAny>>,
+        group: &str,
+        py: Python<'_>,
+    ) -> PyResult<()> {
+        self.require_text_input("edit")?;
+        let merge = match group {
+            "new" => false,
+            "merge" => true,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "edit(): `group` must be \"new\" or \"merge\", got {other:?}"
+                )));
+            }
+        };
+        let expected = "(start, end, text): two non-negative ints and a str";
+        let one = |item: &Bound<'_, PyAny>| -> Option<(usize, usize, String)> {
+            if item.is_instance_of::<pyo3::types::PyBool>() {
+                return None;
+            }
+            item.extract::<(usize, usize, String)>().ok()
+        };
+        let list: Vec<(usize, usize, String)> = if let Some(single) = one(edits) {
+            vec![single]
+        } else {
+            let items: Vec<Bound<'_, PyAny>> = edits.extract().map_err(|_| {
+                PyValueError::new_err(format!(
+                    "edit(): `edits` must be one {expected}, or a list of them"
+                ))
+            })?;
+            items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    one(item).ok_or_else(|| {
+                        PyValueError::new_err(format!("edit(): edit {i} must be a {expected}"))
+                    })
+                })
+                .collect::<PyResult<_>>()?
+        };
+        let selection = match selection {
+            None => None,
+            Some(value) if value.is_none() => None,
+            Some(value) => Some(value.extract::<(usize, usize)>().map_err(|_| {
+                PyValueError::new_err(
+                    "edit(): `selection` must be (start, end), two non-negative ints, or None",
+                )
+            })?),
+        };
+        let ctx = crate::event::NodeContext {
+            tree: &self.tree,
+            handlers: &self.handlers,
+            completions: &self.completions,
+        };
+        let old = crate::dispatch::read_new_changed_value(&self.tree.borrow(), self.id, py)
+            .ok()
+            .flatten();
+        let result = self
+            .tree
+            .borrow_mut()
+            .edit_text_field(self.id, &list, selection, merge);
+        match result {
+            Err(refused) => Err(PyValueError::new_err(format!("edit(): {refused}"))),
+            Ok(changed) => {
+                if changed {
+                    crate::dispatch::deliver_change(&ctx, self.id, old, py);
+                }
+                crate::listeners::fire_caret_changes(&ctx, py);
+                Ok(())
+            }
+        }
+    }
+
     /// New: empties a text input's undo and redo stacks (nothing, with `history` off).
     fn clear_history(&self) -> PyResult<()> {
         self.require_text_input("clear_history")?;

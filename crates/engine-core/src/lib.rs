@@ -23,6 +23,7 @@ mod box_shape;
 mod canvas;
 mod dock;
 mod easing;
+mod edit;
 mod gesture;
 mod gradient;
 mod history;
@@ -55,6 +56,7 @@ pub use box_shape::box_outline;
 pub use canvas::{CanvasState, CustomHitTest, DrawCommand};
 pub use dock::{DockLayout, DockSide, DockZone};
 pub use easing::{Easing, PRESETS as EASINGS};
+pub use edit::{EditError, EditRefused, Splice, apply_to, map_offset, normalize};
 pub use gesture::{
     Gesture, GestureConfig, GestureKind, GesturePhase, GestureRecognizer, SwipeDirection,
     TouchPhase,

@@ -1084,6 +1084,31 @@ impl Tree {
         Some(field)
     }
 
+    /// New: `TextFieldState::edit` on text input `field`, with the tree's own work after it: the
+    /// caret is kept out of a fold and in view, its move is noted for `caret_move`, and the input
+    /// is drawn again. `merge` is `group="merge"`; the time is the tree's clock (that of the last
+    /// dispatch or tick). A refusal changes nothing. Returns whether the text changed.
+    pub fn edit_text_field(
+        &mut self,
+        field: NodeId,
+        edits: &[(usize, usize, String)],
+        selection: Option<(usize, usize)>,
+        merge: bool,
+    ) -> Result<bool, crate::edit::EditRefused> {
+        let (before, now) = (self.caret_of(field), self.clock);
+        let Some(NodeKind::TextField(state)) = self.nodes.get_mut(field).map(|n| &mut n.kind)
+        else {
+            return Ok(false);
+        };
+        let changed = state.edit(edits, selection, merge, now)?;
+        // The caret is never left inside a fold the edits left.
+        state.cursor = Self::snap_out_of_fold(state.cursor, &state.content, &state.folded_ranges);
+        self.dirty = true;
+        self.scroll_text_field_caret_into_view(field);
+        self.note_caret(field, before);
+        Ok(changed)
+    }
+
     /// New: undoes the newest edit of text input `field`'s history (see `TextFieldState::undo`),
     /// scrolls the caret into view and notes the caret's move. Whether anything was undone.
     pub fn undo_text_field(&mut self, field: NodeId) -> bool {

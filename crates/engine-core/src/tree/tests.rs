@@ -12219,3 +12219,232 @@ fn more_than_four_mib_of_recorded_text_through_dispatch_drops_the_oldest() {
         "the dropped paste cannot be undone"
     );
 }
+
+// --- the range-edit API (`node.edit`) ---------------------------------------------------------
+
+fn ed(start: usize, end: usize, text: &str) -> (usize, usize, String) {
+    (start, end, text.to_string())
+}
+
+#[test]
+fn an_edit_call_applies_every_range_at_once_and_moves_the_selection_through_them() {
+    let (mut tree, _root, field) = history_scene("hello world");
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.selection_anchor = Some(6);
+        state.cursor = 11; // "world" selected
+    }
+    let changed = tree
+        .edit_text_field(field, &[ed(6, 11, "there"), ed(0, 5, "HOWDY")], None, false)
+        .unwrap();
+    assert!(changed);
+    // The selection covered the second edit's range: its ends map to the start and the end of the
+    // new text there.
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("HOWDY there".to_string(), 11, Some(6))
+    );
+    // An explicit selection is in the new text.
+    tree.edit_text_field(field, &[ed(0, 5, "")], Some((1, 3)), false)
+        .unwrap();
+    assert_eq!(
+        text_and_caret(&tree, field),
+        (" there".to_string(), 3, Some(1))
+    );
+}
+
+#[test]
+fn an_edit_call_shifts_folds_and_spans_as_typing_does() {
+    let (mut tree, _root, field) = ranged_scene("ab\ncdef\ngh", 0, 3..7, 3..7, 4..6);
+    tree.edit_text_field(field, &[ed(1, 1, "XYZ"), ed(8, 10, "")], None, false)
+        .unwrap();
+    assert_eq!(field_state(&tree, field).content, "aXYZb\ncdef\n");
+    assert_eq!(ranges(&tree, field), (vec![6..10], vec![6..10], vec![7..9]));
+}
+
+#[test]
+fn an_edit_call_is_one_undo_step_that_restores_text_and_selection() {
+    let (mut tree, _root, field) = history_scene("hello world");
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.selection_anchor = Some(2);
+        state.cursor = 4;
+    }
+    tree.edit_text_field(
+        field,
+        &[ed(0, 5, "HELLO"), ed(6, 11, "WORLD"), ed(5, 5, ",")],
+        Some((12, 12)),
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("HELLO, WORLD".to_string(), 12, None)
+    );
+    assert_eq!(
+        field_state(&tree, field).history.as_ref().unwrap().len(),
+        (1, 0)
+    );
+    assert!(tree.undo_text_field(field));
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("hello world".to_string(), 4, Some(2)),
+        "all three edits and the selection from before the call"
+    );
+    assert!(!field_state(&tree, field).can_undo());
+    assert!(tree.redo_text_field(field));
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("HELLO, WORLD".to_string(), 12, None)
+    );
+}
+
+#[test]
+fn an_edit_call_never_merges_with_typing_and_group_merge_joins_only_another_edit_call() {
+    let (mut tree, root, field) = history_scene("");
+    let (t0, mut clock) = (Instant::now(), 0);
+    type_run(&mut tree, root, t0, &mut clock, "ab");
+    // Right after typing, still a step of its own.
+    tree.edit_text_field(field, &[ed(2, 2, "!")], None, true)
+        .unwrap();
+    assert_eq!(
+        field_state(&tree, field).history.as_ref().unwrap().len(),
+        (2, 0)
+    );
+    // The same group joins: same clock, the caret where the last one left it.
+    tree.edit_text_field(field, &[ed(3, 3, "?")], None, true)
+        .unwrap();
+    assert_eq!(field_state(&tree, field).content, "ab!?");
+    assert_eq!(
+        field_state(&tree, field).history.as_ref().unwrap().len(),
+        (2, 0)
+    );
+    // group "new" never joins.
+    tree.edit_text_field(field, &[ed(4, 4, "#")], None, false)
+        .unwrap();
+    assert_eq!(
+        field_state(&tree, field).history.as_ref().unwrap().len(),
+        (3, 0)
+    );
+    // A caret move splits a merge, and so does a pause of 400 ms.
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.cursor = 0;
+    }
+    tree.edit_text_field(field, &[ed(0, 0, "1")], None, true)
+        .unwrap();
+    assert_eq!(
+        field_state(&tree, field).history.as_ref().unwrap().len(),
+        (4, 0)
+    );
+    tree.dispatch(root, InputEvent::PointerLeft, ms(t0, clock + 500));
+    tree.edit_text_field(field, &[ed(0, 0, "2")], None, true)
+        .unwrap();
+    assert_eq!(
+        field_state(&tree, field).history.as_ref().unwrap().len(),
+        (5, 0)
+    );
+    // Typing right after a merged edit does not join it either.
+    tree.dispatch(root, InputEvent::TextInput("t".into()), ms(t0, clock + 510));
+    assert_eq!(
+        field_state(&tree, field).history.as_ref().unwrap().len(),
+        (6, 0)
+    );
+    // One undo takes back the joined pair at once.
+    let (mut tree, _root, field) = history_scene("");
+    tree.edit_text_field(field, &[ed(0, 0, "a")], None, true)
+        .unwrap();
+    tree.edit_text_field(field, &[ed(1, 1, "b")], None, true)
+        .unwrap();
+    assert!(tree.undo_text_field(field));
+    assert_eq!(text_and_caret(&tree, field), (String::new(), 0, None));
+}
+
+#[test]
+fn a_read_only_input_refuses_an_edit_call_and_so_does_a_too_long_result() {
+    let (mut tree, _root, field) = history_scene("abc");
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.read_only = true;
+    }
+    let err = tree
+        .edit_text_field(field, &[ed(0, 0, "x")], None, false)
+        .unwrap_err();
+    assert_eq!(err.to_string(), "text_input is read_only");
+    assert_eq!(field_state(&tree, field).content, "abc");
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.read_only = false;
+        state.max_length = Some(4);
+    }
+    // Four characters fit, five do not; characters, not bytes.
+    tree.edit_text_field(field, &[ed(0, 0, "\u{e9}")], None, false)
+        .unwrap();
+    let err = tree
+        .edit_text_field(field, &[ed(0, 0, "x")], None, false)
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "the edit would make the text 5 characters long, past max_length 4"
+    );
+    assert_eq!(field_state(&tree, field).content, "\u{e9}abc");
+    // A replacement that does not grow it is fine.
+    tree.edit_text_field(field, &[ed(2, 3, "xy"), ed(0, 2, "")], None, false)
+        .unwrap();
+    assert_eq!(field_state(&tree, field).content, "xybc");
+}
+
+#[test]
+#[allow(clippy::type_complexity)]
+fn a_refused_edit_call_leaves_the_text_the_selection_the_ranges_and_the_history_alone() {
+    let (mut tree, _root, field) = ranged_scene("ab\u{e9}cd", 2, 0..2, 0..2, 0..2);
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.set_history(true);
+        state.selection_anchor = Some(1);
+    }
+    let bad: [(Vec<(usize, usize, String)>, Option<(usize, usize)>); 6] = [
+        (vec![ed(0, 1, "x"), ed(0, 99, "y")], None),
+        (vec![ed(0, 1, "x"), ed(3, 4, "y")], None),
+        (vec![ed(0, 3, "x"), ed(2, 4, "y")], None),
+        (vec![ed(3, 2, "x")], None),
+        (vec![ed(0, 1, "x")], Some((0, 99))),
+        (vec![ed(0, 1, "\u{e9}")], Some((1, 2))), // inside the new two-byte character
+    ];
+    for (edits, selection) in bad {
+        assert!(
+            tree.edit_text_field(field, &edits, selection, false)
+                .is_err(),
+            "{edits:?}"
+        );
+        assert_eq!(
+            text_and_caret(&tree, field),
+            ("ab\u{e9}cd".to_string(), 2, Some(1))
+        );
+        assert_eq!(ranges(&tree, field), (vec![0..2], vec![0..2], vec![0..2]));
+        assert!(!field_state(&tree, field).can_undo());
+    }
+}
+
+#[test]
+fn an_edit_call_with_no_edits_only_sets_the_selection_and_records_nothing() {
+    let (mut tree, _root, field) = history_scene("abc");
+    let changed = tree
+        .edit_text_field(field, &[], Some((1, 2)), false)
+        .unwrap();
+    assert!(!changed);
+    assert_eq!(
+        text_and_caret(&tree, field),
+        ("abc".to_string(), 2, Some(1))
+    );
+    assert!(!field_state(&tree, field).can_undo());
+    // An empty insertion is not an edit either.
+    tree.edit_text_field(field, &[ed(1, 1, "")], None, false)
+        .unwrap();
+    assert!(!field_state(&tree, field).can_undo());
+}
+
+#[test]
+fn an_edit_call_notes_the_caret_move_and_works_without_a_history() {
+    let (mut tree, _root, field) = multiline_field_scene("abc");
+    tree.take_caret_changes();
+    tree.edit_text_field(field, &[ed(0, 0, "XY")], None, false)
+        .unwrap();
+    assert_eq!(text_and_caret(&tree, field), ("XYabc".to_string(), 5, None));
+    assert_eq!(tree.take_caret_changes().len(), 1);
+    assert!(field_state(&tree, field).history.is_none());
+}

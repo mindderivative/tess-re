@@ -408,6 +408,7 @@ A handle to one node in a window's tree: properties, animation, events, structur
 | `children() -> list[Node]` | This node's children, in order. |
 | `clear_history() -> None` | (new) Empties a text input's undo and redo stacks; it keeps recording. |
 | `destroy() -> None` | Frees this node and its whole subtree now, with their listeners; focus inside it gets `unfocus` first. |
+| `edit(edits, selection, group) -> None` | (new) Edits a text input's text by ranges, atomically. |
 | `focus() -> None` | Moves keyboard focus to this node, firing `unfocus`/`focus`. |
 | `get(name: str) -> Any` | Reads one property: any property `set` accepts. |
 | `get_target(name: str) -> Any` | The value `name`'s running animation is heading to. |

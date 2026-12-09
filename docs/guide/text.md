@@ -655,8 +655,8 @@ which cut nothing). For undo and redo the event describes the **net change of th
 differing span: `start`..`end` of the current text becomes `text`, so a step whose edits cancel out reports an
 empty range and no text. A step is a whole run of typing, so `text` can be several characters. `before_input`
 does not bubble. It costs nothing on an input with no `before_input` listener. It does not fire for
-`set(text=...)`, nor for `node.undo()` and `node.redo()`, nor for any other call from code that changes the text
-(there is no `node.edit` in this release): those are the app's own edits, not input. `start` and `end` are worked
+`set(text=...)`, nor for `node.undo()` and `node.redo()`, nor for `node.edit(...)`, nor for any other call from code
+that changes the text: those are the app's own edits, not input. `start` and `end` are worked
 out before the listener runs, so a listener that changes the same input's text itself (`set(text=...)`) leaves
 them stale: it should prevent the edit if it replaces it with its own.
 
@@ -667,6 +667,40 @@ its keysym, as on a window: Ctrl+Z is `"z"`, Ctrl+Shift+Z is `"Z"`, and with Cap
 
 Order for one key press: `key_down`, then `before_input`, then the edit, then `input`, `change` and
 `caret_move`.
+
+### Editing by range from code
+
+New: `node.edit(edits, selection=None, group="new")` changes a text input's text by ranges, as one atomic edit.
+It is for an app's own edits (a formatter, a completion, a rename, a block indent) that should shift folds and
+spans, undo as one step and keep the selection sensible, which `set(text=...)` (a new document: it replaces the
+text, clears the history and leaves your ranges alone) does not.
+
+```python
+editor.edit((4, 7, "name"))                                   # replace bytes 4..7
+editor.edit([(0, 0, "    "), (12, 12, "    ")], selection=(4, 4))  # indent two lines at once
+```
+
+- **Offsets** are UTF-8 byte offsets into the text **as it is when you call**, the unit of `selection`,
+  `before_input` and the byte-range properties, whatever order you list the edits in: they are sorted, and
+  applied from the last to the first, so no edit has to know about another.
+- **Checked first.** `start <= end <= len(text)` on character boundaries, and no two edits overlap (they may
+  touch, and insertions at one offset go in the order given; an insertion at the start of a replaced range goes
+  before it). A bad call raises `ValueError` naming the edit (`edit 1: offset 99 is past the end of the text`)
+  and leaves the text, the selection, the ranges and the history untouched. A `read_only` input raises
+  `ValueError("edit(): text_input is read_only")`, as it takes no edit, and a result longer than `max_length`
+  characters raises too: the limit is never applied by cutting your text silently.
+- **Ranges.** The edits go through the same splice as typing, so `folded_ranges`, `syntax_spans` and
+  `style_spans` move the way they do for typing (see above); the caret is kept out of a fold.
+- **Selection.** `selection=(start, end)` is the selection afterwards, in offsets of the **new** text
+  (validated). Without it, the old selection is moved through the edits: an end at or before an edit's start stays,
+  one at or after its end moves with the edit, one inside a replaced range goes after the new text there.
+- **History.** With `history=True` the whole call is one undo step (a "programmatic" one) that undo
+  undoes in one go, restoring the selection from before the call; redo restores the one after it. `group="new"`
+  (the default) always starts a new step and never joins typing. `group="merge"` joins the newest step when that
+  was an `edit` call too, no undo or redo has happened since, the caret is where that call left it and under
+  400 ms of the window's clock passed (the closing rules above): for a stream of small related edits.
+- **Events.** `change` fires with the text before and after (if it changed), and `caret_move` if the caret
+  moved. `before_input` and `input` do not fire: this is code, not input. The call returns `None`.
 
 ## Terminal
 

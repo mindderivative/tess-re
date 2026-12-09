@@ -314,6 +314,30 @@ class Node:
         """(new) Redoes what `undo` undid, restoring the selection from after the edit (Ctrl+Shift+Z
         and Ctrl+Y on a focused input). As `undo`."""
         ...
+    def edit(
+        self,
+        edits: tuple[int, int, str] | list[tuple[int, int, str]],
+        selection: tuple[int, int] | None = None,
+        group: Literal["new", "merge"] = "new",
+    ) -> None:
+        """(new) Edits a text input's text by ranges, atomically. `edits` is one `(start, end, text)`
+        or a list of them: UTF-8 byte offsets into the text as it is when called, in any order
+        (they are sorted; edits may touch, and insertions at one offset keep the order given),
+        applied as ONE edit: one undo step with `history` on (kind programmatic, with the
+        selection from before the call restored by undo), and `folded_ranges`, `syntax_spans` and
+        `style_spans` move exactly as for typing. Everything is checked first, and a bad call
+        raises `ValueError` naming the edit (an offset past the end or inside a character,
+        `start` after `end`, two edits that overlap, a `selection` outside the new text or not on
+        a boundary) and changes nothing; so does a `read_only` input, and a result longer than
+        `max_length` characters (never cut silently). `selection=(start, end)` is the selection
+        afterwards, in offsets of the NEW text; without it the old selection is moved through the
+        edits (an end at or before an edit's start stays, one at or after its end moves with it,
+        one inside a replaced range goes after the new text there). `group="new"` always starts
+        a new undo step, never joining typing; `group="merge"` joins the newest step if that was
+        an `edit` call too, is still open (no undo or redo since), the selection is where it left
+        it and under 400 ms passed. Fires `change` (if the text changed) and `caret_move`, but
+        not `before_input`, which is for the user's input, nor `input`. Returns `None`."""
+        ...
     def clear_history(self) -> None:
         """(new) Empties a text input's undo and redo stacks; it keeps recording. Nothing with
         `history` off. Raises `ValueError` for any other node."""

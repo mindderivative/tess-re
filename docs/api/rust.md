@@ -450,6 +450,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Method | Description |
 | --- | --- |
 | `fn begin(&mut self, kind: EditKind, whitespace: bool, now: Instant, before: Sel)` | Starts an action of `kind` at `now`, with the selection `before` it. |
+| `fn begin_merging(&mut self, kind: EditKind, now: Instant, before: Sel, merge: bool)` | Starts an action of `kind` that is not whitespace typing; with `merge` a `Programmatic` one may join the newest transaction (rules 1, 4 and 5 of the… |
 | `fn can_redo(&self) -> bool` |  |
 | `fn can_undo(&self) -> bool` |  |
 | `fn clear(&mut self)` | Empties both stacks. |
@@ -1144,6 +1145,19 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- | --- |
 | `0` | `Vec<Shadow>` | The shadows in paint order. |
 
+### Splice { #splice }
+
+*struct.* One checked edit: bytes `start..end` of the current text become `text`.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `start` | `usize` |  |
+| `end` | `usize` |  |
+| `text` | `String` |  |
+| `index` | `usize` |  |
+
 ### StateHolds { #stateholds }
 
 *struct.* Which of the three states hold for a node right now.
@@ -1560,6 +1574,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn clear_history(&mut self)` | Empties the history, if there is one. |
 | `fn clips(&self) -> bool` | Whether the painted text is clipped to the box (every input but a legacy single line, which wraps inside it). |
 | `fn current_line_fill(&self) -> Option<Color>` | The `current_line_fill` in force (`None` by default). |
+| `fn edit(&mut self, edits: &[(usize, usize, String)], selection: Option<(usize, usize)>, merge: bool, now: Instant) -> Result<bool, EditRefused>` | Applies `edits` (see `normalize`) as one edit: validated first, so a refusal leaves the text, the selection and the history as they were; then… |
 | `fn edit_hooks(&mut self, edit: impl FnOnce(&mut EditorHooks))` | Runs `edit` on the editor hooks, creating them if there were none and dropping them again if `edit` left every hook at its default. |
 | `fn effective_vertical_align(&self) -> VerticalAlign` | The vertical alignment in force: what was set, or `Center` for a single-line input (text in a field taller than its line sits in the middle, as in… |
 | `fn fit<'a>(&self, text: &'a str) -> &'a str` | `text` cut to what `room` allows, on a character boundary. |
@@ -1728,6 +1743,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn detach_collectible(&mut self, id: NodeId)` | Detaches a node from its parent and keeps it alive until it is collected. |
 | `fn dispatch(&mut self, root: NodeId, event: InputEvent, now: Instant) -> DispatchOutcome` | Handles one input event for a root and returns what the host must act on. |
 | `fn edit_state_layer(&mut self, id: NodeId, edit: impl FnOnce(&mut StateLayer))` | Edits `id`'s state layers through `edit` (given the existing ones, or fresh defaults, with which a node starts having any) and looks at them again… |
+| `fn edit_text_field(&mut self, field: NodeId, edits: &[(usize, usize, String)], selection: Option<(usize, usize)>, merge: bool) -> Result<bool, EditRefused>` | New: `TextFieldState::edit` on text input `field`, with the tree's own work after it: the caret is kept out of a fold and in view, its move is noted… |
 | `fn end_text_press(&mut self)` | Ends `text_press_pending`: the press has placed its caret, or placed none. |
 | `fn extend_static_selection(&mut self, key: Key) -> bool` | `extend_static_selection_by` by one character. |
 | `fn extend_static_selection_by(&mut self, key: Key, by_word: bool) -> bool` | Shift+Left, Shift+Right, Shift+Home or Shift+End in static text (`by_word`: with Ctrl, Left and Right move a word): moves the selection's focus end… |
@@ -2197,6 +2213,19 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `Near` |  |  |
 | `Far` |  |  |
 
+### EditError { #editerror }
+
+*enum.* Why a list of edits was refused.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html), [`Display`](https://doc.rust-lang.org/std/fmt/trait.Display.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `Inverted` | `{ index: usize, start: usize, end: usize }` | `start` is after `end`. |
+| `OutOfRange` | `{ index: usize, offset: usize, len: usize }` | An offset is past the end of the text. |
+| `NotBoundary` | `{ index: usize, offset: usize }` | An offset is inside a character. |
+| `Overlap` | `{ index: usize, other: usize }` | The edit overlaps another one (`other` is that edit's index in the list). |
+
 ### EditKind { #editkind }
 
 *enum.* What made an edit: transactions of one kind that merge are told apart from the others.
@@ -2211,6 +2240,19 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `Paste` |  | Several characters at once: a paste, or an input method's commit. |
 | `Cut` |  |  |
 | `Programmatic` |  | A change of the text with no key behind it. |
+
+### EditRefused { #editrefused }
+
+*enum.* Why `TextFieldState::edit` refused.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html), [`Display`](https://doc.rust-lang.org/std/fmt/trait.Display.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `Edits` | `(EditError)` | The edit list itself is wrong. |
+| `Selection` | `{ start: usize, end: usize, len: usize, boundary: bool }` | `selection` is not in the text the edits make: `(start, end)`, with the new text's length. |
+| `ReadOnly` |  | The text input is read only. |
+| `TooLong` | `{ chars: usize, max: usize }` | The result is longer than `max_length` characters. |
 
 ### FieldOverflow { #fieldoverflow }
 
@@ -3120,12 +3162,15 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Function | Description |
 | --- | --- |
 | `fn animations_started() -> u64` | The number of animations started so far (see `STARTED`). |
+| `fn apply_to(content: &str, splices: &[Splice]) -> String` | The text `splices` make of `content`. |
 | `fn box_outline(w: f64, h: f64, radii: [f64; 4], concave: [bool; 4], inset: f64) -> BezPath` | The outline of a `w` by `h` box, drawn `inset` inside its edges (a border's path is inset by half its width), with corner `radii` in the order… |
 | `fn ctrl_shortcut(letter: char, shift: bool) -> Option<InputEvent>` | Maps Ctrl plus a letter to the input event it means, if any. |
 | `fn fit_transform(view_box: Option<Rect>, width: f64, height: f64) -> Affine` | Returns the transform that scales and centers a view box into a width and height. |
 | `fn frame_block(size: (f32, f32), time: f32, scale: f32) -> [u8; 16]` | Returns the bytes of the per-frame shader uniform block for a size and time. |
 | `fn from_access_id(id: NodeId) -> NodeId` | Converts an accessibility node id back into a tree node id. |
+| `fn map_offset(splices: &[Splice], at: usize) -> usize` | Where byte `at` of the old text is after `splices` (from `normalize`) were applied: an offset at or before an edit's start stays before its text… |
 | `fn node_id_as_u64(id: NodeId) -> u64` | Returns a stable u64 for a node id. |
+| `fn normalize(content: &str, edits: &[(usize, usize, String)]) -> Result<Vec<Splice>, EditError>` | Checks `edits` (each `(start, end, text)`, offsets in `content`) and returns them as non-overlapping splices in ascending order, ready to be applied… |
 | `fn place(input: &PlaceInput) -> (f64, f64, Placement)` | Where a layer goes, as its top-left corner in window space, and the side it ended on. |
 | `fn shader_animations_pending() -> bool` | Whether any shader has a uniform animation running or waiting to start. |
 | `fn take_cancelled(owned: impl Fn(CompletionHandle) -> bool) -> Vec<CompletionHandle>` | Takes the cancelled-animation handles `owned` claims; the rest stay for their own window. |

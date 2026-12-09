@@ -16,7 +16,8 @@
 //!
 //! 1. the newest transaction is still open (an undo or redo, `clear` or a limit closes it);
 //! 2. the action is of the same [`EditKind`], and the kind merges (`Typing`, `Backspace`,
-//!    `Delete`; a `Paste`, a `Cut` and a `Programmatic` edit are always their own);
+//!    `Delete`; a `Paste` and a `Cut` are always their own, and so is a `Programmatic` edit
+//!    unless it asked to merge, `node.edit(..., group="merge")`, with a `Programmatic` one);
 //! 3. both are whitespace typing or neither is: a typed space, tab or line feed starts a
 //!    transaction of its own (a run of typed whitespace shares one), and the word typed after it
 //!    starts another. Backspace and Delete have no whitespace rule;
@@ -109,6 +110,9 @@ struct Action {
     opened: bool,
     /// The redo stack that first edit emptied, to give back if the edit is taken back.
     stash: Vec<Transaction>,
+    /// A `Programmatic` action that may join the newest transaction if it is one too (the same
+    /// rules as typing but for the kind and whitespace): `node.edit(..., group="merge")`.
+    merge: bool,
 }
 
 /// A text input's undo and redo stacks.
@@ -149,14 +153,25 @@ impl History {
     /// Starts an action of `kind` at `now`, with the selection `before` it. `whitespace`: it types
     /// whitespace (a typed space, tab or line feed).
     pub fn begin(&mut self, kind: EditKind, whitespace: bool, now: Instant, before: Sel) {
+        self.begin_merging(kind, now, before, false);
+        if let Some(action) = self.action.as_mut() {
+            action.whitespace = whitespace;
+        }
+    }
+
+    /// Starts an action of `kind` that is not whitespace typing; with `merge` a `Programmatic`
+    /// one may join the newest transaction (rules 1, 4 and 5 of the module docs, and that it is
+    /// `Programmatic` too), which no other kind of action but typing and deleting does.
+    pub fn begin_merging(&mut self, kind: EditKind, now: Instant, before: Sel, merge: bool) {
         self.action = Some(Action {
             kind,
-            whitespace,
+            whitespace: false,
             now,
             before,
             started: false,
             opened: false,
             stash: Vec::new(),
+            merge,
         });
     }
 
@@ -224,7 +239,7 @@ impl History {
             return false;
         };
         self.open
-            && action.kind.merges()
+            && (action.kind.merges() || (action.merge && action.kind == EditKind::Programmatic))
             && top.kind == action.kind
             && top.whitespace == action.whitespace
             && top.after == action.before
