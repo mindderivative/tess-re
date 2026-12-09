@@ -1,0 +1,36 @@
+# Manual, non-gating benchmark of the editor workload (counters, not timings): see "Counter benchmarks" in docs/contributing.md.
+name: Bench
+on:
+  workflow_dispatch:
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  HOME: /home/ubuntu
+  CARGO_HOME: /cache/cargo
+  # Renders on lavapipe (a software Vulkan adapter) on purpose: no warning in the logs.
+  TESS_RE_QUIET_SOFTWARE_ADAPTER: "1"
+defaults:
+  run:
+    shell: runuser -u ubuntu -- env HOME=/home/ubuntu bash -eo pipefail {0}
+jobs:
+  bench:
+    name: "Editor workload counters (release, lavapipe)"
+    runs-on: ubuntu-latest
+    container:
+      image: localhost/tess-ci:24.04
+      options: --memory=6g
+      volumes:
+        - /mnt/appdata/ci-cache/tess-re:/cache
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Hand the workspace to the unprivileged user and point target/ at the main cache
+        shell: bash
+        run: tools/ci_cache_dir.sh bench
+      - name: Run the benchmark
+        run: tools/with_adapter.sh lvp -- cargo test -p engine-render --test editor_bench --release -- --ignored --nocapture 2>&1 | tee bench.txt
+      - name: The BENCH lines
+        run: grep '^BENCH ' bench.txt

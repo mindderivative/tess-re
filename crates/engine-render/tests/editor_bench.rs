@@ -1,0 +1,451 @@
+//! A counter-based benchmark of the code-editor workload: one multiline text input of 400 lines
+//! of about 60 columns (one syntax span per word, scrollbar on, wrapped) in a 1100 x 700 window.
+//! It counts, it does not time: CI machines are noisy, but how many times text is shaped, how
+//! many glyphs go in the scene and how much of the window is damaged are the same on every run,
+//! so a change's effect shows exactly when two runs are compared (before and after, in a PR body).
+//!
+//! Three scenarios, each frame going through the app's own `WindowRenderer` (damage walk, scene,
+//! GPU) after the input and the follow step the window runs after an event:
+//!
+//! - `editor_keystroke`: the input is focused, 50 characters are typed through `Tree::dispatch`;
+//! - `editor_blink`: nothing but the caret's blink phase flips, 200 times;
+//! - `editor_scroll`: 100 wheel steps, and every tenth a caret move (arrow down).
+//!
+//! Every metric is one line, `BENCH <scenario> <metric> <value>`:
+//!
+//! - `frames`: frames drawn (a frame whose damage is `None` is skipped, as the app does, but
+//!   still counts and still contributes zero damage);
+//! - `shapes_per_frame`: layouts shaped per frame, `paint_shapes + field_builds` (the paint
+//!   cache's builds, plus every `build_field_layout`: the interactive memo's misses and any caller
+//!   shaping around it);
+//! - `paint_shapes_per_frame`, `field_builds_per_frame`: its two parts;
+//! - `memo_hits`: total answers of the interactive layout memo (`TextRenderer::field_layout`);
+//! - `glyphs_emitted_per_frame`: glyphs `draw_field` put in the scene (no visible-line culling is
+//!   counted: a field that culls drops this);
+//! - `display_span_maps_per_frame`: syntax-span offsets mapped to display offsets per paint;
+//! - `shaped_bytes_per_frame`: bytes of text given to the shaper per frame;
+//! - `damage_area_fraction_per_frame`: the mean over the frames of the damaged part of the
+//!   window (`Full` is 1, `None` is 0, `Rects` their area over the window's).
+//!
+//! The follow step is the engine-py one (`follow_caret`, the content extent, the caret's rect for
+//! the IME) run on the window renderer's own `TextRenderer`; the app's IME path shapes on a
+//! second, thread-local one, so its memo and counts are not in these numbers. The clock is
+//! synthetic (16 ms a frame), so nothing depends on wall time. It needs a GPU adapter (lavapipe
+//! in CI) because painting does: without one it prints a message and passes.
+//!
+//! `BENCH_LINES` (default 400) scales the text down for a quick run.
+//!
+//! `#[ignore]`d, run explicitly with `--release`:
+//! `cargo test -p engine-render --test editor_bench --release -- --ignored --nocapture`.
+
+use std::time::{Duration, Instant};
+
+use engine_core::{
+    InputEvent, Key, NodeId, NodeKind, PaintProperties, PropValue, ScrollDelta, ScrollProp, Show,
+    TextFieldState, Tree,
+};
+use engine_render::{Damage, TextCounters, TextPlacement, WindowRenderer};
+use peniko::Color;
+use peniko::kurbo::Point;
+use taffy::prelude::{AvailableSpace, Size, Style, length};
+
+mod support;
+
+const WIDTH: u16 = 1100;
+const HEIGHT: u16 = 700;
+const COLUMNS: usize = 60;
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const FRAME: Duration = Duration::from_millis(16);
+
+/// A small deterministic generator (the same text on every run and machine).
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+}
+
+/// `lines` lines of words of 2 to 8 letters up to `COLUMNS` columns, and one syntax span per word.
+fn source(lines: usize) -> (String, Vec<(std::ops::Range<usize>, Color)>) {
+    let palette = [
+        Color::from_rgba8(0xE0, 0x6C, 0x75, 0xFF),
+        Color::from_rgba8(0x98, 0xC3, 0x79, 0xFF),
+        Color::from_rgba8(0x61, 0xAF, 0xEF, 0xFF),
+        Color::from_rgba8(0xC6, 0x78, 0xDD, 0xFF),
+    ];
+    let mut rng = Lcg(0x5EED);
+    let mut text = String::new();
+    let mut spans = Vec::new();
+    for line in 0..lines {
+        if line > 0 {
+            text.push('\n');
+        }
+        let mut column = 0;
+        loop {
+            let len = 2 + (rng.next() % 7) as usize;
+            if column + len > COLUMNS {
+                break;
+            }
+            if column > 0 {
+                text.push(' ');
+                column += 1;
+            }
+            let start = text.len();
+            for _ in 0..len {
+                text.push((b'a' + (rng.next() % 26) as u8) as char);
+            }
+            column += len;
+            spans.push((start..text.len(), palette[(rng.next() % 4) as usize]));
+        }
+    }
+    (text, spans)
+}
+
+/// One window: the input, its renderer, and a stand-in swapchain image.
+struct Rig<'a> {
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+    renderer: WindowRenderer,
+    image: wgpu::Texture,
+    view: wgpu::TextureView,
+    tree: Tree,
+    root: NodeId,
+    field: NodeId,
+    start: Instant,
+    frames: u32,
+}
+
+/// What a scenario measured.
+#[derive(Default)]
+struct Measured {
+    frames: u32,
+    counters: TextCounters,
+    damage: f64,
+}
+
+impl<'a> Rig<'a> {
+    fn new(device: &'a wgpu::Device, queue: &'a wgpu::Queue, lines: usize) -> Self {
+        let image = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("editor bench swapchain image"),
+            size: wgpu::Extent3d {
+                width: u32::from(WIDTH),
+                height: u32::from(HEIGHT),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = image.create_view(&wgpu::TextureViewDescriptor::default());
+        let renderer = WindowRenderer::new(
+            device,
+            queue,
+            FORMAT,
+            u32::from(WIDTH),
+            u32::from(HEIGHT),
+            true,
+        );
+        let mut tree = Tree::new();
+        let root = tree.insert(
+            NodeKind::Container,
+            Style {
+                size: Size {
+                    width: length(f32::from(WIDTH)),
+                    height: length(f32::from(HEIGHT)),
+                },
+                ..Default::default()
+            },
+            PaintProperties::new(Color::from_rgba8(0x1C, 0x1B, 0x1F, 0xFF), 0.0, 1.0),
+        );
+        let (content, spans) = source(lines);
+        let middle = content
+            .match_indices('\n')
+            .nth(lines / 2)
+            .map_or(0, |(at, _)| at + 1);
+        let mut state = TextFieldState::new(content, "Roboto", 400.0, 14.0);
+        state.multiline = true;
+        state.wrap = Some(true);
+        state.text_tint = engine_core::Animated::new(Color::from_rgba8(0xEE, 0xEE, 0xEE, 0xFF));
+        state.syntax_spans = spans;
+        state.cursor = middle;
+        state.bar.settings.set(
+            ScrollProp::Show,
+            Some(PropValue::Choice(Show::Always.index())),
+        );
+        let field = tree.insert(
+            NodeKind::TextField(Box::new(state)),
+            support::placed(
+                20.0,
+                20.0,
+                f32::from(WIDTH) - 40.0,
+                f32::from(HEIGHT) - 40.0,
+            ),
+            PaintProperties::new(Color::from_rgba8(0x25, 0x24, 0x29, 0xFF), 0.0, 1.0),
+        );
+        tree.add_child(root, field);
+        tree.set_focus_to(field);
+        let mut rig = Self {
+            device,
+            queue,
+            renderer,
+            image,
+            view,
+            tree,
+            root,
+            field,
+            start: Instant::now(),
+            frames: 0,
+        };
+        // Layout, the follow step (the caret into view, the bar's extent) and two frames: the
+        // first is a full draw, and nothing of the setup is in a scenario's numbers.
+        rig.layout();
+        rig.follow();
+        rig.frame();
+        rig.frame();
+        rig
+    }
+
+    fn now(&self) -> Instant {
+        self.start + FRAME * self.frames
+    }
+
+    fn layout(&mut self) {
+        self.tree.compute_layout(
+            self.root,
+            Size {
+                width: AvailableSpace::Definite(f32::from(WIDTH)),
+                height: AvailableSpace::Definite(f32::from(HEIGHT)),
+            },
+        );
+    }
+
+    /// What the window does after an event and before a frame (`follow_fields`, then the IME's
+    /// caret rect): the caret into view, the scrollbar's extent, the caret's box.
+    fn follow(&mut self) {
+        let id = self.field;
+        let layout = self.tree.layout(id);
+        let viewport = (layout.size.width, layout.size.height);
+        let at = TextPlacement {
+            x: 0.0,
+            y: 0.0,
+            max_width: viewport.0,
+            color: Color::TRANSPARENT,
+            box_height: Some(viewport.1),
+        };
+        let (scroll, extent) = {
+            let NodeKind::TextField(state) = &self.tree.get(id).unwrap().kind else {
+                unreachable!()
+            };
+            let text = self.renderer.text();
+            let scroll = text.follow_caret(state, viewport);
+            let extent = text.field_content_extent(state, viewport);
+            text.field_caret_rect(state, at);
+            (scroll, extent)
+        };
+        if let Some((horizontal, vertical, stamp)) = scroll {
+            self.tree
+                .set_text_field_scroll(id, horizontal, vertical, stamp);
+        }
+        if let Some((extent, stamp)) = extent {
+            self.tree.set_text_field_extent(id, extent, stamp);
+        }
+    }
+
+    /// One frame as the app runs it, returning the damaged part of the window.
+    fn frame(&mut self) -> f64 {
+        self.frames += 1;
+        self.tree.tick_all(self.now());
+        self.layout();
+        let (width, height) = (WIDTH, HEIGHT);
+        let damage = self.renderer.prepare(
+            &self.tree,
+            self.root,
+            width,
+            height,
+            true,
+            self.device,
+            self.queue,
+        );
+        let fraction = match &damage {
+            Damage::None => 0.0,
+            Damage::Full => 1.0,
+            Damage::Rects(rects) => {
+                rects.iter().map(|r| r.area()).sum::<f64>() / (f64::from(WIDTH) * f64::from(HEIGHT))
+            }
+        };
+        if !matches!(damage, Damage::None) {
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+            self.renderer.draw(
+                &self.tree,
+                self.root,
+                width,
+                height,
+                &damage,
+                self.device,
+                self.queue,
+                &mut encoder,
+                &self.image,
+                &self.view,
+            );
+            self.queue.submit([encoder.finish()]);
+            self.device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("device poll failed");
+        }
+        fraction
+    }
+
+    fn dispatch(&mut self, event: InputEvent) {
+        let now = self.now();
+        self.tree.dispatch(self.root, event, now);
+    }
+
+    /// Runs `steps` frames, each after `step(rig, i)` (the input), and the follow step; returns
+    /// what the text renderer counted and the damage, over those frames only.
+    fn measure(&mut self, steps: usize, mut step: impl FnMut(&mut Self, usize)) -> Measured {
+        let before = self.renderer.text().counters();
+        let mut damage = 0.0;
+        for i in 0..steps {
+            step(self, i);
+            self.follow();
+            damage += self.frame();
+        }
+        let after = self.renderer.text().counters();
+        Measured {
+            frames: u32::try_from(steps).unwrap(),
+            counters: TextCounters {
+                paint_shapes: after.paint_shapes - before.paint_shapes,
+                field_shapes: after.field_shapes - before.field_shapes,
+                field_memo_hits: after.field_memo_hits - before.field_memo_hits,
+                field_builds: after.field_builds - before.field_builds,
+                shaped_bytes: after.shaped_bytes - before.shaped_bytes,
+                glyphs_emitted: after.glyphs_emitted - before.glyphs_emitted,
+                display_span_maps: after.display_span_maps - before.display_span_maps,
+            },
+            damage,
+        }
+    }
+}
+
+fn report(scenario: &str, m: &Measured) {
+    let frames = f64::from(m.frames);
+    let c = &m.counters;
+    let per = |n: u64| n as f64 / frames;
+    let line = |metric: &str, value: String| println!("BENCH {scenario} {metric} {value}");
+    line("frames", m.frames.to_string());
+    line(
+        "shapes_per_frame",
+        format!("{:.3}", per(c.paint_shapes + c.field_builds)),
+    );
+    line(
+        "paint_shapes_per_frame",
+        format!("{:.3}", per(c.paint_shapes)),
+    );
+    line(
+        "field_builds_per_frame",
+        format!("{:.3}", per(c.field_builds)),
+    );
+    line("memo_hits", c.field_memo_hits.to_string());
+    line(
+        "glyphs_emitted_per_frame",
+        format!("{:.1}", per(c.glyphs_emitted)),
+    );
+    line(
+        "display_span_maps_per_frame",
+        format!("{:.1}", per(c.display_span_maps)),
+    );
+    line(
+        "shaped_bytes_per_frame",
+        format!("{:.1}", per(c.shaped_bytes)),
+    );
+    line(
+        "damage_area_fraction_per_frame",
+        format!("{:.5}", m.damage / frames),
+    );
+}
+
+fn lines() -> usize {
+    std::env::var("BENCH_LINES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(400)
+}
+
+/// The device, or `None` (with a message) where there is no adapter.
+fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
+    let found = pollster::block_on(wgpu::Instance::default().request_adapter(
+        &wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::default(),
+            force_fallback_adapter: std::env::var_os("TESS_RE_TEST_FORCE_FALLBACK").is_some(),
+            apply_limit_buckets: false,
+            compatible_surface: None,
+        },
+    ));
+    if found.is_err() {
+        eprintln!("editor_bench: no wgpu adapter available, skipping");
+        return None;
+    }
+    Some(pollster::block_on(support::device("editor bench device")))
+}
+
+#[test]
+#[ignore = "counter benchmark -- run with: cargo test -p engine-render --test editor_bench \
+            --release -- --ignored --nocapture"]
+fn editor_bench() {
+    let Some((device, queue)) = device() else {
+        return;
+    };
+    let lines = lines();
+    let info = device.adapter_info();
+    println!(
+        "adapter: {} ({:?}, {:?}), {WIDTH}x{HEIGHT}, {lines} lines",
+        info.name, info.device_type, info.backend
+    );
+
+    // editor_keystroke: 50 characters typed.
+    let mut rig = Rig::new(&device, &queue, lines);
+    let m = rig.measure(50, |rig, i| {
+        let letter = char::from(b'a' + (i % 26) as u8);
+        rig.dispatch(InputEvent::TextInput(letter.to_string()));
+    });
+    report("editor_keystroke", &m);
+
+    // editor_blink: the caret's phase flips, nothing else.
+    let mut rig = Rig::new(&device, &queue, lines);
+    let field = rig.field;
+    let m = rig.measure(200, |rig, i| {
+        if let NodeKind::TextField(state) = &mut rig.tree.get_mut(field).unwrap().kind {
+            state.caret_on = i % 2 == 1;
+        }
+    });
+    report("editor_blink", &m);
+
+    // editor_scroll: 100 wheel steps over the input; every tenth moves the caret.
+    let mut rig = Rig::new(&device, &queue, lines);
+    let over = Point::new(f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 2.0);
+    let m = rig.measure(100, |rig, i| {
+        if i % 10 == 9 {
+            rig.dispatch(InputEvent::KeyPressed {
+                key: Key::ArrowDown,
+                shift: false,
+            });
+        } else {
+            rig.dispatch(InputEvent::Scroll {
+                delta: ScrollDelta::Pixels(0.0, -40.0),
+                position: over,
+            });
+        }
+    });
+    report("editor_scroll", &m);
+}

@@ -3490,6 +3490,22 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `height` | `u32` |  |
 | `rgba` | `Vec<u8>` |  |
 
+### TextCounters { #textcounters }
+
+*struct.* Plain event counts of a `TextRenderer`, since it was made: how much text work it did.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `paint_shapes` | `u64` | Layouts `shaped_layout` built (the per-node paint cache missed): text nodes and `draw_field`. |
+| `field_shapes` | `u64` | Layouts the interactive paths' memo (`field_layout`) built: it missed. |
+| `field_memo_hits` | `u64` | Times that memo answered from a layout it had. |
+| `field_builds` | `u64` | Every `build_field_layout` run: the memo's misses and any caller that shapes around it. |
+| `shaped_bytes` | `u64` | Bytes of text given to `shaped_layout` and `build_field_layout` to shape. |
+| `glyphs_emitted` | `u64` | Glyphs `draw_field` put in the scene (every glyph of every line: no culling counts). |
+| `display_span_maps` | `u64` | Offsets `draw_field` mapped to display offsets for syntax spans (two per span per paint). |
+
 ### TextPlacement { #textplacement }
 
 *struct.* Where and how wide to draw one text node.
@@ -3513,6 +3529,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | Method | Description |
 | --- | --- |
 | `fn access_lines(&mut self, node_id: NodeId, state: &TextState, at: TextPlacement) -> Vec<AccessLine>` | The shown lines of a static text node, with where each character sits, for its accessibility runs. |
+| `fn counters(&self) -> TextCounters` | The text work done so far, as plain counts (see `TextCounters`). |
 | `fn draw(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TextState, at: TextPlacement, node_id: NodeId)` | Shapes and wraps a text node's content and draws its glyphs into the scene. |
 | `fn draw_field(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TextFieldState, at: TextPlacement, show_caret: bool, node_id: NodeId)` | Draws an editable text field, including its selection and optionally its caret. |
 | `fn draw_field_with(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TextFieldState, at: TextPlacement, show_caret: bool, node_id: NodeId, colors: FieldColors)` | `draw_field` with the placeholder, caret and selection colors given, for a field whose colors the window's scheme decides… |

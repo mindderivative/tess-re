@@ -165,6 +165,30 @@ Every real engine capability has its own headless, GPU-backed pixel test
 under `crates/engine-render/tests/`, proving it actually paints what it
 claims to, not just that the code compiles.
 
+## Counter benchmarks for the editor workload
+
+Timings on a shared CI machine are noise; counts are not. `crates/engine-render/tests/editor_bench.rs` drives a 400-line, 60-column multiline text input (a syntax span per word, scrollbar on, 1100 x 700 window) through the app's own `WindowRenderer` and prints how much work it did, so a performance PR can show exact before and after numbers. It asserts nothing and is `#[ignore]`d. `TextRenderer::counters()` (always on, one integer add per event) is where the text numbers come from.
+
+Run it from the **Bench** workflow (`.forgejo/workflows/bench.yml`, `workflow_dispatch` only: Actions tab, "Bench", Run workflow on the branch; it never runs on a push or a pull request and gates nothing), or locally with a GPU adapter (lavapipe is enough) and the owner's CPU cap:
+
+```bash
+tools/with_adapter.sh lvp -- cargo test -p engine-render --test editor_bench --release -- --ignored --nocapture 2>&1 | grep '^BENCH '
+```
+
+`BENCH_LINES=40` scales the text down for a quick try. The workflow's last step prints only the `BENCH` lines; read them in the job log (or by the REST log endpoint) and paste the lines of the base commit and of the branch into the PR body. Each line is `BENCH <scenario> <metric> <value>`; the scenarios are `editor_keystroke` (50 typed characters), `editor_blink` (200 caret blink flips) and `editor_scroll` (100 wheel steps, every tenth a caret move), each with a frame drawn after every step:
+
+| Metric | Meaning |
+|---|---|
+| `frames` | frames in the scenario |
+| `shapes_per_frame` | layouts shaped per frame: the paint cache's builds plus every `build_field_layout` (the layout memo's misses and anything shaping around it); `paint_shapes_per_frame` and `field_builds_per_frame` are its parts |
+| `memo_hits` | total answers of the interactive layout memo (`field_layout`) |
+| `glyphs_emitted_per_frame` | glyphs `draw_field` put in the scene (a field that culls to the visible lines lowers it) |
+| `display_span_maps_per_frame` | syntax-span offsets mapped to display offsets per paint (two per span) |
+| `shaped_bytes_per_frame` | bytes of text handed to the shaper per frame |
+| `damage_area_fraction_per_frame` | mean damaged part of the window per frame (`Full` is 1, no change is 0) |
+
+They are deterministic: same code, same numbers, on any machine (the text is generated from a fixed seed and the clock is synthetic). The follow step the window runs after each event is included, on the window renderer's own `TextRenderer`; the app's IME path shapes on a second, thread-local one, which these numbers do not count. Without a GPU adapter the test prints a message and passes.
+
 ## Live tests that touch the desktop
 
 **Safety first.** `tests/conftest.py` keeps a test run away from your real session: on Linux, unless

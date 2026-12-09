@@ -476,6 +476,27 @@ fn build_text_layout(
     layout
 }
 
+/// Plain event counts of a `TextRenderer`, since it was made: how much text work it did. They are
+/// deterministic (unlike timings), so a benchmark can compare them exactly before and after a
+/// change. Read with [`TextRenderer::counters`]; counting costs one integer add per event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextCounters {
+    /// Layouts `shaped_layout` built (the per-node paint cache missed): text nodes and `draw_field`.
+    pub paint_shapes: u64,
+    /// Layouts the interactive paths' memo (`field_layout`) built: it missed.
+    pub field_shapes: u64,
+    /// Times that memo answered from a layout it had.
+    pub field_memo_hits: u64,
+    /// Every `build_field_layout` run: the memo's misses and any caller that shapes around it.
+    pub field_builds: u64,
+    /// Bytes of text given to `shaped_layout` and `build_field_layout` to shape.
+    pub shaped_bytes: u64,
+    /// Glyphs `draw_field` put in the scene (every glyph of every line: no culling counts).
+    pub glyphs_emitted: u64,
+    /// Offsets `draw_field` mapped to display offsets for syntax spans (two per span per paint).
+    pub display_span_maps: u64,
+}
+
 /// Owns `parley`'s font/layout state across frames -- font discovery and
 /// registration are real, one-time costs that shouldn't repeat every
 /// frame the way shaping itself reasonably can, so this is built once
@@ -517,9 +538,18 @@ pub struct TextRenderer {
     field_layouts: Vec<FieldLayoutEntry>,
     /// The most `field_layouts` may hold, in bytes (see `field_layout_bytes`).
     field_layout_cap: usize,
-    /// How many layouts `field_layout` really shaped, for tests.
-    #[cfg(test)]
+    /// How many layouts `field_layout` really shaped (its memo missed).
     field_shapes: u64,
+    /// How many times `field_layout` was answered from its memo.
+    field_memo_hits: u64,
+    /// How many times `build_field_layout` ran, from the memo or around it.
+    field_builds: u64,
+    /// The bytes of text every shaping (`shaped_layout`, `build_field_layout`) was given.
+    shaped_bytes: u64,
+    /// The glyphs `draw_field_with` put in the scene.
+    glyphs_emitted: u64,
+    /// The offsets `draw_field_with` mapped to display offsets for syntax spans (two per span).
+    display_span_maps: u64,
     /// The accessibility lines last made for a node, with what they were made
     /// from (the layout's `built` and the placement), so an unchanged node is
     /// not walked again on every accessibility refresh.
@@ -607,8 +637,12 @@ impl TextRenderer {
             shapes: 0,
             field_layouts: Vec::new(),
             field_layout_cap: FIELD_LAYOUT_MEMO_BYTES,
-            #[cfg(test)]
             field_shapes: 0,
+            field_memo_hits: 0,
+            field_builds: 0,
+            shaped_bytes: 0,
+            glyphs_emitted: 0,
+            display_span_maps: 0,
             access_cache: HashMap::new(),
             access_builds: 0,
             monospace_cell_cache: HashMap::new(),
@@ -653,6 +687,20 @@ impl TextRenderer {
 
     pub fn glyph_cache(&self) -> bool {
         self.glyph_cache
+    }
+
+    /// The text work done so far, as plain counts (see [`TextCounters`]). Read-only; for
+    /// benchmarks (`tests/editor_bench.rs`), which subtract two readings to count a span of work.
+    pub fn counters(&self) -> TextCounters {
+        TextCounters {
+            paint_shapes: self.shapes,
+            field_shapes: self.field_shapes,
+            field_memo_hits: self.field_memo_hits,
+            field_builds: self.field_builds,
+            shaped_bytes: self.shaped_bytes,
+            glyphs_emitted: self.glyphs_emitted,
+            display_span_maps: self.display_span_maps,
+        }
     }
 
     /// M86: registers any fonts added to the process-global registry
@@ -805,8 +853,12 @@ impl TextRenderer {
             shapes,
             field_layouts: _,
             field_layout_cap: _,
-            #[cfg(test)]
-                field_shapes: _,
+            field_shapes: _,
+            field_memo_hits: _,
+            field_builds: _,
+            shaped_bytes,
+            glyphs_emitted: _,
+            display_span_maps: _,
             access_cache: _,
             access_builds: _,
             line_cache: _,
@@ -819,6 +871,7 @@ impl TextRenderer {
         } = self;
         if stale {
             *shapes += 1;
+            *shaped_bytes += content.len() as u64;
             let font = FontSpec {
                 family: font_family,
                 weight: font_weight,
@@ -1206,6 +1259,8 @@ impl TextRenderer {
         max_width: f32,
         spans: &[TextSpan],
     ) -> parley::Layout<[u8; 4]> {
+        self.field_builds += 1;
+        self.shaped_bytes += content.len() as u64;
         let mut builder = self
             .layout_cx
             .ranged_builder(&mut self.font_cx, content, 1.0, true);
@@ -1271,15 +1326,13 @@ impl TextRenderer {
                 && e.content == content
         });
         if let Some(at) = hit {
+            self.field_memo_hits += 1;
             let entry = self.field_layouts.remove(at);
             let layout = Arc::clone(&entry.layout);
             self.field_layouts.insert(0, entry);
             return layout;
         }
-        #[cfg(test)]
-        {
-            self.field_shapes += 1;
-        }
+        self.field_shapes += 1;
         let layout = Arc::new(self.build_field_layout(
             content,
             font_family,
@@ -1737,6 +1790,8 @@ impl TextRenderer {
             .map(|(range, color)| (to_display(range.start)..to_display(range.end), *color))
             .collect();
 
+        self.display_span_maps += 2 * display_spans.len() as u64;
+
         // M95: an empty field shows its placeholder instead, in its own
         // color, with the caret at its start.
         let showing_placeholder =
@@ -1816,6 +1871,7 @@ impl TextRenderer {
         // so this stays keyed on `cursor_for_layout` unconditionally --
         // `state.cursor` itself, remapped through `to_display_offset`
         // whenever whitespace substitution is active (M31 Phase 3).
+        let mut emitted: u64 = 0;
         let mut selected_rects: Vec<(usize, Rect)> = Vec::new();
         if let Some(anchor) = anchor_for_layout
             && anchor != cursor_for_layout
@@ -1876,6 +1932,7 @@ impl TextRenderer {
                 let mut batch: Vec<glifo::Glyph> = Vec::new();
                 let mut batch_color = text_color;
                 for g in glyph_run.positioned_glyphs() {
+                    emitted += 1;
                     let color = match selection_foreground {
                         Some(foreground)
                             if glyph_selected(&selected_rects, line_index, g.x, g.advance) =>
@@ -1986,6 +2043,7 @@ impl TextRenderer {
             scene.set_paint(colors.caret);
             scene.fill_path(&rect.to_path(0.1));
         }
+        self.glyphs_emitted += emitted;
     }
 
     /// 0.5.6 (#165): the layout a field paints, built without drawing, and a

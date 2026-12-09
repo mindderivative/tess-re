@@ -62,7 +62,9 @@ pub use present::{
 pub use profile::{FrameProfile, KindCost, NodeCost, SLOWEST as PROFILE_SLOWEST};
 pub use shader_pass::{ShaderPasses, ShaderTextures};
 pub use snapshot::{Snapshot, snapshot, snapshot_with};
-pub use text::{FieldColors, FontSpec, MONOSPACE_FONT_FAMILY, TextPlacement, TextRenderer};
+pub use text::{
+    FieldColors, FontSpec, MONOSPACE_FONT_FAMILY, TextCounters, TextPlacement, TextRenderer,
+};
 pub use window_renderer::WindowRenderer;
 
 /// MD3 seed-adjacent purple (#6750A4) -- an arbitrary but deliberate
