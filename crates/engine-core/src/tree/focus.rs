@@ -1,7 +1,52 @@
 //! Hit-testing, hover, press, focus movement, activation, and pointer capture.
 
+use std::cell::{Cell, RefCell};
+
 use super::*;
 use crate::HitShape;
+
+/// How many hit-test walks' answers a tree keeps: the window's, and a few layers' (a modal
+/// layer's content is a root of its own).
+const HIT_CACHE_SLOTS: usize = 4;
+
+/// What hit testing counts, and the answers it keeps (`Tree::hit_test_local`).
+#[derive(Default)]
+pub(super) struct HitTesting {
+    visits: Cell<u64>,
+    walks: Cell<u64>,
+    reused: Cell<u64>,
+    cache: RefCell<HitCache>,
+}
+
+/// The answers of the last few walks, valid for one `(node revision, layout epoch)`.
+#[derive(Default)]
+struct HitCache {
+    stamp: (u64, u64),
+    slots: [Option<HitSlot>; HIT_CACHE_SLOTS],
+    /// The slot the next answer goes in (the oldest one).
+    next: usize,
+}
+
+/// One walk's question (the root, the point's bits) and its answer.
+struct HitSlot {
+    root: NodeId,
+    x: u64,
+    y: u64,
+    hit: Option<(NodeId, Point)>,
+}
+
+/// `point` (in the space `composed` maps a node's local space into) in that node's local
+/// space. A transform that is a plain translation, which is nearly every node, is undone by
+/// a subtraction: the same two numbers `composed.inverse() * point` gives, without
+/// the inverse.
+fn to_local(composed: Affine, point: Point) -> Point {
+    let [a, b, c, d, e, f] = composed.as_coeffs();
+    if a == 1.0 && b == 0.0 && c == 0.0 && d == 1.0 {
+        Point::new(point.x - e, point.y - f)
+    } else {
+        composed.inverse() * point
+    }
+}
 
 impl Tree {
     pub fn focused(&self) -> Option<NodeId> {
@@ -40,8 +85,13 @@ impl Tree {
     /// set (`Tree::set_canvas_content`) overrides the rect test below
     /// for that node only, per §11.10's own text; a `Canvas` with none
     /// (or any other `NodeKind`) keeps the ordinary rect test.
+    ///
+    /// Several parts of one pointer event ask the same question (hover, the
+    /// listener target, the text cursor, the pointer shape), so the answer to a
+    /// walk is kept for as long as nothing it read has changed (see
+    /// `hit_test_local`).
     pub fn hit_test(&self, root: NodeId, point: Point) -> Option<NodeId> {
-        self.hit_test_at(root, point, Affine::IDENTITY)
+        self.hit_test_local(root, point)
             .map(|(id, _local_point)| id)
     }
 
@@ -54,19 +104,74 @@ impl Tree {
     /// rect/custom-hit-test containment check but never exposed before
     /// this. Reuses `hit_test_at`'s own composition math verbatim, not a
     /// second way of computing it.
+    ///
+    /// The answer is reused by the next call for the same root and point while no node
+    /// has been reached mutably (`Nodes::revision`) and no layout has run
+    /// (`layout_epoch`): those are everything a walk reads. Any write, even one that
+    /// changes nothing, drops it, so a reused answer is never a stale one.
     pub fn hit_test_local(&self, root: NodeId, point: Point) -> Option<(NodeId, Point)> {
-        self.hit_test_at(root, point, Affine::IDENTITY)
+        let stamp = (self.nodes.revision(), self.layout_epoch);
+        let (x, y) = (point.x.to_bits(), point.y.to_bits());
+        {
+            let mut cache = self.hit.cache.borrow_mut();
+            if cache.stamp == stamp {
+                if let Some(slot) = cache
+                    .slots
+                    .iter()
+                    .flatten()
+                    .find(|slot| slot.root == root && slot.x == x && slot.y == y)
+                {
+                    self.hit.reused.set(self.hit.reused.get() + 1);
+                    return slot.hit;
+                }
+            } else {
+                *cache = HitCache {
+                    stamp,
+                    ..HitCache::default()
+                };
+            }
+        }
+        self.hit.walks.set(self.hit.walks.get() + 1);
+        let hit = self.hit_test_at(root, point, Affine::IDENTITY);
+        let mut cache = self.hit.cache.borrow_mut();
+        let next = cache.next;
+        cache.slots[next] = Some(HitSlot { root, x, y, hit });
+        cache.next = (next + 1) % HIT_CACHE_SLOTS;
+        hit
+    }
+
+    /// How many nodes hit-test walks have entered, in total. Differences of it around an
+    /// input event are what that event's hit testing cost.
+    pub fn hit_test_visits(&self) -> u64 {
+        self.hit.visits.get()
+    }
+
+    /// How many hit-test walks have run, in total, not counting the ones answered from
+    /// the kept answer of an earlier walk (`hit_test_reused`).
+    pub fn hit_test_walks(&self) -> u64 {
+        self.hit.walks.get()
+    }
+
+    /// How many hit tests were answered from an earlier walk, in total.
+    pub fn hit_test_reused(&self) -> u64 {
+        self.hit.reused.get()
     }
 
     /// See `hit_test`'s own doc comment for the composition formula and
     /// why it has to match `draw_own`'s exactly. `parent_transform` is
     /// the caller's already-composed transform for `id`'s *parent*.
+    ///
+    /// A node that clips its children shows them only inside its own (rounded) box, so
+    /// the walk does not enter a clipping node's children at all when the point is
+    /// outside that box. A node that does not clip is never skipped by its own bounds:
+    /// its children may overflow it.
     pub(super) fn hit_test_at(
         &self,
         id: NodeId,
         point: Point,
         parent_transform: Affine,
     ) -> Option<(NodeId, Point)> {
+        self.hit.visits.set(self.hit.visits.get() + 1);
         let node = self.nodes.get(id)?;
         if !node.visible {
             return None;
@@ -87,15 +192,20 @@ impl Tree {
         // rect default and any `CustomHitTest` below test against this
         // same local point, exactly the local-space coordinates
         // `draw_own` draws into under the identical `composed`
-        // transform (M5 Phase 1).
-        let local_point = composed.inverse() * point;
+        // transform (M5 Phase 1). Taken once, and only when the clip test or the
+        // node's own test below needs it.
+        let clips = node.clips_children();
+        let claims = node.hit_testable != Some(false);
+        let local_point = (clips || claims).then(|| to_local(composed, point));
 
         // A node that clips its children shows them only inside its own
         // (rounded) box, so a point outside it reaches none of its
         // descendants, however far they overflow. Each clipping ancestor
         // is tested in its own space as the walk descends, so nested
         // clips and transforms compose with no clip rect carried down.
-        if !node.clips_children() || region::clip_contains(node, layout, local_point) {
+        let children_visible =
+            !clips || local_point.is_some_and(|local| region::clip_contains(node, layout, local));
+        if children_visible && !node.children.is_empty() {
             for &child in self.children_in_paint_order(id).iter().rev() {
                 if let Some(hit) = self.hit_test_at(child, point, composed) {
                     return Some(hit);
@@ -103,51 +213,55 @@ impl Tree {
             }
         }
 
-        // 0.5.1 (#53): a canvas's painter coordinates start at its padding,
-        // and a custom hit shape is in those coordinates.
-        let painter_point = {
-            let pad = layout.padding;
-            local_point - peniko::kurbo::Vec2::new(f64::from(pad.left), f64::from(pad.top))
-        };
-
         // M30 Phase 5 Step 1 (§5, §7): `Node::hit_testable`'s own real
-        // opt-out, checked before the per-`NodeKind` match below --
-        // `false` short-circuits straight to "no hit" here exactly the
+        // opt-out -- `false` short-circuits straight to "no hit" here exactly the
         // way `NodeKind::Text` already does unconditionally,
         // generalized to any node a caller has explicitly opted out
         // (children were already checked above, so this only ever
         // affects whether *this* node itself claims the point).
-        let hit = if node.hit_testable == Some(false) {
-            false
-        } else {
-            match &node.kind {
-                NodeKind::Canvas(state) => match &state.hit_test {
-                    Some(CustomHitTest::Circle { cx, cy, radius }) => {
-                        (painter_point - Point::new(*cx, *cy)).hypot() <= *radius
+        let local_point = local_point.filter(|_| claims)?;
+        self.claims_point(node, layout, local_point)
+            .then_some((id, local_point))
+    }
+
+    /// Whether `node`, laid out as `layout`, claims `local_point` (a point in its own
+    /// space) by its own shape: its box, a canvas's custom hit shape, a painted path.
+    pub(super) fn claims_point(&self, node: &Node, layout: &Layout, local_point: Point) -> bool {
+        match &node.kind {
+            NodeKind::Canvas(state) => match &state.hit_test {
+                Some(hit_test) => {
+                    // 0.5.1 (#53): a canvas's painter coordinates start at its padding,
+                    // and a custom hit shape is in those coordinates.
+                    let pad = layout.padding;
+                    let painter_point = local_point
+                        - peniko::kurbo::Vec2::new(f64::from(pad.left), f64::from(pad.top));
+                    match hit_test {
+                        CustomHitTest::Circle { cx, cy, radius } => {
+                            (painter_point - Point::new(*cx, *cy)).hypot() <= *radius
+                        }
+                        CustomHitTest::Path { path, tolerance } => {
+                            path.segments()
+                                .map(|seg| seg.nearest(painter_point, 0.1).distance_sq)
+                                .fold(f64::INFINITY, f64::min)
+                                .sqrt()
+                                <= *tolerance
+                        }
                     }
-                    Some(CustomHitTest::Path { path, tolerance }) => {
-                        path.segments()
-                            .map(|seg| seg.nearest(painter_point, 0.1).distance_sq)
-                            .fold(f64::INFINITY, f64::min)
-                            .sqrt()
-                            <= *tolerance
-                    }
-                    None => region::shape_contains(&node.paint, layout, local_point),
-                },
-                // 0.6.11 (P2): a text label claims a hit like any other node
-                // (a tooltip on a label needs it). Before, a bare `Text` never
-                // did, unless selectable or a link. Hover and enter/leave see it
-                // now; a press still goes to the label's ancestor (`press_target`),
-                // so a button's centered label does not take the button's clicks.
-                NodeKind::Text(_) => rect_contains(layout, local_point),
-                // 0.5.9 (#236): a path that opts in is hit by what it paints.
-                NodeKind::Path(state) if state.hit_shape == HitShape::Painted => {
-                    region::painted_contains(node, layout, local_point)
                 }
-                _ => region::shape_contains(&node.paint, layout, local_point),
+                None => region::shape_contains(&node.paint, layout, local_point),
+            },
+            // 0.6.11 (P2): a text label claims a hit like any other node
+            // (a tooltip on a label needs it). Before, a bare `Text` never
+            // did, unless selectable or a link. Hover and enter/leave see it
+            // now; a press still goes to the label's ancestor (`press_target`),
+            // so a button's centered label does not take the button's clicks.
+            NodeKind::Text(_) => rect_contains(layout, local_point),
+            // 0.5.9 (#236): a path that opts in is hit by what it paints.
+            NodeKind::Path(state) if state.hit_shape == HitShape::Painted => {
+                region::painted_contains(node, layout, local_point)
             }
-        };
-        hit.then_some((id, local_point))
+            _ => region::shape_contains(&node.paint, layout, local_point),
+        }
     }
 
     /// 0.6.11 (P2): the node a press on `hit` lands on. A bare `text` label is hit (so it is

@@ -31,8 +31,36 @@ impl Tree {
         );
         let before = self.focused_caret();
         // New: a text input with a history records what this event edits as one action.
-        let recording = self.begin_history_action(&event, now);
-        if let Some(field) = self.focused {
+        // An event that cannot edit text opens no action (it would end with nothing recorded
+        // and change nothing), and so does not reach the input mutably: a pointer move over a
+        // focused input must not count as a change of the tree.
+        let recording = if matches!(
+            event,
+            InputEvent::PointerMoved { .. }
+                | InputEvent::PointerLeft
+                | InputEvent::PointerReleased { .. }
+                | InputEvent::Scroll { .. }
+        ) {
+            None
+        } else {
+            self.begin_history_action(&event, now)
+        };
+        // Only a field with something to reset is reached mutably: a pointer move over a
+        // focused input must not count as a change of the tree (hit tests and the damage
+        // walk read that), and writing the values it already has would.
+        let resets = |kind: Option<&NodeKind>| match kind {
+            Some(NodeKind::TextField(state)) => {
+                state.last_inserted.is_some()
+                    || (restart_blink && (!state.caret_on || state.caret_epoch.is_some()))
+            }
+            Some(NodeKind::Terminal(state)) => {
+                restart_blink && (!state.caret_on || state.caret_epoch.is_some())
+            }
+            _ => false,
+        };
+        if let Some(field) = self.focused
+            && resets(self.nodes.get(field).map(|n| &n.kind))
+        {
             match self.nodes.get_mut(field).map(|n| &mut n.kind) {
                 Some(NodeKind::TextField(state)) => {
                     state.last_inserted = None;

@@ -4,12 +4,14 @@
 //! many glyphs go in the scene and how much of the window is damaged are the same on every run,
 //! so a change's effect shows exactly when two runs are compared (before and after, in a PR body).
 //!
-//! Three scenarios, each frame going through the app's own `WindowRenderer` (damage walk, scene,
+//! Four scenarios; the first three each frame going through the app's own `WindowRenderer` (damage walk, scene,
 //! GPU) after the input and the follow step the window runs after an event:
 //!
 //! - `editor_keystroke`: the input is focused, 50 characters are typed through `Tree::dispatch`;
 //! - `editor_blink`: nothing but the caret's blink phase flips, 200 times;
-//! - `editor_scroll`: 100 wheel steps, and every tenth a caret move (arrow down).
+//! - `editor_scroll`: 100 wheel steps, and every tenth a caret move (arrow down);
+//! - `editor_pointer`: 100 pointer moves over the input (undo history on) in a window that also
+//!   holds a background tree of about 2000 nodes (see below). It draws no frames, it counts hit testing.
 //!
 //! Every metric is one line, `BENCH <scenario> <metric> <value>`:
 //!
@@ -26,6 +28,12 @@
 //! - `shaped_bytes_per_frame`: bytes of text given to the shaper per frame;
 //! - `damage_area_fraction_per_frame`: the mean over the frames of the damaged part of the
 //!   window (`Full` is 1, `None` is 0, `Rects` their area over the window's).
+//!
+//! `editor_pointer` prints `moves` and, per move: `hit_tests_per_move` (hit-test walks run: the
+//! window asks four times around one `PointerMoved`, for the listener target before dispatch, for
+//! hover inside it, for the text cursor and for the pointer shape after it, and a tree that keeps
+//! the answer of the first runs one), `hit_reused_per_move` (asks answered from an earlier walk)
+//! and `hit_visits_per_move` (nodes entered by all the walks), with the tree's `nodes`.
 //!
 //! The follow step is the engine-py one (`follow_caret`, the content extent, the caret's rect for
 //! the IME) run on the window renderer's own `TextRenderer`; the app's IME path shapes on a
@@ -55,6 +63,8 @@ const WIDTH: u16 = 1100;
 const HEIGHT: u16 = 700;
 const COLUMNS: usize = 60;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// The input's width when a background tree sits to its right.
+const FIELD_WIDTH: f32 = 700.0;
 const FRAME: Duration = Duration::from_millis(16);
 
 /// A small deterministic generator (the same text on every run and machine).
@@ -106,6 +116,74 @@ fn source(lines: usize) -> (String, Vec<(std::ops::Range<usize>, Color)>) {
     (text, spans)
 }
 
+/// What a busy window holds besides its editor, to the right of it, about 2000 nodes:
+///
+/// - a clipping container of 1000 small boxes and a scroll view of 600 rows, both of which a point
+///   outside them need not enter;
+/// - a plain container of 400 boxes, which may be overflowed by its boxes, so every walk that
+///   reaches it enters all of them.
+fn add_background(tree: &mut Tree, root: NodeId) {
+    let look = |clip: bool| {
+        let mut paint = PaintProperties::new(Color::from_rgba8(0x30, 0x30, 0x38, 0xFF), 0.0, 1.0);
+        paint.clip_children = clip;
+        paint
+    };
+    let boxed = |tree: &mut Tree, parent: NodeId, x: f32, y: f32, w: f32, h: f32| {
+        let id = tree.insert(
+            NodeKind::Rect,
+            support::placed(x, y, w, h),
+            PaintProperties::new(Color::from_rgba8(0x55, 0x66, 0xAA, 0xFF), 0.0, 1.0),
+        );
+        tree.add_child(parent, id);
+    };
+    let left = FIELD_WIDTH + 40.0;
+    let width = f32::from(WIDTH) - left - 20.0;
+
+    let clipped = tree.insert(
+        NodeKind::Container,
+        support::placed(left, 20.0, width, 200.0),
+        look(true),
+    );
+    tree.add_child(root, clipped);
+    for i in 0..1000_u32 {
+        boxed(
+            tree,
+            clipped,
+            (i % 40 * 8) as f32,
+            (i / 40 * 8) as f32,
+            6.0,
+            6.0,
+        );
+    }
+
+    let scroller = tree.insert(
+        NodeKind::ScrollView(engine_core::ScrollViewState::new(false)),
+        support::placed(left, 240.0, width, 240.0),
+        look(false),
+    );
+    tree.add_child(root, scroller);
+    for i in 0..600_u32 {
+        boxed(tree, scroller, 0.0, (i * 20) as f32, width, 18.0);
+    }
+
+    let plain = tree.insert(
+        NodeKind::Container,
+        support::placed(left, 500.0, width, 180.0),
+        look(false),
+    );
+    tree.add_child(root, plain);
+    for i in 0..400_u32 {
+        boxed(
+            tree,
+            plain,
+            (i % 20 * 8) as f32,
+            (i / 20 * 8) as f32,
+            6.0,
+            6.0,
+        );
+    }
+}
+
 /// One window: the input, its renderer, and a stand-in swapchain image.
 struct Rig<'a> {
     device: &'a wgpu::Device,
@@ -130,6 +208,22 @@ struct Measured {
 
 impl<'a> Rig<'a> {
     fn new(device: &'a wgpu::Device, queue: &'a wgpu::Queue, lines: usize) -> Self {
+        Self::build(device, queue, lines, false, false)
+    }
+
+    /// The same window with the input narrowed to the left, a background tree of about 2000
+    /// nodes to its right (`add_background`), and undo history on in the input.
+    fn with_background(device: &'a wgpu::Device, queue: &'a wgpu::Queue, lines: usize) -> Self {
+        Self::build(device, queue, lines, true, true)
+    }
+
+    fn build(
+        device: &'a wgpu::Device,
+        queue: &'a wgpu::Queue,
+        lines: usize,
+        background: bool,
+        history: bool,
+    ) -> Self {
         let image = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("editor bench swapchain image"),
             size: wgpu::Extent3d {
@@ -176,6 +270,8 @@ impl<'a> Rig<'a> {
         state.text_tint = engine_core::Animated::new(Color::from_rgba8(0xEE, 0xEE, 0xEE, 0xFF));
         state.syntax_spans = spans;
         state.cursor = middle;
+        // A real editor has undo; it must not make a pointer move cost more.
+        state.set_history(history);
         state.bar.settings.set(
             ScrollProp::Show,
             Some(PropValue::Choice(Show::Always.index())),
@@ -185,12 +281,20 @@ impl<'a> Rig<'a> {
             support::placed(
                 20.0,
                 20.0,
-                f32::from(WIDTH) - 40.0,
+                if background {
+                    FIELD_WIDTH
+                } else {
+                    f32::from(WIDTH) - 40.0
+                },
                 f32::from(HEIGHT) - 40.0,
             ),
             PaintProperties::new(Color::from_rgba8(0x25, 0x24, 0x29, 0xFF), 0.0, 1.0),
         );
         tree.add_child(root, field);
+        if background {
+            // After the input, so painted over it, and tested before it.
+            add_background(&mut tree, root);
+        }
         tree.set_focus_to(field);
         let mut rig = Self {
             device,
@@ -305,6 +409,39 @@ impl<'a> Rig<'a> {
         fraction
     }
 
+    /// `moves` pointer moves across the input, each asking for hit testing the way the window
+    /// does: the listener target before `Tree::dispatch`, then (inside it) hover, then the text
+    /// cursor and the pointer shape.
+    fn pointer(&mut self, moves: usize) -> PointerMeasured {
+        let tree = &mut self.tree;
+        let before = (
+            tree.hit_test_walks(),
+            tree.hit_test_reused(),
+            tree.hit_test_visits(),
+        );
+        for i in 0..moves {
+            let position = Point::new(
+                30.0 + ((i * 7) % 680) as f64,
+                30.0 + ((i * 13) % 640) as f64,
+            );
+            let target = tree.hit_test_input(self.root, position);
+            let now = self.start + FRAME * self.frames;
+            tree.dispatch(self.root, InputEvent::PointerMoved { position }, now);
+            let text_cursor = tree.hit_test_local(self.root, position).map(|hit| hit.0);
+            let shape = tree.hit_test(self.root, position);
+            assert_eq!(target, Some(self.field), "move {i}: over the input");
+            assert_eq!(text_cursor, target);
+            assert_eq!(shape, target);
+        }
+        PointerMeasured {
+            moves,
+            nodes: tree.node_count(),
+            walks: tree.hit_test_walks() - before.0,
+            reused: tree.hit_test_reused() - before.1,
+            visits: tree.hit_test_visits() - before.2,
+        }
+    }
+
     fn dispatch(&mut self, event: InputEvent) {
         let now = self.now();
         self.tree.dispatch(self.root, event, now);
@@ -335,6 +472,33 @@ impl<'a> Rig<'a> {
             damage,
         }
     }
+}
+
+/// What `editor_pointer` counted.
+struct PointerMeasured {
+    moves: usize,
+    nodes: usize,
+    walks: u64,
+    reused: u64,
+    visits: u64,
+}
+
+fn report_pointer(m: &PointerMeasured) {
+    let per = |n: u64| n as f64 / m.moves as f64;
+    println!("BENCH editor_pointer moves {}", m.moves);
+    println!("BENCH editor_pointer nodes {}", m.nodes);
+    println!(
+        "BENCH editor_pointer hit_tests_per_move {:.3}",
+        per(m.walks)
+    );
+    println!(
+        "BENCH editor_pointer hit_reused_per_move {:.3}",
+        per(m.reused)
+    );
+    println!(
+        "BENCH editor_pointer hit_visits_per_move {:.1}",
+        per(m.visits)
+    );
 }
 
 fn report(scenario: &str, m: &Measured) {
@@ -448,4 +612,9 @@ fn editor_bench() {
         }
     });
     report("editor_scroll", &m);
+
+    // editor_pointer: 100 pointer moves over the input, with 2000 more nodes in the window.
+    let mut rig = Rig::with_background(&device, &queue, lines);
+    let m = rig.pointer(100);
+    report_pointer(&m);
 }

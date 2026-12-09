@@ -61,6 +61,8 @@ pub use scroll::{KEY_SCROLL_LINE, ScrollChange};
 mod virtual_scroll;
 pub use virtual_scroll::ScrollAlign;
 #[cfg(test)]
+mod hit_tests;
+#[cfg(test)]
 mod state_layer_tests;
 #[cfg(test)]
 mod tests;
@@ -273,6 +275,8 @@ pub struct Tree {
     scheme: crate::SchemeColors,
     /// 0.6.11: how many times `scheme` changed, for the damage tracker.
     scheme_revision: u64,
+    /// Hit-test counters and the answers of the last walks (`focus.rs`).
+    hit: focus::HitTesting,
 }
 
 impl Default for Tree {
@@ -403,6 +407,7 @@ impl Tree {
             collectible: HashSet::new(),
             scheme: crate::SchemeColors::default(),
             scheme_revision: 0,
+            hit: focus::HitTesting::default(),
         }
     }
 

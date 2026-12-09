@@ -43,6 +43,9 @@ pub(super) struct Nodes {
     // that one on its own schedule.
     candidates: Vec<NodeId>,
     candidates_all: bool,
+    // Counts every change that may alter a node (any mutable access, insertion, removal), so a
+    // result computed from the nodes (a hit test) is known to be current while it is unchanged.
+    revision: u64,
 }
 
 impl Nodes {
@@ -54,7 +57,14 @@ impl Nodes {
             // A new tree has never been scanned for animations.
             candidates: Vec::new(),
             candidates_all: true,
+            revision: 0,
         }
+    }
+
+    /// How many times a node was reached mutably, inserted or removed. While it is unchanged,
+    /// no node has changed.
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
     }
 
     fn note_candidate(&mut self, id: NodeId) {
@@ -77,6 +87,7 @@ impl Nodes {
     }
 
     fn note(&mut self, id: NodeId) {
+        self.revision += 1;
         self.note_candidate(id);
         if *self.all_touched.get_mut() {
             return;
@@ -91,6 +102,7 @@ impl Nodes {
     }
 
     fn note_all(&mut self) {
+        self.revision += 1;
         self.candidates.clear();
         self.candidates_all = true;
         self.touched.get_mut().clear();
@@ -106,12 +118,14 @@ impl Nodes {
     }
 
     pub(super) fn insert_with_key(&mut self, f: impl FnOnce(NodeId) -> Node) -> NodeId {
+        self.revision += 1;
         let id = self.map.insert_with_key(f);
         self.note_candidate(id);
         id
     }
 
     pub(super) fn remove(&mut self, id: NodeId) -> Option<Node> {
+        self.revision += 1;
         self.map.remove(id)
     }
 

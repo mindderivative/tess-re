@@ -1765,6 +1765,9 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn hit_test(&self, root: NodeId, point: Point) -> Option<NodeId>` | Returns the topmost node at a point, testing in reverse paint order. |
 | `fn hit_test_input(&self, root: NodeId, point: Point) -> Option<NodeId>` | Returns the node that input at a point reaches, with open modal layers blocking others. |
 | `fn hit_test_local(&self, root: NodeId, point: Point) -> Option<(NodeId, Point)>` | Returns the node at a point together with the point in that node's own space. |
+| `fn hit_test_reused(&self) -> u64` | How many hit tests were answered from an earlier walk, in total. |
+| `fn hit_test_visits(&self) -> u64` | How many nodes hit-test walks have entered, in total. |
+| `fn hit_test_walks(&self) -> u64` | How many hit-test walks have run, in total, not counting the ones answered from the kept answer of an earlier walk (`hit_test_reused`). |
 | `fn holds_items(kind: &NodeKind) -> bool` | Whether a node of `kind` can have its children chosen: a box, a container, a scroll view. |
 | `fn hovered(&self) -> Option<NodeId>` | `update_hover`'s own transition half, split out so `InputEvent::PointerLeft` can clear hover without a hit-test. |
 | `fn image_nodes(&self) -> impl Iterator<Item = (NodeId, &ImageState)>` | Iterates every image node in the tree with its image state. |

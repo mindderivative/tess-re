@@ -1074,11 +1074,15 @@ impl Tree {
         now: Instant,
     ) -> Option<NodeId> {
         let field = self.focused?;
+        // A field with no history is not reached mutably (see `Tree::dispatch`).
+        let Some(NodeKind::TextField(state)) = self.nodes.get(field).map(|n| &n.kind) else {
+            return None;
+        };
+        state.history.as_ref()?;
         let Some(NodeKind::TextField(state)) = self.nodes.get_mut(field).map(|n| &mut n.kind)
         else {
             return None;
         };
-        state.history.as_ref()?;
         let (kind, whitespace) = crate::history::action_for(event);
         state.history_begin(kind, whitespace, now);
         Some(field)
