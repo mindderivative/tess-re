@@ -1707,6 +1707,27 @@ impl TextRenderer {
         node_id: NodeId,
         colors: FieldColors,
     ) {
+        self.draw_field_clipped(
+            scene, resources, state, at, show_caret, node_id, colors, None,
+        );
+    }
+
+    /// `draw_field_with` for a field the caller paints inside a clip: `clip_y` is the clip's
+    /// top and bottom in the scene's coordinates (what `at.y` is in). The lines whose glyphs,
+    /// decorations and selection highlight lie wholly outside it, a line's height of margin
+    /// aside, are not put in the scene; `None` paints everything.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_field_clipped(
+        &mut self,
+        scene: &mut Scene,
+        resources: &mut Resources,
+        state: &TextFieldState,
+        at: TextPlacement,
+        show_caret: bool,
+        node_id: NodeId,
+        colors: FieldColors,
+        clip_y: Option<(f64, f64)>,
+    ) {
         // M17 Phase 2 (§8): a real, in-progress IME composition is
         // spliced into the *displayed* text at `cursor` -- purely for
         // painting, `state.content` itself stays uncommitted the whole
@@ -1784,11 +1805,26 @@ impl TextRenderer {
         // whenever folding/whitespace substitution shifted `display_
         // content`'s own byte layout -- every real feature addressing
         // the same real `display_content` has to agree on its offsets.
-        let display_spans: Vec<(Range<usize>, Color)> = state
-            .syntax_spans
-            .iter()
-            .map(|(range, color)| (to_display(range.start)..to_display(range.end), *color))
-            .collect();
+        // F3: borrowed as they are when no mapping changes them: while a composition is
+        // spliced in (`to_display` is then the identity), or with no folds and no substitution
+        // and every span inside the text (the identity map clamps to the text's end).
+        let spans_unchanged = preedit_range.is_some()
+            || (map.is_identity()
+                && state.syntax_spans.iter().all(|(range, _)| {
+                    range.start <= state.content.len() && range.end <= state.content.len()
+                }));
+        let display_spans: Cow<'_, [(Range<usize>, Color)]> = if spans_unchanged {
+            Cow::Borrowed(state.syntax_spans.as_slice())
+        } else {
+            self.display_span_maps += 2 * state.syntax_spans.len() as u64;
+            Cow::Owned(
+                state
+                    .syntax_spans
+                    .iter()
+                    .map(|(range, color)| (to_display(range.start)..to_display(range.end), *color))
+                    .collect(),
+            )
+        };
 
         self.display_span_maps += 2 * display_spans.len() as u64;
 
@@ -1798,7 +1834,11 @@ impl TextRenderer {
             state.content.is_empty() && preedit_range.is_none() && !state.placeholder.is_empty();
         let (display_content, display_spans, text_color) = if showing_placeholder {
             let color = colors.placeholder;
-            (Cow::Borrowed(state.placeholder.as_str()), Vec::new(), color)
+            (
+                Cow::Borrowed(state.placeholder.as_str()),
+                Cow::Borrowed(&[][..]),
+                color,
+            )
         } else {
             (display_content, display_spans, at.color)
         };
@@ -1884,6 +1924,9 @@ impl TextRenderer {
             scene.set_paint(colors.selection);
             selected_rects = selection_rects(layout, &selection);
             for (_line, rect) in &selected_rects {
+                if !span_is_visible(at.y + rect.y0, at.y + rect.y1, clip_y) {
+                    continue;
+                }
                 // 0.6.12 (P8): rounded by `selection_radius`.
                 fill_highlight(
                     scene,
@@ -1899,6 +1942,14 @@ impl TextRenderer {
             .filter(|_| !selected_rects.is_empty());
 
         for (line_index, line) in layout.lines().enumerate() {
+            let metrics = line.metrics();
+            if !span_is_visible(
+                at.y + f64::from(metrics.block_min_coord),
+                at.y + f64::from(metrics.block_max_coord),
+                clip_y,
+            ) {
+                continue;
+            }
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
                     continue;
@@ -3410,6 +3461,10 @@ fn to_display_offset_folded(
     marker: &str,
     offset: usize,
 ) -> usize {
+    // No folds: one verbatim segment, the identity up to the end of the text.
+    if folded.is_empty() {
+        return offset.min(content_len);
+    }
     let mut display = 0;
     for segment in fold_segments(content_len, folded) {
         match segment {
@@ -3443,6 +3498,9 @@ fn from_display_offset_folded(
     marker: &str,
     display_offset: usize,
 ) -> usize {
+    if folded.is_empty() {
+        return display_offset.min(content_len);
+    }
     let mut display = 0;
     for segment in fold_segments(content_len, folded) {
         match segment {
@@ -3470,6 +3528,10 @@ fn from_display_offset_folded(
 /// one-character-for-one-character substitution is a running sum over the text made on first
 /// use. Gives what `to_display_offset_folded` and then `to_display_offset` give, offset by offset.
 struct DisplayMap<'a> {
+    /// No folds and no substitution: every offset maps to itself (up to `content_len`), and
+    /// nothing below is built.
+    identity: bool,
+    content_len: usize,
     segments: Vec<FoldSegment>,
     /// Where each segment starts in the folded text.
     starts: Vec<usize>,
@@ -3483,6 +3545,11 @@ struct DisplayMap<'a> {
 }
 
 impl<'a> DisplayMap<'a> {
+    /// Whether `map` is the identity on offsets within the text (no folds, no substitution).
+    fn is_identity(&self) -> bool {
+        self.identity
+    }
+
     fn new(
         content_len: usize,
         folded_ranges: &[Range<usize>],
@@ -3490,6 +3557,19 @@ impl<'a> DisplayMap<'a> {
         folded: Cow<'a, str>,
         glyphs: Glyphs,
     ) -> Self {
+        if folded_ranges.is_empty() && !glyphs.active() {
+            return Self {
+                identity: true,
+                content_len,
+                segments: Vec::new(),
+                starts: Vec::new(),
+                folded_len: content_len,
+                marker_len: marker.len(),
+                folded,
+                glyphs,
+                sums: std::cell::OnceCell::new(),
+            };
+        }
         let segments = fold_segments(content_len, folded_ranges);
         let mut starts = Vec::with_capacity(segments.len());
         let mut at = 0;
@@ -3501,6 +3581,8 @@ impl<'a> DisplayMap<'a> {
             };
         }
         Self {
+            identity: false,
+            content_len,
             segments,
             starts,
             folded_len: at,
@@ -3528,6 +3610,9 @@ impl<'a> DisplayMap<'a> {
 
     /// An offset in `content` as one in the shaped text.
     fn map(&self, offset: usize) -> usize {
+        if self.identity {
+            return offset.min(self.content_len);
+        }
         let folded = self.folded(offset);
         if !self.glyphs.active() {
             return folded;
@@ -3822,6 +3907,19 @@ pub struct TextPlacement {
     /// node pass `Some`, so painting, caret, selection, hit testing and the IME's area all
     /// share the one offset.
     pub box_height: Option<f32>,
+}
+
+/// Whether something spanning `top..bottom` (in the scene's coordinates) can show inside `clip`
+/// (its top and bottom), with a margin of its own height on each side for what overhangs a
+/// line box (glyph ascenders and descenders, underlines). `None` clip, or a number that is not
+/// finite, is visible: culling only ever drops what is certainly outside.
+fn span_is_visible(top: f64, bottom: f64, clip: Option<(f64, f64)>) -> bool {
+    let Some((clip_top, clip_bottom)) = clip else {
+        return true;
+    };
+    let margin = (bottom - top).abs();
+    // Written so a NaN makes both tests false.
+    !(bottom + margin < clip_top || top - margin > clip_bottom)
 }
 
 /// `at`, moved down by what `valign` leaves above text `text_height` tall in `at.box_height`.
@@ -4650,6 +4748,72 @@ mod tests {
         }
         let empty = DisplayMap::new(0, &[], "x", Cow::Borrowed(""), none);
         assert_eq!(empty.map(0), 0);
+    }
+
+    /// F2: the culling test keeps what can show in the clip, a line's height of margin included,
+    /// and drops only what is certainly outside.
+    #[test]
+    fn span_visibility_is_the_clip_with_a_line_of_margin() {
+        let clip = Some((0.0, 100.0));
+        // No clip: always visible.
+        assert!(span_is_visible(-1e9, -1e9 + 20.0, None));
+        // Inside, straddling either edge.
+        assert!(span_is_visible(40.0, 60.0, clip));
+        assert!(span_is_visible(-10.0, 10.0, clip));
+        assert!(span_is_visible(90.0, 110.0, clip));
+        // Margin: a 20 tall span may end up to 20 above the top and start 20 below the bottom.
+        assert!(span_is_visible(-40.0, -20.0, clip));
+        assert!(!span_is_visible(-41.0, -21.0, clip));
+        assert!(span_is_visible(120.0, 140.0, clip));
+        assert!(!span_is_visible(121.0, 141.0, clip));
+        // Far above and far below (a huge scroll offset either way).
+        assert!(!span_is_visible(-1e9, -1e9 + 20.0, clip));
+        assert!(!span_is_visible(1e9, 1e9 + 20.0, clip));
+        // A zero height span has no margin: only its own point counts.
+        assert!(span_is_visible(0.0, 0.0, clip));
+        assert!(span_is_visible(100.0, 100.0, clip));
+        assert!(!span_is_visible(100.5, 100.5, clip));
+        assert!(!span_is_visible(-0.5, -0.5, clip));
+        // A clip of no height still shows what is on it.
+        assert!(span_is_visible(0.0, 20.0, Some((5.0, 5.0))));
+        // Not finite: painted, never dropped.
+        assert!(span_is_visible(f64::NAN, 10.0, clip));
+        assert!(span_is_visible(0.0, f64::NAN, clip));
+        assert!(span_is_visible(0.0, 10.0, Some((f64::NAN, f64::NAN))));
+    }
+
+    /// F3: with no folds and no substitution the map is the identity (clamped to the text), and
+    /// agrees with the slow functions at every offset; with folds or substitution it is not.
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)]
+    fn display_map_identity_fast_path_equals_the_slow_path() {
+        let none = Glyphs {
+            whitespace: false,
+            obscured: false,
+        };
+        for content in ["", "abc", "a b\u{e9}\tc\n\u{22EF}x"] {
+            let map = DisplayMap::new(content.len(), &[], "x", Cow::Borrowed(content), none);
+            assert!(map.is_identity());
+            for offset in 0..content.len() + 5 {
+                assert_eq!(map.map(offset), offset.min(content.len()));
+                assert_eq!(
+                    map.map(offset),
+                    to_display_offset_folded(content.len(), &[], "x", offset)
+                );
+                assert_eq!(
+                    from_display_offset_folded(content.len(), &[], "x", offset),
+                    offset.min(content.len())
+                );
+            }
+        }
+        let folds = vec![1..3];
+        let folded = elide_folded_ranges("abcdef", &folds, "x");
+        assert!(!DisplayMap::new(6, &folds, "x", folded, none).is_identity());
+        let whitespace = Glyphs {
+            whitespace: true,
+            obscured: false,
+        };
+        assert!(!DisplayMap::new(6, &[], "x", Cow::Borrowed("a b"), whitespace).is_identity());
     }
 
     /// 0.6.17: a field's own `fold_marker` is what elision shows, and the offset maps count its

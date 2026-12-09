@@ -1438,7 +1438,17 @@ fn draw_own(
             if state.clips() {
                 let clip = geometry.rounded_rect_fill(id, w, h, radius);
                 scene.push_layer(Some(clip), None, None, None, None);
-                text.draw_field_with(scene, resources, state, text_at, show_caret, id, colors);
+                // The clip is the node's box: lines wholly outside it are not painted.
+                text.draw_field_clipped(
+                    scene,
+                    resources,
+                    state,
+                    text_at,
+                    show_caret,
+                    id,
+                    colors,
+                    Some((0.0, h)),
+                );
                 scene.pop_layer();
             } else {
                 text.draw_field_with(scene, resources, state, text_at, show_caret, id, colors);

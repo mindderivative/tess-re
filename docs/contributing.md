@@ -187,6 +187,8 @@ tools/with_adapter.sh lvp -- cargo test -p engine-render --test editor_bench --r
 | `shaped_bytes_per_frame` | bytes of text handed to the shaper per frame |
 | `damage_area_fraction_per_frame` | mean damaged part of the window per frame (`Full` is 1, no change is 0) |
 
+Expected numbers for the 400-line input (before culling and the display-span fast path, then after; the CI Bench run is the proof): `glyphs_emitted_per_frame` about 23,200 before, about the visible lines' glyphs (roughly 40 lines x 60 columns, plus a line of margin either side, so about 2,400 to 3,500) after, in all three scenarios; `display_span_maps_per_frame` 7,876 before, 0 after (no folds and no whitespace display, so the offsets are the identity and the spans are used as they are). `shapes_per_frame` and `damage_area_fraction_per_frame` do not change (2.0 and 1.0 for a keystroke).
+
 They are deterministic: same code, same numbers, on any machine (the text is generated from a fixed seed and the clock is synthetic). The follow step the window runs after each event is included, on the window renderer's own `TextRenderer`; the app's IME path shapes on a second, thread-local one, which these numbers do not count. Without a GPU adapter the test prints a message and passes.
 
 ## Live tests that touch the desktop
