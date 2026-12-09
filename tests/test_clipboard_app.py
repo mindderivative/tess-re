@@ -149,6 +149,29 @@ def test_a_read_with_a_serial_that_is_not_the_selections_returns_none():
     assert isinstance(clip.serial(), int) and isinstance(clip.serial(primary=True), int)
 
 
+def test_read_event_is_bound_to_the_events_serial_and_takes_only_events():
+    app = App()
+    clip = app.clipboard
+    seen = []
+    app.on("clipboard_changed", seen.append)
+    app.simulate("clipboard_changed", mimes=[TEXT], serial=2**40)
+    (event,) = seen
+    # An event of a selection that is long gone (or never was): nothing is read.
+    assert clip.read_event(event, TEXT) is None
+    assert clip.read_event(event, TEXT, timeout=0.01) is None
+    for bad in (None, 7, "event", {"serial": 1}):
+        with pytest.raises(TypeError):
+            clip.read_event(bad, TEXT)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        clip.read_event(event, None)  # type: ignore[arg-type]
+
+
+def test_a_hint_other_than_secret_is_refused_without_raising():
+    clip = App().clipboard
+    for bad in (b"", b"Secret", b"1"):
+        assert clip.write({TEXT: b"x", "x-kde-passwordManagerHint": bad}) is False
+
+
 @no_display
 def test_without_a_compositor_the_serial_is_zero():
     assert App().clipboard.serial() == 0

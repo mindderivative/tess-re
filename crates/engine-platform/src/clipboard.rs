@@ -64,6 +64,17 @@ pub enum WriteRefusal {
     DuplicateMime,
     /// All formats together exceed [`MAX_BYTES`].
     TooLarge,
+    /// [`PASSWORD_HINT_MIME`] with a value other than `secret`.
+    BadHint,
+}
+
+/// The only value [`PASSWORD_HINT_MIME`] may carry (the KDE convention).
+pub const PASSWORD_HINT_VALUE: &[u8] = b"secret";
+
+/// Whether `data` is acceptable as the value of `mime`: any value, except that the password
+/// hint must be exactly `secret`.
+pub fn hint_value_ok(mime: &str, data: &[u8]) -> bool {
+    !mime.eq_ignore_ascii_case(PASSWORD_HINT_MIME) || data == PASSWORD_HINT_VALUE
 }
 
 /// Checks a write from the format names and data sizes alone (so a caller can refuse before it
@@ -106,6 +117,9 @@ impl Payload {
     /// Checks `items` with [`check_write`] and keeps them.
     pub fn new(items: Vec<(String, Vec<u8>)>) -> Result<Self, WriteRefusal> {
         let mimes = check_write(items.iter().map(|(mime, data)| (mime.as_str(), data.len())))?;
+        if !items.iter().all(|(mime, data)| hint_value_ok(mime, data)) {
+            return Err(WriteRefusal::BadHint);
+        }
         Ok(Self {
             items: mimes
                 .into_iter()
@@ -197,18 +211,22 @@ pub fn foreign_change(
 }
 
 /// Tells this process's own selections from other clients'. A write expects the compositor to
-/// announce the selection back to this connection, with the formats just offered; the first
-/// announcement that matches is that echo (and is not told to the app again: the write already
-/// told it). Any other announcement is another client's. A compositor that never echoes leaves
-/// the expectation standing until our source is cancelled ([`forget`](Self::forget)); the cost
-/// is that another client's selection with exactly the same format set, announced before the
-/// cancel, would be taken for the echo, and that foreign announcement would not reach the app.
+/// announce the selection back to this connection once: **the first announcement of that
+/// selection after the write** is judged, and it is the echo of our own write only if its
+/// formats are the ones just offered (the echo is then not told to the app again: the write
+/// already did). The expectation is consumed by that first announcement, match or not: a second
+/// announcement, or one with other formats, is another client's. data-control gives an offer no
+/// source identity, so a client that offers exactly our formats and is announced before the
+/// echo cannot be told apart by this alone; that case ends at our source's `cancelled`, which
+/// is definitive proof that another client holds the selection ([`cancel`](Self::cancel)).
 /// So `own: true` on a change means only "this process called `write` or `clear`", set by the
 /// call itself and never by anything another client can send; an app must not read it as "the
 /// content is ours now" (read it, or compare serials, for that).
 #[derive(Debug, Default)]
 pub struct OwnTracker {
     expect: [Option<Vec<String>>; 2],
+    /// Another client's announcement has been told since the last write or clear.
+    foreign: [bool; 2],
 }
 
 fn same_formats(a: &[String], b: &[String]) -> bool {
@@ -221,31 +239,39 @@ fn same_formats(a: &[String], b: &[String]) -> bool {
 impl OwnTracker {
     /// A write (or clear: no formats) of the selection was just sent.
     pub fn expect(&mut self, primary: bool, mimes: Vec<String>) {
-        self.expect[usize::from(primary)] = Some(mimes);
+        let kind = usize::from(primary);
+        self.expect[kind] = Some(mimes);
+        self.foreign[kind] = false;
     }
 
-    /// Our source for this selection ended: nothing is expected any more.
-    pub fn forget(&mut self, primary: bool) {
-        self.expect[usize::from(primary)] = None;
-    }
-
-    /// A selection was announced with `mimes`: whether it is the echo of our own write, which
-    /// consumes the expectation.
+    /// A selection was announced with `mimes`: whether it is the echo of our own write. The
+    /// first announcement after a write consumes the expectation, echo or not.
     pub fn take_echo(&mut self, primary: bool, mimes: &[String]) -> bool {
-        let slot = &mut self.expect[usize::from(primary)];
-        if slot.as_ref().is_some_and(|e| same_formats(e, mimes)) {
-            *slot = None;
-            true
-        } else {
-            // A clear that was never echoed must not swallow a later announcement of an empty
-            // selection that is another client's: the next announcement that is not the echo
-            // ends the expectation of an empty selection.
-            if slot.as_ref().is_some_and(Vec::is_empty) {
-                *slot = None;
-            }
-            false
+        let kind = usize::from(primary);
+        let echo = self.expect[kind]
+            .take()
+            .is_some_and(|expected| same_formats(&expected, mimes));
+        if !echo {
+            self.foreign[kind] = true;
         }
+        echo
     }
+
+    /// Our source for this selection was cancelled: another client holds the selection. Nothing
+    /// is expected any more. Returns whether that client's selection still has to be told to the
+    /// app (no announcement of it was judged foreign since our write), in which case the caller
+    /// publishes one now.
+    pub fn cancel(&mut self, primary: bool) -> bool {
+        let kind = usize::from(primary);
+        self.expect[kind] = None;
+        !std::mem::replace(&mut self.foreign[kind], true)
+    }
+}
+
+/// Whether a read may be served from our own write's bytes: the selection is still the one our
+/// source offers and that source has not been cancelled.
+pub fn read_is_local(own_current: bool, source_live: bool) -> bool {
+    own_current && source_live
 }
 
 #[cfg(test)]
@@ -316,8 +342,22 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(mimes, ["text/plain;charset=utf-8", "image/png"]);
-        // An empty value is allowed (a hint may be empty).
+        // Sizes alone pass the hint; its value is checked by `Payload::new`.
         assert!(check_write([(PASSWORD_HINT_MIME, 0)]).is_ok());
+    }
+
+    #[test]
+    fn the_password_hint_must_be_exactly_secret() {
+        let item = |value: &[u8]| vec![(PASSWORD_HINT_MIME.to_string(), value.to_vec())];
+        assert!(Payload::new(item(b"secret")).is_ok());
+        for bad in [&b""[..], b"Secret", b"secret\n", b"1", b"secrets"] {
+            assert!(matches!(
+                Payload::new(item(bad)),
+                Err(WriteRefusal::BadHint)
+            ));
+        }
+        assert!(hint_value_ok("text/plain", b"anything"));
+        assert!(!hint_value_ok("X-KDE-passwordManagerHint", b"x"));
     }
 
     #[test]
@@ -372,16 +412,34 @@ mod tests {
     }
 
     #[test]
-    fn the_first_matching_announcement_after_a_write_is_the_echo() {
+    fn the_first_announcement_after_a_write_is_judged_and_consumes_the_expectation() {
         let mut tracker = OwnTracker::default();
         let ours = vec!["image/png".to_string(), "text/plain".to_string()];
         tracker.expect(false, ours.clone());
-        // Another client's selection first: not ours, and the expectation stands.
-        assert!(!tracker.take_echo(false, &["text/html".to_string()]));
         // The echo, in any order.
         assert!(tracker.take_echo(false, &["text/plain".to_string(), "image/png".to_string()]));
         // Consumed: the same formats again are another client's.
         assert!(!tracker.take_echo(false, &ours));
+    }
+
+    #[test]
+    fn a_non_matching_first_announcement_is_foreign_and_ends_the_expectation() {
+        let mut tracker = OwnTracker::default();
+        let ours = vec!["text/plain".to_string()];
+        tracker.expect(false, ours.clone());
+        assert!(!tracker.take_echo(false, &["text/html".to_string()]));
+        // A later announcement with our formats is not the echo any more.
+        assert!(!tracker.take_echo(false, &ours));
+    }
+
+    #[test]
+    fn a_second_matching_announcement_is_foreign() {
+        let mut tracker = OwnTracker::default();
+        let ours = vec!["text/plain".to_string()];
+        tracker.expect(true, ours.clone());
+        assert!(tracker.take_echo(true, &ours));
+        assert!(!tracker.take_echo(true, &ours));
+        assert!(!tracker.take_echo(true, &ours));
     }
 
     #[test]
@@ -394,22 +452,53 @@ mod tests {
     }
 
     #[test]
-    fn a_clear_expects_an_empty_announcement_and_a_cancel_forgets() {
+    fn a_clear_expects_one_empty_announcement() {
         let mut tracker = OwnTracker::default();
         tracker.expect(false, Vec::new());
         assert!(tracker.take_echo(false, &[]));
-        tracker.expect(false, vec!["text/plain".to_string()]);
-        tracker.forget(false);
-        assert!(!tracker.take_echo(false, &["text/plain".to_string()]));
-    }
-
-    #[test]
-    fn a_clear_that_was_never_echoed_does_not_swallow_a_later_empty_announcement() {
-        let mut tracker = OwnTracker::default();
         tracker.expect(false, Vec::new());
         // Another client's selection arrives instead of the echo: the expectation ends with it.
         assert!(!tracker.take_echo(false, &["text/plain".to_string()]));
         assert!(!tracker.take_echo(false, &[]));
+    }
+
+    #[test]
+    fn a_cancel_clears_the_expectation() {
+        let mut tracker = OwnTracker::default();
+        let ours = vec!["text/plain".to_string()];
+        tracker.expect(false, ours.clone());
+        assert!(tracker.cancel(false));
+        assert!(!tracker.take_echo(false, &ours));
+    }
+
+    #[test]
+    fn a_cancel_asks_for_a_foreign_change_only_when_none_was_judged_since_the_write() {
+        let ours = vec!["text/plain".to_string()];
+        // Our formats announced first (taken for the echo), then the cancel: tell it now, once.
+        let mut tracker = OwnTracker::default();
+        tracker.expect(false, ours.clone());
+        assert!(tracker.take_echo(false, &ours));
+        assert!(tracker.cancel(false));
+        assert!(!tracker.cancel(false));
+        // A foreign announcement came first: the cancel adds nothing.
+        let mut tracker = OwnTracker::default();
+        tracker.expect(false, ours.clone());
+        assert!(!tracker.take_echo(false, &["text/html".to_string()]));
+        assert!(!tracker.cancel(false));
+        // A new write starts over.
+        tracker.expect(false, ours.clone());
+        assert!(tracker.cancel(false));
+        // The other selection is untouched.
+        tracker.expect(true, ours);
+        assert!(tracker.cancel(true));
+    }
+
+    #[test]
+    fn a_local_read_needs_a_current_and_live_source() {
+        assert!(read_is_local(true, true));
+        assert!(!read_is_local(true, false));
+        assert!(!read_is_local(false, true));
+        assert!(!read_is_local(false, false));
     }
 
     #[test]

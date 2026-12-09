@@ -1574,13 +1574,12 @@ class ClipboardEvent:
     def own(self) -> bool:
         """`True` when this app called `Clipboard.write` or `clear` for it. It says nothing
         about the content now: another client's selection at the same moment can be reported
-        this way, and one whose types exactly match the write just made may not be reported at
-        all. Use `serial` or read the data to know what is selected."""
+        this way. Use `serial` or read the data to know what is selected."""
         ...
     @property
     def serial(self) -> int:
-        """Names this selection: pass it to `Clipboard.read(serial=...)` so the read is refused if
-        the selection has changed since this event (a later change has a larger number)."""
+        """Names this selection: `Clipboard.read_event(event, mime)` binds to it, so the read is
+        refused if the selection has changed since this event (a later change has a larger number)."""
         ...
 
 @final
@@ -1600,7 +1599,8 @@ class Clipboard:
     in all. What a write offers is lost when the app exits (or another client takes the
     clipboard) unless a clipboard manager copied it. Set `x-kde-passwordManagerHint` to
     `b"secret"` in the same write to ask clipboard managers to skip an entry, and look for it in
-    `mimes()` before reading someone else's."""
+    `mimes()` before reading someone else's. The hint's value must be exactly `b"secret"`: a
+    write with any other value for it returns `False`."""
 
     def supported(self) -> str | None:
         """The protocol in use (`"ext-data-control-v1"` or `"zwlr-data-control-v1"`), or `None`:
@@ -1625,7 +1625,14 @@ class Clipboard:
         when the selection has changed since that number was taken: a decision made on the
         types of a selection (above all the password hint) holds for the data read. Without it
         the read takes whatever is selected when it runs, which may not be what the types you
-        looked at described. Pass the event's `primary` too."""
+        looked at described. In a handler use `read_event` instead."""
+        ...
+    def read_event(self, event: ClipboardEvent, mime: str, timeout: float = 0.5) -> bytes | None:
+        """`read` for a `clipboard_changed` handler: always bound to `event.serial` and
+        `event.primary`, so it returns `None` when the selection has changed since the event and
+        what the handler checked is what is read. Raises `TypeError` when `event` is not the
+        `ClipboardEvent` the handler got. A plain `read` without `serial` can read a selection
+        the app never checked: in a handler use this."""
         ...
     def write(self, items: dict[str, bytes], primary: bool = False) -> bool:
         """Offers every entry of `items` (MIME type to `bytes`) as one selection. `False` for a

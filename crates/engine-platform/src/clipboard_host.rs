@@ -65,7 +65,7 @@ use wayland_protocols_wlr::data_control::v1::client::{
 
 use crate::clipboard::{
     ClipboardChange, MAX_BYTES, OwnTracker, Payload, WriteRefusal, accept_offered_mime,
-    foreign_change, serial_matches,
+    foreign_change, read_is_local, serial_matches,
 };
 
 /// How long a call from the app waits for the thread to answer a command.
@@ -441,6 +441,10 @@ pub(crate) fn drain(fd: OwnedFd, deadline: Instant, cap: usize) -> Drained {
                 if data.len() + n > cap {
                     return Drained::TooBig;
                 }
+                // A failed allocation is a failed read, not an abort.
+                if data.try_reserve(n).is_err() {
+                    return Drained::Failed;
+                }
                 data.extend_from_slice(&chunk[..n]);
             }
             _ => match std::io::Error::last_os_error().kind() {
@@ -803,7 +807,19 @@ impl State {
         {
             self.active[kind] = None;
             self.own_current[kind] = false;
-            self.tracker.forget(data.primary);
+            // A cancel is definitive: another client holds the selection. If no announcement
+            // of it was judged foreign yet (it was taken for our echo, or has not come), tell
+            // it now with the formats of the offer we have.
+            if self.tracker.cancel(data.primary) {
+                let mimes = self.offers[kind]
+                    .as_ref()
+                    .map(Offer::mimes)
+                    .unwrap_or_default();
+                let serial = self.publish(kind, &mimes, true);
+                if let Some(change) = foreign_change(self.announce, mimes, data.primary, serial) {
+                    (self.on_change)(change);
+                }
+            }
         }
     }
 
@@ -884,8 +900,8 @@ impl State {
             return ReadPlan::NotOffered;
         }
         // Our own write is the selection: its bytes, not a trip through the compositor.
-        if self.own_current[kind]
-            && let Some(active) = &self.active[kind]
+        if let Some(active) = &self.active[kind]
+            && read_is_local(self.own_current[kind], active.data.payload().is_some())
         {
             return if active.payload.get(mime).is_some() {
                 ReadPlan::Local(active.payload.clone())

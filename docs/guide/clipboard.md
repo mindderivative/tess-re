@@ -95,8 +95,8 @@ def changed(event):
     if "x-kde-passwordManagerHint" in event.mimes:
         return                         # a secret: do not read, do not store
     if "image/png" in event.mimes:
-        # primary: the selection the event is about; serial: refuse if it has changed since
-        data = app.clipboard.read("image/png", primary=event.primary, serial=event.serial)
+        # read_event binds the read to this event's selection: None if it has changed since
+        data = app.clipboard.read_event(event, "image/png")
         if data is not None:
             ...                        # None: gone, replaced, too big or too slow
 
@@ -122,19 +122,25 @@ the connection started is not a change; read it with `mimes()`.
 
 The event is delivered a moment after the change, and another program can copy again in between: a
 password manager that copies a secret right after an ordinary copy would otherwise make a `read` take the
-secret while the app believes it checked the ordinary one. **Pass the event's `serial` and `primary` to
-`read`**: the clipboard thread then refuses (`None`) if the selection is not the one the event described.
-Outside a handler, take `serial(primary)` **before** `mimes(primary)` and pass it the same way.
+secret while the app believes it checked the ordinary one. **In a handler, read with
+`read_event(event, mime, timeout=0.5)`**: it always binds the read to the event's `serial` and `primary`, so the
+clipboard thread refuses (`None`) if the selection is not the one the event described. A plain `read`
+without a `serial` can read a selection the app never checked. `read_event` raises `TypeError` for anything
+that is not the `ClipboardEvent` the handler got. Outside a handler, take `serial(primary)` **before**
+`mimes(primary)` and pass it to `read(serial=...)`.
 
 One handler per event; `off("clipboard_changed")` removes it; a handler that raises is logged and the loop
 goes on. Changes that arrive while no `run()` is going wait (the last 16) and reach the handler when the
-loop next runs, which is why the example above passes `serial`: by then the selection may have changed.
+loop next runs, which is why the example above uses `read_event`: by then the selection may have changed.
 
 **`own` is "this app called `write` or `clear`", nothing more.** It is set by the call itself, so no other
 program can make an event claim it. It does not say whose content is selected now: the compositor's echo of
-a write is matched to it by the set of types, so another client's selection with exactly the same types,
-announced before this app's source is cancelled, is swallowed (the app is not told of it); and a selection
-another client makes at the same moment as a `write` can follow it as an ordinary event. An app that must
+a write is only the first announcement after it, and only if it lists the types just written (an offer has
+no owner identity in data-control); any other announcement is reported as another client's. If another
+client's selection with exactly the same types was taken for the echo, our source's cancellation ends the
+doubt: the app is told of that selection then, and a read never returns this app's bytes once the source
+was cancelled. A selection another client makes at the same moment as a `write` can follow it as an
+ordinary event. An app that must
 know what is on the clipboard reads it (with `serial`) instead of inferring it from `own`.
 
 `app.simulate("clipboard_changed", mimes=[...], primary=False, own=False, serial=0)` calls the handler with
@@ -151,10 +157,17 @@ such an event and touches no clipboard, so tests need no compositor.
   without progress, or 20 seconds in all.
 - The data you write is held in memory by your process only while it is the selection: another client
   replacing it, a new `write` and `clear` free it at once. The one format a paste in progress is reading is
-  the exception: a receiver that reads slowly can keep that one format alive for up to 20 seconds more.
+  the exception: a receiver that reads slowly can keep that one format alive for up to 20 seconds more,
+  and those bytes (a secret among them) are not zeroized when freed.
 - At most 8 pastes of what you wrote are served at once, for the whole process. A program that asks for
   your data eight times and never reads the pipes can make further pastes come back empty until its
-  requests time out (2 seconds each without progress).
+  requests time out (2 seconds each without progress). The limit is process-wide, not per `App`.
+- If the clipboard thread cannot start (no display, no data-control protocol), that failure is kept: the
+  clipboard stays unsupported until the app is restarted.
+- `x-kde-passwordManagerHint` must be exactly `b"secret"` (the KDE convention); a write with another
+  value for it is refused (`False`).
+- Offers a client announces without selecting them stay allocated until the compositor destroys them
+  (at most 64 names of 255 bytes each); the engine does not destroy them early.
 - **Type names are text another program chose.** They are bounded (64 per selection, 255 bytes each) and
   names with control characters are dropped, but they are not trusted: do not build a path, a command or a
   log line from one without checking it. `read` only ever asks the owner for a name its offer listed.

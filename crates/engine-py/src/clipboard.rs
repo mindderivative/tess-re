@@ -28,6 +28,7 @@ use std::time::Duration;
 
 use engine_platform::clipboard::{
     ClipboardChange, MAX_BYTES, MAX_MIME_LEN, MAX_READ_TIMEOUT, MAX_WRITE_ITEMS, check_write,
+    hint_value_ok,
 };
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -183,8 +184,7 @@ impl PyClipboardEvent {
     }
 
     /// Whether this app called `write` or `clear` for it. Not a statement about the content now:
-    /// a selection another client makes at the same moment can be reported this way too (and
-    /// one that exactly matches the formats just written may not be reported at all).
+    /// a selection another client makes at the same moment can be reported this way too.
     #[getter]
     fn own(&self) -> bool {
         self.own
@@ -284,8 +284,31 @@ impl PyClipboard {
         Some(PyBytes::new(py, &bytes))
     }
 
+    /// `read` for a `clipboard_changed` handler: always bound to the event's `serial` and
+    /// `primary`, so it returns `None` if the selection has changed since the event (what the
+    /// handler checked is what is read). `event` must be the `ClipboardEvent` the handler got.
+    #[pyo3(signature = (event, mime, timeout=0.5))]
+    fn read_event<'py>(
+        &self,
+        py: Python<'py>,
+        event: &Bound<'py, PyAny>,
+        mime: &str,
+        timeout: f64,
+    ) -> PyResult<Option<Bound<'py, PyBytes>>> {
+        let event = event.cast::<PyClipboardEvent>().map_err(|_| {
+            pyo3::exceptions::PyTypeError::new_err(
+                "Clipboard.read_event: event must be a ClipboardEvent",
+            )
+        })?;
+        let (primary, serial) = {
+            let event = event.get();
+            (event.primary, event.serial)
+        };
+        Ok(self.read(py, mime, primary, timeout, Some(serial)))
+    }
+
     /// Offers `items` (MIME type to `bytes`) as the selection, all at once. `False` when the
-    /// write is refused (a format outside the allowlist, more than 8 formats, more than 64 MiB
+    /// write is refused (a format outside the allowlist, `x-kde-passwordManagerHint` with any value but `b"secret"`, more than 8 formats, more than 64 MiB
     /// in all, no formats), or the clipboard is unsupported or did not answer. Raises
     /// `ValueError` only for `items` that is not a dict of `str` to `bytes`.
     #[pyo3(signature = (items, primary=false))]
@@ -312,6 +335,12 @@ impl PyClipboard {
                 .map(|(mime, bytes)| (mime.as_str(), bytes.as_bytes().len())),
         )
         .is_err()
+        {
+            return Ok(false);
+        }
+        if !given
+            .iter()
+            .all(|(mime, bytes)| hint_value_ok(mime, bytes.as_bytes()))
         {
             return Ok(false);
         }

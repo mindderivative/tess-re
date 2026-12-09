@@ -284,6 +284,7 @@ The compositor's clipboard and primary selection: any format, read and write, wi
 | `clear(primary: bool=False) -> None` | Empties the clipboard (`primary`: the primary selection), whoever set it. |
 | `mimes(primary: bool=False) -> list[str]` | The MIME types on offer now (`primary`: the primary selection); empty when nothing is selected or the clipboard is unsupported. |
 | `read(mime: str, primary: bool=False, timeout: float=0.5, serial: int \| None=None) -> bytes \| None` | The data offered as `mime`, or `None` when the clipboard is unsupported, nothing is selected, `mime` is not on offer, the owner… |
+| `read_event(event: ClipboardEvent, mime: str, timeout: float=0.5) -> bytes \| None` | `read` for a `clipboard_changed` handler: always bound to `event.serial` and `event.primary`, so it returns `None` when the… |
 | `serial(primary: bool=False) -> int` | The serial of the selection now: it changes whenever the selection does (another client's copy, this app's `write` or `clear`). |
 | `supported() -> str \| None` | The protocol in use (`"ext-data-control-v1"` or `"zwlr-data-control-v1"`), or `None`: no Wayland display, a compositor without… |
 | `write(items: dict[str, bytes], primary: bool=False) -> bool` | Offers every entry of `items` (MIME type to `bytes`) as one selection. |
@@ -303,7 +304,7 @@ What an `App.on("clipboard_changed", ...)` handler receives: the formats on offe
 | `mimes` | `list[str]` | The MIME types now on offer, in the owner's order; empty when the selection was cleared. |
 | `primary` | `bool` | `True` for the primary selection (select to copy, middle-click to paste), `False` for the clipboard. |
 | `own` | `bool` | `True` when this app called `Clipboard.write` or `clear` for it. |
-| `serial` | `int` | Names this selection: pass it to `Clipboard.read(serial=...)` so the read is refused if the selection has changed since this… |
+| `serial` | `int` | Names this selection: `Clipboard.read_event(event, mime)` binds to it, so the read is refused if the selection has changed since… |
 
 **Events:** none.
 

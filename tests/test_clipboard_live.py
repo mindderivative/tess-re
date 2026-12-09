@@ -43,7 +43,11 @@ def out(obj):
     print(json.dumps(obj), flush=True)
 
 
+events = {}
+
+
 def changed(event):
+    events[event.serial] = event
     out({"ev": "changed", "mimes": event.mimes, "primary": event.primary, "own": event.own,
          "serial": event.serial,
          "public": sorted(n for n in dir(event) if not n.startswith("_")),
@@ -64,6 +68,9 @@ def run(cmd):
         value = clip.serial(primary)
     elif op == "read":
         data = clip.read(cmd["mime"], primary, cmd.get("timeout", 0.5), cmd.get("serial"))
+        value = None if data is None else data.hex()
+    elif op == "read_event":
+        data = clip.read_event(events[cmd["serial"]], cmd["mime"], cmd.get("timeout", 0.5))
         value = None if data is None else data.hex()
     elif op == "write":
         value = clip.write({m: bytes.fromhex(h) for m, h in cmd["items"].items()}, primary)
@@ -117,6 +124,11 @@ class AppProcess(wl_data_control.Lines):
 
     def read(self, mime, primary=False, timeout=0.5, serial=None):
         value, _ = self.call("read", mime=mime, primary=primary, timeout=timeout, serial=serial, wait=timeout + 15.0)
+        return None if value is None else bytes.fromhex(value)
+
+    def read_event(self, serial, mime, timeout=0.5):
+        """`Clipboard.read_event` for the event the app printed with this `serial`."""
+        value, _ = self.call("read_event", mime=mime, serial=serial, timeout=timeout, wait=timeout + 15.0)
         return None if value is None else bytes.fromhex(value)
 
     def write(self, items, primary=False):
@@ -350,6 +362,29 @@ def test_a_read_bound_to_a_serial_is_refused_once_the_selection_has_changed(app,
     assert app.read(TEXT) == b"second"
     value, _ = app.call("serial")
     assert value == second["serial"]
+
+
+def test_read_event_reads_right_after_the_event_and_is_refused_after_the_selection_changed(app, peer):
+    peer.set({TEXT: b"first"}, tag="a")
+    first = app.changed(lambda e: TEXT in e["mimes"] and not e["own"])
+    assert first is not None
+    assert app.read_event(first["serial"], TEXT) == b"first"
+    peer.set({TEXT: b"second"}, tag="b")
+    second = app.changed(lambda e: e["serial"] > first["serial"])
+    assert second is not None
+    assert app.read_event(first["serial"], TEXT) is None
+    assert app.read_event(second["serial"], TEXT) == b"second"
+
+
+def test_a_foreign_selection_with_the_formats_just_written_is_not_taken_for_the_echo(app, peer):
+    # The compositor's first announcement after the write is judged; whatever it is, once our
+    # source is cancelled the app has been told of the other client's selection and a read
+    # returns that client's bytes, never ours.
+    assert app.write({TEXT: b"mine"}) is True
+    assert app.changed(lambda e: e["own"]) is not None
+    peer.set({TEXT: b"theirs"}, tag="same-formats")
+    assert app.changed(lambda e: not e["own"] and TEXT in e["mimes"]) is not None
+    assert app.read(TEXT) == b"theirs"
 
 
 def test_the_serial_of_the_apps_own_write_names_it_until_something_else_is_selected(app, peer):
