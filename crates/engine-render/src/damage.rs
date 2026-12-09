@@ -152,13 +152,27 @@ struct Change {
     id: NodeId,
     before: Option<Snap>,
     after: Option<Snap>,
+    /// Perf (F4): when the node's only change is its caret's blink phase and where the caret is
+    /// painted is known, the window rect that change damages (the caret's, with margins), in
+    /// place of the node's whole painted rect. `None` for every other change.
+    overlay: Option<Rect>,
 }
 
 /// What the walk knows about one node as of the last frame.
 #[derive(Clone)]
 struct Record {
     painted: Rect,
+    /// Everything that decides the node's pixels: `base` and `overlay` together.
     fingerprint: u64,
+    /// Perf (F4): `fingerprint` without `overlay`. Two records with the same `base` and a
+    /// different `fingerprint` differ only in their overlay.
+    base: u64,
+    /// Perf (F4): the part of the node's pixels that can change without anything else
+    /// changing: the blink phase of a text input's caret (0 for every other node).
+    overlay: u64,
+    /// Perf (F4): whether a change of only `overlay` is the caret appearing or going, and so is
+    /// damaged as the caret's rect (`caret_eligible`).
+    caret: bool,
     /// 0.5.4 (#149): what the node and everything under it paint, together: a
     /// rect no pixel of the subtree falls outside, so a damage rect that
     /// misses it misses the whole subtree. After a change deep in the tree it
@@ -214,6 +228,72 @@ impl Record {
     fn same_pixels(&self, other: &Record) -> bool {
         self.painted == other.painted && self.fingerprint == other.fingerprint
     }
+}
+
+/// Perf (F4): a record's `base` and `fingerprint`: `hasher` so far (everything but the overlay),
+/// and that with `overlay` added (the same as `base` for a node without one).
+fn seal(hasher: &impl Hasher, overlay: u64) -> (u64, u64) {
+    let base = hasher.finish();
+    if overlay == 0 {
+        return (base, base);
+    }
+    let mut whole = FINGERPRINT.build_hasher();
+    base.hash(&mut whole);
+    overlay.hash(&mut whole);
+    (base, whole.finish())
+}
+
+/// Perf (F4): whether a change of only the blink phase of `node`'s caret may be damaged as the
+/// caret's rect: a text input that is focused and shows its caret (it is drawn by the engine),
+/// with no composition in progress and no selection. Anything else (an unfocused input paints
+/// no caret; a selection or a composition is drawn around it) is damaged as a whole.
+fn caret_eligible(tree: &Tree, id: NodeId, node: &Node) -> bool {
+    let NodeKind::TextField(state) = &node.kind else {
+        return false;
+    };
+    tree.focused() == Some(id)
+        && state.caret_visible
+        && state.preedit.as_deref().is_none_or(str::is_empty)
+        && state
+            .selection_anchor
+            .is_none_or(|anchor| anchor == state.cursor)
+}
+
+/// Perf (F4): the change from `before` (if the node had a record) to `now`.
+fn change_of(id: NodeId, before: Option<&Record>, now: &Record, text: &TextRenderer) -> Change {
+    Change {
+        id,
+        before: before.map(Record::snap),
+        after: Some(now.snap()),
+        overlay: before.and_then(|before| overlay_rect(id, before, now, text)),
+    }
+}
+
+/// Perf (F4): the window rect that a blink of `id`'s caret damages, if that is all that
+/// changed between `before` and `now` and the caret's rect is known. The caret is where the last
+/// paint of this very state (the same `base`) put it, in either phase of the blink, so the
+/// frame that shows the caret and the frame that hides it damage the same rect. Whatever is not
+/// certain (another change, a caret that was not painted or not painted in this state, one
+/// that reaches outside what the node is recorded as painting) returns `None`, and the whole
+/// node is damaged, as before.
+fn overlay_rect(id: NodeId, before: &Record, now: &Record, text: &TextRenderer) -> Option<Rect> {
+    if !(before.caret
+        && now.caret
+        && before.base == now.base
+        && before.overlay != now.overlay
+        && before.painted == now.painted
+        && before.z_index == now.z_index)
+    {
+        return None;
+    }
+    let local = text.caret_paint(id, now.base)?;
+    // The antialiasing margin of any painted rect, rounded out to whole pixels.
+    let rect = round_out(
+        now.composed
+            .transform_rect_bbox(local)
+            .inflate(MARGIN, MARGIN),
+    );
+    now.painted.contains_rect(rect).then_some(rect)
 }
 
 /// What a node is placed under, for `Record::context`.
@@ -574,11 +654,7 @@ impl DamageTracker {
         for (id, now) in &self.records {
             match previous.get(id) {
                 Some(before) if before.same_pixels(now) => {}
-                before => changes.push(Change {
-                    id,
-                    before: before.map(Record::snap),
-                    after: Some(now.snap()),
-                }),
+                before => changes.push(change_of(id, before, now, text)),
             }
         }
         for (id, before) in previous {
@@ -587,6 +663,7 @@ impl DamageTracker {
                     id,
                     before: Some(before.snap()),
                     after: None,
+                    overlay: None,
                 });
             }
         }
@@ -1000,13 +1077,20 @@ impl Pass<'_> {
         if is_special(v.node) {
             return Err(Bail);
         }
-        let (hasher, content, scroll, offset) = record_hasher(self.tree, self.time, &v);
+        let (hasher, content, scroll, offset, overlay) = record_hasher(self.tree, self.time, &v);
+        let (base, fingerprint) = seal(&hasher, overlay);
+        if matches!(v.node.kind, NodeKind::TextField(_)) {
+            self.text.note_field_stamp(id, base);
+        }
         let painted = round_out(painted_rect(
             self.text, v.id, v.node, v.composed, v.w, v.h, v.bounds, v.visible,
         ));
         let mut record = Record {
             painted,
-            fingerprint: hasher.finish(),
+            fingerprint,
+            base,
+            overlay,
+            caret: caret_eligible(self.tree, v.id, v.node),
             extent: painted,
             z_index: v.node.z_index,
             offset,
@@ -1024,11 +1108,7 @@ impl Pass<'_> {
         };
         match old {
             Some(before) if before.same_pixels(&record) => {}
-            _ => self.changes.push(Change {
-                id,
-                before: old.map(Record::snap),
-                after: Some(record.snap()),
-            }),
+            _ => self.changes.push(change_of(id, old, &record, self.text)),
         }
         // A scroller's children are placed by its offset, which a child
         // cannot see (a scroll is a paint-time shift, not a layout change, since
@@ -1179,6 +1259,7 @@ impl Pass<'_> {
             id,
             before: Some(record.snap()),
             after: None,
+            overlay: None,
         });
         self.removed.push(id);
         for &child in &record.children {
@@ -1216,6 +1297,11 @@ fn change_rects(change: &Change, rects: &mut Vec<Rect>) {
         (Some(before), Some(after)) => {
             // A change in place (a color, a glyph) needs its rect once, not
             // twice toward the `MAX_TRACKED` cap.
+            if let Some(overlay) = change.overlay {
+                // Only the caret's blink phase changed (`overlay_rect`).
+                rects.push(overlay);
+                return;
+            }
             if before.painted != after.painted {
                 rects.push(before.painted);
             }
@@ -1335,7 +1421,7 @@ fn record_hasher(
     tree: &Tree,
     time: f32,
     v: &walk::Visit<'_>,
-) -> (impl Hasher, u64, Option<ScrollInfo>, (f64, f64)) {
+) -> (impl Hasher, u64, Option<ScrollInfo>, (f64, f64), u64) {
     // Fast and fixed-seed: a frame's fingerprints compare with the last
     // frame's, and nothing adversarial picks what's hashed.
     let mut content = FINGERPRINT.build_hasher();
@@ -1343,8 +1429,27 @@ fn record_hasher(
     rect(&mut content, v.visible);
     num(&mut content, v.w);
     num(&mut content, v.h);
-    node_fingerprint_with(&mut content, tree, time, v.id, v.node, false);
-    let content = content.finish();
+    // Perf (F4): the overlay (a text input's blink phase) stays out of `content_base`, and so out
+    // of `base`, but is in `content`, which stands for every pixel of the node.
+    let mut overlay = 0u64;
+    node_fingerprint_with(
+        &mut content,
+        tree,
+        time,
+        v.id,
+        v.node,
+        false,
+        Some(&mut overlay),
+    );
+    let content_base = content.finish();
+    let content = if overlay == 0 {
+        content_base
+    } else {
+        let mut whole = FINGERPRINT.build_hasher();
+        content_base.hash(&mut whole);
+        overlay.hash(&mut whole);
+        whole.finish()
+    };
     let (offset, scroll) = match &v.node.kind {
         NodeKind::ScrollView(state) => (
             (state.scroll.current, state.scroll_x.current),
@@ -1362,10 +1467,10 @@ fn record_hasher(
     v.parent.hash(&mut hasher);
     v.order.hash(&mut hasher);
     affine(&mut hasher, v.composed);
-    content.hash(&mut hasher);
+    content_base.hash(&mut hasher);
     num(&mut hasher, offset.0);
     num(&mut hasher, offset.1);
-    (hasher, content, scroll, offset)
+    (hasher, content, scroll, offset, overlay)
 }
 
 impl<'t> walk::Visitor<'t> for Recorder<'_> {
@@ -1394,7 +1499,7 @@ impl<'t> walk::Visitor<'t> for Recorder<'_> {
         ));
         // Fast and fixed-seed: a frame's fingerprints compare with the
         // last frame's, and nothing adversarial picks what's hashed.
-        let (mut hasher, content, scroll, offset) = record_hasher(self.tree, self.time, v);
+        let (mut hasher, content, scroll, offset, overlay) = record_hasher(self.tree, self.time, v);
         // 0.5.4 (#110): a backdrop blur shows what is behind it, so anything
         // painted before it that reaches its box or the blur's reach is part
         // of what it paints. The records so far are exactly those nodes.
@@ -1408,6 +1513,10 @@ impl<'t> walk::Visitor<'t> for Recorder<'_> {
                     rect(&mut hasher, record.painted);
                 }
             }
+        }
+        let (base, fingerprint) = seal(&hasher, overlay);
+        if matches!(v.node.kind, NodeKind::TextField(_)) {
+            self.text.note_field_stamp(v.id, base);
         }
         self.special |= is_special(v.node);
         let context = match v.parent.and_then(|p| self.records.get(p)) {
@@ -1427,7 +1536,10 @@ impl<'t> walk::Visitor<'t> for Recorder<'_> {
             v.id,
             Record {
                 painted,
-                fingerprint: hasher.finish(),
+                fingerprint,
+                base,
+                overlay,
+                caret: caret_eligible(self.tree, v.id, v.node),
                 extent: painted,
                 z_index: v.node.z_index,
                 offset,
@@ -1660,7 +1772,7 @@ pub(crate) fn effect_content_fingerprint(tree: &Tree, time: f32, id: NodeId) -> 
 
 /// Everything about `node` itself that decides its pixels.
 fn node_fingerprint(h: &mut impl Hasher, tree: &Tree, time: f32, id: NodeId, node: &Node) {
-    node_fingerprint_with(h, tree, time, id, node, true);
+    node_fingerprint_with(h, tree, time, id, node, true, None);
 }
 
 /// `node_fingerprint`, optionally without how far a scroller is scrolled
@@ -1672,6 +1784,7 @@ fn node_fingerprint_with(
     id: NodeId,
     node: &Node,
     with_offset: bool,
+    overlay: Option<&mut u64>,
 ) {
     let Node {
         id: _,
@@ -1789,6 +1902,12 @@ fn node_fingerprint_with(
         NodeKind::TextField(state) => {
             focused.hash(h); // the caret
             field_fingerprint(h, state);
+            // Perf (F4): the blink phase, apart when the caller keeps the overlay apart (the
+            // damage records), so that a blink can be told from every other change.
+            match overlay {
+                Some(overlay) => *overlay = 1 + u64::from(state.caret_on),
+                None => state.caret_on.hash(h),
+            }
         }
         NodeKind::Image(state) => image_fingerprint(h, state),
         NodeKind::Path(state) => path_fingerprint(h, state),
@@ -2071,7 +2190,8 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
         caret_width,
         caret_shape,
         caret_blink_ms: _,
-        caret_on,
+        // Perf (F4): hashed by `node_fingerprint_with`, apart from the rest.
+        caret_on: _,
         // Where the blink started, and where a composition's cursor is, paint
         // nothing of their own.
         caret_epoch: _,
@@ -2106,7 +2226,7 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
     caret_width.to_bits().hash(h);
     selection_radius.to_bits().hash(h);
     (*caret_shape as u8).hash(h);
-    caret_on.hash(h);
+    // (`caret_on` is not here: see `node_fingerprint_with`.)
     content.hash(h);
     font_family.hash(h);
     font_weight.to_bits().hash(h);
@@ -2572,5 +2692,240 @@ fn merge_overlapping(rects: &mut Vec<Rect>) {
             }
             None => i += 1,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Perf (F4): a caret's blink damages the caret, not the input. CPU only: the caret's rect a
+    //! paint would have recorded is put in the `TextRenderer` by hand
+    //! (`set_caret_paint_for_test`); the paint side is covered by `tests/partial_redraw.rs`.
+
+    use super::*;
+    use engine_core::{PaintProperties, TextFieldState};
+    use peniko::Color;
+    use taffy::prelude::{AvailableSpace, Position, Rect as TaffyRect, Size, Style, auto, length};
+
+    const W: u16 = 400;
+    const H: u16 = 300;
+    /// The input's box in the window.
+    const BOX: Rect = Rect::new(20.0, 30.0, 220.0, 150.0);
+    /// Where the (stand-in) paint put the caret, in the input's own coordinates, and in the window.
+    const CARET: Rect = Rect::new(30.0, 40.0, 31.5, 56.0);
+    const CARET_IN_WINDOW: Rect = Rect::new(50.0, 70.0, 51.5, 86.0);
+
+    struct Rig {
+        tree: Tree,
+        root: NodeId,
+        field: NodeId,
+        tracker: DamageTracker,
+        text: TextRenderer,
+    }
+
+    impl Rig {
+        /// A focused multiline input in a window, two frames in (the first is full, the second
+        /// empty), its caret recorded as painted at `CARET`.
+        fn new() -> Self {
+            let mut tree = Tree::new();
+            let color = Color::from_rgba8(0x40, 0x40, 0x40, 0xFF);
+            let root = tree.insert(
+                NodeKind::Container,
+                Style {
+                    size: Size {
+                        width: length(f32::from(W)),
+                        height: length(f32::from(H)),
+                    },
+                    ..Default::default()
+                },
+                PaintProperties::new(color, 0.0, 1.0),
+            );
+            let mut state = TextFieldState::new(
+                (0..20)
+                    .map(|i| format!("line {i}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                "Roboto",
+                400.0,
+                14.0,
+            );
+            state.multiline = true;
+            state.cursor = 10;
+            let field = tree.insert(
+                NodeKind::TextField(Box::new(state)),
+                Style {
+                    position: Position::Absolute,
+                    inset: TaffyRect {
+                        left: length(20.0),
+                        top: length(30.0),
+                        right: auto(),
+                        bottom: auto(),
+                    },
+                    size: Size {
+                        width: length(200.0),
+                        height: length(120.0),
+                    },
+                    ..Default::default()
+                },
+                PaintProperties::new(color, 0.0, 1.0),
+            );
+            tree.add_child(root, field);
+            tree.set_focus_to(field);
+            let mut rig = Self {
+                tree,
+                root,
+                field,
+                tracker: DamageTracker::with_verification(),
+                text: TextRenderer::new(),
+            };
+            assert_eq!(rig.frame(), Damage::Full);
+            assert_eq!(rig.frame(), Damage::None);
+            rig.paint();
+            rig
+        }
+
+        fn frame(&mut self) -> Damage {
+            self.tree.compute_layout(
+                self.root,
+                Size {
+                    width: AvailableSpace::Definite(f32::from(W)),
+                    height: AvailableSpace::Definite(f32::from(H)),
+                },
+            );
+            self.tracker
+                .damage(&self.tree, self.root, W, H, &mut self.text)
+        }
+
+        /// What painting the frame the tracker just walked leaves behind.
+        fn paint(&mut self) {
+            let base = self.tracker.records.get(self.field).unwrap().base;
+            self.text.set_caret_paint_for_test(self.field, base, CARET);
+        }
+
+        fn state(&mut self) -> &mut TextFieldState {
+            match &mut self.tree.get_mut(self.field).unwrap().kind {
+                NodeKind::TextField(state) => state,
+                _ => unreachable!("the input"),
+            }
+        }
+    }
+
+    fn rects(damage: &Damage) -> &[Rect] {
+        match damage {
+            Damage::Rects(rects) => rects,
+            other => panic!("expected damage rects, got {other:?}"),
+        }
+    }
+
+    /// The damage is the input's whole box (and a margin), nothing less.
+    fn whole_input(damage: &Damage) {
+        assert!(
+            rects(damage).iter().any(|r| r.contains_rect(BOX)),
+            "expected the input's box in {damage:?}"
+        );
+    }
+
+    #[test]
+    fn a_blink_damages_the_caret_and_both_phases_damage_the_same_rect() {
+        let mut rig = Rig::new();
+        rig.state().caret_on = false;
+        let off = rig.frame();
+        let [off_rect] = rects(&off) else {
+            panic!("one rect, got {off:?}");
+        };
+        assert!(off_rect.contains_rect(CARET_IN_WINDOW), "{off_rect:?}");
+        // The caret, its margin, and whole pixels: far below the input's box.
+        assert!(
+            off_rect.area() <= CARET_IN_WINDOW.inflate(3.0, 3.0).area(),
+            "{off_rect:?}"
+        );
+        assert!(off_rect.area() < BOX.area() / 50.0);
+        rig.paint();
+        rig.state().caret_on = true;
+        let on = rig.frame();
+        assert_eq!(on, off, "the same rect both ways");
+        rig.paint();
+        rig.state().caret_on = false;
+        assert_eq!(rig.frame(), off);
+    }
+
+    #[test]
+    fn a_change_of_content_selection_or_cursor_still_damages_the_whole_input() {
+        let mut rig = Rig::new();
+        rig.state().content.push_str(" more");
+        whole_input(&rig.frame());
+        rig.paint();
+
+        rig.state().cursor = 3;
+        whole_input(&rig.frame());
+        rig.paint();
+
+        rig.state().scroll_offset.current = 5.0;
+        whole_input(&rig.frame());
+    }
+
+    #[test]
+    fn a_blink_with_a_selection_or_a_composition_damages_the_whole_input() {
+        let mut rig = Rig::new();
+        rig.state().selection_anchor = Some(0);
+        whole_input(&rig.frame());
+        rig.paint();
+        rig.state().caret_on = false;
+        whole_input(&rig.frame());
+
+        let mut rig = Rig::new();
+        rig.state().preedit = Some("x".to_string());
+        whole_input(&rig.frame());
+        rig.paint();
+        rig.state().caret_on = false;
+        whole_input(&rig.frame());
+    }
+
+    #[test]
+    fn a_blink_with_another_change_damages_the_whole_input() {
+        let mut rig = Rig::new();
+        rig.state().caret_on = false;
+        let blue = Color::from_rgba8(0, 0, 0xFF, 0xFF);
+        rig.tree
+            .get_mut(rig.field)
+            .unwrap()
+            .paint
+            .background
+            .current = blue;
+        whole_input(&rig.frame());
+    }
+
+    #[test]
+    fn a_blink_without_a_known_caret_damages_the_whole_input() {
+        // Never painted.
+        let mut rig = Rig::new();
+        rig.text = TextRenderer::new();
+        rig.state().caret_on = false;
+        whole_input(&rig.frame());
+
+        // Painted in another state than the one recorded.
+        let mut rig = Rig::new();
+        let base = rig.tracker.records.get(rig.field).unwrap().base;
+        rig.text
+            .set_caret_paint_for_test(rig.field, base ^ 1, CARET);
+        rig.state().caret_on = false;
+        whole_input(&rig.frame());
+
+        // A caret reaching past what the input paints (scrolled out of its box).
+        let mut rig = Rig::new();
+        let base = rig.tracker.records.get(rig.field).unwrap().base;
+        rig.text
+            .set_caret_paint_for_test(rig.field, base, Rect::new(30.0, 400.0, 31.5, 416.0));
+        rig.state().caret_on = false;
+        whole_input(&rig.frame());
+    }
+
+    #[test]
+    fn a_blink_of_an_unfocused_input_damages_the_whole_input() {
+        let mut rig = Rig::new();
+        rig.tree.clear_focus();
+        whole_input(&rig.frame());
+        rig.paint();
+        rig.state().caret_on = false;
+        whole_input(&rig.frame());
     }
 }

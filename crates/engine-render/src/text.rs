@@ -119,6 +119,14 @@ struct FieldLayoutEntry {
 /// `built` number and the placement's `x` and `y` bits.
 type CachedAccessLines = ((u64, u64, u64), Vec<engine_core::AccessLine>);
 
+/// Where a text input's caret was last painted (or would have been, in the off phase of its
+/// blink), in the node's own coordinates, and which damage stamp (see
+/// `TextRenderer::note_field_stamp`) the painted state carried.
+struct CaretPaint {
+    stamp: Option<u64>,
+    rect: Rect,
+}
+
 struct CachedLayout {
     /// Which layout this is, by the renderer's running count (`shapes`).
     built: u64,
@@ -583,6 +591,13 @@ pub struct TextRenderer {
     /// about an input and again only when what shapes its text changed (`lines_stamp`); see
     /// `evict_stale_layouts`.
     line_cache: HashMap<NodeId, FieldLineBlocks>,
+    /// Perf (F4): what the damage tracker last recorded for each text input it walked, a hash of
+    /// everything but the caret's blink phase that decides the input's pixels
+    /// (`note_field_stamp`). `draw_field_clipped` copies it into `caret_paints`.
+    field_stamps: HashMap<NodeId, u64>,
+    /// Perf (F4): where each focused input's caret was last painted, so a blink toggle can be
+    /// damaged as the caret's rect alone, without shaping (`caret_paint`).
+    caret_paints: HashMap<NodeId, CaretPaint>,
     /// M86: the `fonts::generation()` this renderer last synced to, and
     /// how many registry blobs it has registered so far (the registry is
     /// append-only, so the next sync only needs the ones past this).
@@ -648,6 +663,8 @@ impl TextRenderer {
             monospace_cell_cache: HashMap::new(),
             terminal_run_cache: HashMap::new(),
             line_cache: HashMap::new(),
+            field_stamps: HashMap::new(),
+            caret_paints: HashMap::new(),
             font_generation,
             registered_font_count,
             bundled,
@@ -868,6 +885,8 @@ impl TextRenderer {
             registered_font_count: _,
             bundled: _,
             system_fonts: _,
+            field_stamps: _,
+            caret_paints: _,
         } = self;
         if stale {
             *shapes += 1;
@@ -906,6 +925,37 @@ impl TextRenderer {
             .layout
     }
 
+    /// Perf (F4): the damage tracker's word on text input `id`: `stamp` hashes everything that
+    /// decides its pixels except the caret's blink phase (its content, cursor, scroll, size,
+    /// placement, focus). Called while the frame is walked, before it is painted; the paint
+    /// stores it with the caret's rect.
+    pub(crate) fn note_field_stamp(&mut self, id: NodeId, stamp: u64) {
+        self.field_stamps.insert(id, stamp);
+    }
+
+    /// Perf (F4): where `id`'s caret was painted, in the node's own coordinates, if it was
+    /// painted (or was only in the off phase of its blink) in a frame whose stamp was `stamp`,
+    /// and was not painted since in another state. `None` when it is not known to be exactly
+    /// where the state of `stamp` puts it: the caller must then treat the whole input as changed.
+    pub(crate) fn caret_paint(&self, id: NodeId, stamp: u64) -> Option<Rect> {
+        self.caret_paints
+            .get(&id)
+            .filter(|paint| paint.stamp == Some(stamp))
+            .map(|paint| paint.rect)
+    }
+
+    /// A test's stand-in for a paint of input `id` in the state of `stamp`: its caret at `rect`.
+    #[cfg(test)]
+    pub(crate) fn set_caret_paint_for_test(&mut self, id: NodeId, stamp: u64, rect: Rect) {
+        self.caret_paints.insert(
+            id,
+            CaretPaint {
+                stamp: Some(stamp),
+                rect,
+            },
+        );
+    }
+
     /// Mirrors `ImageTextureCache::sync`'s own real GPU-texture-leak fix
     /// (the same review pass found this exact class of gap twice, in
     /// two different per-node caches): a text node removed from the
@@ -919,6 +969,8 @@ impl TextRenderer {
         self.layout_cache.retain(|id, _| tree.get(*id).is_some());
         self.access_cache.retain(|id, _| tree.get(*id).is_some());
         self.line_cache.retain(|id, _| tree.get(*id).is_some());
+        self.field_stamps.retain(|id, _| tree.get(*id).is_some());
+        self.caret_paints.retain(|id, _| tree.get(*id).is_some());
         // M64 (§8, §11.3): the terminal run cache's own real eviction
         // -- drop every entry whose terminal node no longer exists at
         // all (the identical "NodeId removed" case `layout_cache`
@@ -2045,7 +2097,7 @@ impl TextRenderer {
         // 0.5.6 (#165): `caret_visible` hides it for a framework that draws its
         // own, `caret_on` is the blink's phase, and the shape is a bar, a box
         // over the next character, or a line under it.
-        if show_caret && state.caret_visible && state.caret_on {
+        if show_caret && state.caret_visible {
             let cursor = Cursor::from_byte_index(layout, caret_at, Affinity::Downstream);
             let width = state.caret_width.max(0.0);
             let bar = cursor.geometry(layout, width);
@@ -2091,8 +2143,17 @@ impl TextRenderer {
                 bounds.x1 + at.x,
                 bounds.y1 + at.y,
             );
-            scene.set_paint(colors.caret);
-            scene.fill_path(&rect.to_path(0.1));
+            // Perf (F4): kept in either phase of the blink, so the damage of a toggle is this
+            // rect and no more.
+            let stamp = self.field_stamps.get(&node_id).copied();
+            self.caret_paints
+                .insert(node_id, CaretPaint { stamp, rect });
+            if state.caret_on {
+                scene.set_paint(colors.caret);
+                scene.fill_path(&rect.to_path(0.1));
+            }
+        } else {
+            self.caret_paints.remove(&node_id);
         }
         self.glyphs_emitted += emitted;
     }
