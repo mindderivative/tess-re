@@ -13,6 +13,8 @@ env:
   HOME: /home/ubuntu
   CARGO_HOME: /cache/cargo
   TESS_RE_DAMAGE_VERIFY: "1"
+  # CI renders on lavapipe (a software Vulkan adapter) on purpose: no warning in the logs.
+  TESS_RE_QUIET_SOFTWARE_ADAPTER: "1"
 defaults:
   run:
     shell: runuser -u ubuntu -- env HOME=/home/ubuntu bash -eo pipefail {0}

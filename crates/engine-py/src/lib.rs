@@ -23,6 +23,7 @@ mod files;
 mod first_present;
 mod frame_stats;
 mod gpu_memory;
+mod gpu_message;
 mod gpu_share;
 mod gradient;
 mod grid;

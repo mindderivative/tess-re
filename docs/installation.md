@@ -149,6 +149,26 @@ portable `manylinux` wheel from an ordinary Linux dev host needs either:
   substantially broader, more portable tag automatically, with no zig
   cross-compilation needed at all.
 
+## Troubleshooting: no GPU adapter
+
+tess_re draws through Vulkan. If `App.run()` raises `RuntimeError: no GPU adapter
+available: ...`, no Vulkan driver could drive your window. Check with
+`vulkaninfo --summary`, then install a driver:
+
+| Distribution | Packages |
+| --- | --- |
+| Debian/Ubuntu | `mesa-vulkan-drivers libvulkan1 vulkan-tools` |
+| Fedora | `mesa-vulkan-drivers vulkan-loader vulkan-tools` |
+| Arch | `vulkan-icd-loader vulkan-tools`, plus `vulkan-radeon`, `vulkan-intel`, `nvidia-utils` or `vulkan-swrast` |
+
+A machine without a GPU can use Mesa's software driver (lavapipe, in
+`mesa-vulkan-drivers` or `vulkan-swrast`); rendering is then on the CPU and slow, and
+tess_re prints one warning line saying so (`TESS_RE_QUIET_SOFTWARE_ADAPTER=1` silences it).
+To pick a driver by hand, point `VK_ICD_FILENAMES` or `VK_DRIVER_FILES` at an ICD `.json`
+file; `WGPU_BACKEND=vulkan` selects the backend. The error text itself says whether no
+driver files were found, an override points to a missing file, or drivers exist but none
+could use the surface.
+
 ## Verifying the install
 
 ```python

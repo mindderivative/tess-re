@@ -117,7 +117,13 @@ app.run(keep_alive=True)
   scripts and CI can call it unconditionally.
 - Raises `RuntimeError` if a window's GPU can't be set up -- no GPU
   adapter, no device, or a surface the adapter can't drive. (Before 0.4.0
-  this exited the process with status 0.)
+  this exited the process with status 0.) The "no GPU adapter available"
+  message includes the underlying error, what is missing (a Vulkan driver)
+  and how to install one; see
+  [Troubleshooting: no GPU adapter](../installation.md#troubleshooting-no-gpu-adapter).
+  When the adapter is a software one (Mesa lavapipe) `App.run()` prints one
+  warning line to stderr per process; set `TESS_RE_QUIET_SOFTWARE_ADAPTER=1`
+  to silence it.
 - Installs a `tracing` log subscriber as early as possible — set
   `RUST_LOG` to control verbosity (e.g. `RUST_LOG=warn python app.py`).
 

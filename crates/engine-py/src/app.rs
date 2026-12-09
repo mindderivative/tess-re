@@ -283,7 +283,10 @@ impl Opened {
         // caller sees -- `App.run()` raises it -- rather than the old
         // `exit(0)` inside the interpreter, which skipped `atexit` and
         // `finally` and reported success.
-        .map_err(|err| format!("no GPU adapter available: {err}"))?;
+        .map_err(|err| {
+            crate::gpu_message::no_adapter_error("no GPU adapter available", &err.to_string())
+        })?;
+        crate::gpu_message::warn_if_software(&adapter.get_info());
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("engine-py app device"),
             // 0.5.4 (#135): timestamp queries, where the adapter has them.

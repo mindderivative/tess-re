@@ -35,18 +35,29 @@ fn snapshot_device() -> Result<&'static (wgpu::Device, wgpu::Queue), String> {
 /// GPU (a headless CI machine).
 fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
     let instance = wgpu::Instance::default();
+    let mut last_err = String::from("no adapter found");
     let adapter = [false, true]
         .into_iter()
         .find_map(|fallback| {
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::default(),
                 force_fallback_adapter: fallback,
                 compatible_surface: None,
                 apply_limit_buckets: false,
-            }))
-            .ok()
+            })) {
+                Ok(adapter) => Some(adapter),
+                Err(err) => {
+                    last_err = err.to_string();
+                    None
+                }
+            }
         })
-        .ok_or("no GPU adapter available to render a snapshot")?;
+        .ok_or_else(|| {
+            crate::gpu_message::no_adapter_error(
+                "no GPU adapter available to render a snapshot",
+                &last_err,
+            )
+        })?;
     pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("engine-py snapshot device"),
         required_features: wgpu::Features::empty(),
