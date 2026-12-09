@@ -2,12 +2,12 @@
 //! a node (`hover_layer`, `pressed_layer`, `focus_layer`, ...) and the engine draws and fades.
 //!
 //! The engine already knows which node is hovered, pressed and focused; a layer is only what it
-//! paints there: a colour (its alpha is the layer's opacity) over the node's own fill and border,
+//! paints there: a color (its alpha is the layer's opacity) over the node's own fill and border,
 //! under its children, inside its shape. One layer shows at a time (the UX spec's rule,
-//! ADR-0009): pressed, else focus, else hover. The shown colour fades between targets over
+//! ADR-0009): pressed, else focus, else hover. The shown color fades between targets over
 //! `state_layer_ms` on `state_layer_easing` (each state may override both: `hover_layer_ms`,
 //! `pressed_layer_ms`, `focus_layer_ms` and the three `_easing`s), and is simply there under
-//! reduced motion. Nothing is a callback: every field is a colour, a flag, a number or a named easing, and a node without a
+//! reduced motion. Nothing is a callback: every field is a color, a flag, a number or a named easing, and a node without a
 //! layer carries no `StateLayer` at all.
 
 use std::time::{Duration, Instant};
@@ -66,10 +66,10 @@ pub struct StateLayer {
     pub pressed_easing: Option<Easing>,
     /// `focus_layer_easing`: `None` falls back to `easing`.
     pub focus_easing: Option<Easing>,
-    /// The state whose colour `shown` is fading to, or from when it is fading out: the state
+    /// The state whose color `shown` is fading to, or from when it is fading out: the state
     /// last entered. Decides the timing of a fade out to nothing.
     pub active: Option<LayerState>,
-    /// What is drawn now: the colour of the layer in force, fading in or out. Alpha `0` is
+    /// What is drawn now: the color of the layer in force, fading in or out. Alpha `0` is
     /// nothing; it keeps the rgb of the layer it fades from or to, so a fade does not pass
     /// through another hue.
     pub shown: Animated<Color>,
@@ -98,7 +98,7 @@ impl Default for StateLayer {
 
 impl StateLayer {
     /// The layer that applies when `holds`, by the precedence pressed, focus, hover: the first
-    /// whose state holds and that has a colour.
+    /// whose state holds and that has a color.
     pub fn target(&self, holds: StateHolds) -> Option<(LayerState, Color)> {
         let pick = |on: bool, state: LayerState, layer: Option<Color>| {
             layer.filter(|_| on).map(|color| (state, color))
@@ -121,7 +121,7 @@ impl StateLayer {
     /// Starts the fade to `target` (`None`: nothing). Which timing applies: the state being
     /// entered decides a fade in (and a change from one layer to another); the state being left
     /// decides a fade out to nothing. Instant when `reduced` or the duration is `0`. Returns
-    /// whether the shown colour changes (or is on its way to a new one).
+    /// whether the shown color changes (or is on its way to a new one).
     pub fn sync(
         &mut self,
         target: Option<(LayerState, Color)>,
@@ -149,7 +149,7 @@ impl StateLayer {
             self.shown.set_now(want);
             return true;
         }
-        // Appearing from nothing starts from the new colour at no opacity: fading in is only
+        // Appearing from nothing starts from the new color at no opacity: fading in is only
         // alpha, never a blend from whatever rgb the last fade ended on.
         if self.shown.current.components[3] <= 0.0 {
             self.shown.set_now(with_alpha(want, 0.0));
@@ -163,7 +163,7 @@ impl StateLayer {
         self.shown.tick(now, completed)
     }
 
-    /// The colour to draw now, if any.
+    /// The color to draw now, if any.
     pub fn visible(&self) -> Option<Color> {
         let color = self.shown.current;
         (color.components[3] > 0.0).then_some(color)
@@ -179,21 +179,21 @@ fn with_alpha(color: Color, alpha: f32) -> Color {
 mod tests {
     use super::*;
 
-    fn grey(alpha: u8) -> Color {
+    fn gray(alpha: u8) -> Color {
         Color::from_rgba8(0, 0, 0, alpha)
     }
 
     const EMPH: crate::Easing = crate::Easing::Bezier(0.3, 0.0, 0.8, 0.15);
 
     fn hover() -> Option<(LayerState, Color)> {
-        Some((LayerState::Hover, grey(20)))
+        Some((LayerState::Hover, gray(20)))
     }
 
     fn layer() -> StateLayer {
         StateLayer {
-            hover: Some(grey(20)),
-            pressed: Some(grey(26)),
-            focus: Some(grey(26)),
+            hover: Some(gray(20)),
+            pressed: Some(gray(26)),
+            focus: Some(gray(26)),
             ..Default::default()
         }
     }
@@ -201,31 +201,31 @@ mod tests {
     #[test]
     fn precedence_is_pressed_then_focus_then_hover() {
         let mut l = layer();
-        l.focus = Some(grey(30));
+        l.focus = Some(gray(30));
         let all = StateHolds {
             hovered: true,
             pressed: true,
             focused: true,
         };
-        assert_eq!(l.target(all), Some((LayerState::Pressed, grey(26))));
+        assert_eq!(l.target(all), Some((LayerState::Pressed, gray(26))));
         assert_eq!(
             l.target(StateHolds {
                 pressed: false,
                 ..all
             }),
-            Some((LayerState::Focus, grey(30)))
+            Some((LayerState::Focus, gray(30)))
         );
         assert_eq!(
             l.target(StateHolds {
                 hovered: true,
                 ..Default::default()
             }),
-            Some((LayerState::Hover, grey(20)))
+            Some((LayerState::Hover, gray(20)))
         );
         assert_eq!(l.target(StateHolds::default()), None);
-        // A state with no colour falls through to the next that has one.
+        // A state with no color falls through to the next that has one.
         l.pressed = None;
-        assert_eq!(l.target(all), Some((LayerState::Focus, grey(30))));
+        assert_eq!(l.target(all), Some((LayerState::Focus, gray(30))));
     }
 
     #[test]
@@ -238,15 +238,15 @@ mod tests {
         assert!(l.shown.current.components[3] < 1e-6, "starts from nothing");
         assert!(l.tick(t0 + Duration::from_millis(50), &mut done));
         let mid = l.visible().expect("part way").components[3];
-        assert!(mid > 0.0 && mid < grey(20).components[3], "{mid}");
+        assert!(mid > 0.0 && mid < gray(20).components[3], "{mid}");
         assert!(!l.tick(t0 + Duration::from_millis(100), &mut done));
-        assert_eq!(l.visible(), Some(grey(20)));
+        assert_eq!(l.visible(), Some(gray(20)));
         // Leaving fades back to alpha 0 on the same rgb.
         assert!(l.sync(None, t0 + Duration::from_millis(200), false));
         assert!(l.tick(t0 + Duration::from_millis(250), &mut done));
         let [r, g, b, a] = l.shown.current.components;
         assert_eq!([r, g, b], [0.0, 0.0, 0.0]);
-        assert!(a > 0.0 && a < grey(20).components[3]);
+        assert!(a > 0.0 && a < gray(20).components[3]);
         assert!(!l.tick(t0 + Duration::from_millis(300), &mut done));
         assert_eq!(l.visible(), None);
     }
@@ -256,12 +256,12 @@ mod tests {
         let t0 = Instant::now();
         let mut l = layer();
         assert!(l.sync(hover(), t0, true));
-        assert_eq!(l.visible(), Some(grey(20)));
+        assert_eq!(l.visible(), Some(gray(20)));
         assert!(l.shown.active.is_none());
         let mut l = layer();
         l.ms = 0.0;
         assert!(l.sync(hover(), t0, false));
-        assert_eq!(l.visible(), Some(grey(20)));
+        assert_eq!(l.visible(), Some(gray(20)));
     }
 
     #[test]
@@ -283,7 +283,7 @@ mod tests {
     }
 
     fn settled(l: &mut StateLayer, state: LayerState, t0: Instant) {
-        l.sync(Some((state, grey(20))), t0, true);
+        l.sync(Some((state, gray(20))), t0, true);
     }
 
     #[test]
@@ -298,7 +298,7 @@ mod tests {
             l.hover_ms = Some(15.0);
             l.pressed_ms = Some(105.0);
             l.focus_ms = Some(150.0);
-            let target = Some((state, grey(20)));
+            let target = Some((state, gray(20)));
             let len = fade_len(&mut l, target, t0);
             assert!((len as f64 - own).abs() <= 1.0, "{state:?} in: {len}");
             // Leaving to nothing takes the left state's timing.
@@ -314,11 +314,11 @@ mod tests {
         l.hover_ms = Some(15.0);
         l.pressed_ms = Some(300.0);
         settled(&mut l, LayerState::Hover, t0);
-        let len = fade_len(&mut l, Some((LayerState::Pressed, grey(26))), t0);
+        let len = fade_len(&mut l, Some((LayerState::Pressed, gray(26))), t0);
         assert!((299..=301).contains(&len), "hover to pressed: {len}");
         let len = fade_len(
             &mut l,
-            Some((LayerState::Hover, grey(20))),
+            Some((LayerState::Hover, gray(20))),
             t0 + Duration::from_secs(2),
         );
         assert!((14..=16).contains(&len), "pressed to hover: {len}");
@@ -345,11 +345,11 @@ mod tests {
         let mut l = layer();
         l.hover_ms = Some(0.0);
         assert!(l.sync(hover(), t0, false));
-        assert_eq!(l.visible(), Some(grey(20)), "hover_ms 0 is at once");
+        assert_eq!(l.visible(), Some(gray(20)), "hover_ms 0 is at once");
         let mut l = layer();
         l.pressed_ms = Some(500.0);
-        assert!(l.sync(Some((LayerState::Pressed, grey(26))), t0, true));
-        assert_eq!(l.visible(), Some(grey(26)));
+        assert!(l.sync(Some((LayerState::Pressed, gray(26))), t0, true));
+        assert_eq!(l.visible(), Some(gray(26)));
         assert!(l.sync(None, t0, true));
         assert_eq!(l.visible(), None);
         assert!(l.shown.active.is_none());

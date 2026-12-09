@@ -6,7 +6,7 @@ use peniko::Color;
 use std::time::Duration;
 use taffy::prelude::length;
 
-fn grey(alpha: u8) -> Color {
+fn gray(alpha: u8) -> Color {
     Color::from_rgba8(0, 0, 0, alpha)
 }
 
@@ -45,9 +45,9 @@ fn scene() -> (Tree, NodeId, NodeId, NodeId) {
     );
     tree.get_mut(button).unwrap().access.focusable = Some(true);
     tree.edit_state_layer(button, |l| {
-        l.hover = Some(grey(20));
-        l.pressed = Some(grey(26));
-        l.focus = Some(grey(26));
+        l.hover = Some(gray(20));
+        l.pressed = Some(gray(26));
+        l.focus = Some(gray(26));
     });
     (tree, root, button, label)
 }
@@ -96,7 +96,7 @@ fn hover_on_a_child_shows_the_hover_layer_of_the_ancestor_with_one() {
     assert_eq!(tree.hovered, Some(label));
     tree.tick_all(t0);
     let t1 = settle(&mut tree, t0);
-    assert!((alpha(&tree, button) - grey(20).components[3]).abs() < 1e-6);
+    assert!((alpha(&tree, button) - gray(20).components[3]).abs() < 1e-6);
     // Leaving to the root (no layers there) fades the button's layer out.
     mv(&mut tree, root, 150.0, 150.0, t1);
     let t2 = settle(&mut tree, t1);
@@ -125,10 +125,10 @@ fn the_fade_takes_state_layer_ms_on_the_easing() {
     assert!(alpha(&tree, button) < 1e-6, "starts from nothing");
     tree.tick_all(t0 + Duration::from_millis(50));
     let mid = alpha(&tree, button);
-    assert!(mid > 0.0 && mid < grey(20).components[3], "{mid}");
+    assert!(mid > 0.0 && mid < gray(20).components[3], "{mid}");
     let (active, _) = tree.tick_all(t0 + Duration::from_millis(100));
     assert!(!active, "done at state_layer_ms");
-    assert!((alpha(&tree, button) - grey(20).components[3]).abs() < 1e-6);
+    assert!((alpha(&tree, button) - gray(20).components[3]).abs() < 1e-6);
     // A custom duration and the linear easing.
     tree.edit_state_layer(button, |l| {
         l.ms = 200.0;
@@ -140,7 +140,7 @@ fn the_fade_takes_state_layer_ms_on_the_easing() {
     tree.tick_all(t1 + Duration::from_millis(100));
     let half = alpha(&tree, button);
     assert!(
-        (half - grey(20).components[3] / 2.0).abs() < 1e-3,
+        (half - gray(20).components[3] / 2.0).abs() < 1e-3,
         "linear halfway: {half}"
     );
     tree.tick_all(t1 + Duration::from_millis(200));
@@ -165,7 +165,7 @@ fn pressed_beats_hover_and_returns_to_hover_on_release() {
         .as_ref()
         .unwrap()
         .visible();
-    assert_eq!(shown, Some(grey(26)), "pressed, not hover");
+    assert_eq!(shown, Some(gray(26)), "pressed, not hover");
     tree.dispatch(
         root,
         InputEvent::PointerReleased {
@@ -183,7 +183,7 @@ fn pressed_beats_hover_and_returns_to_hover_on_release() {
         .as_ref()
         .unwrap()
         .visible();
-    assert_eq!(shown, Some(grey(20)), "hover again");
+    assert_eq!(shown, Some(gray(20)), "hover again");
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn a_press_on_the_label_presses_the_button_around_it() {
         .as_ref()
         .unwrap()
         .visible();
-    assert_eq!(shown, Some(grey(26)));
+    assert_eq!(shown, Some(gray(26)));
 }
 
 #[test]
@@ -217,7 +217,7 @@ fn focus_shows_only_for_visible_focus_unless_asked_for_any_modality() {
     // The same focus, shown: the host says it is visible now.
     tree.set_focus_visible(true);
     let t2 = settle(&mut tree, t1);
-    assert!((alpha(&tree, button) - grey(26).components[3]).abs() < 1e-6);
+    assert!((alpha(&tree, button) - gray(26).components[3]).abs() < 1e-6);
     // Losing focus fades it.
     tree.clear_focus();
     let t3 = settle(&mut tree, t2);
@@ -227,7 +227,7 @@ fn focus_shows_only_for_visible_focus_unless_asked_for_any_modality() {
     tree.edit_state_layer(button, |l| l.focus_any_modality = true);
     tree.set_focus_to(button);
     settle(&mut tree, t3);
-    assert!((alpha(&tree, button) - grey(26).components[3]).abs() < 1e-6);
+    assert!((alpha(&tree, button) - gray(26).components[3]).abs() < 1e-6);
 }
 
 #[test]
@@ -245,7 +245,7 @@ fn focus_beats_hover() {
         .as_ref()
         .unwrap()
         .visible();
-    assert_eq!(shown, Some(grey(26)));
+    assert_eq!(shown, Some(gray(26)));
 }
 
 #[test]
@@ -259,7 +259,7 @@ fn a_disabled_node_draws_none_and_gets_it_back_when_enabled() {
     tree.get_mut(button).unwrap().access.states.disabled = false;
     tree.mark_state_layer(button);
     settle(&mut tree, t1);
-    assert!((alpha(&tree, button) - grey(20).components[3]).abs() < 1e-6);
+    assert!((alpha(&tree, button) - gray(20).components[3]).abs() < 1e-6);
     // Disabling a node that shows a layer takes it away.
     tree.get_mut(button).unwrap().access.states.disabled = true;
     tree.mark_state_layer(button);
@@ -286,7 +286,7 @@ fn reduced_motion_shows_the_layer_in_the_same_tick() {
     mv(&mut tree, root, 70.0, 70.0, t0);
     let (active, _) = tree.tick_all(t0);
     assert!(!active);
-    assert!((alpha(&tree, button) - grey(20).components[3]).abs() < 1e-6);
+    assert!((alpha(&tree, button) - gray(20).components[3]).abs() < 1e-6);
 }
 
 #[test]
@@ -297,10 +297,10 @@ fn a_layer_set_while_hovered_applies_and_unset_layers_draw_nothing() {
     let t1 = settle(&mut tree, t0);
     assert!(alpha(&tree, label) < 1e-6);
     // The label gets a hover layer while the pointer is on it.
-    tree.edit_state_layer(label, |l| l.hover = Some(grey(20)));
+    tree.edit_state_layer(label, |l| l.hover = Some(gray(20)));
     settle(&mut tree, t1);
-    assert!((alpha(&tree, label) - grey(20).components[3]).abs() < 1e-6);
-    // A node with a state-layer record but no colours draws nothing however it is driven.
+    assert!((alpha(&tree, label) - gray(20).components[3]).abs() < 1e-6);
+    // A node with a state-layer record but no colors draws nothing however it is driven.
     let (mut tree, root, button, _) = scene();
     tree.edit_state_layer(button, |l| {
         l.hover = None;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Effects: blur, frosted glass (backdrop_blur) and blend modes.
 
-A bar of colour runs behind three cards. The first is blurred (`blur`: the card
+A bar of color runs behind three cards. The first is blurred (`blur`: the card
 and what it holds go soft), the second is frosted glass (`backdrop_blur` with a
 translucent white fill: the bar behind it is blurred, inside the card only), the
 third multiplies with what is behind it (`blend_mode="multiply"`). The frosted

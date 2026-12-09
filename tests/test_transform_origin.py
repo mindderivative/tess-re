@@ -25,7 +25,7 @@ def scene(**props):
     return window, box
 
 
-def test_the_default_origin_is_the_centre():
+def test_the_default_origin_is_the_center():
     window, box = scene(scale=2.0)
     assert box.get("transform_origin") == (0.5, 0.5)
     shot = window.snapshot()

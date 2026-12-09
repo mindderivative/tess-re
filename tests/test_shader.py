@@ -256,7 +256,7 @@ def test_a_live_window_runs_with_an_animated_shader():
     assert done.stdout.strip().splitlines()[-1] == "RAN"
 
 
-# 0.5.4 (#130): Shader.filter -- CSS colour filters as a ready effect shader.
+# 0.5.4 (#130): Shader.filter -- CSS color filters as a ready effect shader.
 
 
 def filtered(fill, **filters):
@@ -296,7 +296,7 @@ def test_a_filter_needs_a_known_name_and_a_sensible_value():
     Shader.filter(hue_rotate=-90.0)  # degrees may be negative
 
 
-def test_the_filters_match_css_on_a_known_colour():
+def test_the_filters_match_css_on_a_known_color():
     red = (255, 0, 0, 255)
     assert near(filtered(red, grayscale=1.0), (54, 54, 54, 255))
     assert near(filtered(red, invert=1.0), (0, 255, 255, 255))

@@ -1,7 +1,7 @@
-"""0.5.7 (#179): corner and centre placements, `offset` and `flip` for layers.
+"""0.5.7 (#179): corner and center placements, `offset` and `flip` for layers.
 
 `placement` also names a *point* of the anchor -- `top_start`, `top_end`,
-`bottom_start`, `bottom_end`, `center` -- and the layer's centre goes there, for a
+`bottom_start`, `bottom_end`, `center` -- and the layer's center goes there, for a
 badge or a marker; a point is never flipped or shifted to fit. `offset=(dx, dy)`
 moves the point the layer attaches to, in the anchor's own coordinates, and
 `flip=False` keeps a side placement from flipping or shifting as well.
@@ -34,7 +34,7 @@ def at(layer):
 @pytest.mark.parametrize(
     "placement, expected",
     [
-        # The layer is 20 x 10, so its top-left is its centre less (10, 5).
+        # The layer is 20 x 10, so its top-left is its center less (10, 5).
         ("top_start", (100 - 10, 100 - 5)),
         ("top_end", (160 - 10, 100 - 5)),
         ("bottom_start", (100 - 10, 130 - 5)),
@@ -42,7 +42,7 @@ def at(layer):
         ("center", (130 - 10, 115 - 5)),
     ],
 )
-def test_a_point_places_the_layers_centre_on_it(placement, expected):
+def test_a_point_places_the_layers_center_on_it(placement, expected):
     _, _, layer = scene(placement=placement)
     assert at(layer) == expected
 
@@ -55,7 +55,7 @@ def test_the_four_sides_are_unchanged():
 
 
 def test_a_point_is_never_flipped_or_shifted_to_fit():
-    # Centred on the window's top-left corner: half of it is off the window, and
+    # Centered on the window's top-left corner: half of it is off the window, and
     # it stays there. A side placement would have been shifted back inside.
     _, _, layer = scene(anchor_x=0, anchor_y=0, placement="top_start")
     assert at(layer) == (-10, -5)
@@ -83,7 +83,7 @@ def test_offset_is_in_the_anchors_coordinates_so_a_scaled_anchor_scales_it():
     window.show_layer(shifted, anchor=anchor, placement="top_start", offset=(5, 5))
     window.advance(16)
     # The anchor draws twice as big, so a 5 px offset in its coordinates moves
-    # the layer 10 px, wherever the scale is centred.
+    # the layer 10 px, wherever the scale is centered.
     assert (at(shifted)[0] - at(plain)[0], at(shifted)[1] - at(plain)[1]) == (10, 10)
 
 

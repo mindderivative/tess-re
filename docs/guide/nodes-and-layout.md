@@ -206,7 +206,7 @@ its parent.
 
 `placement` is `"below"` (the default), `"above"`, `"start"` or `"end"` (outside
 the anchor, aligned to its start edge), or `"top_start"`, `"top_end"`,
-`"bottom_start"`, `"bottom_end"` or `"center"`: the node's **centre** on that point
+`"bottom_start"`, `"bottom_end"` or `"center"`: the node's **center** on that point
 of the anchor. `offset=(dx, dy)` moves the point the node attaches to, in the
 anchor's own coordinates (+x toward the end, +y down; a scaled anchor scales it).
 `anchor=None` puts the node back in the flow.
@@ -327,10 +327,10 @@ view.on("scroll", lambda e: print(e.x, e.y))                   # the offsets aft
   view, measured; the two axes are independent. The vertical thumb is at the right edge, the horizontal at
   the bottom. When both show, each lane stops 12 px short of the end (`scrollbar_corner`), so the thumbs never
   overlap, and the 12 × 12 corner is left empty. Thumb length is `max(32, lane × viewport ÷ content)`.
-- **Defaults** are the spec's: thumb 8 px thick and pill-shaped, a 12 px hit strip centred on it, 2 px margin,
+- **Defaults** are the spec's: thumb 8 px thick and pill-shaped, a 12 px hit strip centered on it, 2 px margin,
   at 0.70 opacity at rest, 0.80 with the pointer in the hit strip, 1.0 while dragged (fading over 100 ms), in the
-  colour of the role `on_surface_variant` (`#49454F` in the light scheme, `#CAC4D0` in the dark one: the
-  [colour scheme](painting.md#colour-scheme-0611)); each is a property (`scrollbar_fill`, `scrollbar_width`,
+  color of the role `on_surface_variant` (`#49454F` in the light scheme, `#CAC4D0` in the dark one: the
+  [color scheme](painting.md#color-scheme-0611)); each is a property (`scrollbar_fill`, `scrollbar_width`,
   `scrollbar_hit_width`, `scrollbar_margin`, `scrollbar_min_length`, `scrollbar_opacity`,
   `scrollbar_opacity_hover`, `scrollbar_opacity_drag`, `scrollbar_gutter`, `scrollbar_corner`; see
   [Scrollbar](../reference/properties.md#scrollbar-and-scroll-feel-0611)), so a project can theme it.
@@ -364,7 +364,7 @@ view.on("scroll", lambda e: print(e.x, e.y))                   # the offsets aft
 
 ### Theming the scrollbar and the scroll feel (0.6.11)
 
-Nothing about a scrollbar is fixed: every number, colour, side, timing and behaviour is a property of the scroll view or
+Nothing about a scrollbar is fixed: every number, color, side, timing and behavior is a property of the scroll view or
 virtual list, `None` for the spec's default. The full table, with types, defaults and units, is
 [Scrollbar and scroll feel](../reference/properties.md#scrollbar-and-scroll-feel-0611). A `scroll_view` and a
 `virtual_list` share one implementation, so the same properties give the same bar on both:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rich text: styled spans in one text node, and text you can select and copy.
 
-`spans` styles byte ranges of a text node (colour, weight, italic, underline,
+`spans` styles byte ranges of a text node (color, weight, italic, underline,
 strikethrough). `selectable=True` lets a press and drag select the text, and
 Ctrl+C copies it.
 
@@ -41,7 +41,7 @@ label.set(spans=[
 paragraph = window.create(
     "text", font_size=18, fill=INK, width=520, height=120, selectable=True,
     text="Press and drag across this paragraph to select it, then press Ctrl+C. "
-         "Selected text shows the text colour behind it, and a press anywhere else "
+         "Selected text shows the text color behind it, and a press anywhere else "
          "clears the selection.",
 )
 for node in (label, paragraph):

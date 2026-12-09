@@ -55,7 +55,7 @@ jobs:
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           manylinux: auto
-          # `--find-interpreter` honours `requires-python` in pyproject.toml
+          # `--find-interpreter` honors `requires-python` in pyproject.toml
           # (>=3.12), so the container's CPython 3.9-3.11 and PyPy 3.11 are
           # not built.
           args: --release --out dist --find-interpreter

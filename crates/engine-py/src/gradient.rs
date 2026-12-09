@@ -26,7 +26,7 @@ fn color_of(value: &Bound<'_, PyAny>) -> PyResult<Color> {
     Ok(Color::from_rgba8(r, g, b, a))
 }
 
-/// `stops`: either colours, spaced evenly from 0 to 1, or `(offset, color)`
+/// `stops`: either colors, spaced evenly from 0 to 1, or `(offset, color)`
 /// pairs.
 fn parse_stops(stops: &Bound<'_, PyAny>) -> PyResult<Vec<GradientStop>> {
     let items: Vec<Bound<'_, PyAny>> = stops
@@ -68,7 +68,7 @@ fn parse_stops(stops: &Bound<'_, PyAny>) -> PyResult<Vec<GradientStop>> {
 }
 
 /// `spread` as Python gives it: `None` is `"repeat"` for a gradient that repeats and `"pad"` for
-/// one that does not, which is the 0.6.9 behaviour.
+/// one that does not, which is the 0.6.9 behavior.
 fn parse_spread(spread: Option<&str>, repeat: f64) -> PyResult<Spread> {
     match spread {
         None if repeat == 1.0 => Ok(Spread::Pad),
@@ -96,15 +96,15 @@ fn build(
 
 #[pymethods]
 impl PyGradient {
-    /// A gradient along a line through the box's centre at `angle` degrees
+    /// A gradient along a line through the box's center at `angle` degrees
     /// (0 points up, 90 right, 180 down, the default), spanning the box.
-    /// `stops` are colours, spaced evenly, or `(offset, color)` pairs with
+    /// `stops` are colors, spaced evenly, or `(offset, color)` pairs with
     /// offsets from 0 to 1.
     ///
     /// `repeat` (0.6.10) runs the ramp that many times along the line (a fraction leaves the last
     /// pass partial; it must be greater than 0). `spread` says what a pass after the first does:
     /// `"repeat"` (the default when `repeat` is not 1) starts again, `"reflect"` runs it back,
-    /// `"pad"` (the default for one pass) holds the last colour.
+    /// `"pad"` (the default for one pass) holds the last color.
     #[staticmethod]
     #[pyo3(signature = (stops, angle=180.0, repeat=1.0, spread=None))]
     fn linear(
@@ -123,7 +123,7 @@ impl PyGradient {
 
     /// A gradient outward from `center` (fractions of the box; `None`, the
     /// default, is `(0.5, 0.5)`, its middle). `radius` is a fraction of the box's half-diagonal, so `1.0`
-    /// reaches the far corner of a centred gradient. `repeat` and `spread` (0.6.10): see `linear`;
+    /// reaches the far corner of a centered gradient. `repeat` and `spread` (0.6.10): see `linear`;
     /// the ramp repeats outward, each pass `radius / repeat` wide.
     #[staticmethod]
     #[pyo3(signature = (stops, center=None, radius=1.0, repeat=1.0, spread=None))]
@@ -214,7 +214,7 @@ impl PyGradient {
         }
     }
 
-    /// A radial or sweep gradient's centre, else `None`.
+    /// A radial or sweep gradient's center, else `None`.
     #[getter]
     fn center(&self) -> Option<(f64, f64)> {
         match self.inner.shape() {

@@ -205,7 +205,7 @@ def test_the_scroll_event_reports_both_offsets():
 
 
 # The 200 x 100 view's vertical thumb is at x 190..198, y 2..34, its horizontal one at y 90..98,
-# x 2..48: both centred 6 px inside the view's edges.
+# x 2..48: both centered 6 px inside the view's edges.
 VERTICAL = {"x": 194, "y": 18}
 HORIZONTAL = {"x": 20, "y": 94}
 
@@ -230,10 +230,10 @@ def test_dragging_a_thumb_moves_its_axis_linearly_and_on_outside_the_strip():
     window.simulate("pointer_up", node=view, x=66, y=400)
 
 
-def test_the_hit_strip_is_12_wide_centred_on_the_thumb():
+def test_the_hit_strip_is_12_wide_centered_on_the_thumb():
     window = Window(width=800, height=600)
     view, _, _ = both_view(window)
-    # 6 from the thumb's centre is inside the strip; 8 is not.
+    # 6 from the thumb's center is inside the strip; 8 is not.
     window.simulate("pointer_down", node=view, x=194 - 6, y=18)
     window.simulate("pointer_move", node=view, x=188, y=18 + 20)
     assert at(view)[1] > 0.0
@@ -366,7 +366,7 @@ def test_two_thumbs_are_drawn_where_the_axes_overflow_and_leave_the_corner_empty
     window.root.set(padding=0)
     view, _, _ = both_view(window)
     view.set(fill=BACKGROUND)
-    # At rest: 0.70 of #CAC4D0 over the view's colour.
+    # At rest: 0.70 of #CAC4D0 over the view's color.
     over = tuple(round(c * 0.7 + b * 0.3) for c, b in zip((0xCA, 0xC4, 0xD0), BACKGROUND))
     for where, name in [((194, 18), "vertical"), ((20, 94), "horizontal")]:
         got = pixel(window, *where)

@@ -66,7 +66,7 @@ bar = LayerWindow("tesserae-shell.bar", layer="top", anchor=("top", "left", "rig
   snapping exact; while a dismissible or modal layer is open it takes the whole surface.
 - **Hit testing now follows `corner_radius` for every window** (a click in a clipped-away corner
   no longer hits the node), which `"auto"` needs. Masks and `clip_children` are still ignored.
-  This is a behaviour change for existing apps too.
+  This is a behavior change for existing apps too.
 - **The note's question about masks:** box hit testing did not follow rounded corners or masks
   before; it follows rounded corners now, not masks.
 - **`exclusive_edge`** is built (tess_re binds layer-shell v5 itself). A compositor with only v4
@@ -79,12 +79,12 @@ bar = LayerWindow("tesserae-shell.bar", layer="top", anchor=("top", "left", "rig
 
 - **Corner reservation works on KWin 6.8.1 and on sway** (corrected 2026-10-25). The first
   hand-off said KWin ignored `exclusive_edge` for a corner surface. That was wrong: with a
-  `("top", "right")` surface, `exclusive_zone=28` and `exclusive_edge="top"`, a maximised window
+  `("top", "right")` surface, `exclusive_zone=28` and `exclusive_edge="top"`, a maximized window
   on KWin shrinks by 28 px (1012 to 984) at 1, 3 and 6 seconds; with `"right"` it narrows
   instead; with no edge nothing is reserved. The earlier "no reservation" reading is not
   reproduced and its cause is unknown (a timing or set-up fault in the first test run is the
   likeliest, not a KWin gap). Do not report it to KDE. The live test now runs on KWin.
-- Negative margins are accepted and honoured on KWin (the spike).
+- Negative margins are accepted and honored on KWin (the spike).
 - Output removal closes a bar with `closed` reason `"output_removed"` (live-tested on sway).
 - A headless sway with no keyboard device gives no window keyboard focus (the tests add a virtual
   keyboard); a real session has one.
@@ -93,7 +93,7 @@ bar = LayerWindow("tesserae-shell.bar", layer="top", anchor=("top", "left", "rig
 
 | Criterion | Status |
 |---|---|
-| Bar on KWin; a maximised window does not overlap | Met, live on KWin 6.8.1 (the request names 6.7) and sway |
+| Bar on KWin; a maximized window does not overlap | Met, live on KWin 6.8.1 (the request names 6.7) and sway |
 | `set()` of zone or anchor in one commit, no wrong-size configure | One commit by construction; the absence of a wrong-size configure was not measured |
 | Bad `size` raises before any request | Met (headless) |
 | Unplug fires `closed` `"output_removed"`; the app continues | Met on sway with a real unplug; KWin not run (it needs a second output to remove) |

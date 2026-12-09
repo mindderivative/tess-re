@@ -218,13 +218,13 @@ fn paint_decorations(
     }
 }
 
-/// The brush of text that has no colour of its own: shaped with this, and
-/// painted in whatever colour the node has at paint time, so a colour change
+/// The brush of text that has no color of its own: shaped with this, and
+/// painted in whatever color the node has at paint time, so a color change
 /// never reshapes the text (0.5.4, review).
 const NO_BRUSH: [u8; 4] = [0, 0, 0, 0];
 
 /// `color` as a brush. A span that really is `(0, 0, 0, 0)` becomes the other
-/// fully transparent value, so it is never mistaken for "no colour".
+/// fully transparent value, so it is never mistaken for "no color".
 fn brush_of(color: Color) -> [u8; 4] {
     let rgba = color.to_rgba8();
     let brush = [rgba.r, rgba.g, rgba.b, rgba.a];
@@ -235,7 +235,7 @@ fn brush_of(color: Color) -> [u8; 4] {
     }
 }
 
-/// A glyph run's colour: its own brush, or `default` where it has none.
+/// A glyph run's color: its own brush, or `default` where it has none.
 fn resolve_brush(brush: [u8; 4], default: Color) -> Color {
     if brush == NO_BRUSH {
         default
@@ -509,7 +509,7 @@ pub struct TextRenderer {
     /// How many text layouts have been built so far. Each cached layout
     /// remembers which one it is (`built`), so what is derived from a layout
     /// can tell when it has been replaced; a working cache leaves the count
-    /// alone when only a colour changes.
+    /// alone when only a color changes.
     shapes: u64,
     /// The layouts the interactive paths (a click's hit test, the caret and range geometry, the
     /// rows) were last given, most recent first, at most `FIELD_LAYOUT_MEMO` of them: see
@@ -643,7 +643,7 @@ impl TextRenderer {
     /// 0.5.4 (#127): draws glyphs from a cache of rendered glyph images (the
     /// renderer's glyph atlas) instead of drawing every glyph's outline every
     /// frame. About four times cheaper to build (a 36-character label: 28 us ->
-    /// 6 us), but the images are rasterised once and then placed, so edge pixels
+    /// 6 us), but the images are rasterized once and then placed, so edge pixels
     /// differ from drawing the outline (measured: up to about 45 of 255 on an
     /// antialiased edge, 80 at 2x, the text in the same place) and the upstream
     /// code calls itself experimental. Off by default.
@@ -953,7 +953,7 @@ impl TextRenderer {
     /// these inputs, from its box's origin -- the shown lines' width and
     /// height, or the box width where `draw` clips an overflowing line.
     /// Asks `shaped_layout` exactly as `draw` does, so it reuses the same
-    /// cached layout rather than shaping again (colour is not part of what is
+    /// cached layout rather than shaping again (color is not part of what is
     /// shaped).
     pub(crate) fn text_extent(
         &mut self,
@@ -1010,8 +1010,8 @@ impl TextRenderer {
     /// `draw`, with the glyphs painted by a gradient (0.5.4, #129) instead of
     /// the flat `at.color`, resolved against the shaped text's own extent
     /// (not the node's box, which a text sized by its content can leave
-    /// zero wide). A rich-text span with its own colour keeps it.
-    /// 0.6.11: `selection_fill` is the colour of the highlight behind selected text; `None` is
+    /// zero wide). A rich-text span with its own color keeps it.
+    /// 0.6.11: `selection_fill` is the color of the highlight behind selected text; `None` is
     /// `at.color` at 30%.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_painted(
@@ -1064,7 +1064,7 @@ impl TextRenderer {
             );
             scene.push_layer(Some(&clip.to_path(0.1)), None, None, None, None);
         }
-        // 0.5.4 (#112): the selection, behind the glyphs, in the text colour at 30%.
+        // 0.5.4 (#112): the selection, behind the glyphs, in the text color at 30%.
         // 0.6.12 (P8): or in `selection_fill`, as rounded as `selection_radius` says, and the
         // glyphs in it in `selection_foreground`.
         let mut selected_rects: Vec<(usize, Rect)> = Vec::new();
@@ -1103,8 +1103,8 @@ impl TextRenderer {
             .options
             .selection_foreground
             .filter(|_| !selected_rects.is_empty());
-        // What a run with no colour of its own is painted with: the gradient
-        // across the text, or the node's colour.
+        // What a run with no color of its own is painted with: the gradient
+        // across the text, or the node's color.
         let base = gradient.map(|gradient| {
             let (w, h) = (f64::from(layout.width()), f64::from(layout.height()));
             gradient.resolve(w, h)
@@ -1127,7 +1127,7 @@ impl TextRenderer {
                 let font = run.font();
                 let font_size = run.font_size();
                 let glyphs = glyph_run.positioned_glyphs();
-                // 0.5.4 (#112): a span's colour is the run's brush.
+                // 0.5.4 (#112): a span's color is the run's brush.
                 if rich {
                     let brush = glyph_run.style().brush;
                     if brush != NO_BRUSH {
@@ -1168,7 +1168,7 @@ impl TextRenderer {
                         if !selected.is_empty() {
                             scene.set_paint(foreground);
                             run_glyphs.fill(scene, resources, selected.iter().map(&place));
-                            // The next run with no colour of its own is painted as before.
+                            // The next run with no color of its own is painted as before.
                             match &base {
                                 Some((paint, _)) => scene.set_paint(paint.clone()),
                                 None => scene.set_paint(at.color),
@@ -1640,8 +1640,8 @@ impl TextRenderer {
         self.draw_field_with(scene, resources, state, at, show_caret, node_id, colors);
     }
 
-    /// 0.6.11: `draw_field` with the placeholder, caret and selection colours given, for a
-    /// field whose colours the window's scheme decides (`FieldColors::from_scheme`).
+    /// 0.6.11: `draw_field` with the placeholder, caret and selection colors given, for a
+    /// field whose colors the window's scheme decides (`FieldColors::from_scheme`).
     /// `at.color` is the text.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_field_with(
@@ -1755,7 +1755,7 @@ impl TextRenderer {
             && state.overflow == Some(engine_core::FieldOverflow::Ellipsis)
             && !show_caret
             && !showing_placeholder;
-        // 0.6.17: `style_spans` and the fold marker's colour as spans over the shaped text. Not on
+        // 0.6.17: `style_spans` and the fold marker's color as spans over the shaped text. Not on
         // the line cut with an ellipsis, which is shaped again from the cut text, where these
         // offsets would not hold.
         let field_spans = if showing_placeholder || ellipsize {
@@ -2601,7 +2601,7 @@ impl TextRenderer {
     }
 
     /// 0.6.11: `draw_terminal` with the palette resolved by the caller: the terminal's own
-    /// colours and, where it has none, its window's scheme (`TerminalPalette::resolve`).
+    /// colors and, where it has none, its window's scheme (`TerminalPalette::resolve`).
     #[allow(clippy::too_many_arguments)]
     pub fn draw_terminal_with(
         &mut self,
@@ -2618,7 +2618,7 @@ impl TextRenderer {
         let (cell_width, cell_height) = state.cell_size(natural);
         let cell_width = f64::from(cell_width);
         let cell_height = f64::from(cell_height);
-        // 0.6.12 (P8): with a `line_height` the glyphs stay centred in their cell.
+        // 0.6.12 (P8): with a `line_height` the glyphs stay centered in their cell.
         let glyph_dy = (cell_height - f64::from(natural.1)) / 2.0;
 
         // M32 Phase 6 (§4, §5, §8): the real, normalized selection
@@ -3489,7 +3489,7 @@ impl<'a> DisplayMap<'a> {
     }
 }
 
-/// 0.6.17: a text input's `style_spans`, and the colour of its fold markers, as spans over the shaped
+/// 0.6.17: a text input's `style_spans`, and the color of its fold markers, as spans over the shaped
 /// text. `make_map` makes, only if there is anything to map, the function that takes a byte offset
 /// in `content` to the same place in the shaped text (its flag is whether the offset starts a
 /// range: a composition spliced in at the caret goes before a range that starts there, and inside
@@ -3531,7 +3531,7 @@ fn field_text_spans<M: Fn(usize, bool) -> usize>(
             ..TextSpan::default()
         });
     }
-    // The marker's own colour goes last, so it wins over every range that covers the fold.
+    // The marker's own color goes last, so it wins over every range that covers the fold.
     if let Some(color) = marker_color {
         for segment in fold_segments(content.len(), &state.folded_ranges) {
             if let FoldSegment::Folded(range) = segment {
@@ -3662,7 +3662,7 @@ impl FieldLineBlocks {
 
 /// 0.6.17: what `FieldLineBlocks` of text input `state` shaped in `width` are worked out from: what
 /// shapes its text (the text, what is shown in its place, the font, the styled ranges' weights and
-/// italics, the wrap and the width it breaks at), not the caret or any colour.
+/// italics, the wrap and the width it breaks at), not the caret or any color.
 fn lines_stamp(state: &TextFieldState, width: f32) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -3696,7 +3696,7 @@ fn hash_style_shapes(state: &TextFieldState, h: &mut impl std::hash::Hasher) {
     }
 }
 
-/// 0.6.11: the three colours a text input paints besides its text: what `draw_field_with` takes.
+/// 0.6.11: the three colors a text input paints besides its text: what `draw_field_with` takes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldColors {
     pub placeholder: Color,
@@ -3705,7 +3705,7 @@ pub struct FieldColors {
 }
 
 impl FieldColors {
-    /// A field with a colour of its own: each of the three is the field's own setting, or
+    /// A field with a color of its own: each of the three is the field's own setting, or
     /// `text` at 60% (placeholder), as it is (caret) and at 30% (selection) -- as it always was.
     pub fn from_tint(state: &TextFieldState, text: Color) -> Self {
         Self {
@@ -3719,7 +3719,7 @@ impl FieldColors {
         }
     }
 
-    /// A field with no colour of its own: each of the three is the field's own setting, or the
+    /// A field with no color of its own: each of the three is the field's own setting, or the
     /// scheme's role -- `on_surface_variant`, `primary`, `primary` at 30% -- at `alpha`
     /// (the node's own opacity).
     pub fn from_scheme(
@@ -4249,11 +4249,11 @@ mod tests {
         );
     }
 
-    /// 0.5.4 (review): colour is applied when painting, not when shaping, so a
-    /// pointer query (which has no colour) and the draw (which has) share one
-    /// layout, and recolouring a node reshapes nothing.
+    /// 0.5.4 (review): color is applied when painting, not when shaping, so a
+    /// pointer query (which has no color) and the draw (which has) share one
+    /// layout, and recoloring a node reshapes nothing.
     #[test]
-    fn querying_and_painting_a_text_node_shapes_it_once_whatever_the_colour() {
+    fn querying_and_painting_a_text_node_shapes_it_once_whatever_the_color() {
         pollster::block_on(async {
             let frame_renderer = frame_renderer_for_test().await;
             let mut renderer = TextRenderer::new();
@@ -4287,10 +4287,7 @@ mod tests {
                 red,
                 a,
             );
-            assert_eq!(
-                renderer.shapes, 1,
-                "a query and a recolour reuse the layout"
-            );
+            assert_eq!(renderer.shapes, 1, "a query and a recolor reuse the layout");
         });
     }
 
@@ -4308,7 +4305,7 @@ mod tests {
             };
             let first = renderer.access_lines(a, state, placement());
             assert_eq!(renderer.access_builds, 1);
-            // The same again, and with a different colour: nothing is redone.
+            // The same again, and with a different color: nothing is redone.
             let red = TextPlacement {
                 color: Color::from_rgba8(255, 0, 0, 255),
                 ..placement()

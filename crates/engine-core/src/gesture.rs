@@ -141,7 +141,7 @@ pub struct GestureConfig {
     /// 0.5.8 (#132): a pan is a swipe if it lifts at least this fast, in pixels
     /// a second, ...
     pub swipe_velocity: f64,
-    /// ... and has travelled at least this far, in pixels.
+    /// ... and has traveled at least this far, in pixels.
     pub swipe_distance: f64,
 }
 

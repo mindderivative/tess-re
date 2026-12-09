@@ -1,7 +1,7 @@
 //! 0.6.11 (UXREQ-008): the outline properties of `node.set` / `node.get`, on every node kind:
 //! `outline_width`, `outline_offset`, `outline_color`, `outline_gap_color`, `outline_radius`, and
 //! the same five with the prefix `focus_outline_`, which replace them while the node has
-//! visible keyboard focus. Numbers and colours only: nothing is a callback.
+//! visible keyboard focus. Numbers and colors only: nothing is a callback.
 
 use engine_core::{Node, Outlines};
 use peniko::Color;

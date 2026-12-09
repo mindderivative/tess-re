@@ -1,15 +1,15 @@
-//! 0.6.11: the colour scheme a window paints its engine defaults in.
+//! 0.6.11: the color scheme a window paints its engine defaults in.
 //!
-//! The engine draws a few things of its own when a node sets no colour: the glyphs of a text
+//! The engine draws a few things of its own when a node sets no color: the glyphs of a text
 //! node, a text input's text, placeholder, caret and selection, a scroll view's thumb, a
 //! terminal's foreground, cursor and selection. Those defaults are not constants: they are
 //! *roles* of the Material 3 baseline (seed `#6750A4`, standard contrast), and the window's
-//! scheme (`light` or `dark`) decides which colour each role has. A node with no colour of its
-//! own keeps no colour; the renderer resolves the role at paint time, so changing the scheme
-//! repaints it with nothing running per frame. A node that sets a colour is never changed.
+//! scheme (`light` or `dark`) decides which color each role has. A node with no color of its
+//! own keeps no color; the renderer resolves the role at paint time, so changing the scheme
+//! repaints it with nothing running per frame. A node that sets a color is never changed.
 //!
 //! [`SchemeColors`] is the whole role table (the 49 roles of the UX specification's
-//! "Colour Roles" note). A window holds one resolved table, the baseline of its scheme with the
+//! "Color Roles" note). A window holds one resolved table, the baseline of its scheme with the
 //! owner's per-role overrides on top.
 
 use peniko::Color;
@@ -45,7 +45,7 @@ const fn rgb(hex: u32) -> Color {
 
 macro_rules! roles {
     ($($variant:ident, $name:literal, $light:literal, $dark:literal;)*) => {
-        /// One named colour of the scheme.
+        /// One named color of the scheme.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         #[repr(usize)]
         pub enum Role {
@@ -70,7 +70,7 @@ macro_rules! roles {
                 }
             }
 
-            /// The baseline colour of this role in `scheme`.
+            /// The baseline color of this role in `scheme`.
             pub const fn baseline(self, scheme: Scheme) -> Color {
                 match (self, scheme) {
                     $(
@@ -171,12 +171,12 @@ impl SchemeColors {
         self.colors[role as usize] = color;
     }
 
-    /// Every role with its colour, in the order of [`Role::ALL`].
+    /// Every role with its color, in the order of [`Role::ALL`].
     pub fn iter(&self) -> impl Iterator<Item = (Role, Color)> + '_ {
         Role::ALL.iter().map(|&role| (role, self.get(role)))
     }
 
-    /// The colour of the text a node with no `fill` paints.
+    /// The color of the text a node with no `fill` paints.
     pub fn text(&self) -> Color {
         self.get(Role::OnSurface)
     }
@@ -239,7 +239,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tree_repaints_only_for_a_real_change_of_its_colours() {
+    fn a_tree_repaints_only_for_a_real_change_of_its_colors() {
         let mut tree = crate::Tree::new();
         assert_eq!(tree.scheme_colors(), &SchemeColors::baseline(Scheme::Light));
         let _ = tree.take_touched();

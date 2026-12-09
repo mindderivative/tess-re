@@ -184,7 +184,7 @@ and `None` before. `None` also means no portal answered (a headless session).
 preferences, read the same way. `window.get("reduced_motion")` is `True` when the
 user asked the system to cut animation, `False` when they did not, and `None` where
 the platform can't say; `get("high_contrast")` is the same for "more contrast". An
-app that honours them reads them at start and listens for `reduced_motion` and
+app that honors them reads them at start and listens for `reduced_motion` and
 `high_contrast`:
 
 ```python
@@ -201,7 +201,7 @@ window.on("high_contrast", lambda e: use_high_contrast_palette(e.high_contrast))
 the window's own say, else the OS's.
 
 The engine reports them and changes nothing itself: durations are the app's to
-shorten, and colours its to swap. Linux reads the settings portal's
+shorten, and colors its to swap. Linux reads the settings portal's
 `reduced-motion` and `contrast` (with GNOME's `enable-animations` and
 `high-contrast` for an older portal, read and watched alike, but only where the newer keys are absent) and its changes arrive live; Windows reads the
 client-area animation setting and the High Contrast theme, macOS the "Reduce motion"

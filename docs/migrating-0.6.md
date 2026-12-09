@@ -76,7 +76,7 @@ grep -rnE '\btre\b|TRE_' --include='*.py' --include='*.toml' --include='*.yml' -
 ### Changed
 
 - **An unsized text node measures to its content (#263).** Until 0.6.1 a text
-  node with no `width` or `height` was zero wide and zero tall, so a centred
+  node with no `width` or `height` was zero wide and zero tall, so a centered
   label wrapped one word to a line and an effect over it cropped the text.
   `width="fit-content"` and `height="fit-content"` (0.5.7) were the opt-in. Now
   unset, `"auto"` and `"fit-content"` are the same thing on a text node, on both
@@ -104,11 +104,11 @@ grep -rnE '\btre\b|TRE_' --include='*.py' --include='*.toml' --include='*.yml' -
 
 - A text node in a `Row` takes its text's width instead of 0. Its height is still
   the row's when the row stretches.
-- A text node in a centring or start-aligned box takes its text's size instead of
+- A text node in a centering or start-aligned box takes its text's size instead of
   0 by 0. In a stretching box it still fills the box's width, as in CSS.
 - A passthrough effect over padded text now draws it whole.
 
-### To get the old behaviour
+### To get the old behavior
 
 Give the side a number: `width=0, height=0`, or any size you want. A percentage
 or a `calc(...)` size also takes that side off fit.
@@ -120,7 +120,7 @@ label = window.create("text", text="Hi", width=0, height=0)   # the old unsized 
 ### Check your project
 
 Search for text nodes you create without a size and look at the ones inside a
-`Row`, a centring box or an anchored layer. The tests that pinned the old zero
+`Row`, a centering box or an anchored layer. The tests that pinned the old zero
 (for example a label asserted to be `layout_width == 0`) need the new rule.
 
 ## 0.6.3
@@ -259,9 +259,9 @@ Nothing you have written breaks. New calls and fixes, listed by request:
   tre now sends one announcement per update, oldest first, and keeps drawing frames until the queue is empty, so calls
   are heard in the order they were made (six messages take six frames). Nothing to change.
 
-- **Licence notices in the wheel (TRE-REQ-025, new, nothing to migrate).** `dist-info/licenses/third_party/` now holds
+- **License notices in the wheel (TRE-REQ-025, new, nothing to migrate).** `dist-info/licenses/third_party/` now holds
   `THIRD_PARTY_NOTICES.md` (the fonts the engine embeds, the five shared libraries `auditwheel` adds to the Linux
-  wheels, and every Rust crate the engine links, with licence, authors and licence text) and the licence text of each
+  wheels, and every Rust crate the engine links, with license, authors and license text) and the license text of each
   font and library. The package's `License-Expression` stays `MIT`: that is the engine's own code; the notices file
   says what else is inside. Regenerate with `python3 tools/gen_third_party_notices.py` after the dependency tree changes
   (`--check` says whether the committed file is stale).
@@ -300,20 +300,20 @@ were added; **Internal (Rust)** lists API changes that Python never sees.
   as they come. Code that tuned a count of notches for 20 px (an app that wrote `scroll_offset` from a wheel
   listener, a test that scrolls by one line and expects 20) takes half as many notches now.
 
-- **Colour scheme: the engine's own default colours follow `Window(scheme=...)` (new; changes defaults; P4, tess-ui
+- **Color scheme: the engine's own default colors follow `Window(scheme=...)` (new; changes defaults; P4, tess-ui
   finding 5).** `scheme` (`"light"`, `"dark"`, `"auto"` = follow the OS, light while unknown) on `Window`, `LayerWindow`,
   `PopupWindow`, `window.set` and `App(scheme=...)` / `app.set`; `window.get("scheme_resolved")`,
-  `tess_re.scheme_colors("light" | "dark")` (49 role colours) and `window.set(scheme_colors={...})` overrides.
+  `tess_re.scheme_colors("light" | "dark")` (49 role colors) and `window.set(scheme_colors={...})` overrides.
   **Changed defaults:** a text's and a text input's unset `fill` is `on_surface` (`#1D1B20` light) instead of opaque
   black, so `get("fill")` reads that, and an animation of an unset `fill` starts from it; a text input with no `fill`
-  paints its caret in `primary` and its selection in `primary` at 30% (were the text colour, and the text colour
+  paints its caret in `primary` and its selection in `primary` at 30% (were the text color, and the text color
   at 30%) and its placeholder in `on_surface_variant`; a scroll view's default thumb is `on_surface_variant`
   (`#49454F` light, `#CAC4D0` dark; it was `#CAC4D0` in both); a terminal's `palette` `foreground`, `cursor` and
   `selection` read `None` until set (the scheme's `on_surface`, `primary` at 50%, `primary` at 30%; were
-  `#1C1B1F`-based). A node with a colour of its own is unchanged, and a text input with a `fill` keeps the derived
-  placeholder/caret/selection. To keep the old look, set the colours. `fill=None` on a text or text input gives it
+  `#1C1B1F`-based). A node with a color of its own is unchanged, and a text input with a `fill` keeps the derived
+  placeholder/caret/selection. To keep the old look, set the colors. `fill=None` on a text or text input gives it
   back to the scheme; `palette` takes `None` for those three keys. See
-  [Colour scheme](guide/painting.md#colour-scheme-0611).
+  [Color scheme](guide/painting.md#color-scheme-0611).
 
 - **`hit_testable` is on every node, and a plain `text` is hovered by default (changed, P2; tess-ui finding #4).**
   `node.get("hit_testable")` is `None` (the default: the kind's own answer), `True` or `False`; it used to be `True`
@@ -327,11 +327,11 @@ were added; **Internal (Rust)** lists API changes that Python never sees.
   `input_region="auto"` still leaves a plain label out (a click-through layer stays click-through);
   `hit_testable=True` puts one in. Rust: `Node.hit_testable` and `Tree::set_hit_testable` take `Option<bool>`.
 
-- **Other changed defaults, each with an opt-out (read with the list above).** A single-line `text_input` now centres its
+- **Other changed defaults, each with an opt-out (read with the list above).** A single-line `text_input` now centers its
   line vertically (`vertical_align="start"` restores the old top alignment). Selected text and a text input's selection
   highlight are the scheme's `primary` at 30%, and a scroll bar's thumb, a text input's placeholder and caret and a
-  terminal's colours follow the scheme (set the colour to keep the old one). A plain window whose root paints nothing is
-  cleared to the scheme's `surface` colour instead of transparent (`set(background=(0, 0, 0, 255))` restores the old look).
+  terminal's colors follow the scheme (set the color to keep the old one). A plain window whose root paints nothing is
+  cleared to the scheme's `surface` color instead of transparent (`set(background=(0, 0, 0, 255))` restores the old look).
   The `alert` role is an assertive live region and `status` a polite one unless `live` is set. Ctrl+Shift+Escape no longer
   reaches a shell in a `terminal` (`escape_chord=None` restores it). The `emphasized` easing preset is `(0.2, 0, 0, 1)`, the
   Tesserae Motion note's value (it was `(0.3, 0, 0, 1)` in a pre-release build). Each is described in its own bullet below.
@@ -368,7 +368,7 @@ were added; **Internal (Rust)** lists API changes that Python never sees.
   [Outline and focus ring](reference/properties.md#outline-and-focus-ring-0611).
 
 
-One behaviour changes for every scroll view and virtual list: the wheel notch. The rest is new and opt-in.
+One behavior changes for every scroll view and virtual list: the wheel notch. The rest is new and opt-in.
 
 - **`orientation="both"` (UXREQ-001, new, opt-in).** A `"scroll_view"` scrolls on both axes, with `scroll_offset` the
   vertical offset and the new `scroll_offset_x` the horizontal one (settable, readable, animatable). `"vertical"` and
@@ -396,7 +396,7 @@ One behaviour changes for every scroll view and virtual list: the wheel notch. T
 - **`scrollbar_track_fill` and `scrollbar_track_opacity` (P1, new).** A track behind the thumb, as long as the lane and
   as thick as the thumb. Default none (the spec is track-less); opacity 1.0.
 
-- **`scrollbar_fill_hover` and `scrollbar_fill_drag` (P1, new).** The thumb's colour with the pointer over it and while
+- **`scrollbar_fill_hover` and `scrollbar_fill_drag` (P1, new).** The thumb's color with the pointer over it and while
   dragged, faded in and out like the opacity; unset, they are `scrollbar_fill`.
 
 - **`scrollbar_side_v` and `scrollbar_side_h` (P1, new).** The edge of each bar: `"end"` (default: right, bottom),
@@ -405,7 +405,7 @@ One behaviour changes for every scroll view and virtual list: the wheel notch. T
   resolved in one place. The gutter and the corner follow the bar to its edge (a left bar makes the content start 12 px
   in).
 
-- **`scrollbar_show`, `scrollbar_hide_delay_ms` (P1, new).** `"overflow"` (default, today's behaviour), `"always"` (a
+- **`scrollbar_show`, `scrollbar_hide_delay_ms` (P1, new).** `"overflow"` (default, today's behavior), `"always"` (a
   full-length thumb even without overflow, no gutter), `"auto_hide"` (fades out after the delay, default 1000 ms, and
   back in on scroll, hover and drag) or `"never"` (no bar and no gutter; the view still scrolls).
 
@@ -418,7 +418,7 @@ One behaviour changes for every scroll view and virtual list: the wheel notch. T
   content.
 
 - **`scrollbar_arrows`, `scrollbar_arrow_step` (P1, new).** `"both"` adds an arrow button at each end of the lane (a
-  minimal triangle in the thumb's colour); a press scrolls the step (default 40 px) and repeats while held. Default
+  minimal triangle in the thumb's color); a press scrolls the step (default 40 px) and repeats while held. Default
   `"none"`.
 
 - **`scrollbar_lane_click` (P1, new).** `"page"` (default for a `"both"` view; the existing lane paging), `"jump"` (the
@@ -458,7 +458,7 @@ One behaviour changes for every scroll view and virtual list: the wheel notch. T
   the scrollbar's fades, the smooth scroll and the scroll snap settle take no time (a snap settle took 200 ms before
   whatever the OS said): this closes the "reduced motion is not wired" limit of the two-axis scroll view.
 
-- **`vertical_align` on `text` and `text_input` (new, P3, UXREQ-005); a single-line `text_input` centres its line
+- **`vertical_align` on `text` and `text_input` (new, P3, UXREQ-005); a single-line `text_input` centers its line
   (changed).** `vertical_align` is `"start"`, `"center"` or `"end"`: where the lines sit in the content box when it is
   taller than they are. A `text` defaults to `"start"` (unchanged). A `text_input` defaults to `None`, which is
   `"center"` for a single-line input and `"start"` for a multiline one: text in a 32 px field with padding 4 no longer
@@ -479,7 +479,7 @@ One behaviour changes for every scroll view and virtual list: the wheel notch. T
   not called `orientation` because a `scroll_view` already has an `orientation` for its scroll axes. `modal` (`bool`,
   default `False`) marks a dialog. `role` accepts `status`, `spinbutton`, `radiogroup`, `option`, `listbox`, `toolbar`,
   `navigation`, `complementary`, `region`, `grid`, `row`, `gridcell`, `columnheader`, `rowheader`, `searchbox`, `combobox`,
-  `tooltip` and `scrollbar`. One behaviour change: a node with `role="alert"` and no `live` is now an assertive live
+  `tooltip` and `scrollbar`. One behavior change: a node with `role="alert"` and no `live` is now an assertive live
   region (AccessKit gave it no politeness; a reader may now interrupt for it), and `role="status"` is polite; set `live`
   to override. Nothing else to migrate. See [Accessibility](guide/accessibility.md#roles).
 
@@ -488,11 +488,11 @@ One behaviour changes for every scroll view and virtual list: the wheel notch. T
   `"ctrl+shift+escape"`; `None` disables) is checked before the key reaches the shell: the key is not sent, focus moves to
   the next focusable node, `terminal_escape` fires (`key` the chord, `related_target` the new focus) and `focus_visible`
   is on. `escape_chord_reverse` (default `None`) moves backward. Chords are `ctrl`/`shift`/`alt`/`meta` plus one key, matched
-  exactly; a bad one raises `ValueError`. Behaviour change: Ctrl+Shift+Escape no longer reaches a shell (set
+  exactly; a bad one raises `ValueError`. Behavior change: Ctrl+Shift+Escape no longer reaches a shell (set
   `escape_chord=None` to keep it). See [Text](guide/text.md#terminal).
 
 - **`hover_layer`, `pressed_layer`, `focus_layer`, `focus_layer_any_modality`, `state_layer_ms`, `state_layer_easing`
-  (new, P13, UX ADR-0009; opt-in).** The engine draws and fades state layers: a colour whose alpha is the opacity
+  (new, P13, UX ADR-0009; opt-in).** The engine draws and fades state layers: a color whose alpha is the opacity
   (`hover_layer=(29, 27, 32, 20)` is 8 %), over the node's fill and border, under its children, clipped to its shape,
   for the hovered node and its ancestors (hover), a held primary press (pressed) and keyboard focus (focus; pointer
   focus too with `focus_layer_any_modality=True`). One layer at a time: pressed, then focus, then hover. The fade is
@@ -511,12 +511,12 @@ One behaviour changes for every scroll view and virtual list: the wheel notch. T
   `"immediate"` (anything else raised `ValueError`); 0.6.12 lifts that (see `## 0.6.12
 
 0.6.12 is mostly additive: new properties, each with the Tesserae UX specification's value as its default and `None`
-meaning that default. A few behaviours change; read **Changed defaults** first. **New properties and calls** are in the
+meaning that default. A few behaviors change; read **Changed defaults** first. **New properties and calls** are in the
 order they were added; **Internal (Rust)** lists API changes Python never sees.
 
 ### Changed defaults
 
-- **Escape ends a drag (UXREQ-007; behaviour change).** While a gesture is held — a node holds the pointer capture, a
+- **Escape ends a drag (UXREQ-007; behavior change).** While a gesture is held — a node holds the pointer capture, a
   scrollbar thumb is dragged, or a dock drag runs — Escape is **consumed**: the capture holder (else the pressed node)
   gets one `pointer_cancel`, no `pointer_up` and no `click` follow, and the key goes no further (no `key_down`, no byte to
   a focused terminal, no text edit, no `dismiss_on_escape` overlay closing, no keyboard scroll). A thumb drag restores its
@@ -530,7 +530,7 @@ order they were added; **Internal (Rust)** lists API changes Python never sees.
   old box shadow under a path (a drop shadow of an icon's bounding box) now sees the icon's shape instead: put the
   shadow on a `box` behind it for the old look.
 
-- **Other behaviour to know (each described in its bullet below).** A popup whose parent surface closes is now told `closed`
+- **Other behavior to know (each described in its bullet below).** A popup whose parent surface closes is now told `closed`
   with reason `"dismissed"` first, and its GPU surface is dropped before the parent's (before, a held popup could keep a
   swapchain on a destroyed surface). `multi_click_px` (default `4`, as before) is now also how far apart a title-bar
   double click's two presses may be. A `virtual_list` takes the arrow, Home, End and Page keys and Space itself only with a
@@ -557,7 +557,7 @@ order they were added; **Internal (Rust)** lists API changes Python never sees.
   the X11, macOS and Windows paths (window created hidden, shown after the first present) are written but unverified. See
   [First present and background](reference/window.md#first-present-and-background-0611).
 
-- **`Window(background=...)` / `set(background=...)` (P5, new; changes what unpainted pixels look like).** The colour every
+- **`Window(background=...)` / `set(background=...)` (P5, new; changes what unpainted pixels look like).** The color every
   frame is cleared to before the scene paints, an `(r, g, b, a)` tuple, or `None`, the default. **`None` is now the window
   scheme's `surface` role** (`#FEF7FF` light, `#141218` dark) for an ordinary window: before, pixels no node painted
   were cleared to transparent, which an opaque surface shows as black, so an app that never painted a root background had a
@@ -585,7 +585,7 @@ order they were added; **Internal (Rust)** lists API changes Python never sees.
   several chooses it alone on release unless the pointer went `drag_start_px`) and keys (Up, Down, Home, End, Page keys
   move focus to a selectable row, Shift extends from the anchor, Ctrl moves focus alone, Space and Ctrl+Space toggle,
   Ctrl+A with `select_all_key`, Escape never clears) are the engine's; `selection_change` carries `selection`, `ranges`,
-  `count`, `anchor` and `selection_source`. **Behaviour to know:** with a `selection_mode` a list takes the arrow, Home, End and Page
+  `count`, `anchor` and `selection_source`. **Behavior to know:** with a `selection_mode` a list takes the arrow, Home, End and Page
   keys itself (focus moves to the next row and the list scrolls by the least distance) instead of scrolling by 40 and the
   page; with the default none of that happens. New `Event` fields `selection`, `ranges`, `anchor`, `selection_source`. Not built:
   container children as items, the `selected` and `multiselectable` accessibility flags set from the set, and the
@@ -605,11 +605,11 @@ order they were added; **Internal (Rust)** lists API changes Python never sees.
 
 - **`gesture_long_press_ms`, `gesture_tap_ms`, `gesture_double_tap_ms`, `gesture_double_tap_px`, `gesture_swipe_speed`,
   `gesture_swipe_px`, `gesture_rotate_slop`, `multi_click_ms`, `multi_click_px`, `drag_start_px` (new, opt-in; window
-  properties, P6).** The touch recogniser's long press (500 ms), tap (300 ms), double tap (300 ms and 30 px), swipe
+  properties, P6).** The touch recognizer's long press (500 ms), tap (300 ms), double tap (300 ms and 30 px), swipe
   (600 px/s and 40 px) and rotate (0.12 rad) thresholds, the text multi-click's 500 ms and 4 px, and a drag start
   distance were fixed numbers beside the existing `touch_slop`. They are now `Window.set` / `get` properties (also on
   `LayerWindow` and `PopupWindow`; milliseconds, pixels, px/s, radians), each default the old value, so no default
-  changes. `drag_start_px` is new behaviour with an off default (0): while the primary button is held, `pointer_move`
+  changes. `drag_start_px` is new behavior with an off default (0): while the primary button is held, `pointer_move`
   listeners hear nothing until the pointer is that far from the press (the engine's own hover, thumb and selection
   drags are not held back), because tre had no drag threshold at all and the Tesserae spec wants 4 dp.
   `multi_click_px` is also the title-bar double click's press distance (it was a separate fixed 4). Bad values raise
@@ -621,11 +621,11 @@ order they were added; **Internal (Rust)** lists API changes Python never sees.
   height, cursor shape and blink, bold weight, dim opacity and underline geometry as fixed in the engine. Each is now a
   property whose default is what the terminal drew: the bundled Hack Nerd Font Mono, the font's own line height, a
   `"block"` cursor that does not blink and is not drawn without focus, bold 700, dim 0.6, an underline at 0.85 of the cell
-  and 0.06 of it thick, each cell's own colour in a selection and square corners. `caret_shape`, `caret_width` and
+  and 0.06 of it thick, each cell's own color in a selection and square corners. `caret_shape`, `caret_width` and
   `caret_blink` are the text input's, so a terminal's `caret_shape` reads `"block"` where a text input's reads `"bar"`;
   `caret_blink` is steady under reduced motion. A terminal's `font_family` and `line_height` resize its box as `font_size`
   does. Bad values raise `ValueError`; `bold_weight`, `dim_opacity`, `underline_*` and `caret_unfocused` raise on any
-  other kind. Not done: the 256-colour cube and grey ramp (the xterm values, not a design choice; the 16 ANSI colours are
+  other kind. Not done: the 256-color cube and gray ramp (the xterm values, not a design choice; the 16 ANSI colors are
   `palette`). `TerminalState` (Rust) gained the matching fields and a `cell_size` helper; it no longer derives `Debug` and
   `PartialEq` and its `Clone` is by hand (its history bar has animated state).
 
@@ -643,10 +643,10 @@ order they were added; **Internal (Rust)** lists API changes Python never sees.
 
 - **`selection_fill` on a static `text`; `selection_foreground` and `selection_radius` on `text` and `text_input` (new,
   opt-in; no default changes).** The UX note "Text Selection" has the highlight as `primary` at 30 % with the selected text
-  keeping its own colour and a square corner. A `text_input` took `selection_fill`; a `text` had no way to set its
-  highlight, its text colour, or its corner. `selection_fill` is now settable on a `text` (`None`, the default, is the
-  scheme's `primary` at 30 %, or the text colour at 30 % with a `fill` of its own: what was painted), `selection_foreground`
-  is the colour of the glyphs the selection covers (`None`: each glyph keeps its colour, as before) and `selection_radius`
+  keeping its own color and a square corner. A `text_input` took `selection_fill`; a `text` had no way to set its
+  highlight, its text color, or its corner. `selection_fill` is now settable on a `text` (`None`, the default, is the
+  scheme's `primary` at 30 %, or the text color at 30 % with a `fill` of its own: what was painted), `selection_foreground`
+  is the color of the glyphs the selection covers (`None`: each glyph keeps its color, as before) and `selection_radius`
   the highlight's corner radius in pixels (a number from `0`, the default: square, as before). Bad values raise `ValueError`.
   `caret_width` (a `text_input`'s, 1.5 px by default) is unchanged. `TextOptions` gained `selection_fill`,
   `selection_foreground` and `selection_radius` and `TextFieldState` gained `selection_foreground` and `selection_radius`
@@ -663,7 +663,7 @@ order they were added; **Internal (Rust)** lists API changes Python never sees.
 
 - **`hover_layer_ms`, `pressed_layer_ms`, `focus_layer_ms`, `hover_layer_easing`, `pressed_layer_easing`,
   `focus_layer_easing` (new, opt-in; per-state state-layer timings).** The UX spec's state fades differ by state
-  (State Layers: hover 15 ms linear, press fade-in 105 ms; Motion `short3` 150 ms for a control state colour), but
+  (State Layers: hover 15 ms linear, press fade-in 105 ms; Motion `short3` 150 ms for a control state color), but
   `state_layer_ms` (100) and `state_layer_easing` were shared. Each per-state property is a number of milliseconds
   (0 to an hour; `0` is at once) or an easing (preset name or bezier), default `None` = the shared value, so nothing
   changes unless you set one. The state being entered decides a fade in (and a change from one layer to another:
@@ -681,7 +681,7 @@ order they were added; **Internal (Rust)** lists API changes Python never sees.
   from the first configure), and the user never sees an unfinished first frame. The default is `"immediate"`, unchanged.
   Settings made before then (`keyboard`, `input_region`, `set(...)`) still reach the compositor and apply when it maps; a held
   surface reserves no `exclusive_zone` and takes no input until it is mapped. `background=` (`(r, g, b, a)`, default `None`:
-  clear to nothing) is accepted by the constructors; `set(background=...)` already worked. **Behaviour change:** when a layer
+  clear to nothing) is accepted by the constructors; `set(background=...)` already worked. **Behavior change:** when a layer
   surface or popup closes (`close()`, the compositor, an output going away), the popups hanging off it now get `closed` with
   reason `"dismissed"` and are destroyed before it; before, they were left without a notice on a destroyed surface. See
   [First present and ready](reference/layer-window.md#first-present-and-ready).
@@ -752,7 +752,7 @@ is drawn**).
   `selection_announce_ms` (300); ten changes within that time are announced once. Default `None`: nothing. Only clicks and
   keys are announced: a `selection` (or `selection_mode`, `unselectable_keys`, `item_count`) set from code announces nothing.
 
-- **Behaviour to know, for a list or container with a `selection_mode` only (AC-SLT-5).** Tab passes over an unselectable
+- **Behavior to know, for a list or container with a `selection_mode` only (AC-SLT-5).** Tab passes over an unselectable
   item, and a click on one neither chooses it nor focuses it (before, a click on an unselectable row focused it, and Tab
   visited it). A **right click** on an item that is not chosen chooses it alone; on a chosen item it keeps the set
   (before, a secondary press changed nothing). `node.focus()` still focuses anything. `Event.selection` and `Event.anchor`
@@ -766,7 +766,7 @@ is drawn**).
   repeat and the wheel scroll it; the caret-follow moves the thumb). A vertical bar always, a horizontal one when the lines are not
   wrapped. The keys stay the caret's. A single-line input takes and keeps the properties and shows no bar; `scrollbar_gutter`,
   `scrollbar_gutter_reserve`, `key_line`, `scroll_smooth_ms`, `scroll_easing` and the snap, fling and edge-scroll properties raise
-  `ValueError` on an input. **Two behaviours to know, with the bar on only:** the wheel over the input scrolls it (it did nothing
+  `ValueError` on an input. **Two behaviors to know, with the bar on only:** the wheel over the input scrolls it (it did nothing
   before, and went to the scroll view around it), and an input with no `wrap` follows its caret by the shaped text (exact for any
   font) instead of the monospace estimate.
   The UX note "Text Field" has the bar on by default (`overflow`); here it is opt-in, a deviation to keep every input as it was.
@@ -804,7 +804,7 @@ roles. Nothing changes for an app that does not use them.
 
 ### Changed defaults
 
-None. `Window.outline_when_inactive` defaults to the old behaviour (the focus outline stays while the window is inactive).
+None. `Window.outline_when_inactive` defaults to the old behavior (the focus outline stays while the window is inactive).
 Rendering is pixel-identical in the scenes checked, except one pixel (a difference of 1 in two channels at scale 1.5).
 
 ### The rendering engine
@@ -840,7 +840,7 @@ path in `vello_gpu` 0.4.0); it is follow-up work.
 
 ### Documentation
 
-- **Keys and `key_down` listeners on a row (documentation only; no behaviour change).** A `key_down` listener on a node between
+- **Keys and `key_down` listeners on a row (documentation only; no behavior change).** A `key_down` listener on a node between
   the focused node and a scroll view, `virtual_list` or container that chooses by keys (`selection_mode`) keeps every key
   from the engine, because a `key_down` event cannot be cancelled to give one back: a row with a bare listener stops
   Shift+Arrow from extending the selection. Listen on the list or container itself (or above) to hear the keys without

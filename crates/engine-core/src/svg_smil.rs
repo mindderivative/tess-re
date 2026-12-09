@@ -269,7 +269,7 @@ impl Anim {
         if values.is_empty() {
             return None;
         }
-        normalise(kind, &mut values)?;
+        normalize(kind, &mut values)?;
         let mut key_times = Vec::new();
         if let Some(kt) = attr("keyTimes") {
             let parsed: Option<Vec<f64>> = kt
@@ -461,7 +461,7 @@ fn identity(kind: Kind, to: &Value) -> Value {
 /// Brings the values of one animation to a common shape, or `None` when they
 /// cannot have one. A path whose values do not share a command sequence is
 /// cut down to its first value, which it holds.
-fn normalise(kind: Kind, values: &mut Vec<Value>) -> Option<()> {
+fn normalize(kind: Kind, values: &mut Vec<Value>) -> Option<()> {
     match kind {
         Kind::Number => {}
         Kind::Path => {

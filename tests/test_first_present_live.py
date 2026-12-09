@@ -7,7 +7,7 @@ so the proof is in the protocol log (`WAYLAND_DEBUG=1`): the toplevel's first `w
 buffer comes after `window.ready()` for `'on_ready'`, after the deadline for a number of milliseconds,
 and at once for `'immediate'`. The child writes its own markers into the same stderr, so line order
 is the order things happened in. The window's presence in sway's tree and a screenshot of the first
-frame's colour (`background`) say the same from the compositor's side (`tests/live_compositor.py`: sway's tree
+frame's color (`background`) say the same from the compositor's side (`tests/live_compositor.py`: sway's tree
 and grim, or KWin's window list and ScreenShot2). Skips without a private compositor.
 X11, macOS and Windows (where the OS window is also kept hidden until the first present) are not
 covered here.
@@ -82,13 +82,13 @@ def _node():
 
 
 def _pixel(node):
-    """The colour of a pixel inside the window, from a screenshot of the output."""
+    """The color of a pixel inside the window, from a screenshot of the output."""
     return live_compositor.pixel(node["x"] + node["width"] - 20, node["y"] + node["height"] - 20)
 
 
 def run_child(mode, background="None", ready_at=0):
     """Runs the child to its end; returns (protocol log lines, what the compositor's window list said at each
-    probe: {'hold': node or None, 'after': node or None, 'pixel': colour or None})."""
+    probe: {'hold': node or None, 'after': node or None, 'pixel': color or None})."""
     seen = {}
     with tempfile.TemporaryDirectory() as tmp:
         log = os.path.join(tmp, "protocol.log")
@@ -205,7 +205,7 @@ def test_a_long_deadline_holds_a_window_that_is_never_ready():
     assert seen["hold"] is None and seen["after"] is None
 
 
-def test_the_first_frame_is_cleared_to_the_background_colour():
+def test_the_first_frame_is_cleared_to_the_background_color():
     lines, seen = run_child("immediate", background="(10, 200, 30, 255)")
     assert seen["pixel"] == (10, 200, 30), (seen["pixel"], _context(lines))
 

@@ -46,5 +46,6 @@
  "tests/test_add_window_live.py": 2,
  "tests/test_connection_lost_live.py": 2,
  "tests/test_sticky.py": 2,
- "tests/test_timer_animation_live.py": 2
+ "tests/test_timer_animation_live.py": 2,
+ "tests/test_us_english.py": 1
 }

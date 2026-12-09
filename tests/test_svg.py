@@ -32,7 +32,7 @@ def shown(source, width=100, height=100, **props):
 
 
 def test_a_document_paints_fitted_into_the_box():
-    # 20x10 into 100x100: scale 5, centred vertically -- 25..75 rows.
+    # 20x10 into 100x100: scale 5, centered vertically -- 25..75 rows.
     window, node = shown(TWO_SQUARES)
     assert node.get("kind") == "svg"
     assert pixel(window, 25, 50) == RED
@@ -234,7 +234,7 @@ def test_svg_color_can_be_given_with_the_document_and_survives_a_new_one():
     window, node = shown(ICON, svg_color=(255, 0, 0, 255))
     assert pixel(window, 50, 50) == RED
     node.set(svg=ICON.replace('width="10" height="10"', 'width="10" height="10" '))
-    assert pixel(window, 50, 50) == RED, "the colour stays until it is changed"
+    assert pixel(window, 50, 50) == RED, "the color stays until it is changed"
     node.set(svg=ICON, svg_color=BLUE)
     assert pixel(window, 50, 50) == BLUE
 
@@ -272,7 +272,7 @@ def test_a_luminance_mask_keeps_what_is_white_and_hides_what_is_black():
     assert pixel(window, 75, 50)[3] == 0
 
 
-def test_a_grey_mask_is_partly_see_through():
+def test_a_gray_mask_is_partly_see_through():
     window, _ = shown(svg(
         '<defs><mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">'
         '<rect width="100" height="100" fill="#808080"/></mask></defs>'
@@ -281,7 +281,7 @@ def test_a_grey_mask_is_partly_see_through():
     assert 110 <= pixel(window, 50, 50)[3] <= 145
 
 
-def test_an_alpha_mask_uses_alpha_not_colour():
+def test_an_alpha_mask_uses_alpha_not_color():
     window, _ = shown(svg(
         '<defs><mask id="m" style="mask-type:alpha" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">'
         '<rect width="50" height="100" fill="#000000"/></mask></defs>'

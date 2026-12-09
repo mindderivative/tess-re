@@ -66,10 +66,10 @@ fn a_linear_gradient_ramps_across_the_box() {
     assert!(left[0] < 20, "left is dark: {left:?}");
     assert!(close(mid[0], 128, 12), "middle is half: {mid:?}");
     assert!(right[0] > 235, "right is red: {right:?}");
-    // The flat colour is not what is drawn.
+    // The flat color is not what is drawn.
     assert!(
         mid[2] < 10,
-        "no base-colour blue under the gradient: {mid:?}"
+        "no base-color blue under the gradient: {mid:?}"
     );
     // And it does not vary down the box.
     assert!(close(frame.at(50, 5)[0], frame.at(50, 95)[0], 3));
@@ -90,7 +90,7 @@ fn a_vertical_gradient_runs_top_to_bottom() {
 }
 
 #[test]
-fn a_radial_gradient_is_brightest_at_its_centre() {
+fn a_radial_gradient_is_brightest_at_its_center() {
     let g = Gradient::new(
         GradientShape::Radial {
             center: (0.5, 0.5),
@@ -134,7 +134,7 @@ fn a_sweep_gradient_goes_round_from_up() {
     );
     assert!(
         before > 215,
-        "just anticlockwise of up is the last: {before}"
+        "just counterclockwise of up is the last: {before}"
     );
     let right = frame.at(90, 50)[0];
     assert!(close(right, 64, 16), "a quarter turn is a quarter: {right}");
@@ -149,7 +149,7 @@ fn a_gradient_follows_the_rounded_corners() {
 }
 
 #[test]
-fn no_gradient_is_the_flat_colour_as_before() {
+fn no_gradient_is_the_flat_color_as_before() {
     let mut tree = Tree::new();
     let root = tree.insert(
         NodeKind::Container,

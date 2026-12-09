@@ -60,7 +60,7 @@ The spike measured the seams; none is large.
 
 ## Steps (from #198)
 
-1. This page and the decisions above. 2. The platform layer (second queue, thread, id type). 3. Surface and render. 4. Input. 5. Validation and events. 6. Capability and headless. 7. Tests (headless pytest; live KWin tests that skip elsewhere, checking the zone by maximising a tess_re window, keyboard modes, and input through a virtual `uinput` device when writable). 8. Docs, a runnable example, LOG.
+1. This page and the decisions above. 2. The platform layer (second queue, thread, id type). 3. Surface and render. 4. Input. 5. Validation and events. 6. Capability and headless. 7. Tests (headless pytest; live KWin tests that skip elsewhere, checking the zone by maximizing a tess_re window, keyboard modes, and input through a virtual `uinput` device when writable). 8. Docs, a runnable example, LOG.
 
 ## As built
 

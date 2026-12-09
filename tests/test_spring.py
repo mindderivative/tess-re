@@ -90,7 +90,7 @@ def test_a_retarget_keeps_the_motion_going():
     assert other.get("translate_x") < step
 
 
-def test_springs_animate_colours_and_other_properties_too():
+def test_springs_animate_colors_and_other_properties_too():
     window, box = setup()
     box.animate("fill", (0, 0, 200, 255), 300, easing=("spring", 0.3))
     box.animate("opacity", 0.4, 300, easing=("spring", 0.3))

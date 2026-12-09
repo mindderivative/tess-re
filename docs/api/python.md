@@ -160,7 +160,7 @@ Owns a node tree and its size and title; creates nodes, shows layers, docks pane
 | `announce(text: str, politeness: str='polite') -> None` | (0.6.9, TRE-REQ-021) Raises one live announcement for this window through the accessibility tree, with no node of yours: a… |
 | `apply(changes: Sequence[tuple[Node, dict[str, Any]]]) -> None` | Changes properties on many nodes in one call: a sequence of `(node, props)` pairs, each `props` what `node.set(**props)` takes. |
 | `build(spec: dict[str, Any]) -> tuple[Node, dict[str, Node]]` | Makes a whole detached subtree from one nested description and returns `(root, nodes)`: the root and a dict of every node that… |
-| `center() -> bool` | Centres the open window on its monitor. |
+| `center() -> bool` | Centers the open window on its monitor. |
 | `clear_defaults(kind: str \| None=None) -> None` | Removes this window's defaults for `kind`, or all of them. |
 | `close() -> None` | Closes the window as if the user had: `close_requested` fires first, and a listener that cancels it keeps the window open. |
 | `create(kind: str, **props: Any) -> Node` | Makes a detached node of a kind; attach it with `add_child`. |
@@ -627,7 +627,7 @@ A linear, radial or sweep gradient to give a box as its `fill`.
 
 | Method | Description |
 | --- | --- |
-| `linear(stops, angle, repeat, spread) -> Gradient` | Along a line through the box's centre at `angle` degrees (0 up, 90 right, 180 down), spanning the box. |
+| `linear(stops, angle, repeat, spread) -> Gradient` | Along a line through the box's center at `angle` degrees (0 up, 90 right, 180 down), spanning the box. |
 | `radial(stops, center, radius, repeat, spread) -> Gradient` | Outward from `center` (fractions of the box; `None` is `(0.5, 0.5)`, the middle). |
 | `sweep(stops, center, start, repeat, spread) -> Gradient` | Around `center` (`None` is the middle), starting `start` degrees clockwise from up. |
 
@@ -674,7 +674,7 @@ WGSL that paints a node (a fill) or transforms its rendered content (an effect).
 | Method | Description |
 | --- | --- |
 | `animate(name, to, duration_ms, easing) -> None` | Moves uniform `name` to `to` over `duration_ms`, from where it is now, like `Node.animate`: a number for a number uniform, 2 to… |
-| `filter(*, saturate, brightness, contrast, grayscale, hue_rotate, invert, sepia) -> Shader` | A ready-made effect shader that applies CSS colour filters to a node and its subtree… |
+| `filter(*, saturate, brightness, contrast, grayscale, hue_rotate, invert, sepia) -> Shader` | A ready-made effect shader that applies CSS color filters to a node and its subtree… |
 | `set(*, uniforms: dict[str, float \| tuple[float, ...]]) -> None` | Replaces the uniforms all at once; a mistake raises and changes nothing. |
 
 **Events:** none.
@@ -711,7 +711,7 @@ Raised where a feature needs a platform this process is not on (a `LayerWindow` 
 | `register_font(data: bytes) -> list[str]` | Registers a font the caller already loaded. |
 | `set_system_fonts(enabled: bool) -> None` | Lets text use the fonts installed on this machine: for the glyphs the bundled and registered fonts lack (CJK, Hebrew, Indic… |
 | `system_fonts() -> bool` | Whether system fonts are on (`set_system_fonts`). |
-| `scheme_colors(scheme: Literal['light', 'dark']) -> dict[str, tuple[int, int, int, int]]` | The baseline colour roles of `scheme`, `{role: (r, g, b, a)}`: the 49 roles of the Material 3 baseline (seed `#6750A4`, standard… |
+| `scheme_colors(scheme: Literal['light', 'dark']) -> dict[str, tuple[int, int, int, int]]` | The baseline color roles of `scheme`, `{role: (r, g, b, a)}`: the 49 roles of the Material 3 baseline (seed `#6750A4`, standard… |
 | `write_png(path, rgba, width, height) -> None` | Saves `Window.snapshot()` pixels as a PNG file (0.5.4). |
 | `png_bytes(rgba, width, height) -> bytes` | The PNG file's bytes for straight-alpha RGBA8 pixels, for a framework that stores or sends them (0.5.4). |
 | `MONOSPACE_FONT_FAMILY` | The bundled monospace family a terminal always shapes with. |

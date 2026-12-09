@@ -11,7 +11,7 @@ impl Tree {
     /// 0.6.11 (UXREQ-008): the outline `id` draws now, if any: its `focus_outline_*` while it has
     /// keyboard focus that is visible, else its `outline_*`. A text input shows its focus
     /// outline for pointer focus too (the specification's `Focus Ring`: pointer users need to see
-    /// where the caret is). The colour is resolved against the window's scheme.
+    /// where the caret is). The color is resolved against the window's scheme.
     pub fn outline_of(&self, id: NodeId) -> Option<crate::Outline> {
         let node = self.nodes.get(id)?;
         let outlines = node.paint.outline.as_deref()?;
@@ -138,7 +138,7 @@ impl Tree {
                 // (a tooltip on a label needs it). Before, a bare `Text` never
                 // did, unless selectable or a link. Hover and enter/leave see it
                 // now; a press still goes to the label's ancestor (`press_target`),
-                // so a button's centred label does not take the button's clicks.
+                // so a button's centered label does not take the button's clicks.
                 NodeKind::Text(_) => rect_contains(layout, local_point),
                 // 0.5.9 (#236): a path that opts in is hit by what it paints.
                 NodeKind::Path(state) if state.hit_shape == HitShape::Painted => {

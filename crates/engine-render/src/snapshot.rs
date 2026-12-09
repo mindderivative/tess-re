@@ -104,7 +104,7 @@ pub fn snapshot_with(
     read_back(device, queue, &texture)
 }
 
-/// Premultiplied RGBA8 to straight alpha, in place: each colour channel divided
+/// Premultiplied RGBA8 to straight alpha, in place: each color channel divided
 /// by alpha, rounded, for pixels that are neither opaque nor clear.
 fn unpremultiply(rgba: &mut [u8]) {
     for px in rgba.as_chunks_mut::<4>().0 {

@@ -26,14 +26,14 @@ pub enum Placement {
     Start,
     /// After the anchor on the horizontal axis.
     End,
-    /// 0.5.7 (#179): the node's centre on the anchor's top-start corner, for
+    /// 0.5.7 (#179): the node's center on the anchor's top-start corner, for
     /// a badge or a marker. This and the three below, and `Center`, name a
     /// *point* of the anchor and never flip or shift to fit.
     TopStart,
     TopEnd,
     BottomStart,
     BottomEnd,
-    /// The node's centre on the anchor's centre.
+    /// The node's center on the anchor's center.
     Center,
 }
 
@@ -50,7 +50,7 @@ impl Placement {
     }
 
     /// 0.5.7 (#179): whether this names a point of the anchor (a corner or
-    /// its centre) rather than a side of it.
+    /// its center) rather than a side of it.
     pub fn is_point(self) -> bool {
         matches!(
             self,
@@ -61,7 +61,7 @@ impl Placement {
     /// 0.5.7 (#179): where a node `w` x `h` goes against `anchor`, as its
     /// top-left corner, before any offset. The four sides put the node outside
     /// the anchor, aligned to the anchor's start edge; a point puts the node's
-    /// centre on that point.
+    /// center on that point.
     pub fn origin(self, anchor: AnchorBox, w: f64, h: f64) -> (f64, f64) {
         self.origin_aligned(anchor, w, h, Align::Start)
     }
@@ -70,17 +70,17 @@ impl Placement {
     /// (or its middle) on the axis along the anchor's side; a point ignores it.
     pub fn origin_aligned(self, anchor: AnchorBox, w: f64, h: f64, align: Align) -> (f64, f64) {
         let AnchorBox { x, y, w: aw, h: ah } = anchor;
-        let centred = |cx: f64, cy: f64| (cx - w / 2.0, cy - h / 2.0);
+        let centered = |cx: f64, cy: f64| (cx - w / 2.0, cy - h / 2.0);
         match self {
             Self::Below => (align.along(x, aw, w), y + ah),
             Self::Above => (align.along(x, aw, w), y - h),
             Self::Start => (x - w, align.along(y, ah, h)),
             Self::End => (x + aw, align.along(y, ah, h)),
-            Self::TopStart => centred(x, y),
-            Self::TopEnd => centred(x + aw, y),
-            Self::BottomStart => centred(x, y + ah),
-            Self::BottomEnd => centred(x + aw, y + ah),
-            Self::Center => centred(x + aw / 2.0, y + ah / 2.0),
+            Self::TopStart => centered(x, y),
+            Self::TopEnd => centered(x + aw, y),
+            Self::BottomStart => centered(x, y + ah),
+            Self::BottomEnd => centered(x + aw, y + ah),
+            Self::Center => centered(x + aw / 2.0, y + ah / 2.0),
         }
     }
 }
@@ -376,7 +376,7 @@ mod tests {
         let mut i = input(0.0, 0.0, Placement::TopStart);
         i.margin = Edges::all(20.0);
         i.flip_threshold = 500.0;
-        // Centred on the anchor's corner, outside the window if it lands there.
+        // Centered on the anchor's corner, outside the window if it lands there.
         assert_eq!(place(&i), (-25.0, -20.0, Placement::TopStart));
     }
 

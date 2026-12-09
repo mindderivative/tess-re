@@ -59,7 +59,7 @@ updates them all.
 
 ## `Shader.filter(**filters)`
 
-(0.5.4) A ready-made effect shader that applies CSS colour filters to a node and
+(0.5.4) A ready-made effect shader that applies CSS color filters to a node and
 everything in it, so a grayscale, sepia or brightness change needs no WGSL:
 
 ```python
@@ -78,7 +78,7 @@ photo.set(shader=tess_re.Shader.filter(sepia=0.8, contrast=1.1))
 | `sepia` | 0 to 1 | `0.0` |
 
 The filters apply in the order you give the keywords, each with CSS's own
-definition, on the sRGB colour and clamped after each step; alpha is untouched.
+definition, on the sRGB color and clamped after each step; alpha is untouched.
 Each filter is a uniform of its own name, so `shader.set(uniforms={...})`
 changes them live (name every filter the shader was made with) — step it from
 a frame handler to fade a filter in. An unknown name raises `TypeError`; no
@@ -115,8 +115,8 @@ one of them is rejected.
 
 | Function | Returns |
 | --- | --- |
-| `sd_circle(p, radius)` | distance to a circle centred on the origin |
-| `sd_box(p, half_size)` | distance to a box centred on the origin |
+| `sd_circle(p, radius)` | distance to a circle centered on the origin |
+| `sd_box(p, half_size)` | distance to a box centered on the origin |
 | `sd_round_box(p, half_size, radius)` | the same with rounded corners; `radius` is limited to the smaller half size |
 | `sd_round_union(a, b, radius)` | the union of two distances with an exact circular fillet of `radius` where they meet at a corner |
 | `sd_smooth_union(a, b, k)` | a smooth blend of two distances over about `k`; softer than the fillet, not circular |
@@ -153,7 +153,7 @@ In `mode="effect"`, `content(uv)` returns the node's own rendered pixels --
 its paint and all its descendants, drawn as if the node were the whole
 window -- at `uv` (0 to 1, from the top left), as straight-alpha RGBA. What
 `shade` returns **replaces** the node and its subtree: a shining text, a blur
-over a panel's children, a colour grade.
+over a panel's children, a color grade.
 
 ```python
 shine = tess_re.Shader(
@@ -184,7 +184,7 @@ label.set(shader=shine)
 ## Inputs
 
 `inputs={"photo": node}` lets `shade` call `input_photo(uv)`, which returns
-the input's colour at `uv` (0 to 1, from the top left) as straight-alpha RGBA,
+the input's color at `uv` (0 to 1, from the top left) as straight-alpha RGBA,
 linearly filtered and clamped at the edges. An input is:
 
 - an **`image` or `video` node**: its image pixels, always, even if that node

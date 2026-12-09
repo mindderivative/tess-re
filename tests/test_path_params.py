@@ -60,7 +60,7 @@ def test_animating_a_parameter_redraws_the_exact_path_each_frame_and_ends_equal_
 def test_the_corner_is_an_arc_at_every_frame():
     window, path = scene()
     path.animate_param("r", 20, 100, easing="linear")
-    window.advance(50)  # r = 10: a corner 14.1 from the arc's centre is outside, 7.1 inside
+    window.advance(50)  # r = 10: a corner 14.1 from the arc's center is outside, 7.1 inside
     rgba, width, _ = window.snapshot()
     ox, oy = int(path.get("layout_x")), int(path.get("layout_y"))
     pixel = lambda x, y: rgba[((oy + y) * width + ox + x) * 4]  # noqa: E731

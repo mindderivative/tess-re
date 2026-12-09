@@ -18,7 +18,7 @@ The styling properties are `font_family`, `font_size` (pixels),
 `letter_spacing`, `line_height` (a multiple of the size), and `text_align`
 (`"start"`, `"center"`, `"end"`). `vertical_align` (0.6.11: `"start"`, `"center"`, `"end"`) places
 the lines in a box taller than they are; `letter_spacing`, `line_height` and `vertical_align`
-work on a `text_input` too, which centres a single line by default:
+work on a `text_input` too, which centers a single line by default:
 
 ```python
 field = window.create("text_input", height=32, padding=4)            # text in the middle
@@ -47,7 +47,7 @@ The width is the text on one line plus 2 pixels, narrowed to the space the paren
 offers when the text wraps (so a long label wraps instead of overflowing, and
 `height` is then the wrapped height). The 2 pixels are there because a box
 exactly as wide as the measured text can cut it off or wrap its last word; the
-height is exact. In a box that centres or start-aligns its children the label is
+height is exact. In a box that centers or start-aligns its children the label is
 as wide as the text; a stretched child still fills the box, as in CSS. It is
 measured by the same shaper as `measure_text`, rounded up to a whole pixel, and
 laid out again when the text, font size, family, weight or wrapping changes.
@@ -106,7 +106,7 @@ a `font_family` naming it falls back to a bundled face.
 ## Other languages and emoji
 
 The bundled fonts cover Latin, Cyrillic, Greek and Arabic. Hebrew, CJK, Indic
-scripts, Thai, colour emoji and the rest have no bundled font, so text in them
+scripts, Thai, color emoji and the rest have no bundled font, so text in them
 draws as missing-glyph boxes or nothing. There are two ways to supply them.
 
 **Use the machine's fonts (0.5.4).** One switch lets text fall back to whatever
@@ -126,7 +126,7 @@ where no installed font has a script it still shows boxes. Text the bundled
 fonts cover is unaffected either way, and turning the switch off again returns
 to the exact same frames.
 
-**Colour emoji (0.5.7).** Colour emoji draw in colour from a font in the COLR
+**Color emoji (0.5.7).** Color emoji draw in color from a font in the COLR
 format (Windows' Segoe UI Emoji, a Noto Color Emoji COLR build) and from a
 bitmap font: the CBDT format of the Noto Color Emoji package most Linux
 distributions install, and macOS's Apple Color Emoji (`sbix`). Before 0.5.7 a
@@ -176,7 +176,7 @@ own, and a later span wins where two overlap. Offsets past the text, or inside a
 multi-byte character, are clamped, so a span survives a shorter `text`. Spans
 change the shape of the text (a heavier weight is wider), so the node's width
 is yours to size, as it is for any text. Underline and strikethrough follow the
-text's own font metrics and are drawn in the span's colour.
+text's own font metrics and are drawn in the span's color.
 
 `selectable=True` lets the user select the text with the pointer and copy it
 (0.5.4):
@@ -190,7 +190,7 @@ help_text.set(selection=(0, 5))         # select from code; None clears
 **Links** (0.5.4). A span with a `link` makes its range clickable. A click (press
 and release on it, with no selection made between) fires a `link` event on the
 text node, which bubbles, and `event.href` is the span's `link` string. tess_re opens
-nothing and styles nothing: colour and underline the span yourself, and decide
+nothing and styles nothing: color and underline the span yourself, and decide
 in the listener what `href` means. The pointer shows as a hand over a link
 (unless the node sets its own `cursor`), and text with a link takes pointer
 events, as selectable text does.
@@ -203,14 +203,14 @@ label.on("link", lambda event: open_page(event.href))
 A span's `font_size` makes its line taller when it is larger than the rest, and
 `font_family` picks another face for the range.
 
-Selected text shows the text colour at 30% behind it (the scheme's `primary` at 30% while
+Selected text shows the text color at 30% behind it (the scheme's `primary` at 30% while
 the text has no `fill` of its own; see [Selection appearance](#selection-appearance-0612)). Double-click selects a
 word and triple-click a line. With a selection showing, Ctrl+A selects all of
 that text, and Shift+Left, Shift+Right, Shift+Home and Shift+End move the end
 of the selection a character, or to the start or end of the text. Ctrl+Shift+Left
 and Ctrl+Shift+Right move it a word (a run of letters and digits, a run of
 punctuation, then the spaces after it), and Shift+Up and Shift+Down a line, keeping
-the column. Moving past the start or end of a text goes on into the neighbouring
+the column. Moving past the start or end of a text goes on into the neighboring
 selectable text, and Shift+Up on the first line goes to the start of the text, as
 Shift+Down on the last goes to its end, before they do. While a selection in static
 text exists these keys belong to it: a scroll view does not also scroll for Shift+Up
@@ -251,12 +251,12 @@ label.set(
 
 | Property | Default | Meaning |
 | --- | --- | --- |
-| `selection_fill` | `None`: the scheme's `primary` at 30% (the text colour at 30% when the node has its own `fill`) | The highlight's colour. A `text` had no way to set it before 0.6.12; a `text_input` did |
-| `selection_foreground` | `None`: every glyph keeps its own colour | The colour of the glyphs the selection covers. A ligature or a glyph the highlight's edge cuts goes by where its middle is |
+| `selection_fill` | `None`: the scheme's `primary` at 30% (the text color at 30% when the node has its own `fill`) | The highlight's color. A `text` had no way to set it before 0.6.12; a `text_input` did |
+| `selection_foreground` | `None`: every glyph keeps its own color | The color of the glyphs the selection covers. A ligature or a glyph the highlight's edge cuts goes by where its middle is |
 | `selection_radius` | `0`: square | The highlight's corner radius. Each selected line is one rectangle, rounded alone, never by more than half its shorter side |
 
 The defaults paint exactly what 0.6.11 painted. The UX note "Text Selection" gives the highlight as
-`primary` at 30% with the selected text keeping its colour and a square corner (`shape.none`): those
+`primary` at 30% with the selected text keeping its color and a square corner (`shape.none`): those
 are the defaults, so a project sets these only to depart from the spec. `None` returns a property to
 its default; `Window.set_defaults("text", selection_radius=4)` sets one for every text created
 afterwards.
@@ -296,7 +296,7 @@ field.on("change", lambda e: validate(e.new_value))
 | `read_only` | (0.5.6) it can be focused, selected and copied but not edited; Enter still `submit`s |
 | `input_mode` | (0.5.6) `"text"`, `"numeric"`, `"decimal"`, `"email"`, `"phone"`, `"url"` or `"search"`: kept for a keyboard that can adapt. A desktop window has no use for it yet; `obscured` is passed to the IME as a password |
 | `caret_color`, `selection_fill` | the caret and selection colors; `caret_color` animates (0.5.6) |
-| `selection_foreground`, `selection_radius` | (0.6.12) the colour of the selected glyphs (`None`: each keeps its own) and the highlight's corner radius in pixels (`0`: square); see [Selection appearance](#selection-appearance-0612) |
+| `selection_foreground`, `selection_radius` | (0.6.12) the color of the selected glyphs (`None`: each keeps its own) and the highlight's corner radius in pixels (`0`: square); see [Selection appearance](#selection-appearance-0612) |
 | `caret_visible`, `caret_width`, `caret_shape` | (0.5.6) draw the caret or leave it to you, its width in pixels (an underline's thickness; default `1.5`), and `"bar"`, `"block"` or `"underline"` |
 | `caret_blink` | (0.5.6) milliseconds between the caret going off and on, or `None` for steady. A keystroke or click restarts it, so it is solid while you type, and an idle field wakes only at each edge |
 | `syntax_spans` | `[(start, end, color), ...]` byte ranges to color |
@@ -379,7 +379,7 @@ padding, so ten screens of text is a thumb of a tenth of the lane (32 px if that
   `scroll_smooth_ms`, `scroll_easing`, the snap, fling and edge-scroll ones) raise `ValueError`.
 - The Tesserae UX note "Text Field" says a multiline field shows this bar when its content exceeds the box;
   here it is **opt-in** (`scrollbar_show="never"` by default) so that no existing input changes. Set
-  `scrollbar_show="overflow"` for the spec's behaviour.
+  `scrollbar_show="overflow"` for the spec's behavior.
 - The bar draws over the input's right (and bottom) edge and reserves no space: give the input padding on that
   side if the last column matters.
 
@@ -767,9 +767,9 @@ term.set(
 )
 ```
 
-The box follows `font_family` and `line_height`; the glyphs stay centred in a taller or shorter cell. The
-selection's colour is `palette["selection"]`. The 256-colour cube and grey ramp are the xterm values, not a design
-choice, and stay fixed; the 16 ANSI colours are in `palette`.
+The box follows `font_family` and `line_height`; the glyphs stay centered in a taller or shorter cell. The
+selection's color is `palette["selection"]`. The 256-color cube and gray ramp are the xterm values, not a design
+choice, and stay fixed; the 16 ANSI colors are in `palette`.
 
 The `palette` recolors it — any of
 `ansi` (16 colors), `foreground`, `background`, `cursor`, and `selection`:

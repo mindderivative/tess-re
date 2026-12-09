@@ -39,7 +39,7 @@ def test_transparent_active_is_read_only():
         Window().set(transparent_active=True)
 
 
-def test_a_snapshot_is_straight_alpha_so_translucent_pixels_keep_their_colour():
+def test_a_snapshot_is_straight_alpha_so_translucent_pixels_keep_their_color():
     window = Window(width=60, height=40)
     window.root.set(fill=(0, 0, 0, 0), padding=0)
     box = window.create("box", width=20, height=20, x=10, y=10, position="absolute",
@@ -50,7 +50,7 @@ def test_a_snapshot_is_straight_alpha_so_translucent_pixels_keep_their_colour():
     assert px(2, 2) == (0, 0, 0, 0), "clear stays clear"
     r, g, b, a = px(20, 20)
     assert (g, b) == (0, 0) and abs(a - 128) <= 1
-    assert r >= 254, f"straight alpha keeps the colour full: {r}"
+    assert r >= 254, f"straight alpha keeps the color full: {r}"
 
 
 LIVE = """

@@ -11,7 +11,7 @@ from helpers import add
 def field(**props):
     window = Window(width=300, height=120)
     props.setdefault("height", 28)
-    # A black text, so the tests can see the caret (the text colour) as dark pixels: with no fill the
+    # A black text, so the tests can see the caret (the text color) as dark pixels: with no fill the
     # caret is the scheme's `primary` (tests/test_scheme.py).
     props.setdefault("fill", (0, 0, 0, 255))
     node = add(window, "text_input", width=240, font_size=16, **props)
@@ -230,7 +230,7 @@ def test_the_caret_blinks_on_the_windows_clock_and_a_keystroke_restarts_it():
     def on():
         return node._caret_on if hasattr(node, "_caret_on") else None
 
-    # The phase is observed through pixels: the caret is a column of the text colour.
+    # The phase is observed through pixels: the caret is a column of the text color.
     def caret_pixels():
         rgba, w, h = window.snapshot()
         return sum(1 for x in range(4, 60) for y in range(8, 30)

@@ -3,7 +3,7 @@
 //! The walk that visits only changed nodes is only safe if it never misses a
 //! change the full walk would find. A `DamageTracker::with_verification` runs
 //! both on every call and panics on a miss, so these tests just drive trees
-//! through many random edits: colours, moves, opacity, visibility, z order,
+//! through many random edits: colors, moves, opacity, visibility, z order,
 //! sizes (layout), reparenting, removal, new nodes, clipping, text, scrolling,
 //! sticky nodes, borders, shadows, a backdrop blur (which hands over to the
 //! full walk). Failures print the seed, frame and edits, so one can be
@@ -236,7 +236,7 @@ impl World {
             0 | 1 => {
                 let c = color(r);
                 self.tree.get_mut(id).unwrap().paint.background.current = c;
-                format!("colour {id:?}")
+                format!("color {id:?}")
             }
             2 => {
                 let (dx, dy) = (r.unit() * 40.0 - 20.0, r.unit() * 40.0 - 20.0);

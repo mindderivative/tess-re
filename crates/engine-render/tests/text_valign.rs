@@ -1,7 +1,7 @@
 //! 0.6.11 (P3): `vertical_align` for `text` and `text_input`. The lines sit at the top of the
 //! content box (`start`), in the middle (`center`) or at the bottom (`end`), and the caret,
 //! the selection rectangles, click-to-caret and the IME's area follow the same offset. A single
-//! line input is centred by default, a multiline one starts at the top.
+//! line input is centered by default, a multiline one starts at the top.
 //!
 //! Pixel tests find the inked rows of a render; geometry tests ask the renderer's own queries
 //! (no GPU), which paint and input share.
@@ -165,7 +165,7 @@ fn line_height() -> f64 {
 }
 
 #[test]
-fn a_single_line_input_centres_its_text_by_default() {
+fn a_single_line_input_centers_its_text_by_default() {
     let lh = line_height();
     let (start_top, _) = input_rows(Some(VerticalAlign::Start), false);
     let (top, bottom) = input_rows(None, false);
@@ -175,14 +175,14 @@ fn a_single_line_input_centres_its_text_by_default() {
     let moved = f64::from(top) - f64::from(start_top);
     assert!(
         (moved - spare / 2.0).abs() <= 1.0,
-        "centred ink moved {moved}, expected {}",
+        "centered ink moved {moved}, expected {}",
         spare / 2.0
     );
-    // And it is centred in the box: the ink's centre is near 16 (caps are not the line box).
-    let centre = f64::from(top + bottom) / 2.0;
+    // And it is centered in the box: the ink's center is near 16 (caps are not the line box).
+    let center = f64::from(top + bottom) / 2.0;
     assert!(
-        (centre - 16.0).abs() <= 3.0,
-        "ink centre {centre}, box centre 16"
+        (center - 16.0).abs() <= 3.0,
+        "ink center {center}, box center 16"
     );
 }
 
@@ -202,19 +202,19 @@ fn start_and_end_put_the_input_text_at_the_top_and_bottom_of_the_content_box() {
 }
 
 #[test]
-fn a_multiline_input_starts_at_the_top_by_default_and_can_centre() {
+fn a_multiline_input_starts_at_the_top_by_default_and_can_center() {
     let (default_top, _) = input_rows(None, true);
     let (start_top, _) = input_rows(Some(VerticalAlign::Start), true);
-    let (centre_top, _) = input_rows(Some(VerticalAlign::Center), true);
+    let (center_top, _) = input_rows(Some(VerticalAlign::Center), true);
     assert_eq!(
         default_top, start_top,
         "a multiline input defaults to start"
     );
-    assert!(centre_top > start_top);
+    assert!(center_top > start_top);
 }
 
 #[test]
-fn the_caret_selection_and_click_follow_the_centred_line() {
+fn the_caret_selection_and_click_follow_the_centered_line() {
     let mut renderer = TextRenderer::new();
     let mut state = TextFieldState::new("hello", "Roboto", 400.0, 16.0);
     let lh = line_height();
@@ -228,16 +228,16 @@ fn the_caret_selection_and_click_follow_the_centred_line() {
     // Without alignment the caret is at the top of the content box.
     let top = renderer.field_caret_rect(&state, placement(None));
     assert!(top.y0 < 4.0 + lh / 2.0, "{top:?}");
-    // Centred (the default of a single-line input) it sits inside the centred line.
-    let centred = renderer.field_caret_rect(&state, placement(Some(24.0)));
+    // Centered (the default of a single-line input) it sits inside the centered line.
+    let centered = renderer.field_caret_rect(&state, placement(Some(24.0)));
     let expected = top.y0 + (24.0 - lh) / 2.0;
     assert!(
-        (centred.y0 - expected).abs() <= 1.0,
-        "{centred:?} vs {expected}"
+        (centered.y0 - expected).abs() <= 1.0,
+        "{centered:?} vs {expected}"
     );
     assert!(
-        centred.y0 >= 4.0 && centred.y1 <= 29.0,
-        "inside the content box: {centred:?}"
+        centered.y0 >= 4.0 && centered.y1 <= 29.0,
+        "inside the content box: {centered:?}"
     );
 
     // The selection rectangles follow.
@@ -245,8 +245,8 @@ fn the_caret_selection_and_click_follow_the_centred_line() {
     assert_eq!(rects.len(), 1);
     assert!((rects[0].y0 - expected).abs() < 1.0);
 
-    // A click in the middle of the centred line lands in the text; at the very top of the
-    // content box (above the line, in the padding of the centred layout) it still resolves to
+    // A click in the middle of the centered line lands in the text; at the very top of the
+    // content box (above the line, in the padding of the centered layout) it still resolves to
     // the nearest position, and the horizontal answer is unchanged.
     let mid_y = expected + lh / 2.0;
     let click_start =
@@ -266,7 +266,7 @@ fn the_caret_selection_and_click_follow_the_centred_line() {
 }
 
 #[test]
-fn clicking_a_row_of_a_centred_multiline_input_hits_that_row() {
+fn clicking_a_row_of_a_centered_multiline_input_hits_that_row() {
     let mut renderer = TextRenderer::new();
     let mut state = TextFieldState::new("ab\ncd", "Roboto", 400.0, 16.0);
     state.multiline = true;
@@ -280,7 +280,7 @@ fn clicking_a_row_of_a_centred_multiline_input_hits_that_row() {
         box_height: Some(box_height),
     };
     let offset = f64::from(VerticalAlign::Center.offset(box_height, (2.0 * lh) as f32));
-    // The middle of the first row, centred: the first row.
+    // The middle of the first row, centered: the first row.
     let first = Point::new(1.0, offset + lh * 0.5);
     state.vertical_align = Some(VerticalAlign::Center);
     assert!(renderer.hit_test_position(&state, placement, first) <= 2);
@@ -289,7 +289,7 @@ fn clicking_a_row_of_a_centred_multiline_input_hits_that_row() {
     // The same point with the text at the top lands below both rows: the last row.
     state.vertical_align = Some(VerticalAlign::Start);
     assert!(renderer.hit_test_position(&state, placement, first) >= 3);
-    // A double click resolves against the centred rows too.
+    // A double click resolves against the centered rows too.
     state.vertical_align = Some(VerticalAlign::Center);
     let (_, start, end) = renderer
         .field_unit_at(&state, placement, first)
@@ -345,7 +345,7 @@ fn text_tree(align: VerticalAlign) -> (Tree, NodeId) {
 }
 
 #[test]
-fn a_text_nodes_lines_sit_at_the_start_centre_or_end_of_its_box() {
+fn a_text_nodes_lines_sit_at_the_start_center_or_end_of_its_box() {
     pollster::block_on(async {
         let mut rows = Vec::new();
         for align in [
@@ -357,13 +357,13 @@ fn a_text_nodes_lines_sit_at_the_start_centre_or_end_of_its_box() {
             let (data, bpr) = render(&tree, root, 100, 60).await;
             rows.push(inked_rows(&data, bpr, (0, 100), 60, [0x11, 0x11, 0x11, 0xFF]).unwrap());
         }
-        let (start, centre, end) = (rows[0], rows[1], rows[2]);
+        let (start, center, end) = (rows[0], rows[1], rows[2]);
         let spare = 60.0 - line_height();
         assert!(start.0 <= 4, "start is at the top: {start:?}");
         let moved = |a: (u32, u32), b: (u32, u32)| f64::from(b.0) - f64::from(a.0);
         assert!(
-            (moved(start, centre) - spare / 2.0).abs() <= 1.0,
-            "{start:?} {centre:?}"
+            (moved(start, center) - spare / 2.0).abs() <= 1.0,
+            "{start:?} {center:?}"
         );
         assert!(
             (moved(start, end) - spare).abs() <= 1.0,

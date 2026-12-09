@@ -74,7 +74,7 @@ def test_selection_props_apply_only_to_their_kinds(name):
     window = Window(width=200, height=100)
     box = window.create("box")
     value = 3 if name == "selection_radius" else GREEN
-    # A terminal takes the foreground and the radius (its highlight colour is its palette).
+    # A terminal takes the foreground and the radius (its highlight color is its palette).
     kinds = "a text or text_input" if name == "selection_fill" else "a text, text_input or terminal"
     with pytest.raises(ValueError, match=f"applies only to {kinds} node"):
         box.set(**{name: value})

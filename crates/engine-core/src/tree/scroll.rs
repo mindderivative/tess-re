@@ -470,7 +470,7 @@ impl Tree {
     /// on doing so while held; the lane does what `scrollbar_lane_click` says:
     /// `page` scrolls one page (`page_fraction` of the viewport) toward the
     /// press and repeats while held until the thumb reaches the press, `jump`
-    /// puts the thumb's centre at the press and goes on as a drag, `none` leaves
+    /// puts the thumb's center at the press and goes on as a drag, `none` leaves
     /// the press to what is under it. A held press pages again after
     /// `page_repeat_delay_ms`, then every `page_repeat_ms` (`repeat_pages`).
     /// Whether the press was on one (and is used up).

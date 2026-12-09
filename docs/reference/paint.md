@@ -49,8 +49,8 @@ A Material Symbols SVG drops straight in: pass its `d` and its `viewBox`.
 
 By default a path is hit by its **box**, as every node is: a click in the empty middle of a
 ring, or in the notch of a concave corner, lands on the path. `hit_shape="painted"` (0.5.9) makes
-it what is painted instead: the **fill region** (when `fill` has colour or is a gradient), under the
-non-zero winding rule, united with the **stroke** (when `stroke_width` is above zero and the colour
+it what is painted instead: the **fill region** (when `fill` has color or is a gradient), under the
+non-zero winding rule, united with the **stroke** (when `stroke_width` is above zero and the color
 is not transparent), measured as half the stroke width either side of the line with round caps and
 joins, as painted. A click anywhere else on the path's box passes to what is behind it, and a path
 with neither fill nor stroke takes none. The shape follows the node's transform, its `view_box`,
@@ -104,7 +104,7 @@ own corner, so a small box is the fillet between two shapes. See
 
 An `svg` node (0.5.4) paints a whole SVG document. Give it the file's text or
 bytes (gzip-compressed `.svgz` too) and the node draws it as one scene, scaled
-uniformly and centred into its box (SVG's `xMidYMid meet`), inside its padding
+uniformly and centered into its box (SVG's `xMidYMid meet`), inside its padding
 and clipped to it:
 
 ```python
@@ -123,7 +123,7 @@ follows the document, and follows a new document too, unless you set an
 box as on every node (a `fill` is the background behind the document).
 
 Drawn: shapes, fills and strokes (caps, joins, miter limit, dashes, paint
-order), solid colours, linear and radial gradients with their spread method,
+order), solid colors, linear and radial gradients with their spread method,
 patterns, group opacity, clip paths (nested ones too), masks (luminance and
 alpha, nested, with their rectangle), nested SVG `<image>`s, text, and a filter
 that is a single Gaussian blur or a single drop shadow (`feDropShadow`).
@@ -136,7 +136,7 @@ that is a single Gaussian blur or a single drop shadow (`feDropShadow`).
   registering a font or switching system fonts re-draws a document's text at the
   next frame or snapshot.
 - **Masks** have no mask layer in the renderer, so a masked group is drawn and
-  then kept only where the mask's shapes are (a luminance mask's colours are
+  then kept only where the mask's shapes are (a luminance mask's colors are
   converted to their luminance first). It costs one extra layer per mask.
 
 Dropped without an error: raster `<image>`s the framework did not supply (below),
@@ -288,11 +288,11 @@ card.set(shadows=[((0, 0, 0, 77), 0, 1, 2, 0), ((0, 0, 0, 38), 0, 1, 3, 1)])
 
 ## Gradients
 
-A box's `fill` can be a `tess_re.Gradient` (0.5.4) instead of a colour: a ramp
+A box's `fill` can be a `tess_re.Gradient` (0.5.4) instead of a color: a ramp
 across the box, linear, radial or sweeping around a point. A box
 (`window.create("box")`, a window's root), a path and a text node take one as
 `fill` (a text node's gradient paints its glyphs, across the node's box); on a text
-input, `fill` is a colour. Elsewhere a gradient is accepted in place of a colour
+input, `fill` is a color. Elsewhere a gradient is accepted in place of a color
 too, each time spanning the shape's own bounds:
 
 - `stroke_color` on any node: its border, over the node's box (a path's stroke:
@@ -310,20 +310,20 @@ dial.set(fill=Gradient.sweep([red, yellow, green, red], start=0))
 
 | Constructor | Runs |
 | --- | --- |
-| `Gradient.linear(stops, angle=180)` | along a line through the box's centre at `angle` degrees: 0 points up, 90 right, 180 down (the default). The line spans the box, so the first and last stops land on its corners |
-| `Gradient.radial(stops, center=(0.5, 0.5), radius=1.0)` | outward from `center`, a fraction of the box; `radius` is a fraction of the half-diagonal, so `1.0` reaches the far corner of a centred gradient |
+| `Gradient.linear(stops, angle=180)` | along a line through the box's center at `angle` degrees: 0 points up, 90 right, 180 down (the default). The line spans the box, so the first and last stops land on its corners |
+| `Gradient.radial(stops, center=(0.5, 0.5), radius=1.0)` | outward from `center`, a fraction of the box; `radius` is a fraction of the half-diagonal, so `1.0` reaches the far corner of a centered gradient |
 | `Gradient.sweep(stops, center=(0.5, 0.5), start=0)` | around `center`, clockwise from `start` degrees past up |
 
-`stops` are colours, spaced evenly from 0 to 1, or `(offset, color)` pairs with
+`stops` are colors, spaced evenly from 0 to 1, or `(offset, color)` pairs with
 offsets from 0 to 1 that don't decrease. There must be at least two. A stop's
-alpha is honoured, so a gradient can fade to transparent. A gradient follows its
+alpha is honored, so a gradient can fade to transparent. A gradient follows its
 box as layout resizes it, and follows its rounded corners.
 
 A `Gradient` is immutable. `node.get("fill")` returns it while one is set, and
-setting `fill` to a colour replaces it. Animating `fill` to a gradient of the
-same kind and number of stops interpolates the colours, offsets, angle, centre
-and radius; animating from a flat colour fades the gradient in from that colour.
-Animating between unlike gradients, or from a gradient to a colour, raises
+setting `fill` to a color replaces it. Animating `fill` to a gradient of the
+same kind and number of stops interpolates the colors, offsets, angle, center
+and radius; animating from a flat color fades the gradient in from that color.
+Animating between unlike gradients, or from a gradient to a color, raises
 `ValueError`: set `fill` instead.
 
 ### Repeating a ramp (0.6.10)
@@ -333,7 +333,7 @@ Each constructor takes `repeat` and `spread`:
 ```python
 Gradient.linear([black, red], angle=90, repeat=4)                 # four stripes, left to right
 Gradient.radial([white, blue], repeat=3)                           # three rings
-ring.set(stroke_color=Gradient.sweep([red, yellow, red], repeat=6)) # six colour cycles around a ring
+ring.set(stroke_color=Gradient.sweep([red, yellow, red], repeat=6)) # six color cycles around a ring
 Gradient.linear([black, red], angle=90, repeat=3, spread="reflect") # back and forth, no hard edge
 ```
 
@@ -341,7 +341,7 @@ Gradient.linear([black, red], angle=90, repeat=3, spread="reflect") # back and f
 radial one's `radius`, a sweep's full turn. It is a number greater than 0 (`1.0`, the default, is one
 pass, as before); a fraction such as `2.5` leaves the last pass partial. `spread` is what a pass after
 the first does: `"repeat"` starts the ramp again, `"reflect"` runs it back so there is no hard edge,
-`"pad"` holds the last colour. The default is `"repeat"` when `repeat` is not 1 and `"pad"`
+`"pad"` holds the last color. The default is `"repeat"` when `repeat` is not 1 and `"pad"`
 otherwise, so a gradient built without the new arguments draws as it did in 0.6.9. `gradient.repeat`
 and `gradient.spread` read them back. A pass is a fraction of the span, so the stop list stays small
 and `repeat` animates (`box.animate("fill", Gradient.linear(..., repeat=3), 1000)` between gradients of
@@ -372,7 +372,7 @@ highlight.set(blend_mode="screen")      # lighten what is behind
   `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`. The
   node and its subtree are drawn as one layer and mixed with what is behind it.
 
-Not available: colour filters as node properties, and alpha masks (a mask is a shape, below).
+Not available: color filters as node properties, and alpha masks (a mask is a shape, below).
 For saturate, brightness, contrast, grayscale, hue rotate, invert and sepia
 use [`Shader.filter`](shader.md#shaderfilterfilters), a ready-made effect shader.
 
@@ -388,12 +388,12 @@ blob.set(mask={"path": "M5 0 L10 10 L0 10 Z",             # any SVG path data,
 avatar.set(mask=None)                                      # clear
 ```
 
-- `"circle"` is the circle whose diameter is the shorter side of the box, centred. A
+- `"circle"` is the circle whose diameter is the shorter side of the box, centered. A
   non-square box gets a circle, not an ellipse.
 - `{"rounded": r}` takes a number or a `(top_left, top_right, bottom_right, bottom_left)`
   tuple. It is independent of the node's own `corner_radius`.
 - `{"path": data, "view_box": (x, y, w, h)}` fits the path into the box the way a path node's
-  `view_box` does (scaled evenly and centred). `get("mask")` returns path data in tess_re's own
+  `view_box` does (scaled evenly and centered). `get("mask")` returns path data in tess_re's own
   syntax (`M0,0 L10,0`), not the spelling you gave.
 - The mask is in the node's own coordinates, so it follows the node's `translate_*`, `scale`
   and `rotation_deg`. It is antialiased at the edge.
@@ -445,11 +445,11 @@ Tesserae Engine paints no color you can't set:
 | text input | `caret_color` | `None` is the scheme's `primary` while the field has no `fill` of its own, else the text color; animates (0.5.6) |
 | text input | `caret_visible`, `caret_width`, `caret_shape`, `caret_blink` | (0.5.6) draw the caret or not, its width, `"bar"`/`"block"`/`"underline"`, and its blink period in milliseconds; see [Text](../guide/text.md) |
 | text, text input | `selection_fill` | `None` is the scheme's `primary` at 30% alpha while the node has no `fill` of its own, else the text color at 30% (0.6.11; a `text` takes it from 0.6.12) |
-| text, text input | `selection_foreground`, `selection_radius` | (0.6.12) the colour of the selected glyphs (`None`: unchanged) and the highlight's corner radius in pixels (`0`: square) |
+| text, text input | `selection_foreground`, `selection_radius` | (0.6.12) the color of the selected glyphs (`None`: unchanged) and the highlight's corner radius in pixels (`0`: square) |
 | text input | `obscured` | a password field: every character shows as a bullet, and its text never leaves through copy or cut |
-| scroll view, virtual list | `scrollbar_fill`, `scrollbar_fill_hover`, `scrollbar_fill_drag`, `scrollbar_track_fill` | the thumb's colour at rest, hovered and dragged, and the track's (0.6.11: the list and the per-state and track colours); `None` is the default (no track) |
+| scroll view, virtual list | `scrollbar_fill`, `scrollbar_fill_hover`, `scrollbar_fill_drag`, `scrollbar_track_fill` | the thumb's color at rest, hovered and dragged, and the track's (0.6.11: the list and the per-state and track colors); `None` is the default (no track) |
 | scroll view, virtual list | `scrollbar_width`, `scrollbar_radius`, `scrollbar_hit_width`, `scrollbar_margin`, `scrollbar_min_length`, `scrollbar_gutter`, `scrollbar_corner`, `scrollbar_opacity`, `scrollbar_opacity_hover`, `scrollbar_opacity_drag`, `scrollbar_track_opacity` | (0.6.11) the thumb's thickness and radius and the rest of the scrollbar's measures and opacities; `None` is the default. The side, when it shows, the fades, arrows and the scroll feel are properties too. See [Scrollbar and scroll feel](properties.md#scrollbar-and-scroll-feel-0611) |
-| terminal | `caret_shape`, `caret_width`, `caret_blink`, `caret_unfocused`, `bold_weight`, `dim_opacity`, `underline_offset`, `underline_thickness`, `selection_foreground`, `selection_radius` | (0.6.12) the cursor's shape (`"block"` by default), width and blink, whether and how it shows without focus, the bold weight (700), dim opacity (0.6), the underline's position and thickness, and the selected glyphs' colour and the highlight's radius; see [Terminal](properties.md#terminal) |
+| terminal | `caret_shape`, `caret_width`, `caret_blink`, `caret_unfocused`, `bold_weight`, `dim_opacity`, `underline_offset`, `underline_thickness`, `selection_foreground`, `selection_radius` | (0.6.12) the cursor's shape (`"block"` by default), width and blink, whether and how it shows without focus, the bold weight (700), dim opacity (0.6), the underline's position and thickness, and the selected glyphs' color and the highlight's radius; see [Terminal](properties.md#terminal) |
 | terminal | `scrollbar_show` and the other `scrollbar_*` | (0.6.12) the history scrollbar, off by default (`"never"`); see [Terminal](properties.md#terminal) |
 | terminal | `palette` | a dict with any of `ansi` (16 colors), `foreground`, `background`, `cursor`, `selection` — keys you leave out keep their colors. (0.6.11) `foreground`, `cursor` and `selection` also take `None`, the scheme's `on_surface`, `primary` at 50% alpha and `primary` at 30%, which is what they read back until set |
 

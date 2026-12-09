@@ -1,7 +1,7 @@
 //! 0.5.4 (#111): the process-wide opt-in to the machine's installed fonts.
 //!
 //! Off, text is hermetic: only the bundled and registered fonts, the same on
-//! every machine. On, the glyphs those lack (CJK, Hebrew, colour emoji) come
+//! every machine. On, the glyphs those lack (CJK, Hebrew, color emoji) come
 //! from whatever is installed. The switch is process-global, so everything that
 //! flips it lives in one test, in order.
 
@@ -57,8 +57,8 @@ fn ink(s: &engine_render::Snapshot) -> usize {
     s.rgba.chunks(4).filter(|p| p[3] > 0).count()
 }
 
-/// Pixels whose colour is not the text colour's hue: colour glyphs.
-fn off_colour(s: &engine_render::Snapshot) -> usize {
+/// Pixels whose color is not the text color's hue: color glyphs.
+fn off_color(s: &engine_render::Snapshot) -> usize {
     s.rgba
         .chunks(4)
         .filter(|p| p[3] > 200 && (p[0] > 120 || p[1] > 120))
@@ -109,14 +109,14 @@ fn system_fonts_are_off_by_default_and_opt_in_adds_the_glyphs_bundled_fonts_lack
         ink(&cjk_on) > ink(&cjk_off),
         "real glyphs have more ink than tofu"
     );
-    // A colour emoji is only checked where the machine's emoji font can draw
+    // A color emoji is only checked where the machine's emoji font can draw
     // one. A bitmap-only font (CBDT, as most Linux distributions' Noto Color
-    // Emoji; sbix on macOS) draws nothing yet (#168): `colour_emoji_colr.rs`
-    // checks colour from a registered COLR font on every machine.
+    // Emoji; sbix on macOS) draws nothing yet (#168): `color_emoji_colr.rs`
+    // checks color from a registered COLR font on every machine.
     if ink(&emoji_on) > 0 && emoji_on != emoji_off {
         assert!(
-            off_colour(&emoji_on) > off_colour(&emoji_off) + 50,
-            "a colour emoji has colours the text colour doesn't"
+            off_color(&emoji_on) > off_color(&emoji_off) + 50,
+            "a color emoji has colors the text color doesn't"
         );
     } else if emoji_on != emoji_off {
         eprintln!("the system's emoji font is bitmap-only: it draws nothing (#168)");

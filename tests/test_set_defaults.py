@@ -163,7 +163,7 @@ def test_defaults_do_not_change_existing_nodes() -> None:
     assert before.get("font_size") == size
 
 
-def test_build_honours_defaults_for_every_node_it_makes() -> None:
+def test_build_honors_defaults_for_every_node_it_makes() -> None:
     w = window()
     app = app_with(w)
     app.set_defaults("text", font_weight=700)

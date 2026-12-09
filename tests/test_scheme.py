@@ -1,4 +1,4 @@
-"""0.6.11: the window's colour scheme -- `Window(scheme=...)`, `window.set(scheme=...)`,
+"""0.6.11: the window's color scheme -- `Window(scheme=...)`, `window.set(scheme=...)`,
 `App(scheme=...)`, `tess_re.scheme_colors(...)` and `set(scheme_colors=...)`. Headless: pixels come
 from `Window.snapshot`, the OS appearance from `simulate("color_scheme")`."""
 
@@ -21,7 +21,7 @@ def shot(window):
 
 
 def solid(window):
-    """The colours of the fully opaque pixels, most common first."""
+    """The colors of the fully opaque pixels, most common first."""
     pixels, _, _ = shot(window)
     return Counter(p for p in pixels if p[3] == 255)
 
@@ -37,10 +37,10 @@ def window_with_text(**kwargs):
     return window, node
 
 
-def painted_colour(window):
-    colours = solid(window)
-    assert colours, "nothing opaque was drawn"
-    return colours.most_common(1)[0][0]
+def painted_color(window):
+    colors = solid(window)
+    assert colors, "nothing opaque was drawn"
+    return colors.most_common(1)[0][0]
 
 
 # --- The properties ---
@@ -213,14 +213,14 @@ def test_the_scheme_is_set_together_with_other_properties_atomically():
 
 def test_a_text_with_no_fill_is_on_surface_of_the_scheme():
     window, _ = window_with_text(scheme="light")
-    assert painted_colour(window) == LIGHT_TEXT
+    assert painted_color(window) == LIGHT_TEXT
     window.set(scheme="dark")
-    assert painted_colour(window) == DARK_TEXT
+    assert painted_color(window) == DARK_TEXT
 
 
 def test_the_default_text_is_no_longer_black():
     window, text = window_with_text()
-    assert painted_colour(window) == LIGHT_TEXT
+    assert painted_color(window) == LIGHT_TEXT
     assert (0, 0, 0, 255) not in solid(window)
     assert text.get("fill") == LIGHT_TEXT
 
@@ -231,23 +231,23 @@ def test_a_text_that_sets_a_fill_keeps_it_in_both_schemes():
     big_text(window, fill=RED)
     for scheme in ("light", "dark"):
         window.set(scheme=scheme)
-        assert painted_colour(window) == RED
+        assert painted_color(window) == RED
 
 
 def test_fill_none_gives_a_text_back_to_the_scheme():
     window, text = window_with_text(scheme="dark")
     text.set(fill=RED)
     assert text.get("fill") == RED
-    assert painted_colour(window) == RED
+    assert painted_color(window) == RED
     text.set(fill=None)
     assert text.get("fill") == DARK_TEXT
-    assert painted_colour(window) == DARK_TEXT
+    assert painted_color(window) == DARK_TEXT
     box = add(window, "box")
     with pytest.raises(ValueError, match="text or text_input"):
         box.set(fill=None)
 
 
-def test_a_text_reads_its_scheme_colour_and_animates_from_it():
+def test_a_text_reads_its_scheme_color_and_animates_from_it():
     window, text = window_with_text(scheme="dark")
     assert text.get("fill") == DARK_TEXT
     window.set(scheme="light")
@@ -258,7 +258,7 @@ def test_a_text_reads_its_scheme_colour_and_animates_from_it():
     window.advance(200)
     assert text.get("fill") == RED
     window.set(scheme="dark")
-    assert painted_colour(window) == RED, "the animated fill is the text's own now"
+    assert painted_color(window) == RED, "the animated fill is the text's own now"
 
 
 def test_switching_the_scheme_at_run_time_repaints_every_following_node():
@@ -266,38 +266,38 @@ def test_switching_the_scheme_at_run_time_repaints_every_following_node():
     window.root.set(padding=0)
     big_text(window)
     big_text(window)
-    assert painted_colour(window) == LIGHT_TEXT
+    assert painted_color(window) == LIGHT_TEXT
     window.set(scheme="dark")
-    colours = solid(window)
-    assert DARK_TEXT in colours and LIGHT_TEXT not in colours
+    colors = solid(window)
+    assert DARK_TEXT in colors and LIGHT_TEXT not in colors
     window.simulate("color_scheme", dark=False)  # not followed: the window is explicit
     assert DARK_TEXT in solid(window)
 
 
 def test_an_auto_window_repaints_when_the_os_appearance_changes():
     window, _ = window_with_text()
-    assert painted_colour(window) == LIGHT_TEXT
+    assert painted_color(window) == LIGHT_TEXT
     window.simulate("color_scheme", dark=True)
-    assert painted_colour(window) == DARK_TEXT
+    assert painted_color(window) == DARK_TEXT
     window.simulate("color_scheme", dark=False)
-    assert painted_colour(window) == LIGHT_TEXT
+    assert painted_color(window) == LIGHT_TEXT
 
 
 def test_an_overridden_role_changes_the_default_text():
     window, _ = window_with_text(scheme="dark")
     window.set(scheme_colors={"on_surface": (0, 255, 0, 255)})
-    assert painted_colour(window) == (0, 255, 0, 255)
+    assert painted_color(window) == (0, 255, 0, 255)
     window.set(scheme_colors=None)
-    assert painted_colour(window) == DARK_TEXT
+    assert painted_color(window) == DARK_TEXT
 
 
 def test_the_apps_scheme_repaints_its_windows():
     app = App(scheme="light")
     window, _ = window_with_text()
     app.add_window(window)
-    assert painted_colour(window) == LIGHT_TEXT
+    assert painted_color(window) == LIGHT_TEXT
     app.set(scheme="dark")
-    assert painted_colour(window) == DARK_TEXT
+    assert painted_color(window) == DARK_TEXT
 
 
 def field(window, **props):
@@ -310,13 +310,13 @@ def test_a_text_inputs_text_placeholder_and_caret_follow_the_scheme():
         window = Window(width=120, height=120, scheme=scheme)
         window.root.set(padding=0)
         node = field(window, text="I")
-        assert painted_colour(window) == roles["on_surface"], scheme
+        assert painted_color(window) == roles["on_surface"], scheme
         assert node.get("fill") == roles["on_surface"]
 
         window = Window(width=120, height=120, scheme=scheme)
         window.root.set(padding=0)
         field(window, placeholder="I")
-        assert painted_colour(window) == roles["on_surface_variant"], scheme
+        assert painted_color(window) == roles["on_surface_variant"], scheme
 
         window = Window(width=120, height=120, scheme=scheme)
         window.root.set(padding=0)
@@ -342,21 +342,21 @@ def test_a_text_inputs_selection_is_primary_at_30_percent():
         ), scheme
 
 
-def test_a_text_input_with_a_fill_keeps_the_tint_derived_colours():
+def test_a_text_input_with_a_fill_keeps_the_tint_derived_colors():
     window = Window(width=120, height=120, scheme="dark")
     window.root.set(padding=0)
     field(window, text="I", fill=RED)
-    assert painted_colour(window) == RED
+    assert painted_color(window) == RED
     assert tess_re.scheme_colors("dark")["on_surface"] not in solid(window)
 
 
-def test_a_text_inputs_own_placeholder_caret_and_selection_colours_win():
+def test_a_text_inputs_own_placeholder_caret_and_selection_colors_win():
     window = Window(width=120, height=120, scheme="dark")
     window.root.set(padding=0)
     node = field(window, placeholder="I", placeholder_fill=RED)
-    assert painted_colour(window) == RED
+    assert painted_color(window) == RED
     node.set(placeholder_fill=None)
-    assert painted_colour(window) == tess_re.scheme_colors("dark")["on_surface_variant"]
+    assert painted_color(window) == tess_re.scheme_colors("dark")["on_surface_variant"]
 
 
 def test_a_scroll_views_thumb_is_on_surface_variant_of_the_scheme():

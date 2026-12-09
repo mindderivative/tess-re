@@ -1,5 +1,5 @@
 //! #269 (TRE-REQ-013 step 1, part B): the outline of a box whose corners may curve
-//! inward. A concave corner is the box with a quarter disc centred on the box's own
+//! inward. A concave corner is the box with a quarter disc centered on the box's own
 //! corner cut away, so a small box with one concave corner is exactly the fillet that fills
 //! the inside corner where two shapes meet.
 

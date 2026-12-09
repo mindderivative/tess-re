@@ -39,7 +39,7 @@ def test_spans_default_to_none_and_read_back():
     assert node.get("spans") == []
 
 
-def test_a_colour_span_colours_its_range_when_drawn():
+def test_a_color_span_colors_its_range_when_drawn():
     window, node = text_window()
     plain = window.snapshot()
     node.set(spans=[(0, 5, {"color": RED})])

@@ -38,7 +38,7 @@ def test_the_ring_without_a_shadow_fills_its_band_and_leaves_its_hole():
 def test_a_blurred_black_shadow_does_not_fill_the_hole():
     window, _ = ring(shadows=[((0, 0, 0, 255), 0, 0, 16, 0)])
     shot = window.snapshot()
-    # The reported repro: the centre was (0, 0, 0, 255), a solid box.
+    # The reported repro: the center was (0, 0, 0, 255), a solid box.
     assert pixel(shot, 100, 60) == BACK
     # The hole is darkened only beside the band, more the closer to it.
     near, mid = pixel(shot, 24, 60), pixel(shot, 40, 60)

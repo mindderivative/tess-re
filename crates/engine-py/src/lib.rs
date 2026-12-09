@@ -127,7 +127,7 @@ fn register_font(data: &[u8]) -> PyResult<Vec<String>> {
 }
 
 /// 0.5.4 (#111): lets text use the fonts installed on this machine, for the
-/// glyphs the bundled and registered fonts lack (CJK, Hebrew, Indic, colour
+/// glyphs the bundled and registered fonts lack (CJK, Hebrew, Indic, color
 /// emoji) and for family names that aren't registered. Off by default, so text
 /// is the same on every machine; it applies to every window in this process,
 /// live.

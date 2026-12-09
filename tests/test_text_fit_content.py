@@ -1,7 +1,7 @@
 """0.5.7 (#176, #177): `width="fit-content"` and `height="fit-content"`.
 
 A text node has no size of its own: unsized it is zero wide, so a label in a box
-that centres its children wrapped one word to a line (#177), and an effect shader
+that centers its children wrapped one word to a line (#177), and an effect shader
 over a text node with padding cropped the text to the padding's size (#176). A side
 set to `"fit-content"` takes the size of its text, measured by the shaper
 `Window.measure_text` uses.
@@ -42,7 +42,7 @@ def label_in_box(align, box_width=480, **props):
 
 
 @pytest.mark.parametrize("align", ["center", "flex_start"])
-def test_a_centred_or_start_aligned_label_is_one_line_of_its_own_width(align):
+def test_a_centered_or_start_aligned_label_is_one_line_of_its_own_width(align):
     # The table in #177: these two used to be 0 wide and wrapped.
     window, label = label_in_box(align)
     width, line = window.measure_text(LABEL, **STYLE)

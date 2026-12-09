@@ -1,7 +1,7 @@
 //! 0.6.11 (UXREQ-008): the outline on the pixels. A ring drawn outside the border box, `width`
 //! thick and `offset` away, concentric with the box's corners, above the node's own paint and its
 //! children, with a transparent gap unless `gap_color` fills it; the scheme's `secondary` when
-//! the node names no colour; the focus style only while focus is visible; clipped by an ancestor's
+//! the node names no color; the focus style only while focus is visible; clipped by an ancestor's
 //! `clip_children` and not by the node's own; and a partial redraw after a focus change equals a
 //! full draw (run with `TESS_RE_DAMAGE_VERIFY=1` for the damage walk's own cross-check too).
 
@@ -87,7 +87,7 @@ fn the_ring_is_concentric_with_the_rounded_corner() {
         boxed(&mut tree, root, 8.0, plain(ring(3.0, 2.0)));
         layout(&mut tree, root);
         let frame = Frame::of(&tree, root).await;
-        // Corner arcs have their centre at (38, 38): the box's radius is 8, the ring's inner edge
+        // Corner arcs have their center at (38, 38): the box's radius is 8, the ring's inner edge
         // 10 and its outer edge 13.
         assert!(
             exact(&frame, 25, 25, BACKGROUND),
@@ -95,15 +95,15 @@ fn the_ring_is_concentric_with_the_rounded_corner() {
         );
         assert!(
             exact(&frame, 29, 29, WHITE),
-            "on the diagonal, 12 from the centre: ring"
+            "on the diagonal, 12 from the center: ring"
         );
         assert!(
             exact(&frame, 27, 27, BACKGROUND),
-            "14.8 from the centre: past the ring"
+            "14.8 from the center: past the ring"
         );
         assert!(
             exact(&frame, 31, 31, BACKGROUND),
-            "9.2 from the centre: the gap, outside the box"
+            "9.2 from the center: the gap, outside the box"
         );
         assert!(exact(&frame, 34, 34, GREEN), "inside the box");
     });
@@ -193,7 +193,7 @@ fn width_zero_and_no_outline_paint_the_same_as_before() {
 }
 
 #[test]
-fn with_no_colour_the_ring_is_the_scheme_role() {
+fn with_no_color_the_ring_is_the_scheme_role() {
     pollster::block_on(async {
         for scheme in [Scheme::Light, Scheme::Dark] {
             let (mut tree, root) = scene();

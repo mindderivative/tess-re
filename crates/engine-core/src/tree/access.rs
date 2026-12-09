@@ -121,7 +121,7 @@ impl Tree {
     /// 0.6.11: `build_access_update_scaled`, with the root named after the window's `title` (a
     /// `LayerWindow`'s namespace) when the app gave it no label. A surface whose root is
     /// `a11y_hidden` (a click catcher) is still a window node on the AT-SPI bus; an unnamed one
-    /// is something a screen reader may announce or navigate to. A root the app labelled keeps
+    /// is something a screen reader may announce or navigate to. A root the app labeled keeps
     /// its label; an empty `title` changes nothing.
     pub fn build_access_update_titled(
         &self,
@@ -177,7 +177,7 @@ impl Tree {
         true
     }
 
-    /// 0.6.11 (UXREQ-003): the index of a materialised row of a `virtual_list`; the rows the list
+    /// 0.6.11 (UXREQ-003): the index of a materialized row of a `virtual_list`; the rows the list
     /// has not built are still part of its `item_count`.
     fn virtual_row_index(&self, id: NodeId) -> Option<usize> {
         let parent = self.nodes.get(self.nodes.get(id)?.parent?)?;

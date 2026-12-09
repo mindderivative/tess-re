@@ -183,7 +183,7 @@ impl Edge {
 }
 
 /// The x-spans `shape` covers anywhere in the strip `y0..=y1`, each as `(left, right)`.
-/// Between two neighbouring vertex heights no edge starts, ends or crosses another, so the
+/// Between two neighboring vertex heights no edge starts, ends or crosses another, so the
 /// edges that span the slice keep their order; the slice's spans are the pairs where the
 /// winding is not zero, and a span's reach over the slice is from its left edge's furthest-left
 /// point to its right edge's furthest-right point (the interval at each height varies
@@ -426,14 +426,14 @@ impl Tree {
             NodeKind::Canvas(state) => match &state.hit_test {
                 Some(CustomHitTest::Circle { cx, cy, radius }) => {
                     let pad = layout.padding;
-                    let centre = Point::new(cx + f64::from(pad.left), cy + f64::from(pad.top));
+                    let center = Point::new(cx + f64::from(pad.left), cy + f64::from(pad.top));
                     // Circumscribed: a polygon around the circle, never inside it.
                     let sides = 48;
                     let r = radius / (std::f64::consts::PI / f64::from(sides)).cos();
                     let polygon: Vec<Point> = (0..sides)
                         .map(|i| {
                             let a = std::f64::consts::TAU * f64::from(i) / f64::from(sides);
-                            composed * Point::new(centre.x + r * a.cos(), centre.y + r * a.sin())
+                            composed * Point::new(center.x + r * a.cos(), center.y + r * a.sin())
                         })
                         .collect();
                     out.push(vec![polygon]);
@@ -488,8 +488,8 @@ impl Tree {
 }
 
 /// 0.5.9 (#236): what a `path` node paints, in the node's own coordinates, for hit testing and
-/// the input region: the fill region (when the fill has colour or a gradient), and the stroke
-/// centre line with its width (when the stroke has both). `origin` moves them from the content
+/// the input region: the fill region (when the fill has color or a gradient), and the stroke
+/// center line with its width (when the stroke has both). `origin` moves them from the content
 /// box (inside the padding, where the painter puts the view box) to the node's corner.
 pub(super) struct PaintedPath {
     pub(super) fill: Option<BezPath>,
@@ -538,7 +538,7 @@ pub(super) fn painted_contains(node: &Node, layout: &Layout, point: Point) -> bo
     }
     if let Some((stroke, width)) = &painted.stroke {
         // A stroke with butt or square caps, miters or dashes is not everything within half its
-        // width of the centre line: test the stroked outline itself.
+        // width of the center line: test the stroked outline itself.
         if painted.style != crate::StrokeStyle::default() {
             let outline = peniko::kurbo::stroke(
                 stroke.elements().iter().copied(),

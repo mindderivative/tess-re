@@ -143,7 +143,7 @@ struct World {
     view: NodeId,
 }
 
-/// An opaque both-axes scroll view over a grid of coloured tiles, in a window of its own colour.
+/// An opaque both-axes scroll view over a grid of colored tiles, in a window of its own color.
 fn world(settings: &[(ScrollProp, PropValue)]) -> World {
     let mut tree = Tree::new();
     let root = tree.insert(
@@ -355,13 +355,13 @@ fn a_track_is_painted_only_when_it_has_a_fill() {
     let (with, under) = pair(&gpu, &[]);
     bare_at(&with, &under, (194, 70), "track-less by default");
     let red = Color::from_rgba8(255, 0, 0, 255);
-    let (with, _) = pair(&gpu, &[(ScrollProp::TrackFill, PropValue::Colour(red))]);
+    let (with, _) = pair(&gpu, &[(ScrollProp::TrackFill, PropValue::Color(red))]);
     let (x, y) = win(194, 70);
     near(rgba(&with, x, y), [255, 0, 0], "the track");
     let (with, under) = pair(
         &gpu,
         &[
-            (ScrollProp::TrackFill, PropValue::Colour(red)),
+            (ScrollProp::TrackFill, PropValue::Color(red)),
             (ScrollProp::TrackOpacity, PropValue::Number(0.5)),
         ],
     );
@@ -400,7 +400,7 @@ fn scrolling_with_a_track_arrows_and_a_bar_on_the_left_matches_a_full_draw() {
         choice(ScrollProp::Arrows, "both"),
         (
             ScrollProp::TrackFill,
-            PropValue::Colour(Color::from_rgba8(200, 40, 40, 255)),
+            PropValue::Color(Color::from_rgba8(200, 40, 40, 255)),
         ),
         (ScrollProp::TrackOpacity, PropValue::Number(0.4)),
     ]);

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Languages: text in many scripts, and colour emoji, with `set_system_fonts`.
+"""Languages: text in many scripts, and color emoji, with `set_system_fonts`.
 
 The bundled fonts cover Latin, Cyrillic, Greek and Arabic. `set_system_fonts(True)`
 lets text fall back to the machine's installed fonts for the rest (CJK, Hebrew,
-Indic, Thai, colour emoji); without it those glyphs draw as boxes. Hebrew and
+Indic, Thai, color emoji); without it those glyphs draw as boxes. Hebrew and
 Arabic lay out right to left. To get the same pixels on every machine, register
 font files you ship with `tess_re.register_font` instead.
 

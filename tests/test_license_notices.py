@@ -1,4 +1,4 @@
-"""TRE-REQ-025: the wheel carries the licence notices of what it bundles.
+"""TRE-REQ-025: the wheel carries the license notices of what it bundles.
 
 These read the repository, not an installed wheel: they fail when someone embeds a font, or adds a
 notice file, without the other half. `maturin` puts every file `license-files` lists under
@@ -31,7 +31,7 @@ def test_the_wheel_metadata_lists_the_third_party_folder():
     assert "third_party/**/*" in project["license-files"]
 
 
-def test_every_embedded_font_has_a_named_family_and_its_licence_text_is_in_third_party():
+def test_every_embedded_font_has_a_named_family_and_its_license_text_is_in_third_party():
     text = NOTICES.read_text()
     fonts = embedded_fonts()
     assert fonts, "the engine embeds fonts; the scan found none (did the include_bytes! path form change?)"

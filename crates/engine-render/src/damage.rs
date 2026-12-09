@@ -29,7 +29,7 @@
 //!
 //! **A scroll is a shift, not a change** (0.5.4, #126). Scrolling a view moves
 //! every node under it by the same whole number of pixels, which as changes
-//! would redraw the whole view. `plan_shift` recognises the case (one scroller
+//! would redraw the whole view. `plan_shift` recognizes the case (one scroller
 //! whose own change is only its offset, everything inside moved alike with its
 //! content unchanged, nothing outside changed or painting over the view, an
 //! opaque plain background, enough nodes moving to be worth it) and reports a
@@ -1214,7 +1214,7 @@ fn change_rects(change: &Change, rects: &mut Vec<Rect>) {
             rects.push(after.extent);
         }
         (Some(before), Some(after)) => {
-            // A change in place (a colour, a glyph) needs its rect once, not
+            // A change in place (a color, a glyph) needs its rect once, not
             // twice toward the `MAX_TRACKED` cap.
             if before.painted != after.painted {
                 rects.push(before.painted);
@@ -1246,7 +1246,7 @@ fn thumb_rects(tree: &Tree, scroller: NodeId, offset: (f64, f64), composed: Affi
     let track = node
         .kind
         .scroller()
-        .is_some_and(|s| s.bar().settings.colour(ScrollProp::TrackFill).is_some());
+        .is_some_and(|s| s.bar().settings.color(ScrollProp::TrackFill).is_some());
     thumbs
         .iter()
         .flatten()
@@ -1747,7 +1747,7 @@ fn node_fingerprint_with(
     }
     let focused = tree.focused() == Some(id);
     // 0.6.11 (UXREQ-008): the outline in force (the focus style while focus is shown, its
-    // colour resolved against the scheme), so a focus or scheme change repaints the node.
+    // color resolved against the scheme), so a focus or scheme change repaints the node.
     match tree.outline_of(id) {
         None => 0u8.hash(h),
         Some(outline) => {
@@ -1771,7 +1771,7 @@ fn node_fingerprint_with(
             }
         }
     }
-    // 0.6.11: these kinds paint colours of the window's scheme where they have none of their
+    // 0.6.11: these kinds paint colors of the window's scheme where they have none of their
     // own, so a new scheme is a change to them.
     if matches!(
         kind,
@@ -2304,8 +2304,8 @@ fn scroll_fingerprint(h: &mut impl Hasher, state: &ScrollViewState, with_offset:
     bar_fingerprint(h, state);
 }
 
-/// What a scroller's scrollbar paints from: the colours, the measures its
-/// defaults make of the properties, how emphasised and how visible each bar
+/// What a scroller's scrollbar paints from: the colors, the measures its
+/// defaults make of the properties, how emphasized and how visible each bar
 /// is, and a drag in progress. (The timings and the scroll feel paint nothing.)
 fn bar_fingerprint(h: &mut impl Hasher, scroller: &dyn Scroller) {
     let bar = scroller.bar();
@@ -2318,7 +2318,7 @@ fn bar_fingerprint(h: &mut impl Hasher, scroller: &dyn Scroller) {
         ScrollProp::FillDrag,
         ScrollProp::TrackFill,
     ] {
-        let set = bar.settings.colour(prop);
+        let set = bar.settings.color(prop);
         set.is_some().hash(h);
         if let Some(c) = set {
             color(h, c);
@@ -2342,7 +2342,7 @@ fn bar_fingerprint(h: &mut impl Hasher, scroller: &dyn Scroller) {
     }
     m.edges.map(|edge| edge == Edge::Far).hash(h);
     (m.show.index(), m.arrows.index()).hash(h);
-    // The thumbs' opacity, by how emphasised each is, and how visible the bars are.
+    // The thumbs' opacity, by how emphasized each is, and how visible the bars are.
     for emphasis in &bar.level {
         num(h, emphasis.current);
     }

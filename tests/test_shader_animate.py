@@ -176,7 +176,7 @@ def test_the_fillet_is_smooth_at_one_and_a_half_times_the_scale():
     window, shader = join_scene()
     shader.set(uniforms={"r": 12.0})
     at = shot(window, 1.5)
-    # The fillet's arc is 12 logical px from its centre (52, 22): (42.5, 12.5) is 13.4 away, on the
+    # The fillet's arc is 12 logical px from its center (52, 22): (42.5, 12.5) is 13.4 away, on the
     # corner's side, (44.5, 14.5) is 10.6 away.
     assert at(42.5, 12.5) > 200 and at(44.5, 14.5) == 0
     assert at(20, 40) > 230 and at(70, 30) == 0

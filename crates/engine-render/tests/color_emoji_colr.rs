@@ -1,7 +1,7 @@
-//! #168: a colour emoji from a COLR font draws in colour. The font is a
+//! #168: a color emoji from a COLR font draws in color. The font is a
 //! registered one, so the test never depends on which emoji font a machine
 //! has installed. Registration is process-global and cannot be undone, so
-//! this is its own test binary (the bitmap case is `colour_emoji_bitmap.rs`).
+//! this is its own test binary (the bitmap case is `color_emoji_bitmap.rs`).
 
 mod support;
 
@@ -18,7 +18,7 @@ const W: u32 = 200;
 const H: u32 = 50;
 
 fn render(content: &str) -> engine_render::Snapshot {
-    let (device, queue) = pollster::block_on(support::device("colour emoji colr"));
+    let (device, queue) = pollster::block_on(support::device("color emoji colr"));
     let mut tree = Tree::new();
     let root = tree.insert(
         NodeKind::Text(TextState {
@@ -50,8 +50,8 @@ fn render(content: &str) -> engine_render::Snapshot {
     snapshot(&device, &queue, &tree, root, W, H, 1.0, 0.0).unwrap()
 }
 
-/// Opaque pixels with a red or green component the blue text colour lacks.
-fn off_colour(s: &engine_render::Snapshot) -> usize {
+/// Opaque pixels with a red or green component the blue text color lacks.
+fn off_color(s: &engine_render::Snapshot) -> usize {
     s.rgba
         .chunks(4)
         .filter(|p| p[3] > 200 && (p[0] > 120 || p[1] > 120))
@@ -59,22 +59,22 @@ fn off_colour(s: &engine_render::Snapshot) -> usize {
 }
 
 #[test]
-fn a_colr_emoji_draws_in_colour() {
+fn a_colr_emoji_draws_in_color() {
     // U+1F389, a party popper: in the subset, not in Roboto.
     let popper = "\u{1F389}";
     let before = render(popper);
     assert_eq!(
-        off_colour(&before),
+        off_color(&before),
         0,
-        "no emoji font: the missing-glyph box is in the text colour"
+        "no emoji font: the missing-glyph box is in the text color"
     );
 
     register_font(NOTO_COLR.to_vec()).expect("a real font");
 
     let after = render(popper);
     assert!(
-        off_colour(&after) > 50,
-        "a colour emoji has colours the text colour doesn't: {} pixels",
-        off_colour(&after)
+        off_color(&after) > 50,
+        "a color emoji has colors the text color doesn't: {} pixels",
+        off_color(&after)
     );
 }

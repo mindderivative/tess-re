@@ -35,7 +35,7 @@ def scene(text=LINES, **props):
     return window, field
 
 
-def grey_runs(values):
+def gray_runs(values):
     """The runs of consecutive indices in `values`, as `(first, last)` pairs."""
     runs: list[tuple[int, int]] = []
     for v in values:
@@ -46,17 +46,17 @@ def grey_runs(values):
     return runs
 
 
-def is_thumb_grey(pixel):
+def is_thumb_gray(pixel):
     return all(40 <= c <= 70 for c in pixel[:3])
 
 
 def thumb(window, field):
-    """`(top, bottom)` rows of the thumb in its column (the scheme's grey at 70 % on black, 8 px wide, 2 px
-    from the edge), or None. A run of at least 20 rows: a glyph's grey edge is a pixel or two."""
+    """`(top, bottom)` rows of the thumb in its column (the scheme's gray at 70 % on black, 8 px wide, 2 px
+    from the edge), or None. A run of at least 20 rows: a glyph's gray edge is a pixel or two."""
     rgba, width, _ = window.snapshot()
     x = int(field.get("layout_width")) - 2 - 4
-    rows = [y for y in range(int(field.get("layout_height"))) if is_thumb_grey(rgba[(y * width + x) * 4 :][:4])]
-    runs = [run for run in grey_runs(rows) if run[1] - run[0] >= 19]
+    rows = [y for y in range(int(field.get("layout_height"))) if is_thumb_gray(rgba[(y * width + x) * 4 :][:4])]
+    runs = [run for run in gray_runs(rows) if run[1] - run[0] >= 19]
     return runs[0] if runs else None
 
 
@@ -64,8 +64,8 @@ def thumb_across(window, field):
     """`(left, right)` columns of the horizontal thumb along the bottom edge, or None."""
     rgba, width, _ = window.snapshot()
     y = int(field.get("layout_height")) - 2 - 4
-    cols = [x for x in range(int(field.get("layout_width"))) if is_thumb_grey(rgba[(y * width + x) * 4 :][:4])]
-    runs = [run for run in grey_runs(cols) if run[1] - run[0] >= 19]
+    cols = [x for x in range(int(field.get("layout_width"))) if is_thumb_gray(rgba[(y * width + x) * 4 :][:4])]
+    runs = [run for run in gray_runs(cols) if run[1] - run[0] >= 19]
     return runs[0] if runs else None
 
 

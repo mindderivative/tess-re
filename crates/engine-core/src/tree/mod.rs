@@ -268,7 +268,7 @@ pub struct Tree {
     /// again. Content detached any other way (a plain `detach`, inactive
     /// dock panels) is never collected.
     collectible: HashSet<NodeId>,
-    /// 0.6.11: the colours of the window's scheme, which a node with no colour of
+    /// 0.6.11: the colors of the window's scheme, which a node with no color of
     /// its own paints in. A new tree has the light baseline.
     scheme: crate::SchemeColors,
     /// 0.6.11: how many times `scheme` changed, for the damage tracker.
@@ -309,17 +309,17 @@ impl Tree {
         self.margin_drag_allowed
     }
 
-    /// 0.6.11: the scheme colours a node with no colour of its own paints in.
+    /// 0.6.11: the scheme colors a node with no color of its own paints in.
     pub fn scheme_colors(&self) -> &crate::SchemeColors {
         &self.scheme
     }
 
-    /// 0.6.11: how many times the scheme colours changed. Counts only real changes.
+    /// 0.6.11: how many times the scheme colors changed. Counts only real changes.
     pub fn scheme_revision(&self) -> u64 {
         self.scheme_revision
     }
 
-    /// 0.6.11: sets the scheme colours; `true` when they changed, in which case every node
+    /// 0.6.11: sets the scheme colors; `true` when they changed, in which case every node
     /// is repainted at the next frame.
     pub fn set_scheme_colors(&mut self, colors: crate::SchemeColors) -> bool {
         if self.scheme == colors {

@@ -1,7 +1,7 @@
-//! 0.6.11: the window's colour scheme on the pixels. A text, a text input's text, placeholder,
+//! 0.6.11: the window's color scheme on the pixels. A text, a text input's text, placeholder,
 //! caret and selection, a scroll view's thumb and a terminal's foreground, cursor and selection
-//! paint in the roles of the scheme's baseline (light or dark) when the node sets no colour; a
-//! colour the node sets wins; a per-role override changes the role; and switching the scheme at
+//! paint in the roles of the scheme's baseline (light or dark) when the node sets no color; a
+//! color the node sets wins; a per-role override changes the role; and switching the scheme at
 //! run time repaints exactly what a full draw of the new scheme shows (run with
 //! `TESS_RE_DAMAGE_VERIFY=1` for the damage walk's own cross-check as well).
 
@@ -24,7 +24,7 @@ fn with_scheme(tree: &mut Tree, scheme: Scheme) {
     tree.set_scheme_colors(baseline(scheme));
 }
 
-/// A big letter, so its stem has pixels of the glyph's exact colour.
+/// A big letter, so its stem has pixels of the glyph's exact color.
 fn text(tree: &mut Tree, root: NodeId, paint: PaintProperties) -> NodeId {
     let id = tree.insert(
         NodeKind::Text(TextState {
@@ -167,7 +167,7 @@ fn a_text_inputs_text_placeholder_and_caret_paint_in_their_roles() {
             );
             assert!(
                 !has(&frame, colors.text()),
-                "{scheme:?}: not the text colour"
+                "{scheme:?}: not the text color"
             );
 
             let (mut tree, root) = scene();
@@ -210,7 +210,7 @@ fn a_text_inputs_selection_paints_primary_at_30_percent() {
 }
 
 #[test]
-fn a_text_input_with_a_colour_of_its_own_keeps_the_tint_derived_defaults() {
+fn a_text_input_with_a_color_of_its_own_keeps_the_tint_derived_defaults() {
     pollster::block_on(async {
         let (mut tree, root) = scene();
         let mut state = TextFieldState::new("", "Roboto", 700.0, 70.0);
@@ -294,7 +294,7 @@ fn a_scroll_views_own_fill_beats_the_scheme() {
         if let NodeKind::ScrollView(state) = &mut tree.get_mut(view).unwrap().kind {
             state.bar.settings.set(
                 engine_core::ScrollProp::Fill,
-                Some(engine_core::PropValue::Colour(RED)),
+                Some(engine_core::PropValue::Color(RED)),
             );
         }
         with_scheme(&mut tree, Scheme::Dark);
@@ -471,7 +471,7 @@ fn switching_the_scheme_repaints_every_node_that_follows_it() {
     let (device, queue) = pollster::block_on(support::device("scheme switch test device"));
     let gpu = Gpu { device, queue };
 
-    // A text, a text input, a scroll view and a terminal, none with a colour of its own.
+    // A text, a text input, a scroll view and a terminal, none with a color of its own.
     let (mut tree, root) = scene();
     let t = tree.insert(
         NodeKind::Text(TextState {

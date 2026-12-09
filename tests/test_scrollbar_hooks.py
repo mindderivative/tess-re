@@ -1,5 +1,5 @@
 """Every aspect of a scrollbar and of the scroll feel is a property of a scroll view and of a
-virtual list (0.6.11, P1): the radius, a track, per-state colours, the side of each bar, when it
+virtual list (0.6.11, P1): the radius, a track, per-state colors, the side of each bar, when it
 shows, the fades, arrows, a lane click that jumps, the wheel notch, the key line, the page, smooth
 scrolling and the page repeat. Unset is the Tesserae UX spec (the legacy bar for a one-axis view and
 a list); `reduced_motion` on the window collapses the motion. Headless."""
@@ -304,7 +304,7 @@ def test_the_side_of_each_bar_is_a_property():
     assert pixel(window, 20, 94) == BACKGROUND
 
 
-def test_the_radius_the_track_and_the_state_colours_are_painted():
+def test_the_radius_the_track_and_the_state_colors_are_painted():
     window = new_window()
     view = both_view(window)
     assert pixel(window, 190, 2) == BACKGROUND, "a pill: the corner is empty"

@@ -1,6 +1,6 @@
-//! 0.6.11 (P13): a node's state layer on the pixels. The overlay is the layer's colour at its own
+//! 0.6.11 (P13): a node's state layer on the pixels. The overlay is the layer's color at its own
 //! alpha over the node's fill and border, inside its rounded corners, under its children; a node
-//! with no layer showing paints exactly as before; and a change of the shown colour (a fade step)
+//! with no layer showing paints exactly as before; and a change of the shown color (a fade step)
 //! is damage that a partial redraw paints the same as a full one (run with
 //! `TESS_RE_DAMAGE_VERIFY=1` for the damage walk's own cross-check as well).
 
@@ -95,7 +95,7 @@ fn a_child_paints_over_the_layer() {
         tree.add_child(id, child);
         layout(&mut tree, root);
         let frame = Frame::of(&tree, root).await;
-        // (35, 35) is inside the child (box origin 20 + 10 + 5): exactly the child's colour.
+        // (35, 35) is inside the child (box origin 20 + 10 + 5): exactly the child's color.
         assert_eq!(frame.at(35, 35), rgba(RED), "the layer is under the child");
         // Beside the child, the layer.
         let d = dimmed(200);
@@ -123,7 +123,7 @@ fn no_layer_showing_paints_as_before() {
     });
 }
 
-// --- A change of the shown colour is damage, and a partial redraw equals a full draw ---
+// --- A change of the shown color is damage, and a partial redraw equals a full draw ---
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SIZE: u32 = 100;
@@ -220,7 +220,7 @@ fn each_step_of_a_fade_is_damage_and_a_partial_redraw_equals_a_full_draw() {
     for (alpha, step) in [(7u8, "part way"), (20, "in")] {
         show(&mut tree, id, Color::from_rgba8(0, 0, 0, alpha));
         let damage = output.frame(&device, &queue, &tree, root, true);
-        assert_ne!(damage, Damage::None, "{step}: the shown colour changed");
+        assert_ne!(damage, Damage::None, "{step}: the shown color changed");
         let partial = output.pixels(&device, &queue);
         assert_ne!(partial, rest, "{step}");
         let mut fresh = Output::new(&device, &queue);

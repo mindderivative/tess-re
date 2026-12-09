@@ -106,13 +106,13 @@ panel.animate("scale", 1.0, 300, easing="spring")
 
 A spring lasts until it has settled (within a tenth of a percent of its target), so
 it runs longer than `duration_ms`, and `on_complete` fires then. A `duration_ms` of
-`0` still snaps. Springs work on every animatable property, colours included.
+`0` still snaps. Springs work on every animatable property, colors included.
 
 Springs also fix what a retargeted animation looked like. Animating a number again
 while it is moving starts the new spring at the speed the old motion had, so a card
 you drag away and let go, or a hover that reverses mid-way, carries on smoothly
 instead of stalling and restarting. That carry applies to numbers (opacity, the
-transform parts, a scroll offset, a stroke width and so on); a colour or a shadow
+transform parts, a scroll offset, a stroke width and so on); a color or a shadow
 list springs without it.
 
 ## Retargeting and reading back
@@ -176,7 +176,7 @@ box.animate("data", rounded(100, 60, 20), 200)   # the corner radius grows, arcs
 ```
 
 A pair with different commands resamples, as before. `morph="strict"` raises `ValueError` from
-`animate` instead, so a mistake is loud. The default `morph="resample"` is today's behaviour. Both
+`animate` instead, so a mistake is loud. The default `morph="resample"` is today's behavior. Both
 paths must start at the same point and wind the same way (the numbers are paired in order); the
 mode is the node's, and applies to the animations started after it is set.
 

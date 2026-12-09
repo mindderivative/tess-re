@@ -91,7 +91,7 @@ gestures from the fingers and delivers them as events (rotate and swipe are new 
 | `long_press` | a touch held in place half a second | position |
 | `pan` | one finger dragging past a 10 pixel slop | `phase`, `delta_x`/`delta_y` (since the last event), `total_x`/`total_y`, and on `"ended"` `velocity_x`/`velocity_y` in pixels a second |
 | `rotate` | the same two fingers turning about their midpoint, past about 7 degrees (0.12 radians) | `phase`, `rotation` (radians from the start, positive clockwise on the screen), `rotation_delta` (since the last event; the first event carries the whole turn so far) |
-| `swipe` | a pan that lifted at 600 pixels a second or more after travelling 40 pixels or more | `direction` (`"left"`, `"right"`, `"up"`, `"down"`: the larger axis), `velocity_x`/`velocity_y`, `total_x`/`total_y`; it follows the pan's own `ended` |
+| `swipe` | a pan that lifted at 600 pixels a second or more after traveling 40 pixels or more | `direction` (`"left"`, `"right"`, `"up"`, `"down"`: the larger axis), `velocity_x`/`velocity_y`, `total_x`/`total_y`; it follows the pan's own `ended` |
 | `pinch` | two fingers moving together or apart; also a trackpad pinch | `phase`, `scale` (against the start), `scale_delta` (against the last event), `delta_x`/`delta_y` and `total_x`/`total_y` of the midpoint |
 
 ```python
@@ -139,7 +139,7 @@ nearest one, when nothing under the finger listens: its touch events come from t
 press stands in for a pointer press on its box, so a near miss still clicks. The box is the node's layout box,
 before any transform. A touch that lands on a listening node, or inside one, is never pulled elsewhere.
 
-The rest of the recogniser's thresholds are properties too (0.6.12), each with its old value as the default:
+The rest of the recognizer's thresholds are properties too (0.6.12), each with its old value as the default:
 `gesture_long_press_ms` (500), `gesture_tap_ms` (300), `gesture_double_tap_ms` (300) and `gesture_double_tap_px` (30),
 `gesture_swipe_speed` (600 px/s) and `gesture_swipe_px` (40), `gesture_rotate_slop` (0.12 rad). For the mouse,
 `multi_click_ms` (500) and `multi_click_px` (4) say how quick and near presses make a double or triple click in text,
@@ -150,7 +150,7 @@ and `drag_start_px` (0, off) holds back `pointer_move` listeners until a held pr
 window.set(gesture_long_press_ms=400, multi_click_ms=400, drag_start_px=4)
 ```
 
-Limits: layout pixels are not millimetres, so a screen that reports a scale factor of
+Limits: layout pixels are not millimeters, so a screen that reports a scale factor of
 1 but is physically dense gets a smaller finger than the default expects; `touch_slop`
 and `touch_target_slop` are the app's to raise there (winit gives no physical size to
 derive it from). And the engine's touch handling was written and tested with

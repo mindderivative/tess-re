@@ -144,7 +144,7 @@ struct World {
     view: NodeId,
 }
 
-/// An opaque both-axes scroll view over a grid of coloured tiles, in a window of its own colour.
+/// An opaque both-axes scroll view over a grid of colored tiles, in a window of its own color.
 fn world() -> World {
     let mut tree = Tree::new();
     let root = tree.insert(
@@ -279,7 +279,7 @@ fn the_two_thumbs_are_drawn_at_rest_opacity_and_no_wider_than_8() {
     let (vx, vy, vw, vh) = VIEW;
     // The light baseline's `on_surface_variant`: a fresh tree is light.
     let role = Color::from_rgba8(0x49, 0x45, 0x4F, 0xFF);
-    // Vertical thumb: x 190..198, y 2..34 in the view; its centre.
+    // Vertical thumb: x 190..198, y 2..34 in the view; its center.
     let (cx, cy) = ((vx + vw - 6.0) as u32, (vy + 18.0) as u32);
     near(
         rgba(&pixels, cx, cy),
@@ -293,7 +293,7 @@ fn the_two_thumbs_are_drawn_at_rest_opacity_and_no_wider_than_8() {
         blended(role, 0.70, rgba(&under, hx, hy)),
         "horizontal thumb at rest",
     );
-    // The thumb is 8 wide (x 190..198): 5 px left of its centre is the content, untouched.
+    // The thumb is 8 wide (x 190..198): 5 px left of its center is the content, untouched.
     assert_eq!(
         rgba(&pixels, cx - 5, cy),
         rgba(&under, cx - 5, cy),

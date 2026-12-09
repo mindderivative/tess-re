@@ -8,7 +8,7 @@ The top-level entry point — opens and drives one or more
 **`App(scheme="auto")`**
 
 Constructs an empty `App` with no registered windows. (0.6.11) `scheme` is the
-[colour scheme](../guide/painting.md#colour-scheme-0611) every window follows that sets none of its own:
+[color scheme](../guide/painting.md#color-scheme-0611) every window follows that sets none of its own:
 `"light"`, `"dark"` or `"auto"` (the default: the OS appearance, light while it is unknown). `app.set(scheme=...)`
 changes it live (every following window repaints) and `app.get("scheme")` reads it; a bad value or an unknown key
 raises `ValueError` and changes nothing.
@@ -175,7 +175,7 @@ Windows share one GPU device (0.5.9, #220), and a device asks the driver's alloc
 blocks. tess_re asks for small blocks (8 to 64 MiB, 4 to 32 MiB for host-visible ones), so a small
 window holds a few tens of MiB of video memory (31 MiB for a 200 x 100 window on the machine it
 was measured on). `wgpu`'s own default reserves 192 MiB the moment a device exists, whatever is
-then put in it, and that was tess_re's behaviour before 0.5.8's follow-up (#219): **set
+then put in it, and that was tess_re's behavior before 0.5.8's follow-up (#219): **set
 `TESS_RE_GPU_MEMORY=performance` in the environment before the app starts to get it back** (any other
 value keeps the small blocks). A large image or a big window still gets the memory it needs
 either way; the setting only changes how much is reserved in advance. See

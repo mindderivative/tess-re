@@ -1,7 +1,7 @@
 """0.6.12 (P6): the gesture, multi-click and drag start thresholds are window properties.
 
 Headless: `window.simulate` delivers the events the platform does and `window.advance` moves the clock.
-The recogniser's own arithmetic is tested in `engine-core/src/gesture.rs`, the multi-click counter and the
+The recognizer's own arithmetic is tested in `engine-core/src/gesture.rs`, the multi-click counter and the
 drag start gate in `engine-py` (`text_interaction.rs`, `pointer_settings.rs`); this file proves the
 properties reach them.
 """

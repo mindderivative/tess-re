@@ -1,5 +1,5 @@
-//! #175: a colour emoji from a bitmap font (CBDT/CBLC, as the Noto Color Emoji
-//! package on most Linux distributions, or sbix as on macOS) draws in colour.
+//! #175: a color emoji from a bitmap font (CBDT/CBLC, as the Noto Color Emoji
+//! package on most Linux distributions, or sbix as on macOS) draws in color.
 //! It used to draw nothing (#168): at the pinned Vello revision glifo hands
 //! `vello_gpu` a pixmap for a bitmap glyph, which `vello_gpu` panics on. A
 //! bitmap run now always draws through glifo's atlas, which gives it an image
@@ -8,7 +8,7 @@
 //! The font is a registered one, so the test never depends on which emoji font
 //! a machine has installed. Registration is process-global and cannot be
 //! undone, so this is its own test binary (the COLR case is
-//! `colour_emoji_colr.rs`), and everything that registers the font is one test,
+//! `color_emoji_colr.rs`), and everything that registers the font is one test,
 //! in order.
 
 mod support;
@@ -28,7 +28,7 @@ const H: u32 = 50;
 /// `content` in 32 px Roboto at `scale`, with the process-wide glyph cache
 /// `glyph_cache`.
 fn render(content: &str, scale: f64, glyph_cache: bool) -> engine_render::Snapshot {
-    let (device, queue) = pollster::block_on(support::device("colour emoji bitmap"));
+    let (device, queue) = pollster::block_on(support::device("color emoji bitmap"));
     let mut tree = Tree::new();
     let root = tree.insert(
         NodeKind::Text(TextState {
@@ -63,7 +63,7 @@ fn render(content: &str, scale: f64, glyph_cache: bool) -> engine_render::Snapsh
 /// A 32 px text field holding `content`, with the cursor at its end and a
 /// selection from `anchor` to there when it is `Some`.
 fn render_field(content: &str, anchor: Option<usize>) -> engine_render::Snapshot {
-    let (device, queue) = pollster::block_on(support::device("colour emoji bitmap field"));
+    let (device, queue) = pollster::block_on(support::device("color emoji bitmap field"));
     let mut tree = Tree::new();
     let mut state = TextFieldState::new(content, "Roboto", 400.0, 32.0);
     state.cursor = content.len();
@@ -89,8 +89,8 @@ fn render_field(content: &str, anchor: Option<usize>) -> engine_render::Snapshot
     snapshot_with(&device, &queue, &tree, root, W, H, 1.0, 0.0, false).unwrap()
 }
 
-/// Pixels whose colour is not the text colour's hue: colour glyphs.
-fn off_colour(s: &engine_render::Snapshot) -> usize {
+/// Pixels whose color is not the text color's hue: color glyphs.
+fn off_color(s: &engine_render::Snapshot) -> usize {
     s.rgba
         .chunks(4)
         .filter(|p| p[3] > 200 && (p[0] > 120 || p[1] > 120))
@@ -98,16 +98,16 @@ fn off_colour(s: &engine_render::Snapshot) -> usize {
 }
 
 #[test]
-fn a_bitmap_emoji_draws_in_colour_without_panicking() {
+fn a_bitmap_emoji_draws_in_color_without_panicking() {
     // U+1F389, a party popper: in the subset, not in Roboto.
     let popper = "\u{1F389}";
     let latin = "Hello, world";
 
     let before = render(popper, 1.0, false);
     assert_eq!(
-        off_colour(&before),
+        off_color(&before),
         0,
-        "no emoji font: the missing-glyph box is in the text colour"
+        "no emoji font: the missing-glyph box is in the text color"
     );
     let latin_before = render(latin, 1.0, false);
 
@@ -116,9 +116,9 @@ fn a_bitmap_emoji_draws_in_colour_without_panicking() {
     // The default: glyph cache off. This is the case that panicked before #175.
     let after = render(popper, 1.0, false);
     assert!(
-        off_colour(&after) > 50,
-        "a bitmap emoji has colours the text colour doesn't: {} pixels",
-        off_colour(&after)
+        off_color(&after) > 50,
+        "a bitmap emoji has colors the text color doesn't: {} pixels",
+        off_color(&after)
     );
 
     // With the cache on it is the same atlas path: the same pixels.
@@ -128,28 +128,28 @@ fn a_bitmap_emoji_draws_in_colour_without_panicking() {
         "a bitmap run draws the same with the glyph cache on or off"
     );
 
-    // Scaled: a 2x render is still colour (a larger strike or a scaled one).
+    // Scaled: a 2x render is still color (a larger strike or a scaled one).
     let twice = render(popper, 2.0, false);
     assert!(
-        off_colour(&twice) > 4 * 50,
-        "a bitmap emoji is still colour at 2x: {} pixels",
-        off_colour(&twice)
+        off_color(&twice) > 4 * 50,
+        "a bitmap emoji is still color at 2x: {} pixels",
+        off_color(&twice)
     );
 
     // A text field draws its glyphs through its own code (`draw_field`), plain
-    // and with a selection (a run split by colour): both must draw the emoji
+    // and with a selection (a run split by color): both must draw the emoji
     // and neither may panic.
     let plain = render_field(popper, None);
     assert!(
-        off_colour(&plain) > 50,
-        "a bitmap emoji in a text field is colour: {} pixels",
-        off_colour(&plain)
+        off_color(&plain) > 50,
+        "a bitmap emoji in a text field is color: {} pixels",
+        off_color(&plain)
     );
     let selected = render_field(popper, Some(0));
     assert!(
-        off_colour(&selected) > 50,
-        "a bitmap emoji in a selected text field is colour: {} pixels",
-        off_colour(&selected)
+        off_color(&selected) > 50,
+        "a bitmap emoji in a selected text field is color: {} pixels",
+        off_color(&selected)
     );
 
     // Text that is not an emoji does not change: an outline run still follows

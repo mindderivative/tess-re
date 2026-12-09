@@ -99,7 +99,7 @@ fn every_placement_puts_the_node_against_an_anchor_in_another_subtree() {
         (Placement::Above, (30.0, 30.0)),
         (Placement::Start, (10.0, 40.0)),
         (Placement::End, (90.0, 40.0)),
-        // A point: the node's centre on it, so its top-left is (10, 5) less.
+        // A point: the node's center on it, so its top-left is (10, 5) less.
         (Placement::TopStart, (20.0, 35.0)),
         (Placement::TopEnd, (80.0, 35.0)),
         (Placement::BottomStart, (20.0, 65.0)),

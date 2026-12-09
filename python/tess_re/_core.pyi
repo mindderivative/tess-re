@@ -410,7 +410,7 @@ class Node:
         name lists the valid ones. See the Properties reference.
 
         (0.6.11) State layers, on every node: `hover_layer`, `pressed_layer`
-        and `focus_layer` (default `None`: nothing drawn; or a colour whose
+        and `focus_layer` (default `None`: nothing drawn; or a color whose
         alpha is the layer's opacity, e.g. `(29, 27, 32, 20)` for 8 %) are
         drawn over the node's fill and border, under its children, clipped
         to its shape. Hover applies to the hovered node and its ancestors; the
@@ -444,9 +444,9 @@ class Node:
         `shadows` works on every kind.
 
         (0.6.12) How a selection paints, on a `text` and a `text_input`:
-        `selection_fill` (a colour; default `None`: the scheme's `primary` at
-        30 %, the text colour at 30 % with a `fill` of its own; a `text` took
-        none before), `selection_foreground` (the colour of the selected
+        `selection_fill` (a color; default `None`: the scheme's `primary` at
+        30 %, the text color at 30 % with a `fill` of its own; a `text` took
+        none before), `selection_foreground` (the color of the selected
         glyphs; default `None`: each keeps its own) and `selection_radius`
         (the highlight's corner radius in pixels, from `0`, the default:
         square). `caret_width` (pixels, default `1.5`) is a `text_input`'s.
@@ -484,7 +484,7 @@ class Node:
         `fling_stop_speed` (30 px/s) and `fling_min_speed` (150 px/s), and (0.6.12)
         edge auto-scroll while a gesture is held: `edge_scroll` (bool, `False`),
         `edge_scroll_band` (dp, 24) and `edge_scroll_speed` (`(inner, edge)` dp per frame
-        at 60 Hz, `(8, 32)`). Each is a number, a bool, a colour `(r, g, b, a)`, a name or an
+        at 60 Hz, `(8, 32)`). Each is a number, a bool, a color `(r, g, b, a)`, a name or an
         easing (a preset name or a cubic bezier `(x1, y1, x2, y2)`); `None` is the
         default, and `get` reads the value in force.
 
@@ -664,7 +664,7 @@ class Window:
         """Raises `ValueError` for a zero width or height. (0.5.0)
         `decorations=False` opens the window without the OS's title bar and
         borders, for the framework to draw its own. (0.6.11) `scheme` is the
-        window's colour scheme (see `set`); `None` follows the `App`'s.
+        window's color scheme (see `set`); `None` follows the `App`'s.
         (0.6.11) `first_present` is when the first frame is presented:
         `"immediate"` (the default, `None`) as soon as it is drawn; `"on_ready"` not
         until `ready()` is called; an `int` of milliseconds (1 to 600000) is
@@ -806,7 +806,7 @@ class Window:
         minimized."""
         ...
     def center(self) -> bool:
-        """(0.5.6) Centres the open window on its monitor. Returns `False`
+        """(0.5.6) Centers the open window on its monitor. Returns `False`
         when it can't: not open yet, or the system doesn't let apps place
         windows (Wayland)."""
         ...
@@ -907,7 +907,7 @@ class Window:
         `True`). (0.5.4)
         `glyph_cache`: `True` draws text from a cache of rendered glyph
         images instead of each glyph's outline: about four times cheaper to build, but
-        the images are rasterised once and then placed, so edge pixels differ slightly
+        the images are rasterized once and then placed, so edge pixels differ slightly
         from the default (the text is in the same place); off by default. (0.5.0) `decorations`: whether the
         OS draws the title bar and borders, live on an open window;
         `fullscreen`: borderless on the window's monitor; `min_width` and
@@ -966,14 +966,14 @@ class Window:
         the OS says; `None` (the default) follows the OS. `get("reduced_motion")`
         reads the window's own say, else the OS's.
 
-        (0.6.11) `scheme`: the colour scheme the engine's own defaults paint in --
+        (0.6.11) `scheme`: the color scheme the engine's own defaults paint in --
         `"light"`, `"dark"`, or `"auto"` (follow the OS appearance flag `get("dark")`,
         light while it is unknown); `None` follows the `App`'s (`App(scheme=...)`), whose
-        default is `"auto"`. It selects the baseline colour of every default the engine
-        draws for a node that sets no colour of its own: a text's glyphs, a text input's
+        default is `"auto"`. It selects the baseline color of every default the engine
+        draws for a node that sets no color of its own: a text's glyphs, a text input's
         text, placeholder, caret and selection, a scroll view's thumb, a terminal's
         foreground, cursor and selection. Live: a window that switches repaints. A node
-        that sets a colour is never changed. `get("scheme")` is what the window follows,
+        that sets a color is never changed. `get("scheme")` is what the window follows,
         `get("scheme_resolved")` is `"light"` or `"dark"`, `get("dark")` is still the OS
         flag. `scheme_colors`: `{role: (r, g, b, a)}` overrides of individual roles of
         the baseline (`tess_re.scheme_colors("light")` lists them), replacing the window's
@@ -1122,7 +1122,7 @@ class Window:
         flipped or shifted to fit at every layout; without one it sits at
         its own `x`/`y`. (0.5.7) `placement` also takes `"top_start"`,
         `"top_end"`, `"bottom_start"`, `"bottom_end"` and `"center"`: the
-        layer's centre on that point of the anchor, never flipped or shifted.
+        layer's center on that point of the anchor, never flipped or shifted.
         `offset=(dx, dy)` moves the point it attaches to, in the anchor's own
         coordinates (a scaled anchor scales it); `flip=False` keeps a side
         placement from flipping or shifting too. (0.6.12) `viewport_margin` (a number of pixels, or
@@ -1660,7 +1660,7 @@ class App:
     """
 
     def __new__(cls, scheme: Literal["light", "dark", "auto"] | None = None) -> App:
-        """(0.6.11) `scheme` is the colour scheme every window follows that sets none of
+        """(0.6.11) `scheme` is the color scheme every window follows that sets none of
         its own (`Window(scheme=...)`, `window.set(scheme=...)`): `"light"`, `"dark"`, or
         `"auto"` (the default: the OS appearance, light while it is unknown)."""
         ...
@@ -1869,10 +1869,10 @@ class Gradient:
     `Gradient.linear`, `Gradient.radial` or `Gradient.sweep`. Positions are
     relative to the box, so a gradient follows its box as layout resizes it.
     Immutable; to change a fill, set or animate `fill` to another. Setting
-    `fill` to a colour replaces a gradient; `node.get("fill")` returns the
+    `fill` to a color replaces a gradient; `node.get("fill")` returns the
     `Gradient` while one is set. Animating `fill` between gradients of the same
-    kind and number of stops interpolates their colours, positions and angles;
-    animating from a flat colour fades the gradient in. (0.6.10) `repeat` is animated too."""
+    kind and number of stops interpolates their colors, positions and angles;
+    animating from a flat color fades the gradient in. (0.6.10) `repeat` is animated too."""
 
     @staticmethod
     def linear(
@@ -1881,13 +1881,13 @@ class Gradient:
         repeat: float = 1.0,
         spread: Literal["pad", "repeat", "reflect"] | None = None,
     ) -> Gradient:
-        """Along a line through the box's centre at `angle` degrees (0 up, 90 right,
-        180 down), spanning the box. `stops` are colours spaced evenly, or
+        """Along a line through the box's center at `angle` degrees (0 up, 90 right,
+        180 down), spanning the box. `stops` are colors spaced evenly, or
         `(offset, color)` pairs with offsets from 0 to 1 that don't decrease.
         (0.6.10) `repeat` runs the ramp that many times along the line (a fraction leaves the
         last pass partial; greater than 0); `spread` is what a pass after the first does:
         `"repeat"` starts again (the default when `repeat` is not 1), `"reflect"` runs it back,
-        `"pad"` holds the last colour (the default for one pass)."""
+        `"pad"` holds the last color (the default for one pass)."""
         ...
     @staticmethod
     def radial(
@@ -1898,7 +1898,7 @@ class Gradient:
         spread: Literal["pad", "repeat", "reflect"] | None = None,
     ) -> Gradient:
         """Outward from `center` (fractions of the box; `None` is `(0.5, 0.5)`, the middle). `radius` is a fraction of the
-        half-diagonal, so `1.0` reaches the far corner of a centred gradient. (0.6.10) `repeat` and
+        half-diagonal, so `1.0` reaches the far corner of a centered gradient. (0.6.10) `repeat` and
         `spread` as for `linear`: the ramp repeats outward in rings `radius / repeat` wide."""
         ...
     @staticmethod
@@ -1971,7 +1971,7 @@ class Shader:
         invert: float = ...,
         sepia: float = ...,
     ) -> Shader:
-        """(0.5.4) A ready-made effect shader that applies CSS colour filters to a
+        """(0.5.4) A ready-made effect shader that applies CSS color filters to a
         node and its subtree: `node.set(shader=Shader.filter(grayscale=1.0))`.
         Give the filters you want as keywords; they apply in the order given,
         each as CSS defines it (1.0 is no change for `saturate`, `brightness` and
@@ -2063,7 +2063,7 @@ def register_font(data: bytes) -> list[str]:
 
 def set_system_fonts(enabled: bool) -> None:
     """(0.5.4) Lets text use the fonts installed on this machine: for the
-    glyphs the bundled and registered fonts lack (CJK, Hebrew, Indic, colour
+    glyphs the bundled and registered fonts lack (CJK, Hebrew, Indic, color
     emoji) and for family names that aren't registered. Off by default, so
     text is the same on every machine -- turn it on for an app that must show
     any language, and ship fonts with `register_font` where the same pixels
@@ -2076,7 +2076,7 @@ def system_fonts() -> bool:
     ...
 
 def scheme_colors(scheme: Literal["light", "dark"]) -> dict[str, tuple[int, int, int, int]]:
-    """(0.6.11) The baseline colour roles of `scheme`, `{role: (r, g, b, a)}`: the 49 roles of
+    """(0.6.11) The baseline color roles of `scheme`, `{role: (r, g, b, a)}`: the 49 roles of
     the Material 3 baseline (seed `#6750A4`, standard contrast) in snake case -- `primary`,
     `on_surface`, `surface_container`, ... A toolkit can start from them; a window's
     `set(scheme_colors={...})` overrides single roles. The engine's own defaults use

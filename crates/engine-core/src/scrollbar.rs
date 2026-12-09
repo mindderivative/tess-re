@@ -5,7 +5,7 @@
 //! The numbers of the Tesserae UX note "Scrollbar and Scroll Container" are
 //! the defaults of a `both` view (`Defaults::Spec`); a `vertical` or
 //! `horizontal` view and a virtual list keep the scrollbar they always had
-//! (4 px thumb, 6 px of slop, the colour's own alpha) unless a property says
+//! (4 px thumb, 6 px of slop, the color's own alpha) unless a property says
 //! otherwise (`Defaults::Legacy`, `Defaults::List`). Every aspect is a property
 //! (`Prop`); nothing here calls back into the app.
 
@@ -126,7 +126,7 @@ pub enum Defaults {
     /// The Tesserae UX spec: a `both` scroll view.
     Spec,
     /// What a `vertical` or `horizontal` scroll view always had: a 4 px thumb
-    /// with the colour's own alpha, a 6 px slop, no lane click, a page that is
+    /// with the color's own alpha, a 6 px slop, no lane click, a page that is
     /// the whole viewport.
     Legacy,
     /// What a virtual list always had: the legacy bar, and a page of nine
@@ -159,7 +159,7 @@ impl Defaults {
 pub struct ScrollbarMetrics {
     /// Painted size across the axis.
     pub thickness: f64,
-    /// Pointer-sensitive size across the axis, centred on the thumb.
+    /// Pointer-sensitive size across the axis, centered on the thumb.
     pub hit: f64,
     /// Between thumb and view edge, and thumb end and lane end.
     pub margin: f64,
@@ -332,7 +332,7 @@ impl ScrollbarMetrics {
     }
 
     /// What property `prop` reads: the value in force, for every property that
-    /// is not a colour (colours and the side names are what the user set,
+    /// is not a color (colors and the side names are what the user set,
     /// `ScrollbarState::get`).
     pub fn get(&self, prop: Prop) -> Option<Value> {
         let number = |n: f64| Some(Value::Number(n));
@@ -610,8 +610,8 @@ impl ScrollbarMetrics {
                 Edge::Far => (cross - self.margin - self.thickness, cross - self.margin),
                 Edge::Near => (self.margin, self.margin + self.thickness),
             };
-            let centre = f64::midpoint(across_start, across_end);
-            let (hit_a, hit_b) = (centre - self.hit / 2.0, centre + self.hit / 2.0);
+            let center = f64::midpoint(across_start, across_end);
+            let (hit_a, hit_b) = (center - self.hit / 2.0, center + self.hit / 2.0);
             // A rectangle `from..to` along the axis and `a..b` across it.
             let rect = |from: f64, to: f64, a: f64, b: f64| match axis {
                 ScrollAxis::Vertical => Rect::new(a, from, b, to),
@@ -649,14 +649,14 @@ impl ScrollbarMetrics {
 }
 
 /// The state a scroll view and a virtual list share for their scrollbar: what
-/// the user set, and how emphasised and how visible each bar is.
+/// the user set, and how emphasized and how visible each bar is.
 pub struct ScrollbarState {
     /// What the user set (`Prop`); the rest are defaults (`Defaults`).
     pub settings: Overrides,
-    /// How emphasised each thumb is, `[vertical, horizontal]`: 0 at rest, 1
+    /// How emphasized each thumb is, `[vertical, horizontal]`: 0 at rest, 1
     /// with the pointer over its hit area, 2 while dragged. Animated over
     /// `scrollbar_fade_in_ms` / `scrollbar_fade_out_ms`; the thumb's opacity
-    /// and colour are read off it.
+    /// and color are read off it.
     pub level: [Animated<f64>; 2],
     /// How visible the bars are, 0 to 1: 1 unless `scrollbar_show` is
     /// `auto_hide` and the bars have faded out.
@@ -674,7 +674,7 @@ pub struct ScrollbarState {
     /// When `auto_hide` fades the bars out, if nothing happens to them first.
     hide_at: Option<Instant>,
     /// Whether the last tick found the bar hovered or dragged: the delay starts when that ends.
-    was_emphasised: bool,
+    was_emphasized: bool,
     /// The offsets the last tick saw: a change is a reason to show the bars.
     seen: Option<(f64, f64)>,
 }
@@ -696,7 +696,7 @@ impl ScrollbarState {
             drag_anchor: None,
             drag_axis: ScrollAxis::Vertical,
             hide_at: None,
-            was_emphasised: false,
+            was_emphasized: false,
             seen: None,
         }
     }
@@ -706,7 +706,7 @@ impl ScrollbarState {
         ScrollbarMetrics::resolve(&self.settings, d)
     }
 
-    /// What property `prop` reads: the value in force, except for a colour
+    /// What property `prop` reads: the value in force, except for a color
     /// and a side, which read what was set (`None`: the default).
     pub fn get(&self, prop: Prop, d: Defaults) -> Option<Value> {
         match prop {
@@ -720,8 +720,8 @@ impl ScrollbarState {
         }
     }
 
-    /// The thumb's colour for `axis` now: `fill`, `fill_hover` or `fill_drag` by
-    /// how emphasised it is (`default_fill` when none is set), at that level's
+    /// The thumb's color for `axis` now: `fill`, `fill_hover` or `fill_drag` by
+    /// how emphasized it is (`default_fill` when none is set), at that level's
     /// opacity and how visible the bar is.
     pub fn thumb_color(
         &self,
@@ -730,9 +730,9 @@ impl ScrollbarState {
         default_fill: Color,
     ) -> Color {
         let level = self.level[axis.index()].current.clamp(0.0, 2.0);
-        let rest = self.settings.colour(Prop::Fill).unwrap_or(default_fill);
-        let hover = self.settings.colour(Prop::FillHover).unwrap_or(rest);
-        let drag = self.settings.colour(Prop::FillDrag).unwrap_or(rest);
+        let rest = self.settings.color(Prop::Fill).unwrap_or(default_fill);
+        let hover = self.settings.color(Prop::FillHover).unwrap_or(rest);
+        let drag = self.settings.color(Prop::FillDrag).unwrap_or(rest);
         let base = if level <= 1.0 {
             rest.lerp_rect(hover, level as f32)
         } else {
@@ -746,10 +746,10 @@ impl ScrollbarState {
         }
     }
 
-    /// The track's colour now, `None` when no `scrollbar_track_fill` is set (a
+    /// The track's color now, `None` when no `scrollbar_track_fill` is set (a
     /// track-less bar, the default).
     pub fn track_color(&self, m: &ScrollbarMetrics) -> Option<Color> {
-        let fill = self.settings.colour(Prop::TrackFill)?;
+        let fill = self.settings.color(Prop::TrackFill)?;
         let alpha = m.track_opacity * self.shown.current;
         (alpha > 0.0).then(|| fill.multiply_alpha(alpha as f32))
     }
@@ -847,21 +847,21 @@ impl ScrollbarState {
         let mut active = self.sync_levels(d, now, reduced);
         if m.show == Show::AutoHide {
             let moved = self.seen != Some(offsets);
-            let emphasised = self.hovered.iter().any(|h| *h) || self.drag_anchor.is_some();
-            if moved || emphasised {
+            let emphasized = self.hovered.iter().any(|h| *h) || self.drag_anchor.is_some();
+            if moved || emphasized {
                 // While the pointer is on it nothing is waited for (the loop may sleep);
                 // the delay starts when it leaves.
-                self.hide_at = if emphasised {
+                self.hide_at = if emphasized {
                     None
                 } else {
                     Some(now + millis(m.hide_delay_ms))
                 };
-                self.was_emphasised = emphasised;
+                self.was_emphasized = emphasized;
                 if *self.shown.target() < 1.0 {
                     self.fade_shown(&m, 1.0, now, reduced);
                 }
-            } else if self.was_emphasised {
-                self.was_emphasised = false;
+            } else if self.was_emphasized {
+                self.was_emphasized = false;
                 self.hide_at = Some(now + millis(m.hide_delay_ms));
             } else if self.hide_at.is_some_and(|t| now >= t) {
                 self.hide_at = None;

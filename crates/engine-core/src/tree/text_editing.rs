@@ -1639,7 +1639,7 @@ impl Tree {
     /// 0.5.4 (#131, #154): Shift+Left, Shift+Right, Shift+Home or Shift+End in
     /// static text (`by_word`: with Ctrl, Left and Right move a word): moves the
     /// selection's focus end, keeping its anchor. At the start or end of a text
-    /// it goes on into the neighbouring selectable text. `false` if there is no
+    /// it goes on into the neighboring selectable text. `false` if there is no
     /// selection or the key is not one of these.
     pub fn extend_static_selection_by(&mut self, key: crate::Key, by_word: bool) -> bool {
         let (Some(anchor), Some((owner, focus))) =
@@ -1696,7 +1696,7 @@ impl Tree {
 
     /// 0.5.4 (#154): where Shift+Up (`forward == false`) or Shift+Down goes when
     /// the text has no line to move to: the start or end of the text, and from
-    /// there into the neighbouring selectable text. `None` with no selection.
+    /// there into the neighboring selectable text. `None` with no selection.
     pub fn static_selection_vertical_edge(&self, forward: bool) -> Option<(NodeId, usize)> {
         let (owner, focus) = self.static_selection.focus?;
         let len = self.text_len(owner)?;

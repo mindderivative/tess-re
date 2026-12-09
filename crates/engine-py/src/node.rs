@@ -310,8 +310,8 @@ impl Node {
                         }
                         animate_field(current, target, duration, curve, now, handle);
                     }
-                    // From a flat colour: fade in, from the target's own shape
-                    // and stops in that colour.
+                    // From a flat color: fade in, from the target's own shape
+                    // and stops in that color.
                     none => {
                         let mut from =
                             engine_core::Animated::new(target.solid(node.paint.background.current));
@@ -373,7 +373,7 @@ impl Node {
                     handle,
                 );
             }
-            // 0.5.6 (#165): a text input's caret colour fades; from the text colour
+            // 0.5.6 (#165): a text input's caret color fades; from the text color
             // when it had none of its own.
             "caret_color" => {
                 let NodeKind::TextField(state) = &mut node.kind else {
@@ -777,7 +777,7 @@ impl Node {
 /// animating, optionally with a real completion handle" dispatch --
 /// generic over every `T: Interpolate + Clone` an `Animated<T>` can
 /// wrap, so each of `animate()`'s match arms needs one call.
-/// 0.6.11: a text or text input whose colour is its window scheme's takes that colour as its
+/// 0.6.11: a text or text input whose color is its window scheme's takes that color as its
 /// own, so an animation of `fill` starts from what is on screen.
 fn adopt_scheme_fill(node: &mut engine_core::Node, text: peniko::Color) {
     match &mut node.kind {

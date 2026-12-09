@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A bar (0.5.8): a `LayerWindow` is a window the compositor places, not the user.
 
-It anchors to the top edge, stretches across it, and reserves 32 pixels, so maximised
+It anchors to the top edge, stretches across it, and reserves 32 pixels, so maximized
 windows stop below it. A swatch, a label and a clock: the clock is `bar.every(1000, ...)`
 on the window's own clock, like any window's timer.
 
@@ -23,7 +23,7 @@ try:
         layer="top",
         anchor=("top", "left", "right"),
         size=(0, 32),       # 0 stretches between the two anchored sides
-        exclusive_zone=32,  # maximised windows stop below it
+        exclusive_zone=32,  # maximized windows stop below it
     )
 except UnsupportedPlatform as why:
     print(f"layer_bar.py: this session has no layer shell ({why}); nothing to show")

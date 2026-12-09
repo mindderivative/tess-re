@@ -315,7 +315,7 @@ pub(crate) enum Change {
     TrimStart(f64),
     TrimEnd(f64),
     Fill(Color),
-    /// 0.6.11: `fill` set to `None`: a text or text input goes back to its window scheme's colour.
+    /// 0.6.11: `fill` set to `None`: a text or text input goes back to its window scheme's color.
     FillUnset,
     /// 0.5.4 (#110).
     Blur(f64),
@@ -354,7 +354,7 @@ pub(crate) enum Change {
 
 /// M95: the palette keys a `set(palette={...})` gives -- the rest keep
 /// their current colors. 0.6.11: `foreground`, `cursor` and `selection` also take `None`,
-/// which gives back the window's scheme (the outer `Option` is "given", the inner "a colour").
+/// which gives back the window's scheme (the outer `Option` is "given", the inner "a color").
 #[derive(Default)]
 pub(crate) struct PalettePatch {
     ansi: Option<[Color; 16]>,
@@ -634,7 +634,7 @@ pub(crate) fn animatable_to_py(
                 },
             )?
             .into_any(),
-            // A text or text input with no colour of its own reads as its scheme's.
+            // A text or text input with no color of its own reads as its scheme's.
             None => color_to_py(
                 match &node.kind {
                     NodeKind::TextField(state) if state.tint_scheme => scheme_text,
@@ -1448,7 +1448,7 @@ fn parse(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Change> {
             Err(_) => Change::Fill(parse_color(value, name).map_err(|_| {
                 invalid(
                     name,
-                    "an (r, g, b, a) tuple of 0-255 ints, or a Gradient (None for the scheme's colour, on a text or text_input)",
+                    "an (r, g, b, a) tuple of 0-255 ints, or a Gradient (None for the scheme's color, on a text or text_input)",
                 )
             })?),
         },
@@ -2252,7 +2252,7 @@ impl Node {
                             state.selection_foreground,
                             state.selection_radius,
                         ),
-                        // 0.6.12 (P8): a terminal's highlight colour is `palette["selection"]`.
+                        // 0.6.12 (P8): a terminal's highlight color is `palette["selection"]`.
                         NodeKind::Terminal(state) if name != "selection_fill" => {
                             (None, state.selection_foreground, state.selection_radius)
                         }
@@ -3107,7 +3107,7 @@ impl Node {
                             node.paint.scheme_fill = false;
                         }
                     }
-                    // A colour replaces any gradient.
+                    // A color replaces any gradient.
                     node.paint.gradient = None;
                 }
                 Change::FillUnset => {

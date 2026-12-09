@@ -26,7 +26,7 @@ tracing = "0.1.44"
 # 0.5.4 (#141): parses an SVG document into groups and paths. `text` (#143)
 # turns an SVG's text into outlines, from the engine's own fonts; system and
 # memory-mapped font loading stay off, so text looks the same on every machine.
-# Reads an SVGZ to recolour it; already in the lock through usvg.
+# Reads an SVGZ to recolor it; already in the lock through usvg.
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 # Lets an SVG's text use installed fonts, when the app turns that on; the
 # same crate (and version) usvg builds its font database with.

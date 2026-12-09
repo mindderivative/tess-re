@@ -168,7 +168,7 @@ fn line_height_sets_the_cell_height_and_keeps_the_glyphs_in_it() {
                 "line_height {ratio:?}: the cell is {want} high, drawn {b:?}"
             );
         }
-        // A glyph is centred in the taller cell: the block character's ink is the cell's middle.
+        // A glyph is centered in the taller cell: the block character's ink is the cell's middle.
         let (mut tree, root) = scene();
         terminal(&mut tree, root, |s| {
             s.line_height = Some(3.0);
@@ -305,13 +305,13 @@ fn selection_foreground_and_radius_paint_on_a_terminal_selection() {
         // the row below are red; with a foreground the two selected blocks are white.
         let plain = frame_of(Box::new(paint(None, 0.0))).await;
         assert!(bounds_of(&plain, rgba(WHITE)).is_none());
-        let coloured = frame_of(Box::new(paint(Some(WHITE), 0.0))).await;
-        let b = bounds_of(&coloured, rgba(WHITE)).expect("selected glyphs in the foreground");
+        let colored = frame_of(Box::new(paint(Some(WHITE), 0.0))).await;
+        let b = bounds_of(&colored, rgba(WHITE)).expect("selected glyphs in the foreground");
         assert!(
             b.2 as f32 <= 2.0 * cw + 1.0,
             "white only inside the two selected cells: {b:?}, cell {cw}"
         );
-        let red = bounds_of(&coloured, rgba(RED)).expect("the others keep their colour");
+        let red = bounds_of(&colored, rgba(RED)).expect("the others keep their color");
         assert!(
             red.0 == 0 || red.1 > 0,
             "red is the unselected cell and row: {red:?}"

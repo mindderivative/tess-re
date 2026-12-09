@@ -66,7 +66,7 @@ def test_the_defaults_and_the_short_forms():
     assert w.get("anchor") == ("top",) and w.get("exclusive_zone") == 0
     assert w.get("margin") == (0, 0, 0, 0)
     assert LayerWindow("x", anchor="top", size=(1, 1), margin=5).get("margin") == (5, 5, 5, 5)
-    # Nothing anchored and a size: a floating widget the compositor centres.
+    # Nothing anchored and a size: a floating widget the compositor centers.
     assert LayerWindow("x", size=(200, 100)).get("anchor") == ()
 
 
@@ -229,7 +229,7 @@ def test_the_layer_window_events_are_registrable():
 
 
 def test_the_os_preferences_reach_a_layer_window_like_a_windows():
-    """The shell honours reduce-motion on its bars: the read and the events are `Window`'s."""
+    """The shell honors reduce-motion on its bars: the read and the events are `Window`'s."""
     w = bar()
     assert w.get("reduced_motion") in (True, False, None)
     assert w.get("high_contrast") in (True, False, None)

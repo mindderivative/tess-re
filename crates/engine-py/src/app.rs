@@ -84,7 +84,7 @@ pub struct AppState {
     clipboard: Arc<crate::clipboard::ClipboardShared>,
     /// `on("clipboard_changed", fn)`.
     clipboard_listener: crate::clipboard::ClipboardListener,
-    /// 0.6.11: the colour scheme a window follows when it sets none (`App(scheme=...)`).
+    /// 0.6.11: the color scheme a window follows when it sets none (`App(scheme=...)`).
     scheme: Cell<crate::scheme::Setting>,
     /// 0.6.11 (P12): `App.set_defaults`, shared with every window added to the app.
     defaults: crate::defaults::SharedDefaults,
@@ -412,7 +412,7 @@ impl GpuState {
         // and used a whole CPU core. Choose the mode ourselves.
         let capabilities = surface.get_capabilities(&adapter);
         config.present_mode = present.mode(&capabilities.present_modes);
-        // 0.5.4 (#128): not an sRGB format, which would encode every colour twice.
+        // 0.5.4 (#128): not an sRGB format, which would encode every color twice.
         if let Some(format) = engine_render::linear_surface_format(&capabilities.formats) {
             config.format = format;
         }
@@ -884,7 +884,7 @@ struct WindowRuntime {
 
 #[pymethods]
 impl App {
-    /// `scheme` is the colour scheme every window follows that sets none of its own: `"light"`,
+    /// `scheme` is the color scheme every window follows that sets none of its own: `"light"`,
     /// `"dark"` or `"auto"` (the default: the OS appearance, light while it is unknown).
     #[new]
     #[pyo3(signature = (scheme=None))]

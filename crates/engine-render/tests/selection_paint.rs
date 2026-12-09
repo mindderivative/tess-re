@@ -1,5 +1,5 @@
 //! 0.6.12 (P8): how a selection is painted. A static `text` takes `selection_fill` as a text
-//! input does (the text colour at 30% without it), `selection_foreground` recolours the glyphs
+//! input does (the text color at 30% without it), `selection_foreground` recolors the glyphs
 //! the selection covers and no others, `selection_radius` rounds the highlight's corners (square
 //! by default), a text input's `caret_width` is the caret's width in pixels, and changing any of
 //! them at run time repaints what a full draw of the new state shows (run with
@@ -111,7 +111,7 @@ fn highlight_right(frame: &Frame, fill: [u8; 4]) -> u32 {
 }
 
 #[test]
-fn a_static_texts_selection_defaults_to_its_colour_at_30_percent() {
+fn a_static_texts_selection_defaults_to_its_color_at_30_percent() {
     pollster::block_on(async {
         let (mut tree, root) = scene();
         text(&mut tree, root, (0, 2));
@@ -120,7 +120,7 @@ fn a_static_texts_selection_defaults_to_its_colour_at_30_percent() {
         let want = over(RED, 0.3, rgba(BACKGROUND));
         assert!(
             frame.any_in(0, 0, 100, 100, |p| support::close(p, want, 2)),
-            "the highlight is the text colour at 30 percent, wanted {want:?}"
+            "the highlight is the text color at 30 percent, wanted {want:?}"
         );
     });
 }
@@ -141,13 +141,13 @@ fn a_static_texts_selection_fill_paints_the_highlight() {
                 over(RED, 0.3, rgba(BACKGROUND)),
                 2
             )),
-            "and not the default colour"
+            "and not the default color"
         );
     });
 }
 
 #[test]
-fn selection_foreground_recolours_only_the_selected_glyphs() {
+fn selection_foreground_recolors_only_the_selected_glyphs() {
     pollster::block_on(async {
         // The first of two letters is selected.
         let (mut tree, root) = scene();
@@ -157,7 +157,7 @@ fn selection_foreground_recolours_only_the_selected_glyphs() {
         let plain = Frame::of(&tree, root).await;
         assert!(
             !columns_of(&plain, RED, 0, 100).is_empty(),
-            "without selection_foreground the glyphs keep their colour"
+            "without selection_foreground the glyphs keep their color"
         );
         assert!(columns_of(&plain, WHITE, 0, 100).is_empty());
         let edge = highlight_right(&plain, rgba(BLUE));
@@ -168,7 +168,7 @@ fn selection_foreground_recolours_only_the_selected_glyphs() {
         let white = columns_of(&frame, WHITE, 0, 100);
         let red = columns_of(&frame, RED, 0, 100);
         assert!(!white.is_empty(), "the selected glyph is white");
-        assert!(!red.is_empty(), "the other glyph keeps its own colour");
+        assert!(!red.is_empty(), "the other glyph keeps its own color");
         assert!(
             white.iter().all(|&x| x <= edge + 1),
             "white only inside the highlight (edge {edge}, white {white:?})"
@@ -213,7 +213,7 @@ fn a_text_inputs_selection_foreground_and_radius_paint() {
         set_field(&mut tree, id, |s| s.selection_fill = Some(BLUE));
         layout(&mut tree, root);
         let plain = Frame::of(&tree, root).await;
-        // A single-line input centres its text, so the highlight's own top is not the box's.
+        // A single-line input centers its text, so the highlight's own top is not the box's.
         let (x0, y0, x1, _) = bounds_of(&plain, rgba(BLUE));
         assert_eq!(plain.at(x0, y0), rgba(BLUE), "square by default");
         assert!(columns_of(&plain, WHITE, 0, 100).is_empty());
@@ -254,10 +254,10 @@ fn a_text_inputs_caret_is_caret_width_pixels_wide() {
             tree.set_focus_to(id);
             layout(&mut tree, root);
             let frame = Frame::of(&tree, root).await;
-            // The caret is the one vertical bar of the text colour: its box is `width` wide.
+            // The caret is the one vertical bar of the text color: its box is `width` wide.
             let (x0, y0, x1, y1) = bounds_of(&frame, rgba(GREEN));
             let mid = (y0 + y1) / 2;
-            // Anti-aliased edges carry part of the colour: count the coverage along a row.
+            // Anti-aliased edges carry part of the color: count the coverage along a row.
             let coverage: f32 = (x0.saturating_sub(1)..x1 + 1)
                 .map(|x| {
                     let p = frame.at(x, mid);

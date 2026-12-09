@@ -12,7 +12,7 @@ use peniko::kurbo::{Affine, BezPath, Rect, RoundedRect, RoundedRectRadii, Shape}
 use vello_gpu::Scene;
 
 /// How far the gap fill reaches under the ring, so the ring's antialiased inner edge lies on
-/// the gap colour and not on what is behind it.
+/// the gap color and not on what is behind it.
 const GAP_UNDERLAP: f64 = 0.5;
 
 /// A rounded rect of `rect` with `radii` (top-left, top-right, bottom-right, bottom-left), each

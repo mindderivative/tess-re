@@ -1,7 +1,7 @@
 """0.6.11 (P5): `Window(first_present=..., background=...)` and `window.ready()`, headless.
 
 What a window does with them while it is open (no buffer is committed before `ready()`, the
-colour of the first frame) needs a compositor: `test_first_present_live.py`. These are the API:
+color of the first frame) needs a compositor: `test_first_present_live.py`. These are the API:
 the arguments, their validation, `get`/`set`, and `ready()` on a window that is not open.
 """
 
@@ -51,7 +51,7 @@ def test_first_presented_is_read_only():
         Window().set(first_presented=True)
 
 
-def test_background_is_a_colour_or_none_in_the_constructor_and_in_set():
+def test_background_is_a_color_or_none_in_the_constructor_and_in_set():
     w = Window(background=(10, 20, 30, 255))
     assert w.get("background") == (10, 20, 30, 255)
     w.set(background=(1, 2, 3, 128))

@@ -287,7 +287,7 @@ def test_min_size_is_a_floor_for_the_content():
     assert asked[-1] == (300, tall(7)), asked  # the content outgrows the floor on its own
 
 
-def test_an_unanchored_surface_stays_centred_as_it_grows():
+def test_an_unanchored_surface_stays_centered_as_it_grows():
     _, _, _, frames, _ = run_child('dict(size=("content", "content"))', "bar.get('size')")
     seen = 0
     for width, height, data in frames:
@@ -297,9 +297,9 @@ def test_an_unanchored_surface_stays_centred_as_it_grows():
         seen += 1
         assert abs((blue[0] + blue[2]) / 2 - (width - 1) / 2) <= 1, blue
         # For the one frame between the compositor laying the surface out at the new size and the new
-        # buffer arriving, the old content sits half a step off centre; settled it is exact.
+        # buffer arriving, the old content sits half a step off center; settled it is exact.
         assert abs((blue[1] + blue[3]) / 2 - (height - 1) / 2) <= ROW / 2 + 1, blue
     assert seen >= 5
     width, height, data = next(f for f in reversed(frames) if all(boxes(f)))
     blue, _ = boxes((width, height, data))
-    assert abs((blue[1] + blue[3]) / 2 - (height - 1) / 2) <= 1, "settled, it is centred"
+    assert abs((blue[1] + blue[3]) / 2 - (height - 1) / 2) <= 1, "settled, it is centered"

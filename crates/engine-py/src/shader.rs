@@ -103,7 +103,7 @@ struct FilterFn {
 }
 
 /// The CSS filter functions, with CSS's own definitions (the matrices of the
-/// Filter Effects spec), applied to straight-alpha sRGB-encoded colour and
+/// Filter Effects spec), applied to straight-alpha sRGB-encoded color and
 /// clamped after each, as a browser does.
 const FILTERS: [FilterFn; 7] = [
     FilterFn {

@@ -1,6 +1,6 @@
 """0.6.11 (P13): `hover_layer`, `pressed_layer`, `focus_layer`, `focus_layer_any_modality`,
 `state_layer_ms` and `state_layer_easing`. The engine tracks hover, press and focus, draws the
-layer over the node's fill and fades it; Python only declares the colours. Headless: input from
+layer over the node's fill and fades it; Python only declares the colors. Headless: input from
 `Window.simulate`, time from `Window.advance`, pixels from `Window.snapshot`."""
 
 import pytest
@@ -16,13 +16,13 @@ FOCUS = (0, 0, 0, 26)
 
 
 def over(under, layer):
-    """What `layer` (black, straight alpha) makes of an opaque grey `under`."""
+    """What `layer` (black, straight alpha) makes of an opaque gray `under`."""
     a = layer[3] / 255
     return round(under * (1 - a))
 
 
-def grey(window, node):
-    """The red channel of the pixel at the centre of `node` (its fill and layers are grey)."""
+def gray(window, node):
+    """The red channel of the pixel at the center of `node` (its fill and layers are gray)."""
     rgba, width, _ = window.snapshot()
     x, y, w, h = (round(v) for v in (node.get("layout_x"), node.get("layout_y"),
                                       node.get("layout_width"), node.get("layout_height")))
@@ -55,7 +55,7 @@ def test_the_defaults_draw_nothing_and_read_back():
     assert box.get("state_layer_easing") == "standard"
     window.simulate("pointer_move", node=box)
     settle(window)
-    assert grey(window, box) == FILL[0]
+    assert gray(window, box) == FILL[0]
 
 
 def test_they_set_get_and_clear_and_work_in_create():
@@ -133,11 +133,11 @@ def test_hover_layer_ms_replaces_state_layer_ms_for_hover_only():
     window.simulate("pointer_move", node=box)
     window.advance(0)
     window.advance(30)
-    assert grey(window, box) == over(200, HOVER), "hover fades over its own 20 ms, not 400"
+    assert gray(window, box) == over(200, HOVER), "hover fades over its own 20 ms, not 400"
     window.simulate("pointer_leave")
     window.advance(0)
     window.advance(30)
-    assert grey(window, box) == FILL[0], "leaving hover fades out with hover's timing"
+    assert gray(window, box) == FILL[0], "leaving hover fades out with hover's timing"
 
 
 def test_pressed_layer_ms_decides_the_change_from_hover_to_pressed():
@@ -145,13 +145,13 @@ def test_pressed_layer_ms_decides_the_change_from_hover_to_pressed():
                         pressed_layer_ms=400, state_layer_easing="linear")
     window.simulate("pointer_move", node=box)
     settle(window, 100)
-    assert grey(window, box) == over(200, HOVER)
+    assert gray(window, box) == over(200, HOVER)
     window.simulate("pointer_down", node=box)
     window.advance(0)
     window.advance(200)
-    assert over(200, PRESSED) < grey(window, box) < over(200, HOVER)
+    assert over(200, PRESSED) < gray(window, box) < over(200, HOVER)
     window.advance(300)
-    assert grey(window, box) == over(200, PRESSED)
+    assert gray(window, box) == over(200, PRESSED)
 
 
 def test_reduced_motion_ignores_the_per_state_timings():
@@ -159,7 +159,7 @@ def test_reduced_motion_ignores_the_per_state_timings():
     window.set(reduced_motion=True)
     window.simulate("pointer_move", node=box)
     window.advance(0)
-    assert grey(window, box) == over(200, HOVER)
+    assert gray(window, box) == over(200, HOVER)
 
 
 # --- hover -----------------------------------------------------------------------
@@ -169,18 +169,18 @@ def test_hover_fades_the_layer_in_and_out_over_state_layer_ms():
     window, box = scene(hover_layer=HOVER)
     window.simulate("pointer_move", node=box)
     window.advance(0)
-    assert grey(window, box) == FILL[0]
+    assert gray(window, box) == FILL[0]
     window.advance(50)
-    mid = grey(window, box)
+    mid = gray(window, box)
     assert over(200, HOVER) < mid < FILL[0], mid
     window.advance(100)
-    assert grey(window, box) == over(200, HOVER)
+    assert gray(window, box) == over(200, HOVER)
     window.simulate("pointer_leave")
     window.advance(0)
     window.advance(50)
-    assert over(200, HOVER) < grey(window, box) < FILL[0]
+    assert over(200, HOVER) < gray(window, box) < FILL[0]
     window.advance(100)
-    assert grey(window, box) == FILL[0]
+    assert gray(window, box) == FILL[0]
 
 
 def test_state_layer_ms_and_easing_change_the_fade():
@@ -189,16 +189,16 @@ def test_state_layer_ms_and_easing_change_the_fade():
     window.advance(0)
     window.advance(200)
     # Linear, half way: half the 8 %.
-    assert grey(window, box) in (FILL[0] - 8, FILL[0] - 7), grey(window, box)
+    assert gray(window, box) in (FILL[0] - 8, FILL[0] - 7), gray(window, box)
     window.advance(300)
-    assert grey(window, box) == over(200, HOVER)
+    assert gray(window, box) == over(200, HOVER)
 
 
 def test_zero_ms_is_at_once():
     window, box = scene(hover_layer=HOVER, state_layer_ms=0)
     window.simulate("pointer_move", node=box)
     window.advance(0)
-    assert grey(window, box) == over(200, HOVER)
+    assert gray(window, box) == over(200, HOVER)
 
 
 def test_a_child_under_the_pointer_hovers_its_ancestors_layer():
@@ -207,10 +207,10 @@ def test_a_child_under_the_pointer_hovers_its_ancestors_layer():
     box.add_child(label)
     window.simulate("pointer_move", node=label)
     settle(window)
-    assert grey(window, box) == over(200, HOVER)
+    assert gray(window, box) == over(200, HOVER)
     window.simulate("pointer_leave")
     settle(window)
-    assert grey(window, box) == FILL[0]
+    assert gray(window, box) == FILL[0]
 
 
 def test_the_layer_is_under_the_children():
@@ -243,10 +243,10 @@ def test_pressed_shows_while_held_and_hover_returns_on_release():
     settle(window)
     window.simulate("pointer_down", node=box)
     settle(window)
-    assert grey(window, box) == over(200, (0, 0, 0, 51)), "pressed beats hover"
+    assert gray(window, box) == over(200, (0, 0, 0, 51)), "pressed beats hover"
     window.simulate("pointer_up", node=box)
     settle(window)
-    assert grey(window, box) == over(200, HOVER)
+    assert gray(window, box) == over(200, HOVER)
 
 
 def test_keyboard_focus_shows_the_focus_layer_and_a_pointer_press_does_not():
@@ -256,18 +256,18 @@ def test_keyboard_focus_shows_the_focus_layer_and_a_pointer_press_does_not():
     b = add(window, "box", width=100, height=40, fill=FILL, focusable=True, focus_layer=FOCUS)
     window.simulate("key_down", key="tab")
     settle(window)
-    assert grey(window, a) == over(200, FOCUS)
-    assert grey(window, b) == FILL[0]
+    assert gray(window, a) == over(200, FOCUS)
+    assert gray(window, b) == FILL[0]
     window.simulate("key_down", key="tab")
     settle(window)
-    assert grey(window, a) == FILL[0]
-    assert grey(window, b) == over(200, FOCUS)
+    assert gray(window, a) == FILL[0]
+    assert gray(window, b) == over(200, FOCUS)
     # A click moves focus back to `a`, as a pointer: no layer.
     window.simulate("pointer_down", node=a)
     window.simulate("pointer_up", node=a)
     settle(window)
-    assert grey(window, a) == FILL[0]
-    assert grey(window, b) == FILL[0]
+    assert gray(window, a) == FILL[0]
+    assert gray(window, b) == FILL[0]
     # With the flag, pointer focus shows it too.
     a.set(focus_layer_any_modality=True)
     window.simulate("pointer_down", node=b)
@@ -275,7 +275,7 @@ def test_keyboard_focus_shows_the_focus_layer_and_a_pointer_press_does_not():
     window.simulate("pointer_down", node=a)
     window.simulate("pointer_up", node=a)
     settle(window)
-    assert grey(window, a) == over(200, FOCUS)
+    assert gray(window, a) == over(200, FOCUS)
 
 
 def test_focus_beats_hover():
@@ -286,7 +286,7 @@ def test_focus_beats_hover():
     window.simulate("pointer_move", node=a)
     window.simulate("key_down", key="tab")
     settle(window)
-    assert grey(window, a) == over(200, (0, 0, 0, 51))
+    assert gray(window, a) == over(200, (0, 0, 0, 51))
 
 
 # --- reduced motion, disabled ------------------------------------------------------
@@ -297,23 +297,23 @@ def test_reduced_motion_shows_the_layer_in_one_step():
     window.set(reduced_motion=True)
     window.simulate("pointer_move", node=box)
     window.advance(0)
-    assert grey(window, box) == over(200, HOVER)
+    assert gray(window, box) == over(200, HOVER)
     window.simulate("pointer_leave")
     window.advance(0)
-    assert grey(window, box) == FILL[0]
+    assert gray(window, box) == FILL[0]
 
 
 def test_a_disabled_node_draws_no_layer_and_gets_it_when_enabled():
     window, box = scene(hover_layer=HOVER, disabled=True)
     window.simulate("pointer_move", node=box)
     settle(window)
-    assert grey(window, box) == FILL[0]
+    assert gray(window, box) == FILL[0]
     box.set(disabled=False)
     settle(window)
-    assert grey(window, box) == over(200, HOVER)
+    assert gray(window, box) == over(200, HOVER)
     box.set(disabled=True)
     settle(window)
-    assert grey(window, box) == FILL[0]
+    assert gray(window, box) == FILL[0]
 
 
 def test_setting_a_layer_on_the_hovered_node_applies_at_once():
@@ -322,7 +322,7 @@ def test_setting_a_layer_on_the_hovered_node_applies_at_once():
     settle(window)
     box.set(hover_layer=HOVER)
     settle(window)
-    assert grey(window, box) == over(200, HOVER)
+    assert gray(window, box) == over(200, HOVER)
     box.set(hover_layer=None)
     settle(window)
-    assert grey(window, box) == FILL[0]
+    assert gray(window, box) == FILL[0]

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Honour the OS's reduced-motion and increased-contrast preferences.
+"""Honor the OS's reduced-motion and increased-contrast preferences.
 
 `window.get("reduced_motion")` and `get("high_contrast")` read what the user
 asked the system for, and the window's `reduced_motion` and `high_contrast`
 events report a change. The engine changes nothing itself: here a card eases to
-a new colour over 600 ms normally and snaps when motion is reduced, and swaps to
+a new color over 600 ms normally and snaps when motion is reduced, and swaps to
 a high-contrast palette when contrast is raised.
 
 Headless-CI-safe: renders `max_frames=60` and returns quietly without a display.
@@ -42,7 +42,7 @@ def paint() -> None:
 
 
 def pulse() -> None:
-    """Ease the card's border colour -- or just set it, with motion reduced."""
+    """Ease the card's border color -- or just set it, with motion reduced."""
     target = palette()["accent"]
     if state["reduced"]:
         card.set(stroke_color=target, stroke_width=3)

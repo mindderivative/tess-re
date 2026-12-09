@@ -403,7 +403,7 @@ fn link_under(
 /// 0.5.4 (#154): Shift+Up and Shift+Down in static text move the selection's
 /// moving end a line, which needs the shaped layout (so it runs here, with the
 /// text renderer, not in the tree). At the first or last line the end goes to
-/// that line's start or end, and from there on into the neighbouring selectable
+/// that line's start or end, and from there on into the neighboring selectable
 /// text. Returns whether it moved the selection.
 pub(crate) fn text_key_input(
     event: &InputEvent,

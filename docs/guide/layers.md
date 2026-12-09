@@ -57,9 +57,9 @@ for that much room beyond the layer's size before it stays. One layer can differ
 `"center"` or `"end"` edge; `shift=False` stops it being moved inside the window. See
 [Layer placement policy](../reference/properties.md#layer-placement-policy-0612).
 
-**Corners, the centre, and an offset (0.5.7).** `placement` can also name a
+**Corners, the center, and an offset (0.5.7).** `placement` can also name a
 *point* of the anchor: `"top_start"`, `"top_end"`, `"bottom_start"`,
-`"bottom_end"` or `"center"` put the layer's **centre** on that point, for a badge
+`"bottom_end"` or `"center"` put the layer's **center** on that point, for a badge
 or a marker on a corner. A point is never flipped or shifted to fit: it stays on
 the corner, even half off the window. `offset=(dx, dy)` moves the point the layer
 attaches to, **in the anchor's own coordinates** (so a scaled anchor scales it;
@@ -73,7 +73,7 @@ window.show_layer(badge, anchor=button, placement="top_end", offset=(-4, 4))
 
 A layer is drawn above the whole window, escapes its ancestors' `clip_children`
 and is its own Tab scope. For a badge or a marker that should be clipped and
-ordered with its neighbours, and whose events bubble to its parent, place an
+ordered with its neighbors, and whose events bubble to its parent, place an
 ordinary node against its anchor instead:
 [Anchored layout](nodes-and-layout.md#anchored-layout).
 

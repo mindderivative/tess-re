@@ -391,7 +391,7 @@ fn shader_textures_are_one_to_one_with_the_screen() {
         "right edge is red-ish: {right:?}"
     );
     assert_eq!(w.at(101, 60), rgba(BG), "and nothing past the box");
-    // Sharp: neighbouring physical pixels differ by about 1/80 of the ramp,
+    // Sharp: neighboring physical pixels differ by about 1/80 of the ramp,
     // which a texture stretched up from a 40-wide render would not give.
     let (a, b) = (w.at(50, 60), w.at(51, 60));
     assert!(
@@ -623,8 +623,8 @@ fn a_sticky_header_paints_where_it_sticks_and_partial_redraw_follows_it() {
     );
 }
 
-/// The x centre of the red coverage in `w`, in device pixels.
-fn red_centre_x(w: &Window) -> f64 {
+/// The x center of the red coverage in `w`, in device pixels.
+fn red_center_x(w: &Window) -> f64 {
     let (mut sum, mut total) = (0.0, 0.0);
     let width = u32::from(w.physical.0);
     for (i, p) in w.pixels().iter().enumerate() {
@@ -638,7 +638,7 @@ fn red_centre_x(w: &Window) -> f64 {
 
 #[test]
 fn offsets_under_a_paint_scaled_parent_are_not_snapped_to_the_window_grid() {
-    // A 40x40 parent scaled 1.05 about its centre, holding a box at logical
+    // A 40x40 parent scaled 1.05 about its center, holding a box at logical
     // (3, 3), in a 1.5x window. The parent's scale is not the window's, so the
     // box's offset is not on the device grid and stays exact (rounding it
     // moved the box by up to half a pixel, stepping it as the scale animated).
@@ -660,6 +660,6 @@ fn offsets_under_a_paint_scaled_parent_are_not_snapped_to_the_window_grid() {
     w.frame();
     // Exact: x from 1.5*(20 + 1.05*(3-20)) to 1.5*(20 + 1.05*(13-20)).
     let want = (1.5 * (20.0 + 1.05 * (3.0 - 20.0)) + 1.5 * (20.0 + 1.05 * (13.0 - 20.0))) / 2.0;
-    let got = red_centre_x(&w);
-    assert!((got - want).abs() < 0.1, "centre {got}, exact {want}");
+    let got = red_center_x(&w);
+    assert!((got - want).abs() < 0.1, "center {got}, exact {want}");
 }

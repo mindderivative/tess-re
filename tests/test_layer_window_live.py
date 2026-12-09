@@ -151,10 +151,10 @@ app.run()
 print(json.dumps({"kind": "done"}), flush=True)
 """
 
-MAXIMISED = """
+MAXIMIZED = """
 import os, threading, time
 from tess_re import App, Window
-w = Window(width=400, height=300, title="tre-test-maximised")
+w = Window(width=400, height=300, title="tre-test-maximized")
 app = App(); app.add_window(w); handle = app.thread_handle()
 def drive():
     time.sleep(1.0)
@@ -171,10 +171,10 @@ app.run()
 """
 
 
-MAXIMISED_SIZE = """
+MAXIMIZED_SIZE = """
 import os, threading, time
 from tess_re import App, Window
-w = Window(width=400, height=300, title="tre-test-maximised")
+w = Window(width=400, height=300, title="tre-test-maximized")
 app = App(); app.add_window(w); handle = app.thread_handle()
 def drive():
     time.sleep(1.0)
@@ -297,8 +297,8 @@ def outputs():
     return found
 
 
-def maximised_height(children):
-    child = children(MAXIMISED)
+def maximized_height(children):
+    child = children(MAXIMIZED)
     text = child.line(timeout=20)
     return int(float(text))
 
@@ -342,25 +342,25 @@ def two_bars():
     return [dict(output=name, zone=40) for name in outputs()]
 
 
-def test_the_exclusive_zone_shortens_a_maximised_window_by_the_zone(children):
+def test_the_exclusive_zone_shortens_a_maximized_window_by_the_zone(children):
     bars = [dict(output=name, zone=0) for name in outputs()]
     child = bar_child(children, *bars, seconds=12)
     child.events(until="configure")
     time.sleep(1.0)
-    without = maximised_height(children)
+    without = maximized_height(children)
     child.close()
     bars = [dict(output=name, zone=40) for name in outputs()]
     child = bar_child(children, *bars, seconds=12)
     child.events(until="configure")
     time.sleep(1.0)
-    with_zone = maximised_height(children)
+    with_zone = maximized_height(children)
     assert without - with_zone == 40, (without, with_zone)
 
 
 @pytest.mark.parametrize(
     "edge, expected",
     [
-        ("top", "shorter"),  # a corner clock reserving from the top shortens a maximised window
+        ("top", "shorter"),  # a corner clock reserving from the top shortens a maximized window
         ("right", "narrower"),  # reserving from the right narrows it instead
         (None, "same"),  # a corner with no edge reserves nothing
     ],
@@ -375,20 +375,20 @@ def test_a_corner_surface_reserves_space_on_the_edge_it_names(children, edge, ex
     spec = dict(output=name, anchor=("top", "right"), size=(120, 28), zone=28)
     if edge:
         spec["edge"] = edge
-    def maximised_size():
-        child = children(MAXIMISED_SIZE)
+    def maximized_size():
+        child = children(MAXIMIZED_SIZE)
         height, width = (int(float(v)) for v in child.line(timeout=20).split())
         return width, height
 
     plain = bar_child(children, dict(spec, zone=0), seconds=14)
     plain.events(until="configure")
     time.sleep(1.0)
-    base = maximised_size()
+    base = maximized_size()
     plain.close()
     child = bar_child(children, spec, seconds=14)
     child.events(until="configure")
     time.sleep(1.0)
-    got = maximised_size()
+    got = maximized_size()
     child.close()
     if expected == "shorter":
         assert (base[0] - got[0], base[1] - got[1]) == (0, 28), (base, got)
@@ -685,7 +685,7 @@ def _routed(children, region, inside, outside, points, nodes=(), paths=(), expec
     expected = expected or [inside, outside]
     pointer = _input_pointer(name)
     try:
-        # KWin floats and maximises the window below a moment after it opens, and a click that
+        # KWin floats and maximizes the window below a moment after it opens, and a click that
         # lands before that is lost now and then (about one run in twenty): one fresh attempt
         # is allowed. A click routed to the wrong place fails both.
         try:
@@ -703,7 +703,7 @@ def _region_clicks(children, pointer, name, region, expected, points, nodes, pat
         )
     )
     child.events(until="ready", timeout=20)
-    time.sleep(1.0)  # a floating compositor (KWin) takes a moment to maximise the window below
+    time.sleep(1.0)  # a floating compositor (KWin) takes a moment to maximize the window below
     x0, y0, _, _ = outputs()[name]
     layout = outputs().values()
     layout_width = max(ox + ow for (ox, _, ow, _) in layout)
@@ -1418,7 +1418,7 @@ def _bar_as_a_screen_reader_sees_it(children, env):
     return child, []
 
 
-def test_a_bar_appears_to_a_screen_reader_with_its_labelled_button(children, screen_reader):
+def test_a_bar_appears_to_a_screen_reader_with_its_labeled_button(children, screen_reader):
     _, nodes = _bar_as_a_screen_reader_sees_it(children, screen_reader)
     assert nodes, "the application, its bar window and the button are published on the a11y bus"
     save = next(node for node in nodes if node[2] == "Save")

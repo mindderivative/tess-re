@@ -8,29 +8,29 @@ use peniko::Color;
 
 use crate::Interpolate;
 
-/// Where a gradient's colours run.
+/// Where a gradient's colors run.
 #[derive(Clone, Debug, PartialEq)]
 pub enum GradientShape {
-    /// Along a line through the box's centre at `angle_deg` (0 up, 90 right,
+    /// Along a line through the box's center at `angle_deg` (0 up, 90 right,
     /// 180 down), as long as the box is along that direction, as CSS's
     /// `linear-gradient` is.
     Linear { angle_deg: f64 },
     /// Outward from `center` (fractions of the box, `(0.5, 0.5)` its middle).
     /// `radius` is a fraction of the half-diagonal, so `1.0` reaches the corner
-    /// farthest from the centre of a centred gradient, as CSS's default does.
+    /// farthest from the center of a centered gradient, as CSS's default does.
     Radial { center: (f64, f64), radius: f64 },
     /// Around `center`, starting `start_deg` clockwise from up.
     Sweep { center: (f64, f64), start_deg: f64 },
 }
 
-/// A colour at a position along the gradient, `offset` in `0.0..=1.0`.
+/// A color at a position along the gradient, `offset` in `0.0..=1.0`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GradientStop {
     pub offset: f32,
     pub color: Color,
 }
 
-/// What a gradient does past one pass of its ramp (TRE-REQ-006): hold the last colour, start the
+/// What a gradient does past one pass of its ramp (TRE-REQ-006): hold the last color, start the
 /// ramp again, or run it back.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Spread {
@@ -97,8 +97,8 @@ impl Gradient {
 
     /// This gradient with its ramp run `repeat` times across the span (a linear gradient's line,
     /// a radial one's radius, a sweep's full turn), `spread` saying what each further pass does:
-    /// `Repeat` starts the ramp again, `Reflect` runs it back, `Pad` holds the last colour (so
-    /// the span shrinks to `1 / repeat` of itself and the rest is one flat colour). `repeat` is
+    /// `Repeat` starts the ramp again, `Reflect` runs it back, `Pad` holds the last color (so
+    /// the span shrinks to `1 / repeat` of itself and the rest is one flat color). `repeat` is
     /// finite and greater than 0; a fraction leaves the last pass partial.
     pub fn with_repeat(mut self, repeat: f64, spread: Spread) -> Result<Self, String> {
         if !repeat.is_finite() || repeat <= 0.0 {

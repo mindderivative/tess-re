@@ -1,9 +1,9 @@
-//! 0.6.11: a window's colour scheme -- which baseline the engine's own defaults paint in.
+//! 0.6.11: a window's color scheme -- which baseline the engine's own defaults paint in.
 //!
 //! The setting (`"light"`, `"dark"` or `"auto"`) comes from the window, or from the `App` when
 //! the window sets none; `"auto"` follows the OS appearance flag the window last heard of
 //! (falling back to light while it is unknown). The resolved baseline, with the window's
-//! per-role overrides on top, is the colour table of the window's `Tree`
+//! per-role overrides on top, is the color table of the window's `Tree`
 //! (`Tree::set_scheme_colors`), which the renderer reads at paint time. Nothing runs per frame:
 //! the table is rebuilt only when the setting, the OS flag, the overrides or the app default change.
 
@@ -128,7 +128,7 @@ impl SchemeState {
         *self.overrides.borrow_mut() = overrides;
     }
 
-    /// Gives `tree` the colours of the current state; `true` when they changed.
+    /// Gives `tree` the colors of the current state; `true` when they changed.
     pub(crate) fn sync(&self, tree: &mut Tree) -> bool {
         tree.set_scheme_colors(self.colors())
     }

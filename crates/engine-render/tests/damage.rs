@@ -16,7 +16,7 @@ use taffy::prelude::{AvailableSpace, Position, Rect as TaffyRect, Size, Style, a
 
 const W: u16 = 400;
 const H: u16 = 300;
-const GREY: Color = Color::from_rgba8(0x40, 0x40, 0x40, 0xFF);
+const GRAY: Color = Color::from_rgba8(0x40, 0x40, 0x40, 0xFF);
 const RED: Color = Color::from_rgba8(0xFF, 0, 0, 0xFF);
 const BLUE: Color = Color::from_rgba8(0, 0, 0xFF, 0xFF);
 
@@ -39,7 +39,7 @@ impl Scene {
                 },
                 ..Default::default()
             },
-            PaintProperties::new(GREY, 0.0, 1.0),
+            PaintProperties::new(GRAY, 0.0, 1.0),
         );
         Self {
             tree,
@@ -475,7 +475,7 @@ fn scrolling_scene(tracker: DamageTracker) -> (Scene, NodeId) {
     let content = s.add(view, NodeKind::Rect, 0.0, 0.0, 100.0, 400.0);
     s.tree.get_mut(content).unwrap().layout_style.position = Position::Relative;
     // An opaque view, so its content can be carried by a copy.
-    s.tree.get_mut(view).unwrap().paint.background.current = GREY;
+    s.tree.get_mut(view).unwrap().paint.background.current = GRAY;
     s.settle();
     (s, view)
 }
@@ -770,7 +770,7 @@ fn a_node_that_takes_a_removed_nodes_slot_is_a_new_node() {
     let old = s.rect(10.0, 10.0, 20.0, 20.0);
     s.settle();
     s.tree.remove(old);
-    // Same size and colour as the removed node, in a different place: only
+    // Same size and color as the removed node, in a different place: only
     // the node's identity differs.
     s.rect(200.0, 100.0, 20.0, 20.0);
     let damage = s.frame();

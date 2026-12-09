@@ -18,7 +18,7 @@ FADE_IN = doc(
     '<rect width="10" height="10" fill="#ff0000" opacity="0">'
     '<animate attributeName="opacity" to="1" dur="1s" fill="freeze"/></rect>'
 )
-# A bar that turns about the centre for ever, two seconds a turn.
+# A bar that turns about the center for ever, two seconds a turn.
 SPINNER = doc(
     '<g><rect x="9" y="0" width="2" height="10" fill="#ff0000"/>'
     '<animateTransform attributeName="transform" type="rotate" to="360 10 5" '
@@ -121,7 +121,7 @@ def test_a_new_document_restarts_at_time_zero():
     assert pixel(window, 25, 50)[3] == 0
 
 
-def test_a_new_colour_keeps_the_animation_where_it_is_and_a_new_document_does_not():
+def test_a_new_color_keeps_the_animation_where_it_is_and_a_new_document_does_not():
     window, node = shown(FADE_IN)
     node.animate("svg_time", to=1.0, duration_ms=1000, easing="linear")
     window.advance(500)

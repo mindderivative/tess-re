@@ -60,7 +60,7 @@ def test_a_created_image_takes_a_new_frame_through_set():
     node.set(rgba=_solid_rgba(4, 2, 0x80), pixel_width=4, pixel_height=2)
 
 
-def test_an_images_last_column_and_row_are_not_blended_with_their_neighbours():
+def test_an_images_last_column_and_row_are_not_blended_with_their_neighbors():
     """0.5.4 (#148): the renderer's `Pad` clamp blended the final texel at the
     right and bottom edges; a 4x1 red, green, blue, white image ended in a mix."""
     row = bytes([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255])

@@ -1,4 +1,4 @@
-//! 0.6.12 (P6): the pointer thresholds a window keeps beside the touch recogniser's
+//! 0.6.12 (P6): the pointer thresholds a window keeps beside the touch recognizer's
 //! (`GestureConfig`): how quick and how near presses must be to make a multi-click, and how far a
 //! pressed pointer must travel before it is a drag.
 //!

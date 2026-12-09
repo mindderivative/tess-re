@@ -24,7 +24,7 @@ requests (#178, #179) is open; what is, is below.
 
 Done on 2026-10-16 (PR #183, merged to `main`): **#179**, anchored layout, from
 Tesserae (#262). Layers take `top_start`, `top_end`, `bottom_start`, `bottom_end`
-and `center` (the node's centre on that point of the anchor, never flipped or
+and `center` (the node's center on that point of the anchor, never flipped or
 shifted), plus `offset=(dx, dy)` in the anchor's own coordinates and `flip=False`;
 and an ordinary node takes `anchor`, `placement` and `offset`, placed against the
 anchor in the same layout pass, through scrolling and transforms, and staying a
@@ -42,20 +42,20 @@ watched node's size. Not for `min_*`/`max_*`, and in a grid a calc size is taken
 of the container.
 
 Done on 2026-10-15 (PR #181, merged to `main`): **#176** and **#177**, one cause:
-a text node has no size of its own, so a centred label was 0 wide (wrapped one
+a text node has no size of its own, so a centered label was 0 wide (wrapped one
 word to a line) and an effect over padded text cropped it to the padding. The
 fix is opt-in: `width="fit-content"` and `height="fit-content"` on a text node.
 Still open from #176: a passthrough effect over a box with children differs from
 a direct draw by about 0.4% of pixels at 300x140; not explained by this.
 
-Done on 2026-10-11 (PRs #174 and #173, merged to `main`): **#168** (colour
+Done on 2026-10-11 (PRs #174 and #173, merged to `main`): **#168** (color
 emoji: COLR draws, bitmap-only emoji fonts are a documented limit, and the
 `system_fonts` test no longer assumes the machine's font draws) and **#169**
 (the live minimum-size test fits Wayland tiling and X11). `tools/verify.sh
 --cross` passed on KDE Plasma Wayland (CachyOS) for both, alone and merged.
 
-Done on 2026-10-14 (PR #180, merged to `main`): **#175** (bitmap colour emoji:
-a CBDT or `sbix` emoji draws in colour, through glifo's glyph atlas whatever
+Done on 2026-10-14 (PR #180, merged to `main`): **#175** (bitmap color emoji:
+a CBDT or `sbix` emoji draws in color, through glifo's glyph atlas whatever
 `set_glyph_cache` says; `sbix` is the same code path but unchecked without a
 Mac). These shipped in 0.5.7.
 

@@ -3,7 +3,7 @@
 A [`Window`](window.md) whose Wayland role is a **layer surface** (`zwlr_layer_shell_v1`):
 a bar, a panel, a dock, an OSD or a wallpaper that the compositor places, not the user.
 It anchors to screen edges, sits on a stacking layer, can reserve screen space so
-maximised windows stop short of it, takes the keyboard in the way you choose, and can be
+maximized windows stop short of it, takes the keyboard in the way you choose, and can be
 bound to one output. A `LayerWindow` is a `Window` in every way that makes sense (`root`,
 `create`, `show_layer`, `after`, `every`, `on`, `simulate`, `advance`, `snapshot`,
 `close`), and `App.run()` opens it like one. How to build one is in
@@ -36,10 +36,10 @@ input_region=None)`**
 |---|---|
 | `namespace` | What the surface is for (`"tesserae-shell.bar"`); the protocol's namespace. Required and not empty. Constructor only. |
 | `layer` | Where it stacks: `"background"`, `"bottom"`, `"top"` or `"overlay"`. Windows sit between `"bottom"` and `"top"`; a fullscreen window may cover `"top"`. |
-| `anchor` | The edges it is attached to: a sequence of `"top"`, `"bottom"`, `"left"`, `"right"` (or one name). Nothing anchored floats, centred by the compositor. |
+| `anchor` | The edges it is attached to: a sequence of `"top"`, `"bottom"`, `"left"`, `"right"` (or one name). Nothing anchored floats, centered by the compositor. |
 | `size` | `(width, height)` in logical pixels, each a number or `"content"` (below). A `0` stretches between the two edges anchored on that axis, so a `0` width needs `"left"` and `"right"` in `anchor`, and a `0` height needs `"top"` and `"bottom"`. |
 | `min_size`, `max_size` | (unreleased) `None`, or `(width, height)` with `None` or a whole number of pixels above 0 for each axis: a floor and a ceiling for a `"content"` axis. A minimum above its maximum raises `ValueError`. |
-| `exclusive_zone` | Pixels to reserve along the anchored edge (for a corner, the `exclusive_edge`), so maximised windows stop short of it. `0` reserves none; `-1` ignores other surfaces' zones and takes the whole output. A positive zone counts only for a surface anchored to one edge, or to one edge and both edges across it (a bar anchored `"top"`, `"left"`, `"right"`); with any other `anchor` the compositor treats it as `0`, and a `warning` event says so. |
+| `exclusive_zone` | Pixels to reserve along the anchored edge (for a corner, the `exclusive_edge`), so maximized windows stop short of it. `0` reserves none; `-1` ignores other surfaces' zones and takes the whole output. A positive zone counts only for a surface anchored to one edge, or to one edge and both edges across it (a bar anchored `"top"`, `"left"`, `"right"`); with any other `anchor` the compositor treats it as `0`, and a `warning` event says so. |
 | `margin` | `(top, right, bottom, left)` in logical pixels, or one number for all four. Negative is accepted and moves the surface past the screen edge. |
 | `keyboard` | `"none"`: never gets key events. `"on_demand"`: gets them when the user focuses it (a click). `"exclusive"`: takes the keyboard on opening, and nothing else gets keys until it closes. |
 | `output` | An [`Output`](outputs.md) (from `App.outputs()`) or a connector name (`"DP-1"`, `"HDMI-A-1"`) to bind it to. `None` picks the output at position (0, 0), or the first by name if none is there, the same on every run (the compositor's own choice alternates). A surface meant for another screen names it. Constructor only. |
@@ -85,9 +85,9 @@ panel.root.set(padding=16, flex_direction="vertical")   # 16 around 200 x 80 of 
   new content is never drawn at the old size. Steady content asks for nothing, so there is no resize loop.
   Before the first layout the surface is 1 pixel (or `min_size`) and nothing is drawn.
 - The edge the surface is anchored to stays where it is, so a bottom-anchored panel grows upward; an
-  unanchored one stays centred. A compositor may lay the surface out at the new size one frame before the new
+  unanchored one stays centered. A compositor may lay the surface out at the new size one frame before the new
   buffer reaches it, so for that one frame the old content sits where the new size puts it (half a step off
-  centre for a centred surface). It is the protocol's order, not something an app can avoid.
+  center for a centered surface). It is the protocol's order, not something an app can avoid.
 - `get("size")` gives what was set, with `"content"` kept as the word; `configure` gives the size the compositor
   set. `set(size=...)`, `set(min_size=...)` and `set(max_size=...)` work while the surface is open, in either
   direction. Headless, `get("layout_width")` and `get("layout_height")` of the root read the content size.
@@ -170,8 +170,8 @@ app.thread_handle().call_soon(bar.ready)   # or bar.ready() from any listener or
 * Settings made before the first buffer still apply: `keyboard` and `input_region` given to the constructor go with the
   role-setting commit, and `set(...)` made while held (also before the surface exists) is committed without a buffer, so it
   is in force the moment the surface maps.
-* `background` is the colour every frame is cleared to; the default for a layer surface is nothing (see-through), so a
-  rounded bar shows what is behind it. Set one to clear to a colour. `set(background=...)` works while open.
+* `background` is the color every frame is cleared to; the default for a layer surface is nothing (see-through), so a
+  rounded bar shows what is behind it. Set one to clear to a color. `set(background=...)` works while open.
 * `first_present` is fixed at construction (`set` raises `ValueError`). `ready()` is a no-op for an immediate surface, one
   already presented and every call after the first. `window.get("first_presented")` says whether the first frame is out.
 * An app run with `app.run(max_frames=N)` counts a held pass as a frame, as for a window.
@@ -372,7 +372,7 @@ with no `geometry` has none, since its whole surface is the body. A menu with a 
 `edge_margin=8` gets all 8. `position` and `x`, `y` in `configure` stay the body's.
 Where it is inexact: an anchor rectangle thinner than the two margins on an axis where the popup is placed
 outside it (`"bottom_left"` anchor with `"bottom_right"` gravity: below) is treated as a point in its middle;
-`anchor="none"` with an edge gravity is not corrected, and a `"none"` gravity centres the body on the point
+`anchor="none"` with an edge gravity is not corrected, and a `"none"` gravity centers the body on the point
 moved by half the difference of the margins.
 
 ```python

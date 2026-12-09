@@ -100,9 +100,9 @@ const SLACK: f32 = FIT_CONTENT_SLACK;
 #[test]
 fn fit_content_text_is_one_line_whatever_the_alignment() {
     // 33 characters at 10 px: 330 wide, one 20 px line, in a 480 px box (440
-    // inside the padding). The three alignments of #177: centred and flex-start
+    // inside the padding). The three alignments of #177: centered and flex-start
     // take the text's own width; the default, stretch, widens the item to the
-    // whole 440 (CSS's behaviour) -- one line either way.
+    // whole 440 (CSS's behavior) -- one line either way.
     for (align, width) in [
         (None, 440.0),
         (Some(AlignItems::CENTER), 330.0 + SLACK),
@@ -217,7 +217,7 @@ fn the_slack_is_the_two_pixels_the_owner_chose() {
 
 #[test]
 fn a_text_node_nobody_sized_is_its_texts_size_without_any_set_fit_content_call() {
-    // #263: the behaviour that matters. The tree is built exactly as `scene` does, minus its
+    // #263: the behavior that matters. The tree is built exactly as `scene` does, minus its
     // `set_fit_content` call, so this fails if `Tree::insert` stops defaulting text to fit.
     let mut tree = Tree::new();
     tree.set_text_measure(Box::new(measure));

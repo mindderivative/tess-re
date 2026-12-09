@@ -8822,7 +8822,7 @@ fn the_region_never_loses_a_pixel_of_a_shape_thinner_than_a_band() {
     for y in 20..60 {
         assert!(covered(&rects, 20, y), "line pixel row {y} lost");
     }
-    // Every sampled point on the sliver's centre line is covered, however steep the band.
+    // Every sampled point on the sliver's center line is covered, however steep the band.
     for step in 0..40 {
         // Strictly inside: t = 1 is the shape's right edge, where pixel 140 begins outside it.
         let t = f64::from(step) / 40.0;
@@ -8937,8 +8937,8 @@ fn over_many_random_rounded_rings_the_region_never_loses_a_painted_pixel() {
         let (mut lost, mut open) = (0, 0);
         for py in 10..(10.0 + h).ceil() as i32 {
             for px in 10..(10.0 + w).ceil() as i32 {
-                let centre = Point::new(f64::from(px) + 0.5 - 10.0, f64::from(py) + 0.5 - 10.0);
-                let painted = both.contains(centre);
+                let center = Point::new(f64::from(px) + 0.5 - 10.0, f64::from(py) + 0.5 - 10.0);
+                let painted = both.contains(center);
                 let hit_here = covered(&rects, px, py);
                 if painted && !hit_here {
                     lost += 1;
@@ -9310,7 +9310,7 @@ fn a_node_is_never_its_own_active_descendant_and_focus_stays_put() {
 }
 
 #[test]
-fn an_unlabelled_root_is_named_after_the_surface_and_a_labelled_one_keeps_its_label() {
+fn an_unlabeled_root_is_named_after_the_surface_and_a_labeled_one_keeps_its_label() {
     let (mut tree, root) = announce_scene();
     let label_of = |update: &accesskit::TreeUpdate| {
         let id = to_access_id(root);
@@ -9564,7 +9564,7 @@ mod two_axis_scroll {
     fn a_press_within_six_of_the_thumb_across_grabs_it_and_eight_does_not() {
         let (mut tree, view, _) = both_view((200.0, 100.0), (800.0, 400.0));
         let t0 = Instant::now();
-        // The vertical thumb is centred on x = 194.
+        // The vertical thumb is centered on x = 194.
         press(&mut tree, view, 194.0 - 6.0, 18.0, t0);
         assert_eq!(tree.dragging, Some(view));
         release(&mut tree, view, 188.0, 18.0, t0);
@@ -10430,23 +10430,23 @@ mod scrollbar_hooks {
     }
 
     #[test]
-    fn the_thumb_has_a_colour_per_state_and_the_rest_follow_the_fill() {
+    fn the_thumb_has_a_color_per_state_and_the_rest_follow_the_fill() {
         let red = Color::from_rgba8(255, 0, 0, 255);
         let green = Color::from_rgba8(0, 255, 0, 255);
         let blue = Color::from_rgba8(0, 0, 255, 255);
         let (mut tree, view, _) = both(&[
-            (Prop::Fill, Value::Colour(red)),
-            (Prop::FillHover, Value::Colour(green)),
-            (Prop::FillDrag, Value::Colour(blue)),
+            (Prop::Fill, Value::Color(red)),
+            (Prop::FillHover, Value::Color(green)),
+            (Prop::FillDrag, Value::Color(blue)),
         ]);
-        let colour = |tree: &Tree, level: f64| {
+        let color = |tree: &Tree, level: f64| {
             let s = state(tree, view);
             let (m, bar) = (s.metrics(), s.bar());
             let _ = level;
             bar.thumb_color(&m, ScrollAxis::Vertical, Color::WHITE)
         };
         let rgba = |c: Color| c.to_rgba8().to_u8_array();
-        assert_eq!(rgba(colour(&tree, 0.0)), [255, 0, 0, 179]);
+        assert_eq!(rgba(color(&tree, 0.0)), [255, 0, 0, 179]);
         let set_level = |tree: &mut Tree, level: f64| {
             let NodeKind::ScrollView(s) = &mut tree.get_mut(view).unwrap().kind else {
                 unreachable!()
@@ -10454,21 +10454,21 @@ mod scrollbar_hooks {
             s.bar.level[0].current = level;
         };
         set_level(&mut tree, 1.0);
-        assert_eq!(rgba(colour(&tree, 1.0)), [0, 255, 0, 204]);
+        assert_eq!(rgba(color(&tree, 1.0)), [0, 255, 0, 204]);
         set_level(&mut tree, 2.0);
-        assert_eq!(rgba(colour(&tree, 2.0)), [0, 0, 255, 255]);
+        assert_eq!(rgba(color(&tree, 2.0)), [0, 0, 255, 255]);
         // Only a fill set: hover and drag keep it, at their opacities.
-        let (mut tree, view, _) = both(&[(Prop::Fill, Value::Colour(red))]);
+        let (mut tree, view, _) = both(&[(Prop::Fill, Value::Color(red))]);
         let NodeKind::ScrollView(s) = &mut tree.get_mut(view).unwrap().kind else {
             unreachable!()
         };
         s.bar.level[0].current = 1.0;
-        assert_eq!(rgba(colour(&tree, 1.0)), [255, 0, 0, 204]);
+        assert_eq!(rgba(color(&tree, 1.0)), [255, 0, 0, 204]);
         // The track is none until a fill is set, then at its opacity.
         let s = state(&tree, view);
         assert!(s.bar().track_color(&s.metrics()).is_none());
         let (tree, view, _) = both(&[
-            (Prop::TrackFill, Value::Colour(green)),
+            (Prop::TrackFill, Value::Color(green)),
             num(Prop::TrackOpacity, 0.5),
         ]);
         let s = state(&tree, view);
@@ -10751,7 +10751,7 @@ mod scrollbar_hooks {
         assert_eq!(get(Prop::Width), Some(Value::Number(8.0)));
         assert_eq!(get(Prop::Show), Some(Value::Choice(1)));
         assert_eq!(get(Prop::SideV), Some(Value::Choice(0)), "end, the default");
-        assert_eq!(get(Prop::Fill), None, "a colour reads what was set");
+        assert_eq!(get(Prop::Fill), None, "a color reads what was set");
         assert_eq!(
             get(Prop::FadeEasing),
             Some(Value::Easing(Easing::from_name("standard").unwrap()))

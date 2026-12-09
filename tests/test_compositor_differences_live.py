@@ -44,12 +44,12 @@ def probe_window():
 
 
 def test_a_new_toplevel_is_placed_and_sized_by_the_compositor(compositor):
-    """KWin (floating) gives the window the size it asked for, centres it and adds its own title bar; sway
+    """KWin (floating) gives the window the size it asked for, centers it and adds its own title bar; sway
     tiles it over the whole output and ignores the size."""
     window, (ox, oy, width, height) = probe_window()
     if compositor == "kwin":
         assert (window["width"], window["height"]) == (200, 200), window
         assert window["x"] > ox + 100 and window["y"] > oy + 100, window
-        assert window["x"] + window["width"] < ox + width - 100, "centred, not tiled"
+        assert window["x"] + window["width"] < ox + width - 100, "centered, not tiled"
     else:
         assert window["width"] > 1000 and window["height"] > 600, window

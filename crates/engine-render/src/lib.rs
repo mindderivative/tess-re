@@ -998,7 +998,7 @@ fn fill_box(
     scene: &mut Scene,
     own_alpha: f64,
 ) {
-    // 0.5.4 (#109): a gradient replaces the flat colour; its stops' own alpha
+    // 0.5.4 (#109): a gradient replaces the flat color; its stops' own alpha
     // applies (`own_alpha` is 1 where it matters, as for every fill).
     let gradient = node.paint.gradient.as_ref().map(|g| &g.current);
     match gradient {
@@ -1024,7 +1024,7 @@ fn fill_box(
 }
 
 /// Sets the paint for a shape in `bounds` (0.5.4, #129): a gradient resolved
-/// against the bounds, or the flat colour at `own_alpha`. Returns whether a
+/// against the bounds, or the flat color at `own_alpha`. Returns whether a
 /// paint transform was set, which the caller resets after drawing (it is
 /// scene state, and the next shape must not inherit it).
 fn set_shape_paint(
@@ -1194,7 +1194,7 @@ fn stroke_box(
     }
 }
 
-/// 0.6.11 (P13): the node's state layer -- the colour of the hover, pressed or focus layer in
+/// 0.6.11 (P13): the node's state layer -- the color of the hover, pressed or focus layer in
 /// force, at the opacity it has faded to -- over its own fill and border, inside its shape (the
 /// rounded or concave corners of the box). Nothing is drawn while no layer shows.
 fn draw_state_layer(
@@ -1376,7 +1376,7 @@ fn draw_own(
             // from `state.text_tint` -- plain dark by default
             // (byte-for-byte the old hardcoded literal), or whatever
             // the text input's `fill` sets.
-            // 0.6.11: with no colour of its own the field paints in its window's scheme.
+            // 0.6.11: with no color of its own the field paints in its window's scheme.
             let scheme = tree.scheme_colors();
             let base = if state.tint_scheme {
                 scheme.text()
@@ -1723,7 +1723,7 @@ fn draw_own(
 
 /// What a path node's shadow is cast by: the shape it paints.
 struct PathSilhouette<'a> {
-    /// The filled path, when the node fills (a colour with alpha, or a gradient).
+    /// The filled path, when the node fills (a color with alpha, or a gradient).
     fill: Option<&'a BezPath>,
     /// The trimmed stroke outline and its width, when the node strokes.
     stroke: Option<(&'a BezPath, f64)>,
@@ -1840,8 +1840,8 @@ fn paint_path_shadow(
 /// How every image and texture is sampled: bilinear, extended by *reflecting*.
 /// The renderer's bilinear sampler (`external_bilinear_sample`) takes its
 /// coordinates after `Pad` has clamped them to the last texel's index, then
-/// moves them half a texel back to find the texel centres, so the last
-/// column and row always blend with their neighbours (a 4x1 red, green, blue,
+/// moves them half a texel back to find the texel centers, so the last
+/// column and row always blend with their neighbors (a 4x1 red, green, blue,
 /// white image ended in a 50/50 mix of white and blue). Reflecting leaves a
 /// coordinate inside the image as it is, so the edge is exact; every image
 /// is drawn only over its own rectangle, so no coordinate is ever outside it.
@@ -2045,7 +2045,7 @@ fn paint_svg_mask(mask: &engine_core::SvgMask, here: Affine, scene: &mut Scene) 
     scene.set_transform(here);
 }
 
-/// Paints one shape's fill or stroke with `paint`. A colour or a gradient
+/// Paints one shape's fill or stroke with `paint`. A color or a gradient
 /// is set as the scene's paint and `draw` fills or strokes with it; a
 /// pattern is drawn in tiles, clipped to `region` (the fill, or the
 /// stroke's outline).
@@ -2118,7 +2118,7 @@ fn paint_svg_shape(
 /// (`Tree::scroll_thumbs`, the geometry hit-testing, dragging and damage read
 /// too, so paint and input can never drift), then the arrow buttons if
 /// `scrollbar_arrows` asks for them. The thumb is painted in `scrollbar_fill`
-/// (or `_hover`, `_drag`), else the default colour, at the opacity its
+/// (or `_hover`, `_drag`), else the default color, at the opacity its
 /// emphasis has (rest, hover or drag, in between while it fades) and how
 /// visible the bar is (`scrollbar_show` `auto_hide`). Uncached (no
 /// `GeometryCache` entry): the thumb's own position changes on every real
@@ -2134,7 +2134,7 @@ fn paint_scrollbars(
         return;
     };
     let (m, bar) = (scroller.metrics(), scroller.bar());
-    // The spec's thumb is the role colour (`on_surface_variant` of the window's scheme),
+    // The spec's thumb is the role color (`on_surface_variant` of the window's scheme),
     // opaque, shown at its opacity; the legacy bar's default carries its own alpha.
     let role = tree.scheme_colors().scrollbar_thumb();
     let default = if scroller.defaults().is_spec() {
@@ -2158,7 +2158,7 @@ fn paint_scrollbars(
     }
 }
 
-/// M95: a legacy (one-axis or list) bar's default thumb is the role colour at 55%
+/// M95: a legacy (one-axis or list) bar's default thumb is the role color at 55%
 /// (0x8C of 255).
 const ONE_AXIS_THUMB_ALPHA: f32 = 140.0 / 255.0;
 
@@ -2178,7 +2178,7 @@ fn fill_scrollbar_thumb(
 
 /// An arrow button's triangle in `rect`, pointing toward the lane's start
 /// (`end` 0) or end (`end` 1) of `axis`: a quarter of the button is padding.
-/// The buttons are minimal: a triangle in the thumb's colour, with no hover
+/// The buttons are minimal: a triangle in the thumb's color, with no hover
 /// state or background of its own.
 fn fill_scrollbar_arrow(
     rect: Rect,
@@ -2306,7 +2306,7 @@ pub struct FrameRenderer {
     images: image_cache::ImageTextureCache,
     // 0.5.1 (#67): the fill-shader passes and their textures.
     shaders: shader_pass::ShaderPasses,
-    /// 0.6.11 (P5): the colour a frame's pixels are cleared to before the scene paints over
+    /// 0.6.11 (P5): the color a frame's pixels are cleared to before the scene paints over
     /// them (transparent by default); a window's `background`.
     backdrop: peniko::Color,
 }
@@ -2328,7 +2328,7 @@ impl FrameRenderer {
         }
     }
 
-    /// 0.6.11 (P5): the colour the frame is cleared to before the scene paints (default
+    /// 0.6.11 (P5): the color the frame is cleared to before the scene paints (default
     /// transparent); returns whether it changed, in which case the whole frame is out of date.
     pub fn set_backdrop(&mut self, color: peniko::Color) -> bool {
         let changed = self.backdrop != color;

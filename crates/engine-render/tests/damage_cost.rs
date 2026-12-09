@@ -64,7 +64,7 @@ fn damage_walk_cost() {
         let runs = 200;
         let start = Instant::now();
         for i in 0..runs {
-            // One node changes colour each frame.
+            // One node changes color each frame.
             tree.get_mut(ids[i % n]).unwrap().paint.background.current =
                 Color::from_rgba8((i % 250) as u8, 9, 9, 255);
             let _ = tracker.damage(&tree, root, w, h, &mut text);

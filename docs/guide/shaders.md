@@ -1,7 +1,7 @@
 # Shaders
 
 *New in 0.5.1.* A node can be painted by your own WGSL: a fractal behind a
-panel, shining text, a colour grade over a picture. You write one function,
+panel, shining text, a color grade over a picture. You write one function,
 give it to a node, and tess_re does the rest. The details of the object and its
 arguments are in the [Shader reference](../reference/shader.md); this page is
 how to use it.

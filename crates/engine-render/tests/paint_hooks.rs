@@ -226,7 +226,7 @@ async fn assert_shadow_lands(name: &str, tree: &Tree, root: NodeId) {
     let frame = Frame::of(tree, root).await;
     assert!(
         close(frame.at(75, 45), rgba(RED), 2),
-        "{name}: the shadow's centre is {:?}",
+        "{name}: the shadow's center is {:?}",
         frame.at(75, 45)
     );
     assert!(

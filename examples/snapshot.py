@@ -4,7 +4,7 @@
 `window.snapshot()` renders the window's tree offscreen and returns
 `(rgba, width, height)`; `tess_re.write_png` saves it. Here a small card is
 saved at 1x and 2x to a temporary folder, and one pixel is read back to
-show the colour is the one that was set. Because the same renderer draws a
+show the color is the one that was set. Because the same renderer draws a
 window and its snapshot, the pictures are what the window shows: use it for
 visual regression tests and documentation screenshots.
 
@@ -35,6 +35,6 @@ for name, scale in (("card.png", 1), ("card@2x.png", 2)):
 
 rgba, width, _ = window.snapshot()
 i = (70 * width + 120) * 4
-assert tuple(rgba[i : i + 4]) == PURPLE, "the card's colour is the one that was set"
+assert tuple(rgba[i : i + 4]) == PURPLE, "the card's color is the one that was set"
 print("snapshot.py: wrote", folder)
 print("snapshot.py: exited cleanly")

@@ -247,7 +247,7 @@ fn svg_change(
             // The animation restarts from time 0 with a new document.
             let fresh = engine_core::SvgState::new(document, source, is_text, color, images, fonts);
             let old = std::mem::replace(state, fresh);
-            // A new colour or images keep the animation where it is; a new document starts over.
+            // A new color or images keep the animation where it is; a new document starts over.
             if keep_time && old.source == state.source {
                 state.keep_time_of(old);
             }

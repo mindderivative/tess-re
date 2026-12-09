@@ -29,7 +29,7 @@ field = window.create("text_input", placeholder="Search", width=240)
 `create` makes a **detached** node: attach it with `add_child` or
 `insert_child`. Until it's attached, it's freed once no handle points into it
 (see [Lifetime](node.md#lifetime)). A text's and a text input's `fill` have no value of their own until set:
-the window's [colour scheme](../guide/painting.md#colour-scheme-0611) gives them `on_surface` (`#1D1B20` in the
+the window's [color scheme](../guide/painting.md#color-scheme-0611) gives them `on_surface` (`#1D1B20` in the
 light scheme, `#E6E0E9` in the dark one); every other color defaults to transparent.
 
 ### Building many nodes (0.5.10)
@@ -123,7 +123,7 @@ Every node.
 | `left`, `top`, `right`, `bottom` | (0.5.7) An inset from that edge of the parent: a number, a percentage, or `"auto"`/`None`. On an absolute node with both edges of an axis set and that side's size `auto`, the node is stretched between them. See [Absolute positioning](../guide/nodes-and-layout.md#absolute-positioning) |
 | `inset` | (0.5.7) All four insets at once; reads back as one value, or `(top, right, bottom, left)` when they differ |
 | `anchor` | (0.5.7) A node of the same window to place this node against, or `None` (the default). While set the node is absolute and the tree places it after each layout. See [Anchored layout](../guide/nodes-and-layout.md#anchored-layout) |
-| `placement` | (0.5.7) With an `anchor`: `"below"` (default), `"above"`, `"start"`, `"end"`, or a point of the anchor to centre on: `"top_start"`, `"top_end"`, `"bottom_start"`, `"bottom_end"`, `"center"`. Reads back `None` with no anchor |
+| `placement` | (0.5.7) With an `anchor`: `"below"` (default), `"above"`, `"start"`, `"end"`, or a point of the anchor to center on: `"top_start"`, `"top_end"`, `"bottom_start"`, `"bottom_end"`, `"center"`. Reads back `None` with no anchor |
 | `offset` | (0.5.7) With an `anchor`: `(dx, dy)` moves the point the node attaches to, in the anchor's own coordinates |
 
 ## Flex layout
@@ -202,13 +202,13 @@ and the engine draws them over the node's own fill and border (and text, image o
 clipped to its shape (`corner_radius`, `corner_radii`, `corner_style`), and fades them in and out. Nothing runs in
 Python per frame, and a node with none set draws as before. The defaults are the Tesserae UX spec's (State Layers,
 ADR-0009: hover 8 %, pressed 10 %, focus 10 %, fade `short2` = 100 ms on the `standard` easing); the engine paints
-no colour of its own, so say the colour and its alpha, which *is* the layer's opacity.
+no color of its own, so say the color and its alpha, which *is* the layer's opacity.
 
 | Property | Type | Default | Unit | Example |
 | --- | --- | --- | --- | --- |
-| `hover_layer` | colour `(r, g, b, a)` or `None` | `None`: no hover layer | alpha 0-255 is the opacity | `button.set(hover_layer=(29, 27, 32, 20))` (`on_surface` at 8 %) |
-| `pressed_layer` | colour or `None` | `None` | alpha 0-255 | `button.set(pressed_layer=(29, 27, 32, 26))` (10 %) |
-| `focus_layer` | colour or `None` | `None` | alpha 0-255 | `button.set(focus_layer=(29, 27, 32, 26))` (10 %) |
+| `hover_layer` | color `(r, g, b, a)` or `None` | `None`: no hover layer | alpha 0-255 is the opacity | `button.set(hover_layer=(29, 27, 32, 20))` (`on_surface` at 8 %) |
+| `pressed_layer` | color or `None` | `None` | alpha 0-255 | `button.set(pressed_layer=(29, 27, 32, 26))` (10 %) |
+| `focus_layer` | color or `None` | `None` | alpha 0-255 | `button.set(focus_layer=(29, 27, 32, 26))` (10 %) |
 | `focus_layer_any_modality` | `bool` | `False`: `focus_layer` shows only for keyboard (or assistive-technology) focus | | `field.set(focus_layer_any_modality=True)` |
 | `state_layer_ms` | number `0`..one hour, or `None` | `100` (`None` resets): fade in and out, `0` is at once | milliseconds | `button.set(state_layer_ms=150)` |
 | `state_layer_easing` | preset name or cubic bezier `(x1, y1, x2, y2)`, or `None` | `"standard"` (`None` resets) | see [Easings](#scrollbar-and-scroll-feel-0611) | `button.set(state_layer_easing="linear")` |
@@ -223,12 +223,12 @@ button = window.create("box", fill=(231, 224, 236, 255), corner_radius=20, focus
                        focus_layer=(*ON_SURFACE, 26))
 ```
 
-- **Which layer shows.** One at a time, by the spec's precedence: pressed, then focus, then hover (a state with no colour
-  set passes to the next). The layer changes by fading the drawn colour (alpha, and the colour if two layers differ)
+- **Which layer shows.** One at a time, by the spec's precedence: pressed, then focus, then hover (a state with no color
+  set passes to the next). The layer changes by fading the drawn color (alpha, and the color if two layers differ)
   from what shows now to the new target over `state_layer_ms`, on `state_layer_easing` (or the entered state's own, below); a change in mid-fade starts from
-  where it is. The result colour of a pixel is `fill * (1 - a) + layer * a`.
+  where it is. The result color of a pixel is `fill * (1 - a) + layer * a`.
 - **Per-state timings (0.6.12).** The UX spec's fades differ by state (State Layers: hover layer fade 15 ms linear;
-  press fade-in 105 ms; release fade-out 375 ms linear; the Motion note's `short3`, 150 ms `standard`, for a colour
+  press fade-in 105 ms; release fade-out 375 ms linear; the Motion note's `short3`, 150 ms `standard`, for a color
   change of a control state), so each state may override the shared pair with `hover_layer_ms`, `pressed_layer_ms`,
   `focus_layer_ms` and `hover_layer_easing`, `pressed_layer_easing`, `focus_layer_easing`; `None` (the default) means
   `state_layer_ms` / `state_layer_easing`, so nothing changes unless one is set. **Which state's timing a fade uses:**
@@ -236,7 +236,7 @@ button = window.create("box", fill=(231, 224, 236, 255), corner_radius=20, focus
   (hover to pressed takes `pressed_layer_ms`; pressed back to hover takes `hover_layer_ms`); the state being *left*
   decides a fade out to nothing (the pointer leaving a hovered node fades out over `hover_layer_ms`; releasing a
   press that is no longer hovered fades out over `pressed_layer_ms`). A change in mid-fade starts from where the
-  colour is, with the timing of the state it heads for. Reduced motion stays instant whatever is set. Values are
+  color is, with the timing of the state it heads for. Reduced motion stays instant whatever is set. Values are
   checked as `state_layer_ms` is (`ValueError` for a negative, non-finite, boolean or over-an-hour number, or a bad
   easing). The spec's values, as a recipe: `hover_layer_ms=15, hover_layer_easing="linear", pressed_layer_ms=105,
   focus_layer_ms=150`.
@@ -255,7 +255,7 @@ button = window.create("box", fill=(231, 224, 236, 255), corner_radius=20, focus
 - **Reduced motion** (`Window.set(reduced_motion=...)`, default the OS): the layer is there in the next frame, with no fade.
 - **Not covered:** the spec's *dragged* layer (16 %) has no engine state to follow (the engine's only drag is a
   scrollbar thumb), and the ripple stays an app recipe (`examples/ripple.py`).
-- `get` returns what was set (`None`, the defaults for the rest); a bad colour, a negative or non-numeric duration or an
+- `get` returns what was set (`None`, the defaults for the rest); a bad color, a negative or non-numeric duration or an
   unknown easing raises `ValueError` and changes nothing. They are plain node properties, so `create()` and
   `set_defaults` take them like any other.
 ## Outline and focus ring (0.6.11)
@@ -270,7 +270,7 @@ box; a shadow with a spread cannot leave a transparent gap; the outline does bot
 | `outline_width` | Pixels, `>= 0`: the ring's thickness. `0` is no outline | `0` |
 | `outline_offset` | Pixels, any sign: the gap between the border box and the ring's inner edge. Negative draws the ring inside the box (the "inward" ring: `outline_offset=-3` with `outline_width=3` hugs the inside of the edge) | `0` |
 | `outline_color` | `(r, g, b, a)` or `None`: `None` is the window scheme's role `secondary` (`Window(scheme=...)`, `scheme_colors`), so an unthemed ring is the specification's | `None` |
-| `outline_gap_color` | `(r, g, b, a)` or `None`: fills the gap between the box and the ring (for a ring on a patterned background, say the surface colour); `None` leaves the gap transparent. Ignored when `outline_offset <= 0` | `None` |
+| `outline_gap_color` | `(r, g, b, a)` or `None`: fills the gap between the box and the ring (for a ring on a patterned background, say the surface color); `None` leaves the gap transparent. Ignored when `outline_offset <= 0` | `None` |
 | `outline_radius` | Pixels `>= 0` or `None`: the corner radius of the ring's **inner** edge (the outer edge is that plus `outline_width`). `None` follows the node: its `corner_radius` (or each of `corner_radii`) plus `outline_offset`, so the ring stays concentric with the box | `None` |
 | `focus_outline_width`, `focus_outline_offset`, `focus_outline_color`, `focus_outline_gap_color`, `focus_outline_radius` | The same five, shown **instead of** the `outline_*` ones while the node has keyboard focus that is visible. A `focus_outline_width` of `0` leaves the `outline_*` ring in force, focused or not | `0`, `0`, `None`, `None`, `None` |
 
@@ -278,7 +278,7 @@ box; a shadow with a spread cannot leave a transparent gap; the outline does bot
 # The spec's focus ring: 3 px, 2 px off the control, role `secondary`, shown for keyboard focus only.
 button = window.create("box", width=120, height=40, fill=fill, corner_radius=8, focusable=True,
                         focus_outline_width=3, focus_outline_offset=2)
-# A ring that is always there, 1 px inside the edge, in an own colour, over a surface-coloured gap.
+# A ring that is always there, 1 px inside the edge, in an own color, over a surface-colored gap.
 tag.set(outline_width=2, outline_offset=1, outline_color=(0x67, 0x50, 0xA4, 255),
         outline_gap_color=(0xFE, 0xF7, 0xFF, 255))
 ```
@@ -349,7 +349,7 @@ before the shift. Point placements (`top_start`, ..., `center`) never flip or sh
 window.set(layer_viewport_margin=8)                     # the UX spec's design choice, set once
 window.show_layer(menu, anchor=button)                  # keeps 8 px from every window edge
 window.show_layer(tip, anchor=icon, placement="above",
-                  flip_threshold=4, align="center")     # centred on the icon, flips with 4 px to spare
+                  flip_threshold=4, align="center")     # centered on the icon, flips with 4 px to spare
 menu.set(layer_viewport_margin=(8, 8, 16, 8))           # more room above a bottom bar
 ```
 
@@ -364,7 +364,7 @@ On `text` and `text_input` unless noted.
 | `font_weight` | 1–1000 |
 | `font_size` | Pixels (also on a terminal) |
 | `line_height` | A multiple of the font size, or `None` for the font's own (`text`; and `text_input` since 0.6.11) |
-| `fill` | The glyph colour, `(r, g, b, a)` or a `Gradient`. (0.6.11) `None` (the default for a node that was never given one) is the scheme's `on_surface`: `#1D1B20` light, `#E6E0E9` dark, resolved at paint time, so a window that switches scheme repaints it. `get("fill")` reads back the colour in force (the scheme's, until set). A fill you set is never changed by the scheme |
+| `fill` | The glyph color, `(r, g, b, a)` or a `Gradient`. (0.6.11) `None` (the default for a node that was never given one) is the scheme's `on_surface`: `#1D1B20` light, `#E6E0E9` dark, resolved at paint time, so a window that switches scheme repaints it. `get("fill")` reads back the color in force (the scheme's, until set). A fill you set is never changed by the scheme |
 | `text_align` | `"start"`, `"center"`, or `"end"` (`text` only) |
 | `font_style` | `"normal"` or `"italic"` — slanted when the family has no italic face (`text` only) |
 | `letter_spacing` | Extra pixels after each character, default `0` (`text`; and `text_input` since 0.6.11) |
@@ -374,8 +374,8 @@ On `text` and `text_input` unless noted.
 | `overflow` | `"clip"` cuts text past the box or the line limit; `"ellipsis"` ends each cut line with "…". On a text input (0.6.6) it is for a single-line one, and takes `"scroll"` too: see [Text input](#text-input) |
 | `spans` | (0.5.4) `[(start, end, style), ...]`: UTF-8 byte ranges styled with a dict of `color`, `weight`, `italic`, `underline`, `strikethrough`, `font_size`, `font_family`, `link` (`text` only; later spans win where they overlap) |
 | `selectable` | (0.5.4) `True` lets a press and drag select the text and Copy take it (`text` only; default `False`) |
-| `selection_fill` | (0.6.12 on `text`; a `text_input` had it from 0.5.6) The highlight behind selected text, `(r, g, b, a)`. Default `None`: the scheme's `primary` at 30% alpha while the text has no `fill` of its own, else the text colour at 30% (the UX note "Text Selection": `primary` at 30%). Example: `label.set(selection_fill=(103, 80, 164, 77))` |
-| `selection_foreground` | (0.6.12) The colour of the glyphs inside the selection, `(r, g, b, a)`. Default `None`: each glyph keeps its own colour (the UX note "Text Selection": selected text keeps its own colour). A glyph is selected when its middle is inside the highlight; underline and strikethrough of a span keep the span's colour. Example: `field.set(selection_foreground=(255, 255, 255, 255))` |
+| `selection_fill` | (0.6.12 on `text`; a `text_input` had it from 0.5.6) The highlight behind selected text, `(r, g, b, a)`. Default `None`: the scheme's `primary` at 30% alpha while the text has no `fill` of its own, else the text color at 30% (the UX note "Text Selection": `primary` at 30%). Example: `label.set(selection_fill=(103, 80, 164, 77))` |
+| `selection_foreground` | (0.6.12) The color of the glyphs inside the selection, `(r, g, b, a)`. Default `None`: each glyph keeps its own color (the UX note "Text Selection": selected text keeps its own color). A glyph is selected when its middle is inside the highlight; underline and strikethrough of a span keep the span's color. Example: `field.set(selection_foreground=(255, 255, 255, 255))` |
 | `selection_radius` | (0.6.12) The corner radius of the highlight in pixels, a number from `0`. Default `0`: square, as before (the UX note "Text Selection" gives `shape.none`). One rectangle per selected line, each rounded on its own and never by more than half its shorter side. Example: `label.set(selection_radius=4)` |
 | `fill` | The glyph color (animatable) |
 
@@ -427,8 +427,8 @@ painted.
 | `scrollbar_show` and the other `scrollbar_*` | (0.6.13) A multiline input's own scrollbar. **Off by default:** `scrollbar_show` is `"never"`; `"overflow"` shows it while the text is taller (or, with no word wrap, wider) than the box, `"always"` and `"auto_hide"` as for a scroll view. It is the scroll view's spec bar (8 px thumb, 12 px hit strip, 2 px margin, 32 px minimum, 70/80/100 % opacity, page lane click), over the shaped text and the padding as content: a drag, a lane click, the arrows (`scrollbar_arrows`) and the page repeat move the input's own scroll, the caret-follow moves the thumb, and the caret and the text selection are untouched by a press on the bar. **A vertical bar** always; **a horizontal one** too when the lines are not wrapped (`wrap` other than `"word"`). The bar draws over the input's edge and reserves no space: pad the input on that side if the text must not run under it. Taken: every `scrollbar_*` except `_gutter` and `_gutter_reserve`, and `wheel_notch`, `page_fraction`, `page_repeat_delay_ms`, `page_repeat_ms`; not the key, smooth-scroll, snap, fling and edge ones (`ValueError`). The keys stay the caret's. **The wheel** scrolls the input while its bar is on (the notch is `wheel_notch`), passes on at the ends; with the bar off it is not the input's, as before. A single-line input takes and keeps the properties and shows no bar, so the order `multiline` and the bar are set in does not matter. With the bar on, the scroll follows the caret by the shaped text even without a `wrap`, so the thumb and the range are exact (see [Long lines](../guide/text.md#long-lines-in-a-text-input-066)). Example: `note.set(scrollbar_show="overflow", padding_right=12)` |
 
 Plus the colors on [Paint, Paths, and Animation](paint.md#text-inputs-scroll-views-and-terminals). (0.6.11) A
-text input's `fill` is its text colour, and until it is set the window's
-[colour scheme](../guide/painting.md#colour-scheme-0611) decides it, with the placeholder, caret and selection:
+text input's `fill` is its text color, and until it is set the window's
+[color scheme](../guide/painting.md#color-scheme-0611) decides it, with the placeholder, caret and selection:
 `on_surface`, `on_surface_variant` and `primary`. `set(fill=None)` gives a set fill back to the
 scheme.
 
@@ -460,30 +460,30 @@ scheme.
 Every aspect of a scrollbar, and of how a scroll view feels, is a property of a `scroll_view` **and** of a
 `virtual_list`: one implementation of the geometry, hit-testing, hover, drag and fade serves both (a list's bar used
 to be fixed). The tree draws what you set; nothing is a callback. Each takes a value of the type below, or `None` for
-the default, and `get` reads the value in force (a colour or a side reads what was set, `None`: the default). Set one on
+the default, and `get` reads the value in force (a color or a side reads what was set, `None`: the default). Set one on
 a node, or on a family of nodes from your own defaults table: every property is per node.
 
 The defaults are the Tesserae UX note "Scrollbar and Scroll Container" for a `"both"` view. A `"vertical"` or
 `"horizontal"` view and a virtual list keep the scrollbar they had before (the *one axis / list* column) so nothing
 changes for them unless you set a property. A durations column is milliseconds; a number of pixels is a layout pixel.
 
-**Measures and colours**
+**Measures and colors**
 
 | Property | Type | Default, `"both"` | Default, one axis / list | Meaning, example |
 | --- | --- | --- | --- | --- |
-| `scrollbar_fill` | colour `(r, g, b, a)` | `#CAC4D0` opaque (the role `on_surface_variant`) | `#CAC4D0` at 55% | The thumb's colour; its own alpha is multiplied by the opacity below. `scrollbar_fill=(202, 196, 208, 255)` |
-| `scrollbar_fill_hover` | colour | = `scrollbar_fill` | = `scrollbar_fill` | The colour with the pointer in the hit area (fades from the rest colour). `scrollbar_fill_hover=(255, 255, 255, 255)` |
-| `scrollbar_fill_drag` | colour | = `scrollbar_fill` | = `scrollbar_fill` | The colour while the thumb is dragged. `scrollbar_fill_drag=(103, 80, 164, 255)` |
+| `scrollbar_fill` | color `(r, g, b, a)` | `#CAC4D0` opaque (the role `on_surface_variant`) | `#CAC4D0` at 55% | The thumb's color; its own alpha is multiplied by the opacity below. `scrollbar_fill=(202, 196, 208, 255)` |
+| `scrollbar_fill_hover` | color | = `scrollbar_fill` | = `scrollbar_fill` | The color with the pointer in the hit area (fades from the rest color). `scrollbar_fill_hover=(255, 255, 255, 255)` |
+| `scrollbar_fill_drag` | color | = `scrollbar_fill` | = `scrollbar_fill` | The color while the thumb is dragged. `scrollbar_fill_drag=(103, 80, 164, 255)` |
 | `scrollbar_width` | px, ≥ 0 | 8 | 4 | The thumb's thickness, across its axis. `scrollbar_width=6` |
 | `scrollbar_radius` | px, ≥ 0 | 4 (a pill, the thickness ÷ 2) | 2 | The thumb's and the track's corner radius. `scrollbar_radius=0` is square |
-| `scrollbar_hit_width` | px, ≥ 0 | 12 | the thickness plus 12 | The pointer strip across the axis, centred on the thumb: a press in it grabs the thumb, one along the lane outside the thumb is a lane click. `scrollbar_hit_width=24` |
+| `scrollbar_hit_width` | px, ≥ 0 | 12 | the thickness plus 12 | The pointer strip across the axis, centered on the thumb: a press in it grabs the thumb, one along the lane outside the thumb is a lane click. `scrollbar_hit_width=24` |
 | `scrollbar_margin` | px, ≥ 0 | 2 | 2 | Between the thumb and the view's edge, and the thumb's end and the lane's end. `scrollbar_margin=4` |
 | `scrollbar_min_length` | px, ≥ 0 | 32 | 32 | The shortest the thumb gets along its axis. `scrollbar_min_length=24` |
 | `scrollbar_corner` | px, ≥ 0 | 12 | 0 | How far each lane stops short of the end where the other axis has a bar, so the bars never meet. `scrollbar_corner=0` |
 | `scrollbar_opacity` | 0 to 1 | 0.70 | 1.0 | The thumb's opacity at rest. `scrollbar_opacity=0.5` |
 | `scrollbar_opacity_hover` | 0 to 1 | 0.80 | = rest | …with the pointer in the hit area. `scrollbar_opacity_hover=0.9` |
 | `scrollbar_opacity_drag` | 0 to 1 | 1.0 | = rest | …while dragged. `scrollbar_opacity_drag=1.0` |
-| `scrollbar_track_fill` | colour | `None`: no track (the spec is track-less) | `None` | A track behind the thumb, as long as the lane and as thick as the thumb. `scrollbar_track_fill=(231, 224, 236, 255)` |
+| `scrollbar_track_fill` | color | `None`: no track (the spec is track-less) | `None` | A track behind the thumb, as long as the lane and as thick as the thumb. `scrollbar_track_fill=(231, 224, 236, 255)` |
 | `scrollbar_track_opacity` | 0 to 1 | 1.0 | 1.0 | Multiplies the track fill's alpha; nothing is painted until `scrollbar_track_fill` is set. `scrollbar_track_opacity=0.4` |
 
 **Where, and when it shows**
@@ -492,7 +492,7 @@ changes for them unless you set a property. A durations column is milliseconds; 
 | --- | --- | --- | --- |
 | `scrollbar_side_v` | `"end"`, `"start"`, `"left"`, `"right"` | `"end"` | The edge of the vertical bar. `"end"` and `"start"` follow the layout direction: today every layout is left-to-right, so they are the right and the left edge until a direction property exists (one place resolves them, `BarSide::edge`). `scrollbar_side_v="start"` |
 | `scrollbar_side_h` | `"end"`, `"start"`, `"bottom"`, `"top"` | `"end"` | The edge of the horizontal bar: `"end"` and `"bottom"` are the bottom, `"start"` and `"top"` the top. `scrollbar_side_h="top"` |
-| `scrollbar_show` | `"overflow"`, `"always"`, `"auto_hide"`, `"never"` | `"overflow"` | `"overflow"`: whenever the axis overflows (today's behaviour). `"always"`: also without overflow, then a thumb as long as the lane (nothing to drag; no gutter is reserved). `"auto_hide"`: when it overflows, fading out `scrollbar_hide_delay_ms` after the last scroll, hover or drag, and back in on the next; the faded bar still takes the pointer, so hovering its edge shows it. `"never"`: no bar and no gutter; the view still scrolls. `scrollbar_show="auto_hide"` |
+| `scrollbar_show` | `"overflow"`, `"always"`, `"auto_hide"`, `"never"` | `"overflow"` | `"overflow"`: whenever the axis overflows (today's behavior). `"always"`: also without overflow, then a thumb as long as the lane (nothing to drag; no gutter is reserved). `"auto_hide"`: when it overflows, fading out `scrollbar_hide_delay_ms` after the last scroll, hover or drag, and back in on the next; the faded bar still takes the pointer, so hovering its edge shows it. `"never"`: no bar and no gutter; the view still scrolls. `scrollbar_show="auto_hide"` |
 | `scrollbar_hide_delay_ms` | ms, 0 to an hour | 1000 | How long `"auto_hide"` waits. `scrollbar_hide_delay_ms=1500` |
 | `scrollbar_fade_in_ms` | ms | 100 | The duration of a fade toward more emphasis or visibility (hover, drag, `"auto_hide"` showing). Replaces the engine's fixed 100 ms. `scrollbar_fade_in_ms=150` |
 | `scrollbar_fade_out_ms` | ms | 100 | …toward less (leaving the hit area, `"auto_hide"` hiding). `scrollbar_fade_out_ms=300` |
@@ -505,7 +505,7 @@ changes for them unless you set a property. A durations column is milliseconds; 
 
 | Property | Type | Default | Meaning, example |
 | --- | --- | --- | --- |
-| `scrollbar_arrows` | `"none"`, `"both"` | `"none"` | `"both"`: a square arrow button, as thick as the thumb, at each end of the lane (the lane and so the thumb get 2 × thickness shorter). A press scrolls `scrollbar_arrow_step` and repeats while held (`page_repeat_delay_ms`, `page_repeat_ms`). The arrows are minimal: a triangle in the thumb's colour, with no background, hover state or disabled look. `scrollbar_arrows="both"` |
+| `scrollbar_arrows` | `"none"`, `"both"` | `"none"` | `"both"`: a square arrow button, as thick as the thumb, at each end of the lane (the lane and so the thumb get 2 × thickness shorter). A press scrolls `scrollbar_arrow_step` and repeats while held (`page_repeat_delay_ms`, `page_repeat_ms`). The arrows are minimal: a triangle in the thumb's color, with no background, hover state or disabled look. `scrollbar_arrows="both"` |
 | `scrollbar_arrow_step` | px, ≥ 0 | 40 | What one arrow press scrolls. `scrollbar_arrow_step=20` |
 | `scrollbar_lane_click` | `"page"`, `"jump"`, `"none"` | `"page"` (`"both"`), `"none"` (one axis, list: a press beside the thumb has always gone to the content) | What a press on the lane beside the thumb does. `"page"`: one page (`page_fraction` of the viewport) toward it, repeating while held until the thumb reaches the press. `"jump"`: the thumb's middle goes to the press and the press goes on as a drag. `"none"`: nothing. `scrollbar_lane_click="jump"` |
 
@@ -638,7 +638,7 @@ indices). The items say `selected` to assistive technology as the set says, and 
 | `escape_chord_reverse` | (0.6.11) The same, moving focus to the previous focusable node. Default `None` |
 | `text` | Read-only: the visible grid, one line per row, trailing blanks trimmed |
 | `font_family` | (0.6.12) The monospace family, a non-empty `str`. Default the bundled `"Hack Nerd Font Mono"` (`tess_re.MONOSPACE_FONT_FAMILY`). The box follows the new cell width. Example: `term.set(font_family="JetBrains Mono")` after `register_font` |
-| `line_height` | (0.6.12) A multiple of `font_size` for the height of a cell, a positive number, or `None` (default): the font's own line height. The glyphs stay centred in the cell and the box follows. Example: `term.set(line_height=1.3)` |
+| `line_height` | (0.6.12) A multiple of `font_size` for the height of a cell, a positive number, or `None` (default): the font's own line height. The glyphs stay centered in the cell and the box follows. Example: `term.set(line_height=1.3)` |
 | `caret_shape` | (0.6.12) `"block"` (default, as it was), `"bar"` or `"underline"`: how the cursor is drawn. Note a text input's default is `"bar"` |
 | `caret_width` | (0.6.12) The bar's width or the underline's thickness in pixels, from `0`. Default `1.5`; it means nothing to a block. Example: `term.set(caret_shape="bar", caret_width=2)` |
 | `caret_blink` | (0.6.12) Milliseconds between the cursor going off and on, from `0` to an hour, or `None` (default): steady, as it was. A key press or click restarts it so it is solid while you type, and reduced motion keeps it steady (the UX note "Terminal": 530 ms is the spec's blink, and steady with reduced motion). Example: `term.set(caret_blink=530)` |
@@ -646,13 +646,13 @@ indices). The items say `selected` to assistive technology as the set says, and 
 | `bold_weight` | (0.6.12) The weight (1 to 1000) of a bold cell's glyphs. Default `700`, as it was |
 | `dim_opacity` | (0.6.12) The opacity (0 to 1) of a dim cell's glyphs. Default `0.6`, as it was |
 | `underline_offset`, `underline_thickness` | (0.6.12) Where an underline starts, in pixels from the top of its cell, and how thick it is, from `0`. Default `None`: `0.85` of the cell's height and `0.06` of it (at least 1 px), as it was. Example: `term.set(underline_offset=15, underline_thickness=2)` |
-| `selection_foreground`, `selection_radius` | (0.6.12) The colour of the glyphs inside the selection (`None`, default: each cell's own) and the corner radius in pixels of the selection's rectangles, one per row (`0`, default: square). The highlight's colour is `palette["selection"]`; `selection_fill` raises `ValueError` on a terminal |
+| `selection_foreground`, `selection_radius` | (0.6.12) The color of the glyphs inside the selection (`None`, default: each cell's own) and the corner radius in pixels of the selection's rectangles, one per row (`0`, default: square). The highlight's color is `palette["selection"]`; `selection_fill` raises `ValueError` on a terminal |
 | `scrollbar_show` and the other `scrollbar_*` | (0.6.12, UXREQ-006) The history scrollbar. **Off by default:** `scrollbar_show` is `"never"`; `"overflow"` shows it while there is history, `"always"` and `"auto_hide"` as for a scroll view. It is the `both` scroll view's bar (the spec's 8 px thumb, 12 px hit strip, 2 px margin, 32 px minimum, 70/80/100 % opacity, page lane click), over the screen and the history as content: a drag, a lane click, the arrows (`scrollbar_arrows`) and the page repeat move the view through the history, in lines, and the wheel still does too. It draws over the grid's right edge (nothing is reserved, so the box is as wide as before). Taken: every `scrollbar_*` except `_gutter`, `_gutter_reserve`, `_corner` and `_side_h` (one bar, no space reserved), and `page_fraction`, `page_repeat_delay_ms`, `page_repeat_ms`. The wheel, key, smooth-scroll, snap and fling properties and those four raise `ValueError` ("does not apply to a terminal"). Example: `term.set(scrollbar_show="overflow")` |
 
 Plus `font_size` and the `palette` on
 [Paint, Paths, and Animation](paint.md#text-inputs-scroll-views-and-terminals). (0.6.11) The palette's `foreground`,
 `cursor` and `selection` read `None` until set, which is the window's
-[colour scheme](../guide/painting.md#colour-scheme-0611): `on_surface`, `primary` at 50% alpha and `primary` at 30% (the selection).
+[color scheme](../guide/painting.md#color-scheme-0611): `on_surface`, `primary` at 50% alpha and `primary` at 30% (the selection).
 
 ## Accessibility (0.6.11)
 

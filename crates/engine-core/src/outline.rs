@@ -3,20 +3,20 @@
 //! `stroke_color` and `stroke_width` draw inside the box, and a shadow with a spread
 //! cannot leave a transparent gap, so neither makes the focus ring of the UX
 //! specification (3 dp wide, 2 dp outside the control). The outline does: a
-//! width, an offset from the border box and a colour, with an optional fill
+//! width, an offset from the border box and a color, with an optional fill
 //! for the gap. A node has two styles, [`Outlines::always`] and
 //! [`Outlines::focus`]; the second replaces the first while the node has
 //! keyboard focus that is visible (`Tree::outline_of`).
 //!
 //! Nothing here moves layout or hit testing, and nothing is a callback: every
-//! number and colour is a node property.
+//! number and color is a node property.
 
 use peniko::Color;
 
 use crate::{SchemeColors, SchemeRole};
 
-/// The role an outline with no colour of its own takes from its window's scheme:
-/// the focus ring of the UX specification (`Focus Ring`, "Colour: role `secondary`").
+/// The role an outline with no color of its own takes from its window's scheme:
+/// the focus ring of the UX specification (`Focus Ring`, "Color: role `secondary`").
 pub const OUTLINE_ROLE: SchemeRole = SchemeRole::Secondary;
 
 /// One outline, as its properties say it. A `width` of `0` (the default) is none.
@@ -81,7 +81,7 @@ impl Outlines {
     }
 }
 
-/// An outline ready to draw: the style in force, its colour resolved.
+/// An outline ready to draw: the style in force, its color resolved.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Outline {
     pub width: f64,
@@ -137,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn default_colour_is_the_scheme_role() {
+    fn default_color_is_the_scheme_role() {
         let outlines = Outlines {
             always: OutlineStyle {
                 width: 3.0,

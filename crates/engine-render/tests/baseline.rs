@@ -122,7 +122,7 @@ fn grid(cell: f32, animate_all: bool) -> Scene {
 
 fn idle(_: &mut Scene, _: usize, _: &mut WindowRenderer) {}
 
-/// One card's colour changes each frame (the app sets it, as a state change would).
+/// One card's color changes each frame (the app sets it, as a state change would).
 fn one_card_changes(scene: &mut Scene, frame: usize, _: &mut WindowRenderer) {
     let id = scene.focus.unwrap();
     let t = (frame % 255) as u8;
@@ -239,7 +239,7 @@ fn scroll_list() -> Scene {
     );
     tree.add_child(view, content);
     for i in 0..3000 {
-        let colour = if i % 2 == 0 {
+        let color = if i % 2 == 0 {
             CARD
         } else {
             Color::from_rgba8(0x4A, 0x44, 0x58, 0xFF)
@@ -259,7 +259,7 @@ fn scroll_list() -> Scene {
                 },
                 ..Default::default()
             },
-            PaintProperties::new(colour, 4.0, 1.0),
+            PaintProperties::new(color, 4.0, 1.0),
         );
         tree.add_child(content, row);
     }
@@ -442,7 +442,7 @@ fn scenarios() -> Vec<Scenario> {
             name: "one_card_576",
             build: grid_small,
             update: one_card_changes,
-            note: "one card's colour changes (partial redraw)",
+            note: "one card's color changes (partial redraw)",
         },
         Scenario {
             name: "one_card_2304",

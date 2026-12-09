@@ -262,7 +262,7 @@ fn the_shader_is_clipped_to_the_rounded_box() {
     s.frame();
     assert!(
         near(s.at(50, 50), [0, 255, 0, 255], 1),
-        "the centre is shaded"
+        "the center is shaded"
     );
     assert_eq!(
         s.at(21, 21),
@@ -372,7 +372,7 @@ fn solid(rgba: [u8; 4]) -> peniko::ImageData {
 }
 
 impl Scene {
-    /// An image node (a 2x2 solid colour) at (x, y), w x h.
+    /// An image node (a 2x2 solid color) at (x, y), w x h.
     fn image(&mut self, x: f32, y: f32, w: f32, h: f32, rgba: [u8; 4]) -> NodeId {
         let id = self.boxed_of(
             NodeKind::Image(engine_core::ImageState::new(solid(rgba))),
@@ -709,7 +709,7 @@ fn an_effect_over_text_transforms_its_glyphs() {
         line_height: None,
         options: Default::default(),
     });
-    // The glyph colour is white; the effect inverts it to black.
+    // The glyph color is white; the effect inverts it to black.
     node.paint.background = Animated::new(Color::from_rgba8(255, 255, 255, 255));
     node.shader = Some(effect(INVERT_CONTENT));
     s.frame();

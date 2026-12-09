@@ -3,7 +3,7 @@
 //! resolved measures (`scrollbar.rs`), the Python side and the docs all read,
 //! so a property cannot exist in one and not another.
 //!
-//! Every property is a number, a flag, a colour, a named choice or an easing,
+//! Every property is a number, a flag, a color, a named choice or an easing,
 //! never a callback, and `None` (unset) is the default: the Tesserae UX note
 //! "Scrollbar and Scroll Container" (see `Defaults`).
 
@@ -23,8 +23,8 @@ pub const MAX_SPEED: f64 = 1_000_000.0;
 pub enum Kind {
     /// A finite number from `min` to `max`.
     Number { min: f64, max: f64 },
-    /// A colour.
-    Colour,
+    /// A color.
+    Color,
     /// `true` or `false`.
     Flag,
     /// One of these names, by index.
@@ -39,7 +39,7 @@ pub enum Kind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Value {
     Number(f64),
-    Colour(Color),
+    Color(Color),
     Flag(bool),
     /// The index into the property's `Kind::Choice` names.
     Choice(u8),
@@ -54,7 +54,7 @@ impl Kind {
             (Kind::Number { min, max }, Value::Number(n)) => {
                 n.is_finite() && (min..=max).contains(n)
             }
-            (Kind::Colour, Value::Colour(_)) | (Kind::Flag, Value::Flag(_)) => true,
+            (Kind::Color, Value::Color(_)) | (Kind::Flag, Value::Flag(_)) => true,
             (Kind::Choice(names), Value::Choice(i)) => usize::from(*i) < names.len(),
             (Kind::Easing, Value::Easing(_)) => true,
             (Kind::Pair { min, max }, Value::Pair(a, b)) => [a, b]
@@ -192,7 +192,7 @@ impl Arrows {
 pub enum LaneClick {
     /// Scroll one page toward the press, repeating while held.
     Page,
-    /// Put the thumb's centre at the press and carry on dragging.
+    /// Put the thumb's center at the press and carry on dragging.
     Jump,
     /// Nothing: the press goes to what is under the lane.
     None,
@@ -261,10 +261,10 @@ props! {
     Opacity, "scrollbar_opacity", FRACTION;
     OpacityHover, "scrollbar_opacity_hover", FRACTION;
     OpacityDrag, "scrollbar_opacity_drag", FRACTION;
-    Fill, "scrollbar_fill", Kind::Colour;
-    FillHover, "scrollbar_fill_hover", Kind::Colour;
-    FillDrag, "scrollbar_fill_drag", Kind::Colour;
-    TrackFill, "scrollbar_track_fill", Kind::Colour;
+    Fill, "scrollbar_fill", Kind::Color;
+    FillHover, "scrollbar_fill_hover", Kind::Color;
+    FillDrag, "scrollbar_fill_drag", Kind::Color;
+    TrackFill, "scrollbar_track_fill", Kind::Color;
     TrackOpacity, "scrollbar_track_opacity", FRACTION;
     SideV, "scrollbar_side_v", Kind::Choice(&VERTICAL_SIDE_NAMES);
     SideH, "scrollbar_side_h", Kind::Choice(&HORIZONTAL_SIDE_NAMES);
@@ -303,7 +303,7 @@ impl Prop {
     }
 
     /// Whether a terminal's history bar takes the property (0.6.12, UXREQ-006): the bar's
-    /// measures, colours, fades, arrows and lane, and the page and its repeat. Not the gutter,
+    /// measures, colors, fades, arrows and lane, and the page and its repeat. Not the gutter,
     /// the corner and the horizontal side (one bar, over the grid, no space reserved), nor the
     /// wheel, key, smooth-scroll, snap and fling ones (the session scrolls the history in lines).
     pub fn applies_to_terminal(self) -> bool {
@@ -319,7 +319,7 @@ impl Prop {
     }
 
     /// Whether a multiline text input's own bar takes the property (0.6.13): the bar's measures,
-    /// colours, fades, arrows and lane, the page and its repeat, and the wheel's notch. Not the
+    /// colors, fades, arrows and lane, the page and its repeat, and the wheel's notch. Not the
     /// gutter (one bar over the text, no space reserved; the padding is the input's own), nor
     /// the key, smooth-scroll, snap, fling and edge ones (the input's keys are the caret's, and
     /// its scroll is driven by the bar, the wheel and the caret, never eased or snapped).
@@ -383,9 +383,9 @@ impl Overrides {
         }
     }
 
-    pub fn colour(&self, prop: Prop) -> Option<Color> {
+    pub fn color(&self, prop: Prop) -> Option<Color> {
         match self.get(prop) {
-            Some(Value::Colour(c)) => Some(c),
+            Some(Value::Color(c)) => Some(c),
             _ => None,
         }
     }

@@ -1,4 +1,4 @@
-//! 0.5.4 (#112): style spans on a text node -- colour, weight, italic,
+//! 0.5.4 (#112): style spans on a text node -- color, weight, italic,
 //! underline and strikethrough over a range of its text.
 
 mod support;
@@ -80,7 +80,7 @@ fn ink_in(s: &engine_render::Snapshot, x0: u32, x1: u32) -> (usize, usize) {
 }
 
 #[test]
-fn a_colour_span_colours_only_its_range() {
+fn a_color_span_colors_only_its_range() {
     let plain = render("Hello world", vec![]);
     let spanned = render(
         "Hello world",
@@ -96,7 +96,7 @@ fn a_colour_span_colours_only_its_range() {
     let (ink_right, red_right) = ink_in(&spanned, 100, W);
     assert!(
         ink_right > 100 && red_right == 0,
-        "'world' keeps the node's colour"
+        "'world' keeps the node's color"
     );
 }
 
@@ -270,7 +270,7 @@ fn a_selection_paints_a_highlight_behind_its_glyphs_and_damages_the_node() {
     );
     let (device, queue) = pollster::block_on(support::device("selection"));
     let selected = snapshot(&device, &queue, &t, root, W, H, 1.0, 0.0).unwrap();
-    // The highlight is translucent text colour over the whole of 'Hello':
+    // The highlight is translucent text color over the whole of 'Hello':
     // pixels with alpha where the plain frame has none, inside its box.
     let tinted = |s: &engine_render::Snapshot| -> usize {
         (0..H)
@@ -384,7 +384,7 @@ fn a_size_or_family_change_damages_the_text_and_a_link_does_not() {
 }
 
 #[test]
-fn unspanned_text_follows_the_nodes_colour_when_it_changes() {
+fn unspanned_text_follows_the_nodes_color_when_it_changes() {
     use engine_core::Animated;
     let (device, queue) = pollster::block_on(support::device("text spans"));
     let (mut tree, root) = tree(
@@ -394,7 +394,7 @@ fn unspanned_text_follows_the_nodes_colour_when_it_changes() {
             ..span(0, 5)
         }],
     );
-    // The node's own colour is green now; 'world' follows it, 'Hello' stays red.
+    // The node's own color is green now; 'world' follows it, 'Hello' stays red.
     tree.get_mut(root).unwrap().paint.background = Animated::new(Color::from_rgba8(0, 255, 0, 255));
     let s = snapshot(&device, &queue, &tree, root, W, H, 1.0, 0.0).unwrap();
     let green = |x0: u32, x1: u32| {

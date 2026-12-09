@@ -58,7 +58,7 @@ def test_center_and_end_snap_line_the_item_up_with_the_middle_and_the_end():
     window, scroller, _ = strip(snap="center", item=60, count=6)
     wheel(window, scroller, 100)
     settle(window)
-    assert scroller.get("scroll_offset") == pytest.approx(60 + 30 - 50 + 60)    # item 2 centred: 100
+    assert scroller.get("scroll_offset") == pytest.approx(60 + 30 - 50 + 60)    # item 2 centered: 100
     window, scroller, _ = strip(snap="end", item=60, count=6)
     wheel(window, scroller, 100)
     settle(window)
@@ -79,7 +79,7 @@ def test_a_child_can_snap_differently_from_the_view():
     assert items[2].get("snap_align") == "center" and items[0].get("snap_align") is None
     wheel(window, scroller, 190)
     settle(window)
-    assert scroller.get("scroll_offset") == pytest.approx(200)         # centred: 250 - 50
+    assert scroller.get("scroll_offset") == pytest.approx(200)         # centered: 250 - 50
 
 
 def test_more_input_delays_the_settle():

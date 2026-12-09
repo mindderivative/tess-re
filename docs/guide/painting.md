@@ -10,7 +10,7 @@ images, and canvases add their own. Everything here can be set with
 A color is an `(r, g, b, a)` tuple of 0–255 ints, straight (not
 premultiplied) alpha: `(255, 0, 0, 128)` is half-transparent red. Colors
 default to transparent, except a text's and a text input's `fill`, which are
-the window's [colour scheme](#colour-scheme-0611) until you set them. `get`
+the window's [color scheme](#color-scheme-0611) until you set them. `get`
 returns exactly the tuple you set.
 
 ## Boxes: fill, stroke, corners
@@ -71,7 +71,7 @@ Tab to the button and the ring appears in the same frame; click it with the mous
 `focus_visible` of a `focus` event (see [Events and input](events-and-input.md)) applied by the engine, so a toolkit
 sets the three numbers once (on every focusable node it creates, or through its defaults) and runs no code on focus.
 
-- The gap between the box and the ring is transparent; `outline_gap_color` fills it (the surface colour, say).
+- The gap between the box and the ring is transparent; `outline_gap_color` fills it (the surface color, say).
 - `outline_offset` may be negative: the ring then sits inside the box, which is how a control that touches the edge
   of a clipping container keeps a whole ring.
 - The ring is above the node's own paint and its children, and no layout, hit test or accessibility node follows it.
@@ -214,10 +214,10 @@ window really redraws partially (`None` before `App.run()` opens it).
 `window.set(show_damage=True)` (0.4.1) tints each frame's redrawn areas, for
 debugging. See [Window](../reference/window.md).
 
-## Colour scheme (0.6.11)
+## Color scheme (0.6.11)
 
-The few colours the engine draws by itself are not constants: they are roles of the Tesserae UX specification's
-colour table (the Material 3 baseline, seed `#6750A4`), and the window's **scheme** says which of the two baselines,
+The few colors the engine draws by itself are not constants: they are roles of the Tesserae UX specification's
+color table (the Material 3 baseline, seed `#6750A4`), and the window's **scheme** says which of the two baselines,
 `"light"` or `"dark"`, they come from.
 
 ```python
@@ -235,7 +235,7 @@ light while the platform cannot say, and for a window that is not open yet. A wi
 the `App`'s (`App(scheme=...)`, `app.set(scheme=...)`, default `"auto"`); `window.set(scheme=None)` gives a window back
 to the app. A `PopupWindow` follows the app's scheme like any other window: give it its parent's with `scheme=`.
 
-**What the scheme covers** (each only while the node sets no colour of its own):
+**What the scheme covers** (each only while the node sets no color of its own):
 
 | Default | Role | Light | Dark |
 | --- | --- | --- | --- |
@@ -249,22 +249,22 @@ to the app. A `PopupWindow` follows the app's scheme like any other window: give
 | its cursor (no `palette["cursor"]`), at 50% alpha so the glyph under it shows | `primary` | `#6750A4` | `#D0BCFF` |
 | its selection (no `palette["selection"]`) | `primary` at 30% alpha | `#6750A4` | `#D0BCFF` |
 
-**What stays explicit:** a colour you set (`fill`, `placeholder_fill`, `caret_color`, `selection_fill`,
+**What stays explicit:** a color you set (`fill`, `placeholder_fill`, `caret_color`, `selection_fill`,
 `scrollbar_fill`, `palette`) is never changed by the scheme. A text input that has a `fill` of its own keeps the
-older derived defaults (placeholder the text colour at 60%, caret the text colour, selection the text colour at 30%),
-because they follow its colour. The terminal's 16 ANSI colours and its default background (clear, so the node's own
+older derived defaults (placeholder the text color at 60%, caret the text color, selection the text color at 30%),
+because they follow its color. The terminal's 16 ANSI colors and its default background (clear, so the node's own
 fill shows) are the same in both schemes. Everything else the engine paints has no default of its own: boxes, paths,
-strokes, shadows and the window itself are transparent until you set them, so a window has no background colour
+strokes, shadows and the window itself are transparent until you set them, so a window has no background color
 until you give its root a `fill`. Start from `tess_re.scheme_colors(...)` or `window.get("scheme_colors")` (the
 baseline with your overrides): `surface`, `surface_container` and the other roles are there for a toolkit to use.
 
-`set(fill=None)` on a `text` or `text_input` gives a set colour back to the scheme; animating `fill` starts from the
-colour in force. `set(scheme_colors={...})` replaces the window's overrides (`None` or `{}` clears them) and raises
+`set(fill=None)` on a `text` or `text_input` gives a set color back to the scheme; animating `fill` starts from the
+color in force. `set(scheme_colors={...})` replaces the window's overrides (`None` or `{}` clears them) and raises
 `ValueError`, listing the valid role names, for an unknown one; the overrides stay across a change of scheme.
 
 ## State layers (0.6.11)
 
-A toolkit's hover, pressed and keyboard-focus feedback is a translucent overlay in the content colour over the control.
+A toolkit's hover, pressed and keyboard-focus feedback is a translucent overlay in the content color over the control.
 Declare it once and the engine draws and fades it:
 
 ```python
@@ -293,9 +293,9 @@ deadline. From 0.6.12 the same works for a bar, a panel or a menu: `LayerWindow(
 
 The colors Tesserae Engine draws for you all have properties: a text's and a text input's `fill`, a text input's
 `placeholder_fill`, `caret_color`, and `selection_fill`; a scroll view's or virtual list's
-`scrollbar_fill` (and its hover, drag and track colours), `scrollbar_width`, `scrollbar_radius` and the other
+`scrollbar_fill` (and its hover, drag and track colors), `scrollbar_width`, `scrollbar_radius` and the other
 `scrollbar_*` measures; a terminal's `palette`; and their defaults come from the window's
-[colour scheme](#colour-scheme-0611). Hover and
+[color scheme](#color-scheme-0611). Hover and
 press feedback, focus rings, ripples, and disabled styling are yours to draw
 from [events](events-and-input.md) — [Building a Widget](building-a-widget.md)
 shows how.

@@ -4,7 +4,7 @@
 `window.create("svg", svg=<str or bytes>)` parses the document once and draws
 it as one scene: shapes, strokes with dashes, linear and radial gradients,
 group opacity and clip paths. The first card is the document at its own aspect
-ratio; the second is the same document in a wide box (it is fitted, centred,
+ratio; the second is the same document in a wide box (it is fitted, centered,
 never stretched). Text, raster images, masks, filters and patterns inside a
 document are not drawn. See docs/reference/paint.md.
 

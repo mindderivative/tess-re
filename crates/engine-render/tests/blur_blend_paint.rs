@@ -276,7 +276,7 @@ fn something_behind_a_backdrop_blur_damages_it_even_when_it_is_beside_the_box() 
         tracker.damage(&tree, root, SIZE, SIZE, &mut text),
         Damage::None
     );
-    // The bar changes colour: its pixels inside the panel change as the blur
+    // The bar changes color: its pixels inside the panel change as the blur
     // shows them, so the panel's box must be redrawn too.
     tree.get_mut(bar).unwrap().paint.background = Animated::new(YELLOW);
     let Damage::Rects(rects) = tracker.damage(&tree, root, SIZE, SIZE, &mut text) else {

@@ -9,7 +9,7 @@
 //! * a number of milliseconds: `"on_ready"`, but at the latest that long after the window was
 //!   created, whether or not `ready()` was called.
 //!
-//! `background` is the colour every frame is cleared to before the scene paints over it (the
+//! `background` is the color every frame is cleared to before the scene paints over it (the
 //! scene's own fills win); `None` is the window scheme's `surface` role, so a dark app never
 //! shows white. A see-through window (`transparent`) clears to nothing unless `background` is set.
 //!
@@ -220,7 +220,7 @@ impl FirstPresent {
         !self.presented.replace(true)
     }
 
-    /// The colour a frame is cleared to: the window's `background`, else the scheme's `surface`
+    /// The color a frame is cleared to: the window's `background`, else the scheme's `surface`
     /// for a window that shows nothing behind it (a see-through one and a layer surface clear to
     /// nothing, so what is behind them shows).
     pub(crate) fn backdrop(&self, see_through: bool, surface: Color) -> Color {

@@ -286,7 +286,7 @@ mod tests {
     }
 
     #[test]
-    fn a_negative_value_does_not_fuse_with_its_neighbour() {
+    fn a_negative_value_does_not_fuse_with_its_neighbor() {
         let t = PathTemplate::parse("M{x}{y} L{y}{x}").unwrap();
         let data = t.evaluate(&lookup(&[("x", -3.0), ("y", -4.0)])).unwrap();
         assert_eq!(data.0, PathData::from_svg("M-3 -4 L-4 -3").unwrap().0);

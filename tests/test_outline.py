@@ -70,7 +70,7 @@ def test_a_ring_is_drawn_outside_the_box_with_a_transparent_gap():
         assert near(pixel(window, *ring), WHITE), f"ring {ring}"
         assert near(pixel(window, *outside), BACKGROUND), f"outside {outside}"
         assert near(pixel(window, *inside), GREEN), f"box {inside}"
-    # Concentric corner: the box's radius 8 plus the offset 2 is 10; centre (48, 48).
+    # Concentric corner: the box's radius 8 plus the offset 2 is 10; center (48, 48).
     assert near(pixel(window, 35, 35), BACKGROUND), "the ring's outer corner is rounded"
     assert near(pixel(window, 39, 39), WHITE), "on the diagonal the ring is there"
 
@@ -82,12 +82,12 @@ def test_a_gap_color_fills_the_gap():
     assert near(pixel(window, 34, 60), BACKGROUND)
 
 
-def test_a_ring_with_no_colour_is_the_scheme_secondary():
+def test_a_ring_with_no_color_is_the_scheme_secondary():
     for scheme, expected in (("light", SECONDARY_LIGHT), ("dark", SECONDARY_DARK)):
         window, box = window_with_box(outline_width=3, outline_offset=2)
         window.set(scheme=scheme)
         assert near(pixel(window, 36, 60), expected), scheme
-    # Setting the colour back to None goes back to the scheme's.
+    # Setting the color back to None goes back to the scheme's.
     window, box = window_with_box(outline_width=3, outline_offset=2, outline_color=WHITE)
     box.set(outline_color=None)
     assert near(pixel(window, 36, 60), SECONDARY_LIGHT)
@@ -155,7 +155,7 @@ def test_the_focus_style_replaces_the_plain_one_while_shown():
     assert near(pixel(window, 39, 60), BACKGROUND), "and is replaced, not added to"
 
 
-def test_a_focus_ring_without_a_colour_is_the_scheme_secondary():
+def test_a_focus_ring_without_a_color_is_the_scheme_secondary():
     window, box = window_with_box(focus_outline_width=3, focus_outline_offset=2)
     window.simulate("key_down", key="tab")
     assert near(pixel(window, 36, 60), SECONDARY_LIGHT)

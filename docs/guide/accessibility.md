@@ -86,7 +86,7 @@ An unknown name raises `ValueError` listing the valid ones.
 `"status"` is a live region and `"alert"` too: with no `live` set, a status is
 `"polite"` (a reader speaks a change when it is idle) and an alert is
 `"assertive"` (it interrupts). A `live` you set wins. `"option"` is a listbox
-option; a menu's entries stay `"menuitem"`. A role gives no behaviour of its
+option; a menu's entries stay `"menuitem"`. A role gives no behavior of its
 own: a `"spinbutton"` offers increment, decrement and set-value like a
 slider; the others offer what their state implies.
 

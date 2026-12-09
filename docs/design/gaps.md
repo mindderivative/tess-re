@@ -54,7 +54,7 @@ draws its own title bar and corners.
 
 **Risk.** Medium: premultiplied alpha through the whole renderer (the renderer
 draws straight alpha into the target; the persistent-target copy and the
-snapshot path need checking), and compositor behaviour differs per platform.
+snapshot path need checking), and compositor behavior differs per platform.
 
 ## 3. Spring animation
 
@@ -133,11 +133,11 @@ renderer grows it.
 
 ## 8. Wide gamut and HDR output
 
-**Found.** Colours are 8-bit sRGB `(r, g, b, a)` throughout, the surface format is
+**Found.** Colors are 8-bit sRGB `(r, g, b, a)` throughout, the surface format is
 an 8-bit one (#128), and the renderer's gradient interpolation is fixed to sRGB;
-`vello_gpu` has no output colour management.
+`vello_gpu` has no output color management.
 
-**Verdict: decline.** Wide gamut needs a colour-managed pipeline (float colours,
-a `Rgba16Float` surface, and per-platform colour-space declarations), HDR needs
+**Verdict: decline.** Wide gamut needs a color-managed pipeline (float colors,
+a `Rgba16Float` surface, and per-platform color-space declarations), HDR needs
 more, and neither exists in the renderer. Park it until `vello_gpu` supports it;
-the colour API (`(r, g, b, a)` bytes) would need a floating-point sibling first.
+the color API (`(r, g, b, a)` bytes) would need a floating-point sibling first.

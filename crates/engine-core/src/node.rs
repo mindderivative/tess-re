@@ -195,7 +195,7 @@ pub enum CellColor {
 }
 
 /// M95: every color a terminal paints -- the 16 ANSI colors (the rest of
-/// the 256 are the standard cube and grey ramp), the default foreground
+/// the 256 are the standard cube and gray ramp), the default foreground
 /// and background, the cursor, and the selection highlight.
 ///
 /// 0.6.11: the foreground, cursor and selection are `None` until set, and
@@ -269,7 +269,7 @@ impl TerminalPalette {
 
 impl ResolvedPalette {
     /// One of the 256 indexed colors: the palette's 16, then the 6x6x6
-    /// color cube, then the 24-step grey ramp.
+    /// color cube, then the 24-step gray ramp.
     pub fn indexed(&self, index: u8) -> Color {
         if let Some(&color) = self.ansi.get(usize::from(index)) {
             return color;
@@ -389,7 +389,7 @@ pub struct TerminalState {
     /// The chord that leaves it backward; `None` (the default) has none.
     pub escape_chord_reverse: Option<crate::KeyChord>,
     /// 0.6.12 (P8): a multiple of `font_size` for the height of a cell; `None` (the default) is
-    /// the font's own line height. The glyphs stay centred in the taller or shorter cell.
+    /// the font's own line height. The glyphs stay centered in the taller or shorter cell.
     pub line_height: Option<f32>,
     /// 0.6.12 (P8): how the cursor is drawn: a box over the cell (the default, as it was), a bar
     /// at its left edge, or a line under it.
@@ -414,7 +414,7 @@ pub struct TerminalState {
     /// 0.6.12 (P8): an underline's thickness in pixels; `None` (the default) is `0.06` of the
     /// cell's height, at least a pixel, as it was.
     pub underline_thickness: Option<f32>,
-    /// 0.6.12 (P8): the colour of the glyphs inside the selection; `None` keeps each cell's own.
+    /// 0.6.12 (P8): the color of the glyphs inside the selection; `None` keeps each cell's own.
     pub selection_foreground: Option<Color>,
     /// 0.6.12 (P8): the corner radius of the selection's rectangles (one per row), in pixels.
     pub selection_radius: f32,
@@ -799,9 +799,9 @@ pub struct TextFieldState {
     /// M20 Phase 2 (§7.1, §7.3): the field's own real text/caret/
     /// selection-highlight color, while `tint_scheme` is `false`.
     pub text_tint: Animated<Color>,
-    /// 0.6.11: `true` while the field has no colour of its own: the
+    /// 0.6.11: `true` while the field has no color of its own: the
     /// window's scheme then decides it at paint time, and `text_tint` is not
-    /// read. `false` from [`TextFieldState::new`] (a field made with a colour has
+    /// read. `false` from [`TextFieldState::new`] (a field made with a color has
     /// one, so writing `text_tint` is explicit); `Window.create` makes a field with
     /// `true`, and `fill` clears it. The text is the role `on_surface`; with no `placeholder_fill`,
     /// `caret_color` or `selection_fill` of its own, the placeholder is
@@ -960,7 +960,7 @@ pub struct TextFieldState {
     /// `primary` at 30% while `tint_scheme`, else `text_tint` at 30%
     /// alpha.
     pub selection_fill: Option<Color>,
-    /// 0.6.12 (P8): the colour of the selected glyphs; `None` keeps each glyph's own colour.
+    /// 0.6.12 (P8): the color of the selected glyphs; `None` keeps each glyph's own color.
     pub selection_foreground: Option<Color>,
     /// 0.6.12 (P8): the corner radius of the highlight, in pixels (one rectangle per line);
     /// `0` is square.
@@ -1156,13 +1156,13 @@ impl CaretShape {
 }
 
 /// 0.6.17: one styled byte range of a text input's content (`style_spans`): what a code editor
-/// asks of a token beyond a colour -- bold, italic, an underline. Shaped in the same layout as
+/// asks of a token beyond a color -- bold, italic, an underline. Shaped in the same layout as
 /// the text, so a bold range's wider advances move the caret, the selection and the hit-test
 /// with it. An out-of-range or mid-character range is skipped when painting.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FieldSpan {
     pub range: std::ops::Range<usize>,
-    /// The glyph colour; wins over `syntax_spans` where they overlap.
+    /// The glyph color; wins over `syntax_spans` where they overlap.
     pub color: Option<Color>,
     /// An OpenType weight (`100.0..=900.0`).
     pub weight: Option<f32>,
@@ -1175,7 +1175,7 @@ pub struct FieldSpan {
 /// 0.6.17: a text input's code-editor hooks, all off by default (see `TextFieldState::editor`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EditorHooks {
-    /// Styled byte ranges, composed with `syntax_spans` (a colour here wins).
+    /// Styled byte ranges, composed with `syntax_spans` (a color here wins).
     pub style_spans: Vec<FieldSpan>,
     /// The fill behind the whole logical line the caret is on, while the field has the focus.
     pub current_line_fill: Option<Color>,
@@ -1183,7 +1183,7 @@ pub struct EditorHooks {
     pub line_fills: Vec<(usize, Color)>,
     /// What a folded range shows in place of its text; `None` is "\u{22EF}".
     pub fold_marker: Option<String>,
-    /// The colour of that marker; `None` is the text's.
+    /// The color of that marker; `None` is the text's.
     pub fold_marker_color: Option<Color>,
 }
 
@@ -1353,7 +1353,7 @@ impl TextFieldState {
             .and_then(|h| h.fold_marker.as_deref())
     }
 
-    /// 0.6.17: the `fold_marker_color` set, `None` for the text's colour.
+    /// 0.6.17: the `fold_marker_color` set, `None` for the text's color.
     pub fn fold_marker_color(&self) -> Option<Color> {
         self.editor.as_deref().and_then(|h| h.fold_marker_color)
     }
@@ -1794,9 +1794,9 @@ pub struct TextOptions {
     /// layout: see `same_layout`.
     pub vertical_align: VerticalAlign,
     /// 0.6.12 (P8): the highlight behind selected text; `None` is the scheme's `primary` at 30%
-    /// while the text has no `fill` of its own, else the text colour at 30%. Paint, not layout.
+    /// while the text has no `fill` of its own, else the text color at 30%. Paint, not layout.
     pub selection_fill: Option<Color>,
-    /// 0.6.12 (P8): the colour of the selected glyphs; `None` keeps each glyph's own colour.
+    /// 0.6.12 (P8): the color of the selected glyphs; `None` keeps each glyph's own color.
     pub selection_foreground: Option<Color>,
     /// 0.6.12 (P8): the corner radius of the highlight, in pixels (one rectangle per line);
     /// `0` is square.
@@ -1804,7 +1804,7 @@ pub struct TextOptions {
 }
 
 /// 0.6.11 (P3): where text sits in the vertical room its node's content box
-/// leaves it: at the top, centred, or at the bottom.
+/// leaves it: at the top, centered, or at the bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VerticalAlign {
     Start,
@@ -1878,7 +1878,7 @@ impl TextOptions {
 pub struct TextSpan {
     pub start: usize,
     pub end: usize,
-    /// The glyph colour.
+    /// The glyph color.
     pub color: Option<Color>,
     /// An OpenType weight (`100.0..=950.0`).
     pub weight: Option<f32>,
@@ -1892,7 +1892,7 @@ pub struct TextSpan {
     /// 0.5.4 (#131): the font family for this range.
     pub font_family: Option<String>,
     /// 0.5.4 (#131): makes the range a link: a click on it fires a `link`
-    /// event carrying this string. It adds no styling of its own: colour and
+    /// event carrying this string. It adds no styling of its own: color and
     /// underline it with the other fields.
     pub link: Option<String>,
 }
@@ -2010,7 +2010,7 @@ pub struct NodeTransform {
     pub scale: Animated<f64>,
     pub rotation_deg: Animated<f64>,
     /// The point scale and rotation turn about, as fractions of the box
-    /// (`(0.5, 0.5)`, the centre, by default). Not animated.
+    /// (`(0.5, 0.5)`, the center, by default). Not animated.
     pub origin: (f64, f64),
 }
 
@@ -2082,7 +2082,7 @@ impl Interpolate for Shadows {
 /// own coordinates (so it follows the node's transform).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mask {
-    /// The circle inscribed in the node's box, centred; an ellipse if the box
+    /// The circle inscribed in the node's box, centered; an ellipse if the box
     /// is not square would be a different shape, so this one stays round.
     Circle,
     /// The box with these corner radii (top-left, top-right, bottom-right,
@@ -2100,10 +2100,10 @@ pub struct PaintProperties {
     /// 0.5.6 (#164): the shape the node and its subtree are clipped to.
     /// Boxed, so a node without one pays a pointer.
     pub mask: Option<Box<Mask>>,
-    /// 0.6.11: a text node's glyph colour is the window's scheme (`on_surface`),
+    /// 0.6.11: a text node's glyph color is the window's scheme (`on_surface`),
     /// resolved at paint time, while this is `true`; `background` is then not
     /// read. Cleared when the node is given a `fill`. `false` from
-    /// [`PaintProperties::new`]: a node made with a colour has one.
+    /// [`PaintProperties::new`]: a node made with a color has one.
     pub scheme_fill: bool,
     pub background: Animated<Color>,
     pub corner_radius: Animated<f64>,
@@ -2165,8 +2165,8 @@ pub struct PaintProperties {
     /// spilling out. Not `Animated`: nothing needs a *smooth
     /// transition* into/out of clipping, only a static per-node choice.
     pub clip_children: bool,
-    /// 0.5.4 (#109): a gradient painted in place of `background`'s colour,
-    /// which stays what a fill set back to a colour starts from. Boxed: most
+    /// 0.5.4 (#109): a gradient painted in place of `background`'s color,
+    /// which stays what a fill set back to a color starts from. Boxed: most
     /// nodes have none.
     pub gradient: Option<Box<Animated<crate::Gradient>>>,
     /// 0.5.4 (#129): a gradient painted in place of `border_color`, over the

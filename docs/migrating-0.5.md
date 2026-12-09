@@ -147,7 +147,7 @@ reference and `examples/custom_titlebar.py` for all of it in one window.
 
 - `add_child` of a new child is now constant time in the sibling count (it walked the child list three times: 10.9 µs a call at 20,000 siblings, now 0.12).
 - On X11 and macOS an occluded window no longer draws until it shows again
-  (`pause_when_occluded=False` restores the old behaviour).
+  (`pause_when_occluded=False` restores the old behavior).
 - On Wayland a window that is not shown no longer runs frames, so while every window is hidden timers and
   `call_soon` work wait for one to be shown (with one visible they run as before).
 
@@ -255,7 +255,7 @@ results per compositor.
 ### Added
 
 - Text that fits its content: `width="fit-content"` and `height="fit-content"` on a text node
-  make it the size of its text, so a label in a box that centres its children is one line, and an
+  make it the size of its text, so a label in a box that centers its children is one line, and an
   effect shader over padded text covers it. See
   [Sizing text to its content](guide/text.md#sizing-text-to-its-content).
 - Insets: `left`, `top`, `right`, `bottom` and `inset` on a node (`x` and `y` are `left` and `top`).
@@ -271,8 +271,8 @@ results per compositor.
   corner placements `top_start`, `top_end`, `bottom_start`, `bottom_end` and `center`, an `offset`
   and `flip=False`. See [Anchored layout](guide/nodes-and-layout.md#anchored-layout) and
   [Layers](guide/layers.md).
-- Bitmap colour emoji (the CBDT format most Linux distributions install, and macOS's `sbix`) now
-  draw in colour with `set_system_fonts(True)`; they drew nothing before. `sbix` is the same code
+- Bitmap color emoji (the CBDT format most Linux distributions install, and macOS's `sbix`) now
+  draw in color with `set_system_fonts(True)`; they drew nothing before. `sbix` is the same code
   path but has not been checked on a Mac.
 
 ### Fixed
@@ -383,21 +383,21 @@ results per compositor.
   stops paying for them. 50,000 boxes now take about 120 MB (the baseline
   measured about 210 MB). Rust code that builds a node from state by hand
   wraps it: `NodeKind::TextField(Box::new(state))`.
-- **Colours are drawn as specified.** A window rendered into an sRGB surface
+- **Colors are drawn as specified.** A window rendered into an sRGB surface
   format, which is what the driver lists first on Linux and most desktops, so
-  the GPU encoded the renderer's already-encoded colours a second time: a
-  fill of `(103, 80, 164)` showed as `(170, 152, 210)`, and every colour was
+  the GPU encoded the renderer's already-encoded colors a second time: a
+  fill of `(103, 80, 164)` showed as `(170, 152, 210)`, and every color was
   lighter and flatter than asked. The engine now chooses a non-sRGB format
-  where one exists, and colours on screen are the ones you set. If you chose
-  colours by eye against the old output, expect them to look darker and more
+  where one exists, and colors on screen are the ones you set. If you chose
+  colors by eye against the old output, expect them to look darker and more
   saturated now; the numbers you wrote are what you get.
 - **A window can be read as pixels.** `window.snapshot()` returns what it draws
   as RGBA bytes, offscreen and without a display, and `tre.write_png` saves it
   (see [Window](reference/window.md#snapshot)).
 - **Fills can be gradients.** A box's `fill` takes a `tre.Gradient`
-  (`Gradient.linear`, `.radial`, `.sweep`) as well as a colour, and animates
+  (`Gradient.linear`, `.radial`, `.sweep`) as well as a color, and animates
   between compatible ones (see [Gradients](reference/paint.md#gradients)).
-  Nothing changes for a fill set to a colour. A gradient is also accepted by a
+  Nothing changes for a fill set to a color. A gradient is also accepted by a
   path's or text node's `fill`, by `stroke_color` (borders and path strokes) and
   by a canvas painter's `fill_rect`, `fill_circle` and `stroke_path`, each over
   the shape's own bounds.
@@ -425,7 +425,7 @@ results per compositor.
   text selection, links, double and triple click, and Shift+Up/Down, so an app can test
   a link click or a drag selection headlessly; see
   [Testing without a display](reference/events.md#testing-without-a-display).
-- **Colour filters.** `tre.Shader.filter(grayscale=1.0, ...)` is a ready-made
+- **Color filters.** `tre.Shader.filter(grayscale=1.0, ...)` is a ready-made
   effect shader for the CSS filter functions `saturate`, `brightness`, `contrast`,
   `grayscale`, `hue_rotate`, `invert` and `sepia`, applied in the order given; see
   [Shader.filter](reference/shader.md#shaderfilterfilters). Nothing changes for
@@ -437,12 +437,12 @@ results per compositor.
   All are off by default and change nothing for existing nodes.
 - **Text in any language, opt-in.** `tre.set_system_fonts(True)` lets text use
   the machine's installed fonts for the glyphs the bundled fonts lack (CJK,
-  Hebrew, Indic, Thai, colour emoji), and the text guide has a recipe for
+  Hebrew, Indic, Thai, color emoji), and the text guide has a recipe for
   shipping fonts instead (see [Other languages and
   emoji](guide/text.md#other-languages-and-emoji)). It is off by default, so
   nothing changes unless you turn it on.
 - **Rich text and selectable text.** A text node's `spans` style ranges of its
-  content (colour, weight, italic, underline, strikethrough), and
+  content (color, weight, italic, underline, strikethrough), and
   `selectable=True` lets the user select and copy it; see [Rich text and
   selectable text](guide/text.md#rich-text-and-selectable-text). Both are off by
   default. A selectable text claims pointer events over its box; plain text still
@@ -462,7 +462,7 @@ results per compositor.
   `window.get("reduced_motion")` and `get("high_contrast")` read them, and
   `reduced_motion` and `high_contrast` window events report changes; see
   [Window properties](reference/events.md#window-properties). The engine only
-  reports them; honouring them is the app's.
+  reports them; honoring them is the app's.
 - **Frame statistics.** `window.frame_stats()` reports what a window's frames cost
   (stage times, redraw kind, damage, nodes, recent fps and percentiles), and a
   `frame` window event fires per frame; see [frame_stats](reference/window.md#frame_stats).

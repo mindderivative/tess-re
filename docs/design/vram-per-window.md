@@ -1,6 +1,6 @@
 # Why a small window holds about 210 MB of video memory
 
-Research for issue #207, 2026-10-25. The question: a 200 x 100 window draws one coloured box, and
+Research for issue #207, 2026-10-25. The question: a 200 x 100 window draws one colored box, and
 the process holds about 210 MB of VRAM (and 73 MB of GTT) before it does anything else. Why?
 
 **The short answer: tess_re itself uses under 1 MiB for that window. The rest is `wgpu`'s memory
@@ -46,7 +46,7 @@ both the process's memory and `wgpu`'s own allocator report after each:
 | one frame rendered | 195.8 MiB | 0.9 MiB | 256 MiB |
 
 **Everything tess_re allocates for that window is under 1 MiB** (the allocator's own list: a 0.5 MiB
-zero-initialisation buffer that `wgpu` makes itself, the 0.17 MiB persistent render target, and
+zero-initialization buffer that `wgpu` makes itself, the 0.17 MiB persistent render target, and
 about 0.2 MiB of `vello_gpu` textures; the largest of the rest is 64 KiB). The 192 MiB
 appears the moment the device exists. `wgpu`'s allocator, asked for hints with the default
 `MemoryHints::Performance`, creates device memory blocks of at least **128 MiB** (host-visible
@@ -102,7 +102,7 @@ Filed as Backlog issues; nothing is built until approved.
    anyone who wants the old reservation. Effort: very small. Risk: low on what was measured;
    unmeasured on other GPUs and backends (the same block sizes are used on DX12; Metal ignores the
    hint), and on a discrete GPU the host-visible blocks are in system memory, so the VRAM saving
-   there is about 128 MiB, not 180 (inferred from the allocator's behaviour, not measured).
+   there is about 128 MiB, not 180 (inferred from the allocator's behavior, not measured).
 2. **Share one device across windows.** *Done (0.5.9, #220).* After finding 1 a further window still
    cost about 13 MiB of VRAM and 11 MiB of GTT, plus the time to create an instance and device. Now
    the first window's instance, adapter, device and queue are shared (`gpu_share.rs`), the device's

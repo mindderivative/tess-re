@@ -224,7 +224,7 @@ fn peak_red(f: &Frame, from: u32, to: u32) -> u8 {
 }
 
 #[test]
-fn a_text_gradient_colours_the_glyphs_across_the_node() {
+fn a_text_gradient_colors_the_glyphs_across_the_node() {
     let mut tree = Tree::new();
     let r = root(&mut tree);
     text_node(&mut tree, r, Some(ramp()));
@@ -232,7 +232,7 @@ fn a_text_gradient_colours_the_glyphs_across_the_node() {
     let (left, right) = (peak_red(&f, 0, 25), peak_red(&f, 70, 100));
     assert!(left < 120, "glyphs at the left are dark: {left}");
     assert!(right > 150, "glyphs at the right are red: {right}");
-    // And not white anywhere: the gradient replaced the flat colour.
+    // And not white anywhere: the gradient replaced the flat color.
     assert!(
         (0..100).all(|x| (20..70).all(|y| f.at(x, y)[1] < 40)),
         "no white glyph pixel"
@@ -240,7 +240,7 @@ fn a_text_gradient_colours_the_glyphs_across_the_node() {
 }
 
 #[test]
-fn a_text_node_with_no_gradient_is_still_its_flat_colour() {
+fn a_text_node_with_no_gradient_is_still_its_flat_color() {
     let mut tree = Tree::new();
     let r = root(&mut tree);
     text_node(&mut tree, r, None);
@@ -286,7 +286,7 @@ fn changing_a_gradient_damages_where_it_is() {
 }
 
 #[test]
-fn text_with_a_coloured_span_still_paints_its_other_runs_with_the_gradient() {
+fn text_with_a_colored_span_still_paints_its_other_runs_with_the_gradient() {
     let mut tree = Tree::new();
     let r = root(&mut tree);
     let id = text_node(&mut tree, r, Some(ramp()));
@@ -300,9 +300,9 @@ fn text_with_a_coloured_span_still_paints_its_other_runs_with_the_gradient() {
     }
     let f = frame(&mut tree, r);
     // The first glyphs are the span's green; the later ones are the ramp's red,
-    // not a flat colour.
+    // not a flat color.
     let green = (0..25).any(|x| (20..70).any(|y| f.at(x, y)[1] > 200));
-    assert!(green, "the span keeps its colour");
+    assert!(green, "the span keeps its color");
     assert!(
         peak_red(&f, 70, 100) > 150,
         "the unspanned end is on the ramp"

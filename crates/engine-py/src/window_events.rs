@@ -832,7 +832,7 @@ impl PyWindow {
         }
     }
 
-    /// 0.5.6 (#159): centres the open window on the monitor it is on. Returns
+    /// 0.5.6 (#159): centers the open window on the monitor it is on. Returns
     /// `False` when it can't: the window isn't open yet, the system doesn't
     /// say where windows are or lets the app move them (Wayland).
     fn center(&self) -> bool {
@@ -1122,7 +1122,7 @@ impl PyWindow {
                     "scheme_colors" => {
                         scheme_colors = Some(crate::scheme::parse_overrides(&value)?);
                     }
-                    // 0.6.11 (P5): the colour every frame is cleared to; `None` is the scheme's
+                    // 0.6.11 (P5): the color every frame is cleared to; `None` is the scheme's
                     // `surface`.
                     "background" => {
                         background = Some(crate::first_present::FirstPresent::parse_background(
@@ -1165,7 +1165,7 @@ impl PyWindow {
         }
         if let Some(color) = background {
             self.handles.first_present.set_background(color);
-            // A frame already drawn was cleared to the old colour.
+            // A frame already drawn was cleared to the old color.
             self.handles.tree.borrow_mut().mark_dirty();
         }
         if scheme.is_some() || scheme_colors.is_some() {

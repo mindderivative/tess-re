@@ -90,13 +90,13 @@ fn a_hard_shadow_is_the_ring_with_its_hole() {
 #[test]
 fn a_blurred_shadow_leaves_the_hole_far_from_the_band_clear() {
     pollster::block_on(async {
-        // Blur 8 is a standard deviation of 4; the hole is 48 wide, so its centre is 24 from the band.
+        // Blur 8 is a standard deviation of 4; the hole is 48 wide, so its center is 24 from the band.
         let (tree, root) = ring(vec![red_shadow(0.0, 0.0, 8.0, 0.0)]);
         let frame = Frame::of(&tree, root).await;
         let background = rgba(BACKGROUND);
         assert!(
             close(frame.at(50, 50), background, 2),
-            "the centre of the hole keeps the window background, not a shadow: {:?}",
+            "the center of the hole keeps the window background, not a shadow: {:?}",
             frame.at(50, 50)
         );
         // Beside the band the shadow shows, fading with distance.

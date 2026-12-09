@@ -2,9 +2,9 @@
 """Gradients: linear, radial and sweep fills on boxes, and one that animates.
 
 `fill=Gradient.linear(...)`, `Gradient.radial(...)` and `Gradient.sweep(...)`
-give a box a ramp instead of a flat colour. The first card's gradient eases to
-another of the same shape (angle and colours together); the radial card is a
-soft light that fades to transparent; the sweep is a colour wheel.
+give a box a ramp instead of a flat color. The first card's gradient eases to
+another of the same shape (angle and colors together); the radial card is a
+soft light that fades to transparent; the sweep is a color wheel.
 
 Headless-CI-safe: renders `max_frames=120` and returns quietly without a
 display. Pass `--watch` to keep the window open. See docs/reference/paint.md.

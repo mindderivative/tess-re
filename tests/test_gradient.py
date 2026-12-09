@@ -70,7 +70,7 @@ def test_a_gradient_fill_draws_a_ramp():
     assert abs(mid[0] - 128) < 14
 
 
-def test_get_fill_returns_the_gradient_and_a_colour_replaces_it():
+def test_get_fill_returns_the_gradient_and_a_color_replaces_it():
     g = Gradient.linear([BLACK, RED])
     window, box = boxed(g)
     assert box.get("fill") == g
@@ -79,7 +79,7 @@ def test_get_fill_returns_the_gradient_and_a_colour_replaces_it():
     assert shot_pixel(window, 46, 40) == BLUE
 
 
-def test_set_to_a_gradient_after_a_colour():
+def test_set_to_a_gradient_after_a_color():
     window, box = boxed(BLUE)
     box.set(fill=Gradient.linear([BLACK, RED], angle=90))
     assert shot_pixel(window, 75, 40)[0] > 235
@@ -116,7 +116,7 @@ def test_animating_between_gradients_interpolates():
     assert box.get("fill") == Gradient.linear([RED, RED], angle=90)
 
 
-def test_animating_from_a_colour_fades_a_gradient_in():
+def test_animating_from_a_color_fades_a_gradient_in():
     window, box = boxed(RED)
     box.animate("fill", Gradient.linear([BLACK, BLUE], angle=90), 1000)
     window.advance(0)

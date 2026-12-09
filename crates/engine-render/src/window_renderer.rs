@@ -25,7 +25,7 @@ use crate::{
     SharedRenderer, Shift, TextRenderer, build_tree_scene_shaded,
 };
 
-/// The redrawn-areas overlay's colours (0.4.1 M8): a translucent fill and a
+/// The redrawn-areas overlay's colors (0.4.1 M8): a translucent fill and a
 /// solid edge for partial damage, and an edge for a full redraw.
 const OVERLAY_FILL: Color = Color::from_rgba8(0xFF, 0x00, 0xC8, 0x40);
 const OVERLAY_EDGE: Color = Color::from_rgba8(0xFF, 0x00, 0xC8, 0xC0);
@@ -238,7 +238,7 @@ impl WindowRenderer {
         self.tracker.set_scroll_blit_min_nodes(nodes);
     }
 
-    /// 0.6.11 (P5): the colour every frame is cleared to before the scene paints over it
+    /// 0.6.11 (P5): the color every frame is cleared to before the scene paints over it
     /// (default transparent). A change redraws the next frame in full.
     pub fn set_backdrop(&mut self, color: Color) {
         if self.frame_renderer.set_backdrop(color) {

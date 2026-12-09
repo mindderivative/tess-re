@@ -32,8 +32,8 @@ pub enum HitShape {
     /// the default.
     #[default]
     Box,
-    /// What is painted: the fill region (when the fill has colour or a gradient) united with the
-    /// stroke (when the stroke has width and colour), so a click in a hole, a notch or outside a
+    /// What is painted: the fill region (when the fill has color or a gradient) united with the
+    /// stroke (when the stroke has width and color), so a click in a hole, a notch or outside a
     /// curve passes to what is behind.
     Painted,
 }
@@ -55,7 +55,7 @@ impl HitShape {
     }
 }
 
-/// 0.6.12 (P9): how a path node's stroke is drawn beyond its width and colour: the line caps,
+/// 0.6.12 (P9): how a path node's stroke is drawn beyond its width and color: the line caps,
 /// the joins, the miter limit and the dash pattern. The default is what the stroke always was:
 /// round caps, round joins, no dashes.
 #[derive(Clone, Debug, PartialEq)]
@@ -138,7 +138,7 @@ impl StrokeStyle {
         stroke
     }
 
-    /// How far a stroke of `width` can reach from its centre line: half the width, more for a
+    /// How far a stroke of `width` can reach from its center line: half the width, more for a
     /// square cap's corners and a miter join's tips.
     pub fn reach(&self, width: f64) -> f64 {
         let mut factor: f64 = 1.0;

@@ -5,11 +5,11 @@
 //! groups and paths in user space -- and this module flattens that tree into
 //! a small owned form the renderer draws directly: groups with a transform,
 //! an opacity and a clip, and paths with a fill and a stroke, each a solid
-//! colour or a gradient. Parsing happens once, when the node is given its
+//! color or a gradient. Parsing happens once, when the node is given its
 //! document; painting never touches `usvg`.
 //!
 //! What is drawn: shapes, fills and strokes (caps, joins, miter limit,
-//! dashes), solid colours, linear and radial gradients (with their spread
+//! dashes), solid colors, linear and radial gradients (with their spread
 //! method), patterns, group opacity, clip paths (nested ones too), text (as
 //! outlines, from the engine's own fonts), nested SVG `<image>`s, masks (made
 //! from blend layers: the renderer has no mask layer), and a filter that is a
@@ -110,8 +110,8 @@ pub struct SvgClip {
     pub parent: Option<Box<SvgClip>>,
 }
 
-/// A drop shadow: the group's shapes, already recoloured to the shadow's
-/// colour, drawn offset and blurred under the group.
+/// A drop shadow: the group's shapes, already recolored to the shadow's
+/// color, drawn offset and blurred under the group.
 #[derive(Debug)]
 pub struct SvgShadow {
     pub dx: f64,
@@ -121,7 +121,7 @@ pub struct SvgShadow {
 }
 
 /// A mask, already converted so that its shapes' alpha is the mask: a
-/// luminance mask's colours became their luminance. Content outside `rect`
+/// luminance mask's colors became their luminance. Content outside `rect`
 /// is masked out.
 #[derive(Debug)]
 pub struct SvgMask {
@@ -197,14 +197,14 @@ fn bez_path(path: &usvg::tiny_skia_path::Path) -> BezPath {
     out
 }
 
-/// How colours are converted: as they are, or into the alpha a mask or a
+/// How colors are converted: as they are, or into the alpha a mask or a
 /// shadow draws with, so those can be made out of ordinary shapes.
 #[derive(Clone, Copy)]
 enum Mode {
     Normal,
-    /// A luminance mask: black, with the colour's luminance as its alpha.
+    /// A luminance mask: black, with the color's luminance as its alpha.
     Luminance,
-    /// A drop shadow: this colour, with the object's own alpha kept.
+    /// A drop shadow: this color, with the object's own alpha kept.
     Flood(Color),
 }
 
@@ -443,7 +443,7 @@ fn stand_in_png(width: u32, height: u32, index: usize) -> Vec<u8> {
     out.extend_from_slice(b"IHDR");
     out.extend_from_slice(&width.to_be_bytes());
     out.extend_from_slice(&height.to_be_bytes());
-    out.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]); // depth, colour type, ..., CRC
+    out.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]); // depth, color type, ..., CRC
     out.extend_from_slice(b"treimg");
     out.extend_from_slice(&(index as u32).to_le_bytes());
     out
@@ -605,7 +605,7 @@ impl SvgDocument {
         let lookup = images.clone();
         // A string `href` is looked up among the caller's images, never opened
         // as a file. The raster kind it returns is a stand-in only usvg reads
-        // (for the size) and `convert_image` recognises (for the index).
+        // (for the size) and `convert_image` recognizes (for the index).
         let resolve_string: usvg::ImageHrefStringResolverFn<'_> = Box::new(move |href, _| {
             let index = lookup.0.iter().position(|(name, _)| name == href)?;
             let image = &lookup.0[index].1.image;
@@ -661,7 +661,7 @@ impl SvgDocument {
         })
     }
 
-    /// Uniformly scales and centres the document into a `w` x `h` box
+    /// Uniformly scales and centers the document into a `w` x `h` box
     /// (SVG's default `xMidYMid meet`).
     pub fn fit(&self, w: f64, h: f64) -> Affine {
         if self.width <= 0.0 || self.height <= 0.0 {
@@ -839,7 +839,7 @@ impl SvgState {
         state
     }
 
-    /// A colour or image change re-makes the state from the same source: the animation goes
+    /// A color or image change re-makes the state from the same source: the animation goes
     /// on where it was, running animation included.
     pub fn keep_time_of(&mut self, old: SvgState) {
         self.time = old.time;
@@ -1012,7 +1012,7 @@ mod tests {
         let fill = |doc: &SvgDocument| match &doc.root.children[0] {
             SvgNode::Path(p) => match p.fill.as_ref().unwrap().paint {
                 SvgPaint::Color(c) => c.to_rgba8().to_u8_array(),
-                _ => panic!("a colour"),
+                _ => panic!("a color"),
             },
             _ => panic!("a path"),
         };
@@ -1029,10 +1029,10 @@ mod tests {
     }
 
     #[test]
-    fn garbage_is_an_error_and_fit_centres() {
+    fn garbage_is_an_error_and_fit_centers() {
         assert!(SvgDocument::parse(b"not svg", &SvgFonts::none()).is_err());
         let doc = SvgDocument::parse(RED_SQUARE.as_bytes(), &SvgFonts::none()).unwrap();
-        // 20x10 into 40x40: scale 2, centred vertically.
+        // 20x10 into 40x40: scale 2, centered vertically.
         let c = doc.fit(40.0, 40.0).as_coeffs();
         assert_eq!((c[0], c[4], c[5]), (2.0, 0.0, 10.0));
     }

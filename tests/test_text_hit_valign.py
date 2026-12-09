@@ -131,7 +131,7 @@ def input_node(**props):
     return window, node
 
 
-def test_a_single_line_input_is_centred_by_default_and_reads_back_none():
+def test_a_single_line_input_is_centered_by_default_and_reads_back_none():
     window, node = input_node()
     assert node.get("vertical_align") is None
     _, y, _, h = node.caret_rect()
@@ -152,18 +152,18 @@ def test_vertical_align_start_center_end_move_the_caret():
 def test_a_multiline_input_defaults_to_start():
     _w, plain = input_node(multiline=True)
     _w, start = input_node(multiline=True, vertical_align="start")
-    _w, centre = input_node(multiline=True, vertical_align="center")
+    _w, center = input_node(multiline=True, vertical_align="center")
     assert plain.caret_rect() == start.caret_rect()
-    assert centre.caret_rect()[1] > start.caret_rect()[1]
+    assert center.caret_rect()[1] > start.caret_rect()[1]
 
 
-def test_text_rects_follow_the_centred_line():
+def test_text_rects_follow_the_centered_line():
     _w, start = input_node(vertical_align="start")
-    _w, centre = input_node()
-    assert centre.text_rects(1, 3)[0][1] > start.text_rects(1, 3)[0][1]
+    _w, center = input_node()
+    assert center.text_rects(1, 3)[0][1] > start.text_rects(1, 3)[0][1]
 
 
-def test_clicking_in_the_centred_line_places_the_caret():
+def test_clicking_in_the_centered_line_places_the_caret():
     window, node = input_node(text="hello")
     x0, y0, _w, h = node.caret_rect()
     node.set(selection=(0, 0))

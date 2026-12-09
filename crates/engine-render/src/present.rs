@@ -8,16 +8,16 @@
 
 /// 0.5.4 (#128): the surface format to render into, out of those it supports.
 ///
-/// The renderer writes colours already encoded for display (an app's
+/// The renderer writes colors already encoded for display (an app's
 /// `(103, 80, 164)` is stored as those bytes), so the target must not be an
 /// sRGB format: the hardware would encode them a second time on write, and
-/// every colour on screen came out lighter than asked (measured: that fill
+/// every color on screen came out lighter than asked (measured: that fill
 /// showed as `(170, 152, 210)`). `get_default_config` takes the driver's first
 /// choice, which on Linux and most desktops is an sRGB format. Takes the first
 /// format that is not, or `None` if every one is (the caller keeps its default).
 pub fn linear_surface_format(supported: &[wgpu::TextureFormat]) -> Option<wgpu::TextureFormat> {
     use wgpu::TextureFormat::{Bgra8Unorm, Rgba8Unorm};
-    // The 8-bit formats the renderer draws in come first: a ten-bit-colour
+    // The 8-bit formats the renderer draws in come first: a ten-bit-color
     // format (`Rgb10a2Unorm`, which Mesa lists ahead of them on Wayland) has
     // two bits of alpha, which a see-through window shows as four-step
     // blending (0.5.4, #137).
@@ -221,7 +221,7 @@ mod tests {
             linear_surface_format(&[Rgba8UnormSrgb, Bgra8UnormSrgb, Rgba8Unorm, Bgra8Unorm]),
             Some(Bgra8Unorm)
         );
-        // Never a ten-bit-colour format while an 8-bit one is there.
+        // Never a ten-bit-color format while an 8-bit one is there.
         assert_eq!(
             linear_surface_format(&[
                 Rgba8UnormSrgb,

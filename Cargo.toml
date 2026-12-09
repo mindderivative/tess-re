@@ -37,7 +37,7 @@ rust-version = "1.90"
 #                           (`fill_blurred_rounded_rect`) and the state/outline rings.
 #   `full_image_support`    image sampling modes (`image_sampling`: linear,
 #                           nearest, cubic), image and shader textures, and the
-#                           glyph atlas (bitmap/colour glyphs).
+#                           glyph atlas (bitmap/color glyphs).
 #   `gradient_sweep`        the sweep (conic) gradient.
 # `wgpu_external_texture` (`all_shader_features` would add it) is OFF on
 # purpose: nothing here binds a `wgpu::ExternalTexture`; image and shader

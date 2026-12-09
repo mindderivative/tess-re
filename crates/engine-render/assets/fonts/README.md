@@ -33,8 +33,8 @@ discipline everywhere else.
   Vello repository's own test assets (`assets/noto_color_emoji/`, pinned
   commit `b408cd00`; the CBDT one is that repository's
   `NotoColorEmoji-CBTF-Subset.ttf`). Used only by
-  `tests/colour_emoji_colr.rs` and `tests/colour_emoji_bitmap.rs` (#168), which
-  register them so colour emoji are tested without depending on the machine's
+  `tests/color_emoji_colr.rs` and `tests/color_emoji_bitmap.rs` (#168), which
+  register them so color emoji are tested without depending on the machine's
   fonts. SIL Open Font License 1.1 (`LICENSE-NotoColorEmoji.txt`).
 
 All six are freely redistributable; none requires attribution beyond

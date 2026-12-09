@@ -114,7 +114,7 @@ Startup, from the start of a Python process to the first frame callback, was
 | measured per text node | 3,100 |
 
 50,000 plain boxes take about 210 MB. A box needs far less than its largest
-variant or its full paint block (every colour, width and radius is its own
+variant or its full paint block (every color, width and radius is its own
 `Animated<T>`, which carries room for an animation in flight), and a larger
 node also means fewer nodes per cache line in the walks above.
 
@@ -137,8 +137,8 @@ loop.
 | Gap | Evidence |
 | --- | --- |
 | **Automatic HiDPI scaling** | The window opens at a logical size, then layout runs in the physical pixels `winit` reports, with no conversion (a comment says so); `scale_factor` is only reported. On a 2× display every size the app wrote is half the size on screen unless it multiplies by `scale_factor` itself. Not testable on this 1× machine. |
-| **Fonts beyond Latin and Arabic** | Only Roboto, Noto Sans Arabic and Hack Nerd Font Mono are bundled and system fonts are deliberately never loaded: no CJK, Hebrew, Indic, or colour emoji unless the app registers a font. |
-| **Gradient fills** | Fills are one colour; no gradient paint on any node, though the renderer supports gradients. |
+| **Fonts beyond Latin and Arabic** | Only Roboto, Noto Sans Arabic and Hack Nerd Font Mono are bundled and system fonts are deliberately never loaded: no CJK, Hebrew, Indic, or color emoji unless the app registers a font. |
+| **Gradient fills** | Fills are one color; no gradient paint on any node, though the renderer supports gradients. |
 | **Blur and filters** | Blur exists only inside shadows; no `blur`, backdrop filter, blend modes or masks, although the renderer has a blur layer. |
 | **Rich text in a text node** | A text node is one style; spans exist only for the text input. No underline or strikethrough on text nodes. Static text isn't selectable. |
 | **A pixel snapshot from Python** | No way to read the rendered pixels of a window, so tests cannot assert on what is drawn. |

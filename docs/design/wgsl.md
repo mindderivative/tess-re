@@ -16,7 +16,7 @@
 ## The goal
 
 A framework above tess_re should be able to bring its own WGSL and apply it to
-any node: shining text, a fractal background behind a layout panel, a colour
+any node: shining text, a fractal background behind a layout panel, a color
 grade over a video. The owner's two examples set the scope:
 
 - *"I want shining text"* — the shader needs the text's own rendered pixels as
@@ -68,7 +68,7 @@ fn shade(p: Pixel) -> vec4<f32> {
 }
 ```
 
-The colour convention (straight or premultiplied alpha) and the exact names
+The color convention (straight or premultiplied alpha) and the exact names
 the prelude supplies are settled by the first pixel tests. The shape is fixed
 by the decisions below.
 
@@ -112,7 +112,7 @@ the bind-group layout stays tess_re's to change.
 **Q4. How do uniforms get in?** ([#58](https://github.com/mindderivative/tess-re/issues/58))
 
 **Decided:** floats and float vectors. A number is an `f32`; a tuple of two,
-three or four numbers is a `vec2`, `vec3` or `vec4`; a colour is a `vec4`.
+three or four numbers is a `vec2`, `vec3` or `vec4`; a color is a `vec4`.
 Names must be WGSL identifiers. tess_re generates the struct with WGSL's layout
 rules. Changing a name or a type rebuilds the pipeline; changing a value only
 rewrites the buffer.

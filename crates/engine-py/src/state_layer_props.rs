@@ -1,5 +1,5 @@
 //! 0.6.11 (P13): the state-layer properties of `node.set` / `node.get`, on every node:
-//! `hover_layer`, `pressed_layer`, `focus_layer` (a colour whose alpha is the layer's opacity, or
+//! `hover_layer`, `pressed_layer`, `focus_layer` (a color whose alpha is the layer's opacity, or
 //! `None`: draws nothing), `focus_layer_any_modality` (a bool), `state_layer_ms` (a number) and
 //! `state_layer_easing` (a preset name or a cubic bezier), and the per-state overrides
 //! `hover_layer_ms`, `pressed_layer_ms`, `focus_layer_ms` (a number, `None` = `state_layer_ms`) and
@@ -68,7 +68,7 @@ fn parse_easing(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Option<engine_
 
 /// Parses `name` (one of `NAMES`) with `value` into its edit.
 pub(crate) fn parse(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Edit> {
-    let colour = |value: &Bound<'_, PyAny>| -> PyResult<Option<peniko::Color>> {
+    let color = |value: &Bound<'_, PyAny>| -> PyResult<Option<peniko::Color>> {
         if value.is_none() {
             Ok(None)
         } else {
@@ -77,16 +77,16 @@ pub(crate) fn parse(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Edit> {
     };
     Ok(match name {
         "hover_layer" => {
-            let colour = colour(value)?;
-            Box::new(move |l| l.hover = colour)
+            let color = color(value)?;
+            Box::new(move |l| l.hover = color)
         }
         "pressed_layer" => {
-            let colour = colour(value)?;
-            Box::new(move |l| l.pressed = colour)
+            let color = color(value)?;
+            Box::new(move |l| l.pressed = color)
         }
         "focus_layer" => {
-            let colour = colour(value)?;
-            Box::new(move |l| l.focus = colour)
+            let color = color(value)?;
+            Box::new(move |l| l.focus = color)
         }
         "focus_layer_any_modality" => {
             let on = if value.is_none() {
@@ -137,11 +137,11 @@ pub(crate) fn parse(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Edit> {
 /// The value of `name` for `layer` (`None`: the node never had state layers, which reads as the
 /// defaults).
 pub(crate) fn read(name: &str, layer: Option<&StateLayer>, py: Python<'_>) -> PyResult<Py<PyAny>> {
-    let colour = |c: Option<peniko::Color>| c.map_or_else(|| Ok(py.None()), |c| color_to_py(c, py));
+    let color = |c: Option<peniko::Color>| c.map_or_else(|| Ok(py.None()), |c| color_to_py(c, py));
     match name {
-        "hover_layer" => colour(layer.and_then(|l| l.hover)),
-        "pressed_layer" => colour(layer.and_then(|l| l.pressed)),
-        "focus_layer" => colour(layer.and_then(|l| l.focus)),
+        "hover_layer" => color(layer.and_then(|l| l.hover)),
+        "pressed_layer" => color(layer.and_then(|l| l.pressed)),
+        "focus_layer" => color(layer.and_then(|l| l.focus)),
         "focus_layer_any_modality" => Ok(layer
             .is_some_and(|l| l.focus_any_modality)
             .into_pyobject(py)?

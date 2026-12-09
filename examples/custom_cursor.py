@@ -21,12 +21,12 @@ SIZE = 32
 
 
 def reticle() -> tess_re.CursorImage:
-    """A ring and a centre dot, anti-aliased by distance, in the accent colour."""
+    """A ring and a center dot, anti-aliased by distance, in the accent color."""
     rgba = bytearray(SIZE * SIZE * 4)
-    centre = (SIZE - 1) / 2
+    center = (SIZE - 1) / 2
     for y in range(SIZE):
         for x in range(SIZE):
-            d = math.hypot(x - centre, y - centre)
+            d = math.hypot(x - center, y - center)
             ring = max(0.0, 1.0 - abs(d - 11.0) / 1.5)
             dot = max(0.0, 1.0 - d / 2.0)
             alpha = min(1.0, ring + dot)

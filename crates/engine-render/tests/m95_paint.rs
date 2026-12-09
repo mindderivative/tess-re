@@ -246,7 +246,7 @@ fn a_scroll_view_paints_its_scrollbar_fill_and_width() {
         state
             .bar
             .settings
-            .set(ScrollProp::Fill, Some(PropValue::Colour(RED)));
+            .set(ScrollProp::Fill, Some(PropValue::Color(RED)));
         state.bar.settings.set_number(ScrollProp::Width, Some(10.0));
         let view = tree.insert(
             NodeKind::ScrollView(state),

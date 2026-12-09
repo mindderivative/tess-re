@@ -103,7 +103,7 @@ def test_always_draws_a_thumb_as_long_as_the_lane_over_a_terminal_without_histor
     window.advance(16)
     width, height = int(term.get("layout_width")), int(term.get("layout_height"))
     x = width - 2 - 4  # the thumb's middle: 2 px margin and half of 8 px
-    # The thumb is the scheme's on_surface_variant (#49454F) at 70 % opacity: a grey on black.
+    # The thumb is the scheme's on_surface_variant (#49454F) at 70 % opacity: a gray on black.
     # What it blends with depends on the window's own alpha, so compare it with what is beside it.
     beside = pixel(window, x - 6, height // 2)
     assert beside[:3] == (0, 0, 0), "8 px wide: nothing beside it"

@@ -10,7 +10,7 @@ what was built on it, and what could not be. Probed directly with
 | Effect | Result at the pinned version |
 | --- | --- |
 | Blur layer (`push_filter_layer`, `FilterFunction::Blur`) | Works. A Gaussian blur of the layer's content; the filter reads and writes in the layer's own transform, so it scales with the display |
-| Colour filters (`Saturate`, `Brightness`, `Contrast`, `Grayscale`, `HueRotate`, `Invert`, `Sepia`, `Opacity`) | **Panic**: `Filter::from_function` is `unimplemented!` for all but `Blur`. The primitives behind them (colour matrix) are not on the GPU path either |
+| Color filters (`Saturate`, `Brightness`, `Contrast`, `Grayscale`, `HueRotate`, `Invert`, `Sepia`, `Opacity`) | **Panic**: `Filter::from_function` is `unimplemented!` for all but `Blur`. The primitives behind them (color matrix) are not on the GPU path either |
 | Drop shadow, offset, flood (filter primitives) | Work |
 | Blend layers (`push_blend_layer`) | Work for every mixing function with `SrcOver` (multiply, screen, overlay, difference and the rest checked against the formulas). Destructive composition modes (`Clear`, `Copy`, `SrcIn`, `DestIn`, `SrcOut`, `DestAtop`) are refused by the renderer |
 | Clip layers (rounded path) | Work (already used) |
@@ -39,8 +39,8 @@ what was built on it, and what could not be. Probed directly with
 - **Masks.** The renderer panics on them. A rounded clip (`corner_radius` with
   `clip_children`) covers shaped clipping; a luminance or alpha mask can be done
   in a WGSL effect shader, which can sample its node's content.
-- **Colour filters.** Unimplemented upstream. A WGSL effect shader does the same
-  work today (it reads the node's rendered content and returns a colour), so
+- **Color filters.** Unimplemented upstream. A WGSL effect shader does the same
+  work today (it reads the node's rendered content and returns a color), so
   saturate, brightness and the like need no engine support; a ready-made
   preset could be added on top of effect shaders later.
 - **`BackgroundImage`-style backdrop filters beyond blur**: the same

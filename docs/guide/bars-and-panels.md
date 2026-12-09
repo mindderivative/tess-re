@@ -2,7 +2,7 @@
 
 A `LayerWindow` (0.5.8) is how an app makes a bar, a panel, a dock or an OSD: a window the
 compositor places at a screen edge, above or below ordinary windows, optionally reserving
-space so maximised windows stop short of it. It works only on a Wayland compositor that has
+space so maximized windows stop short of it. It works only on a Wayland compositor that has
 the layer shell (KDE's KWin and the wlroots compositors do; GNOME's Mutter, X11, Windows
 and macOS do not), and raises `tess_re.UnsupportedPlatform` elsewhere. Every setting is in the
 [`LayerWindow` reference](../reference/layer-window.md); this page is how they fit together.
@@ -17,7 +17,7 @@ bar = LayerWindow(
     layer="top",                         # above ordinary windows
     anchor=("top", "left", "right"),     # attached to the top edge, across the screen
     size=(0, 32),                        # 0 = stretch between the anchored sides
-    exclusive_zone=32,                   # reserve 32 px: maximised windows stop below it
+    exclusive_zone=32,                   # reserve 32 px: maximized windows stop below it
 )
 bar.root.set(fill=(0x1D, 0x1B, 0x20, 0xF0), flex_direction="horizontal",
              align_items="center", padding_left=12, padding_right=12, gap=10)
@@ -40,7 +40,7 @@ The bar is an ordinary tree: nodes, listeners, timers (`bar.every`), animation, 
 | A bar across the top | `("top", "left", "right")` | `(0, 32)` | `32` |
 | A bar across the bottom | `("bottom", "left", "right")` | `(0, 40)` | `40` |
 | A sidebar on the left | `("left", "top", "bottom")` | `(64, 0)` | `64` |
-| A dock, centred on the bottom | `("bottom",)` | `(480, 56)` | `56` |
+| A dock, centered on the bottom | `("bottom",)` | `(480, 56)` | `56` |
 | A clock in a corner, reserving nothing | `("top", "right")` | `(120, 28)` | `0` |
 | An OSD in the middle of the screen | `()` | `(300, 80)` | `0` |
 
@@ -61,7 +61,7 @@ which one `exclusive_zone` is meant for, so it reserves nothing unless you name 
 
 ```python
 clock = LayerWindow("example.clock", anchor=("top", "right"), size=(120, 28),
-                    exclusive_zone=28, exclusive_edge="top")   # maximised windows stop below it
+                    exclusive_zone=28, exclusive_edge="top")   # maximized windows stop below it
 ```
 
 Without `exclusive_edge` the same window floats over the corner and reserves nothing, and a

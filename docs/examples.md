@@ -27,8 +27,8 @@ what should happen before opening a window for a few seconds. Run one with
 | `svg_document.py` | An `svg` node painting a document with gradients, a clip, dashes and group opacity, at two aspect ratios |
 | `gradients.py` | `Gradient.linear`, `.radial` and `.sweep` fills, one animating between two gradients |
 | `effects.py` | `blur`, `backdrop_blur` (frosted glass, animating) and `blend_mode` over a striped background |
-| `languages.py` | `set_system_fonts`: Latin, CJK, Hebrew, Indic, Thai and colour emoji in one window |
-| `rich_text.py` | `spans` (colour, weight, italic, underline, strikethrough) and `selectable` text |
+| `languages.py` | `set_system_fonts`: Latin, CJK, Hebrew, Indic, Thai and color emoji in one window |
+| `rich_text.py` | `spans` (color, weight, italic, underline, strikethrough) and `selectable` text |
 | `touch.py` | `tap`, `long_press`, `pan` and `pinch`, driven by simulated fingers (or real ones with `--watch`) |
 | `file_drop.py` | `file_hover`, `file_hover_cancel` and `file_drop` for a drop zone (simulated, or real files with `--watch`) |
 | `accessibility_preferences.py` | `get("reduced_motion")`, `get("high_contrast")` and their events: snap instead of ease, swap to a high-contrast palette |

@@ -42,7 +42,7 @@ def at(node):
         ("above", (30, 30)),
         ("start", (10, 40)),
         ("end", (90, 40)),
-        # A point: the badge's centre on it, so its top-left is (10, 5) less.
+        # A point: the badge's center on it, so its top-left is (10, 5) less.
         ("top_start", (20, 35)),
         ("top_end", (80, 35)),
         ("bottom_start", (20, 65)),

@@ -186,7 +186,7 @@ struct World {
     rows: Vec<NodeId>,
 }
 
-/// A window with an opaque scroll view of `count` coloured rows, each with a
+/// A window with an opaque scroll view of `count` colored rows, each with a
 /// text label when `labels`.
 fn scroll_world(count: usize, view_fill: Color, labels: bool) -> World {
     scroll_world_with(count, view_fill, labels, 0)
@@ -286,7 +286,7 @@ fn assert_same(got: &[u8], want: &[u8], width: u32, context: &str) {
 }
 
 /// `assert_same`, letting each channel differ by up to `tolerance`. Text is
-/// the one thing a copy cannot reproduce to the last bit: the rasteriser
+/// the one thing a copy cannot reproduce to the last bit: the rasterizer
 /// computes the edge pixels of a glyph from where it is in the window, so the
 /// same glyph drawn a few pixels along differs by one level in a pixel or two.
 /// Everything else is exact.
@@ -507,7 +507,7 @@ fn a_row_changing_while_scrolling_is_redrawn_where_it_is() {
     let mut window = Window::new(&gpu, 1.0);
     window.frame(&gpu, &world.tree, world.root, true);
     for (step, offset) in [12.0, 24.0, 41.0, 70.0].into_iter().enumerate() {
-        // Some row changes colour, and one hides, in the frame that scrolls.
+        // Some row changes color, and one hides, in the frame that scrolls.
         let row = world.rows[1 + step];
         world.tree.get_mut(row).unwrap().paint.background.current =
             Color::from_rgba8(255, (step * 60) as u8, 0, 255);
@@ -666,7 +666,7 @@ fn random_edits_between_scrolls_match_a_full_draw() {
                     0 => {
                         world.tree.get_mut(row).unwrap().paint.background.current =
                             Color::from_rgba8(next(256) as u8, next(256) as u8, 0, 255);
-                        what.push("colour");
+                        what.push("color");
                     }
                     1 => {
                         let node = world.tree.get_mut(row).unwrap();
@@ -897,7 +897,7 @@ fn random_tree_edits_match_a_full_draw() {
                             next(256) as u8,
                             255,
                         );
-                        what.push("colour");
+                        what.push("color");
                     }
                     2 => {
                         let t = &mut tree.get_mut(id).unwrap().paint.node_transform;
@@ -1156,7 +1156,7 @@ fn many_sizes_and_glyphs_fill_the_cache_without_failing() {
     assert!(lit > 500, "text was drawn: {lit} bright pixels");
 }
 
-/// 0.6.11 (UXREQ-008): rows that draw a ring past their box (neighbours overlap it) still
+/// 0.6.11 (UXREQ-008): rows that draw a ring past their box (neighbors overlap it) still
 /// scroll, shifted or redrawn, to exactly what a full draw shows.
 #[test]
 fn rows_with_an_outline_scroll_like_a_full_draw() {

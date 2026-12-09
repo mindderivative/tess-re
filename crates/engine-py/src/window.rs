@@ -228,7 +228,7 @@ pub(crate) struct WindowHandles {
     /// 0.5.8 (#198): the layer surface's settings and state, for a `LayerWindow`; `None`
     /// for an ordinary window.
     pub(crate) layer: Option<Rc<crate::layer_window::LayerState>>,
-    /// 0.6.11: the colour scheme this window's engine defaults paint in.
+    /// 0.6.11: the color scheme this window's engine defaults paint in.
     pub(crate) scheme: Rc<crate::scheme::SchemeState>,
     /// 0.6.11 (P12): `Window.set_defaults` -- the baseline look of the nodes `create` and `build`
     /// make. Holds Python values, so `__traverse__` visits it.
@@ -236,7 +236,7 @@ pub(crate) struct WindowHandles {
     /// 0.6.11 (P12): the defaults of the `App` this window was added to, weaker than the window's
     /// own; `None` until `App.add_window`.
     pub(crate) app_defaults: Rc<RefCell<Option<crate::defaults::SharedDefaults>>>,
-    /// 0.6.11 (P5): when the first frame is presented, and the colour frames are cleared to.
+    /// 0.6.11 (P5): when the first frame is presented, and the color frames are cleared to.
     pub(crate) first_present: Rc<crate::first_present::FirstPresent>,
 }
 
@@ -279,7 +279,7 @@ impl WindowHandles {
         true
     }
 
-    /// 0.6.11: rebuilds the tree's scheme colours from the window's scheme state; `true` when
+    /// 0.6.11: rebuilds the tree's scheme colors from the window's scheme state; `true` when
     /// they changed, in which case the tree repaints. Skipped while the tree is borrowed
     /// (a change is then made by whatever holds it, which syncs afterwards).
     pub(crate) fn sync_scheme(&self) -> bool {

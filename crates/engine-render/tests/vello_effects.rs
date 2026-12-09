@@ -68,7 +68,7 @@ fn red_square(s: &mut Scene) {
 fn probe(name: &str, device: &wgpu::Device, queue: &wgpu::Queue, f: impl Fn(&mut Scene)) {
     match catch_unwind(AssertUnwindSafe(|| render(device, queue, &f))) {
         Ok(d) => println!(
-            "{name:34} ok   centre {:?} edge(18,32) {:?} outside(5,5) {:?}",
+            "{name:34} ok   center {:?} edge(18,32) {:?} outside(5,5) {:?}",
             px(&d, 32, 32),
             px(&d, 18, 32),
             px(&d, 5, 5)

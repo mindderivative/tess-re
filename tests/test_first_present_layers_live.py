@@ -107,7 +107,7 @@ POPUP_CHILD = HEAD + textwrap.dedent(
 
 
 def _pixel(x, y):
-    """The colour at output coordinates (x, y), from a screenshot of the output."""
+    """The color at output coordinates (x, y), from a screenshot of the output."""
     return live_compositor.pixel(x, y)
 
 

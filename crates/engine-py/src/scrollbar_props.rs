@@ -2,7 +2,7 @@
 //! on a scroll view and a virtual list. One parser and one reader, driven by the
 //! engine's own table (`engine_core::ScrollProp`), so every property of the
 //! table works on both kinds and nothing is a callback: a number, a flag, a
-//! colour, a name or an easing, `None` for the default.
+//! color, a name or an easing, `None` for the default.
 
 use engine_core::{Easing, NodeKind, PropKind, PropValue, ScrollProp};
 use pyo3::exceptions::PyValueError;
@@ -89,7 +89,7 @@ fn parse_value(prop: ScrollProp, value: &Bound<'_, PyAny>) -> PyResult<PropValue
                 Err(invalid(name, &words))
             }
         }
-        PropKind::Colour => Ok(PropValue::Colour(parse_color(value, name)?)),
+        PropKind::Color => Ok(PropValue::Color(parse_color(value, name)?)),
         PropKind::Flag => {
             if !value.is_instance_of::<pyo3::types::PyBool>() {
                 return Err(invalid(name, "a bool, or None"));
@@ -141,7 +141,7 @@ pub(crate) fn parse(
 }
 
 /// The value of property `name` of `node`, or `None` if it isn't one of these.
-/// A colour or a side reads what was set (`None`: the default); the rest read
+/// A color or a side reads what was set (`None`: the default); the rest read
 /// the value in force.
 pub(crate) fn read(
     name: &str,
@@ -166,7 +166,7 @@ fn to_py(value: Option<PropValue>, prop: ScrollProp, py: Python<'_>) -> PyResult
         Some(PropValue::Number(n)) => n.into_pyobject(py)?.into_any().unbind(),
         Some(PropValue::Flag(f)) => f.into_pyobject(py)?.to_owned().into_any().unbind(),
         Some(PropValue::Pair(a, b)) => (a, b).into_pyobject(py)?.into_any().unbind(),
-        Some(PropValue::Colour(c)) => return color_to_py(c, py),
+        Some(PropValue::Color(c)) => return color_to_py(c, py),
         Some(PropValue::Choice(i)) => {
             let names = prop.choices().unwrap_or(&[]);
             names

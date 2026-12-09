@@ -313,11 +313,11 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `style_spans` | `Vec<FieldSpan>` | Styled byte ranges, composed with `syntax_spans` (a colour here wins). |
+| `style_spans` | `Vec<FieldSpan>` | Styled byte ranges, composed with `syntax_spans` (a color here wins). |
 | `current_line_fill` | `Option<Color>` | The fill behind the whole logical line the caret is on, while the field has the focus. |
 | `line_fills` | `Vec<(usize, Color)>` | `(line, fill)`: a fill behind each named logical line (0-based), focused or not. |
 | `fold_marker` | `Option<String>` | What a folded range shows in place of its text; `None` is "\u{22EF}". |
-| `fold_marker_color` | `Option<Color>` | The colour of that marker; `None` is the text's. |
+| `fold_marker_color` | `Option<Color>` | The color of that marker; `None` is the text's. |
 
 | Method | Description |
 | --- | --- |
@@ -329,14 +329,14 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 ### FieldSpan { #fieldspan }
 
-*struct.* One styled byte range of a text input's content (`style_spans`): what a code editor asks of a token beyond a colour.
+*struct.* One styled byte range of a text input's content (`style_spans`): what a code editor asks of a token beyond a color.
 
 **Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html)
 
 | Field | Type | Description |
 | --- | --- | --- |
 | `range` | `Range<usize>` |  |
-| `color` | `Option<Color>` | The glyph colour; wins over `syntax_spans` where they overlap. |
+| `color` | `Option<Color>` | The glyph color; wins over `syntax_spans` where they overlap. |
 | `weight` | `Option<f32>` | An OpenType weight (`100.0..=900.0`). |
 | `italic` | `Option<bool>` | `Some(true)` italic, `Some(false)` upright. |
 | `underline` | `bool` |  |
@@ -392,7 +392,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `double_tap_distance` | `f64` |  |
 | `rotate_slop` | `f64` | How far two fingers have to turn, in radians, before it is a rotation (about 7 degrees): less is the wobble of a pinch. |
 | `swipe_velocity` | `f64` | A pan is a swipe if it lifts at least this fast, in pixels a second, ... |
-| `swipe_distance` | `f64` | ... and has travelled at least this far, in pixels. |
+| `swipe_distance` | `f64` | ... and has traveled at least this far, in pixels. |
 
 ### GestureRecognizer { #gesturerecognizer }
 
@@ -432,7 +432,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 ### GradientStop { #gradientstop }
 
-*struct.* A colour at a position along the gradient, `offset` in `0.0..=1.0`.
+*struct.* A color at a position along the gradient, `offset` in `0.0..=1.0`.
 
 **Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html)
 
@@ -597,7 +597,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `translate_y` | `Animated<f64>` | Vertical shift in pixels. |
 | `scale` | `Animated<f64>` | Uniform scale factor; 1.0 is unscaled. |
 | `rotation_deg` | `Animated<f64>` | Rotation in degrees. |
-| `origin` | `(f64, f64)` | The point scale and rotation turn about, as fractions of the box (`(0.5, 0.5)`, the centre, by default). |
+| `origin` | `(f64, f64)` | The point scale and rotation turn about, as fractions of the box (`(0.5, 0.5)`, the center, by default). |
 
 | Method | Description |
 | --- | --- |
@@ -605,7 +605,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 ### Outline { #outline }
 
-*struct.* An outline ready to draw: the style in force, its colour resolved.
+*struct.* An outline ready to draw: the style in force, its color resolved.
 
 **Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html)
 
@@ -685,7 +685,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Method | Description |
 | --- | --- |
 | `fn choice(&self, prop: Prop) -> Option<u8>` |  |
-| `fn colour(&self, prop: Prop) -> Option<Color>` |  |
+| `fn color(&self, prop: Prop) -> Option<Color>` |  |
 | `fn easing(&self, prop: Prop) -> Option<Easing>` |  |
 | `fn flag(&self, prop: Prop) -> Option<bool>` |  |
 | `fn get(&self, prop: Prop) -> Option<Value>` | What is set for `prop`. |
@@ -701,7 +701,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Field | Type | Description |
 | --- | --- | --- |
 | `mask` | `Option<Box<Mask>>` | The shape the node and its subtree are clipped to. |
-| `scheme_fill` | `bool` | A text node's glyph colour is the window's scheme (`on_surface`), resolved at paint time, while this is `true`; `background` is then not read. |
+| `scheme_fill` | `bool` | A text node's glyph color is the window's scheme (`on_surface`), resolved at paint time, while this is `true`; `background` is then not read. |
 | `background` | `Animated<Color>` | The fill color, animatable. |
 | `corner_radius` | `Animated<f64>` | The corner radius in pixels, animatable. |
 | `opacity` | `Animated<f64>` | The node's opacity from 0.0 to 1.0, animatable. |
@@ -714,7 +714,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `shadows` | `Animated<Shadows>` | The node's drop shadows, animatable. |
 | `node_transform` | `NodeTransform` | Translate, scale and rotate applied about the box center. |
 | `clip_children` | `bool` | Whether children are clipped to this node's box. |
-| `gradient` | `Option<Box<Animated<Gradient>>>` | A gradient painted in place of `background`'s colour, which stays what a fill set back to a colour starts from. |
+| `gradient` | `Option<Box<Animated<Gradient>>>` | A gradient painted in place of `background`'s color, which stays what a fill set back to a color starts from. |
 | `border_gradient` | `Option<Box<Gradient>>` | A gradient painted in place of `border_color`, over the node's bounds (a path's stroke: over the stroke's own bounds). |
 | `blur` | `Animated<f64>` | A Gaussian blur of the node and its subtree, as a standard deviation in the node's own pixels. |
 | `blend` | `Blend` | How the node and its subtree mix with what is behind. |
@@ -846,7 +846,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- |
 | `fn background_of(&self, color: CellColor) -> Color` |  |
 | `fn foreground_of(&self, color: CellColor) -> Color` |  |
-| `fn indexed(&self, index: u8) -> Color` | One of the 256 indexed colors: the palette's 16, then the 6x6x6 color cube, then the 24-step grey ramp. |
+| `fn indexed(&self, index: u8) -> Color` | One of the 256 indexed colors: the palette's 16, then the 6x6x6 color cube, then the 24-step gray ramp. |
 
 ### RowAnswer { #rowanswer }
 
@@ -871,13 +871,13 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn baseline(scheme: Scheme) -> Self` | The published baseline of `scheme`, no overrides. |
 | `fn caret(&self) -> Color` | A text input's caret with no `caret_color`, and a terminal's cursor. |
 | `fn get(&self, role: Role) -> Color` |  |
-| `fn iter(&self) -> impl Iterator<Item = (Role, Color)> + '_` | Every role with its colour, in the order of `Role::ALL`. |
+| `fn iter(&self) -> impl Iterator<Item = (Role, Color)> + '_` | Every role with its color, in the order of `Role::ALL`. |
 | `fn placeholder(&self) -> Color` | A text input's placeholder with no `placeholder_fill`. |
 | `fn scheme(&self) -> Scheme` | Which baseline this table started from. |
 | `fn scrollbar_thumb(&self) -> Color` | A scroll view's thumb with no `scrollbar_fill`. |
 | `fn selection(&self) -> Color` | The highlight behind selected text, with no `selection_fill`. |
 | `fn set(&mut self, role: Role, color: Color)` |  |
-| `fn text(&self) -> Color` | The colour of the text a node with no `fill` paints. |
+| `fn text(&self) -> Color` | The color of the text a node with no `fill` paints. |
 
 ### ScrollAnchor { #scrollanchor }
 
@@ -949,7 +949,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Field | Type | Description |
 | --- | --- | --- |
 | `thickness` | `f64` | Painted size across the axis. |
-| `hit` | `f64` | Pointer-sensitive size across the axis, centred on the thumb. |
+| `hit` | `f64` | Pointer-sensitive size across the axis, centered on the thumb. |
 | `margin` | `f64` | Between thumb and view edge, and thumb end and lane end. |
 | `min_length` | `f64` | The shortest thumb. |
 | `gutter` | `f64` | Reserved at the edge of an axis that overflows (see `reserved_gutter`). |
@@ -992,7 +992,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- |
 | `fn arrow_len(&self) -> f64` | The length of one arrow button along the lane: none without arrows. |
 | `fn edge(&self, axis: ScrollAxis) -> Edge` | The edge the bar of `axis` sits on. |
-| `fn get(&self, prop: Prop) -> Option<Value>` | What property `prop` reads: the value in force, for every property that is not a colour (colours and the side names are what the user set… |
+| `fn get(&self, prop: Prop) -> Option<Value>` | What property `prop` reads: the value in force, for every property that is not a color (colors and the side names are what the user set… |
 | `fn opacity(&self, level: f64) -> f64` | The thumb's opacity at emphasis `level` (0 rest, 1 hover, 2 drag; in between while it fades). |
 | `fn reserved_gutter(&self) -> f64` | What the gutter reserves along the edge of an overflowing axis: nothing when `scrollbar_gutter_reserve` is off (the thumb overlays content) or no… |
 | `fn resolve(o: &Overrides, d: Defaults) -> Self` | What `overrides` and the defaults `d` make of every measure. |
@@ -1003,14 +1003,14 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 ### ScrollbarState { #scrollbarstate }
 
-*struct.* The state a scroll view and a virtual list share for their scrollbar: what the user set, and how emphasised and how visible each bar is.
+*struct.* The state a scroll view and a virtual list share for their scrollbar: what the user set, and how emphasized and how visible each bar is.
 
 **Implements:** [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html)
 
 | Field | Type | Description |
 | --- | --- | --- |
 | `settings` | `Overrides` | What the user set (`Prop`); the rest are defaults (`Defaults`). |
-| `level` | `[Animated<f64>; 2]` | How emphasised each thumb is, `[vertical, horizontal]`: 0 at rest, 1 with the pointer over its hit area, 2 while dragged. |
+| `level` | `[Animated<f64>; 2]` | How emphasized each thumb is, `[vertical, horizontal]`: 0 at rest, 1 with the pointer over its hit area, 2 while dragged. |
 | `shown` | `Animated<f64>` | How visible the bars are, 0 to 1: 1 unless `scrollbar_show` is `auto_hide` and the bars have faded out. |
 | `hovered` | `[bool; 2]` | Which thumb the pointer is over, and since when. |
 | `drag_anchor` | `Option<(f64, f64)>` | `Some((pointer_coord, scroll_at_start))`, set the instant a thumb drag begins and cleared when it ends: a *relative*-delta anchor, so grabbing the… |
@@ -1018,14 +1018,14 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 | Method | Description |
 | --- | --- |
-| `fn get(&self, prop: Prop, d: Defaults) -> Option<Value>` | What property `prop` reads: the value in force, except for a colour and a side, which read what was set (`None`: the default). |
+| `fn get(&self, prop: Prop, d: Defaults) -> Option<Value>` | What property `prop` reads: the value in force, except for a color and a side, which read what was set (`None`: the default). |
 | `fn metrics(&self, d: Defaults) -> ScrollbarMetrics` | The measures in force for a scroller with defaults `d`. |
 | `fn new() -> Self` |  |
 | `fn set_hover(&mut self, axis: ScrollAxis, on: bool, now: Instant)` | The pointer moved on or off the thumb of `axis`. |
 | `fn sync_levels(&mut self, d: Defaults, now: Instant, reduced: bool) -> bool` | Starts fading each thumb to the emphasis it should have (`level`), by `scrollbar_fade_in_ms` going up and `scrollbar_fade_out_ms` coming down… |
-| `fn thumb_color(&self, m: &ScrollbarMetrics, axis: ScrollAxis, default_fill: Color) -> Color` | The thumb's colour for `axis` now: `fill`, `fill_hover` or `fill_drag` by how emphasised it is (`default_fill` when none is set), at that level's… |
+| `fn thumb_color(&self, m: &ScrollbarMetrics, axis: ScrollAxis, default_fill: Color) -> Color` | The thumb's color for `axis` now: `fill`, `fill_hover` or `fill_drag` by how emphasized it is (`default_fill` when none is set), at that level's… |
 | `fn tick(&mut self, d: Defaults, offsets: (f64, f64), now: Instant, reduced: bool, completed: &mut Vec<CompletionHandle>) -> bool` | Advances the bar to `now`: the emphasis fades, and `auto_hide`'s visibility. |
-| `fn track_color(&self, m: &ScrollbarMetrics) -> Option<Color>` | The track's colour now, `None` when no `scrollbar_track_fill` is set (a track-less bar, the default). |
+| `fn track_color(&self, m: &ScrollbarMetrics) -> Option<Color>` | The track's color now, `None` when no `scrollbar_track_fill` is set (a track-less bar, the default). |
 
 ### SelectionChange { #selectionchange }
 
@@ -1190,20 +1190,20 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `hover_easing` | `Option<Easing>` | `hover_layer_easing`: `None` falls back to `easing`. |
 | `pressed_easing` | `Option<Easing>` | `pressed_layer_easing`: `None` falls back to `easing`. |
 | `focus_easing` | `Option<Easing>` | `focus_layer_easing`: `None` falls back to `easing`. |
-| `active` | `Option<LayerState>` | The state whose colour `shown` is fading to, or from when it is fading out: the state last entered. |
-| `shown` | `Animated<Color>` | What is drawn now: the colour of the layer in force, fading in or out. |
+| `active` | `Option<LayerState>` | The state whose color `shown` is fading to, or from when it is fading out: the state last entered. |
+| `shown` | `Animated<Color>` | What is drawn now: the color of the layer in force, fading in or out. |
 
 | Method | Description |
 | --- | --- |
 | `fn sync(&mut self, target: Option<(LayerState, Color)>, now: Instant, reduced: bool) -> bool` | Starts the fade to `target` (`None`: nothing). |
-| `fn target(&self, holds: StateHolds) -> Option<(LayerState, Color)>` | The layer that applies when `holds`, by the precedence pressed, focus, hover: the first whose state holds and that has a colour. |
+| `fn target(&self, holds: StateHolds) -> Option<(LayerState, Color)>` | The layer that applies when `holds`, by the precedence pressed, focus, hover: the first whose state holds and that has a color. |
 | `fn tick(&mut self, now: Instant, completed: &mut Vec<CompletionHandle>) -> bool` | Advances the fade; whether it is still running. |
 | `fn timing(&self, state: LayerState) -> (f64, Easing)` | The duration (ms) and easing of `state`'s fades: its own override, else the shared pair. |
-| `fn visible(&self) -> Option<Color>` | The colour to draw now, if any. |
+| `fn visible(&self) -> Option<Color>` | The color to draw now, if any. |
 
 ### StrokeStyle { #strokestyle }
 
-*struct.* How a path node's stroke is drawn beyond its width and colour: the line caps, the joins, the miter limit and the dash pattern.
+*struct.* How a path node's stroke is drawn beyond its width and color: the line caps, the joins, the miter limit and the dash pattern.
 
 **Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html)
 
@@ -1221,7 +1221,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn join_name(join: Join) -> &'static str` |  |
 | `fn parse_cap(name: &str) -> Option<Cap>` | The cap named `name` (`butt`, `round`, `square`). |
 | `fn parse_join(name: &str) -> Option<Join>` | The join named `name` (`miter`, `round`, `bevel`). |
-| `fn reach(&self, width: f64) -> f64` | How far a stroke of `width` can reach from its centre line: half the width, more for a square cap's corners and a miter join's tips. |
+| `fn reach(&self, width: f64) -> f64` | How far a stroke of `width` can reach from its center line: half the width, more for a square cap's corners and a miter join's tips. |
 | `fn stroke(&self, width: f64) -> Stroke` | The stroke of `width` in this style. |
 
 ### SvgBitmap { #svgbitmap }
@@ -1268,7 +1268,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Method | Description |
 | --- | --- |
 | `fn empty() -> Arc<Self>` | A document that draws nothing: what a node has until it is given one. |
-| `fn fit(&self, w: f64, h: f64) -> Affine` | Uniformly scales and centres the document into a `w` x `h` box (SVG's default `xMidYMid meet`). |
+| `fn fit(&self, w: f64, h: f64) -> Affine` | Uniformly scales and centers the document into a `w` x `h` box (SVG's default `xMidYMid meet`). |
 | `fn parse(data: &[u8], fonts: &SvgFonts) -> Result<Arc<Self>, String>` | Parses an SVG (or gzip-compressed SVGZ) document, shaping its text with `fonts`. |
 | `fn parse_full(data: &[u8], fonts: &SvgFonts, color: Option<Color>, images: &SvgImages) -> Result<Arc<Self>, String>` | `parse_tinted`, with the raster images the document refers to by `href`, already decoded by the caller (the engine decodes no image formats). |
 | `fn parse_tinted(data: &[u8], fonts: &SvgFonts, color: Option<Color>) -> Result<Arc<Self>, String>` | `parse`, with `currentColor` resolving to `color` wherever the document doesn't set its own `color` on the root element. |
@@ -1335,7 +1335,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 ### SvgMask { #svgmask }
 
-*struct.* A mask, already converted so that its shapes' alpha is the mask: a luminance mask's colours became their luminance.
+*struct.* A mask, already converted so that its shapes' alpha is the mask: a luminance mask's colors became their luminance.
 
 **Implements:** [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html)
 
@@ -1372,7 +1372,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 ### SvgShadow { #svgshadow }
 
-*struct.* A drop shadow: the group's shapes, already recoloured to the shadow's colour, drawn offset and blurred under the group.
+*struct.* A drop shadow: the group's shapes, already recolored to the shadow's color, drawn offset and blurred under the group.
 
 **Implements:** [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html)
 
@@ -1402,7 +1402,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- |
 | `fn duration(&self) -> Option<f64>` | `svg_duration`: the seconds after which nothing changes (0 for a document without animation), or `None` when it repeats for ever. |
 | `fn empty() -> Self` | A node with no document yet. |
-| `fn keep_time_of(&mut self, old: SvgState)` | A colour or image change re-makes the state from the same source: the animation goes on where it was, running animation included. |
+| `fn keep_time_of(&mut self, old: SvgState)` | A color or image change re-makes the state from the same source: the animation goes on where it was, running animation included. |
 | `fn new(document: Arc<SvgDocument>, source: Vec<u8>, source_is_text: bool, color: Option<Color>, images: SvgImages, fonts: SvgFonts) -> Self` | A node whose `document` was parsed from `source`. |
 | `fn reparse(&mut self, fonts: &SvgFonts)` | Parses the document again from the current text, because the fonts changed. |
 | `fn set_time(&mut self, seconds: f64)` | `svg_time`: the seconds the animation is at, now. |
@@ -1490,7 +1490,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `dim_opacity` | `f32` | The opacity a dim cell's glyphs are drawn with (`0.6`, as it was). |
 | `underline_offset` | `Option<f32>` | Where an underline starts, in pixels from the top of its cell; `None` (the default) is `0.85` of the cell's height, as it was. |
 | `underline_thickness` | `Option<f32>` | An underline's thickness in pixels; `None` (the default) is `0.06` of the cell's height, at least a pixel, as it was. |
-| `selection_foreground` | `Option<Color>` | The colour of the glyphs inside the selection; `None` keeps each cell's own. |
+| `selection_foreground` | `Option<Color>` | The color of the glyphs inside the selection; `None` keeps each cell's own. |
 | `selection_radius` | `f32` | The corner radius of the selection's rectangles (one per row), in pixels. |
 | `bar` | `ScrollbarState` | The history scrollbar's settings and fades, the same as a scroll view's. |
 | `history_len` | `usize` | How many lines of history the session holds, and how many of them the view is scrolled back into (`0` is the live screen). |
@@ -1523,7 +1523,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `selection_anchor` | `Option<usize>` | The fixed end of the selection as a byte offset; None when nothing is selected. |
 | `preedit` | `Option<String>` | The uncommitted text of an input-method composition, if any. |
 | `text_tint` | `Animated<Color>` | The color of the text, caret and selection, animatable. |
-| `tint_scheme` | `bool` | `true` while the field has no colour of its own: the window's scheme then decides it at paint time, and `text_tint` is not read. |
+| `tint_scheme` | `bool` | `true` while the field has no color of its own: the window's scheme then decides it at paint time, and `text_tint` is not read. |
 | `multiline` | `bool` | Whether the field holds several lines instead of one. |
 | `show_whitespace` | `bool` | Whether spaces and tabs are drawn as visible marks. |
 | `syntax_spans` | `Vec<(Range<usize>, Color)>` | Byte ranges with colors supplied by the app for syntax highlighting. |
@@ -1548,7 +1548,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `preedit_cursor` | `Option<(usize, usize)>` | The IME's cursor range inside the preedit text, in bytes. |
 | `last_inserted` | `Option<Range<usize>>` | The bytes the last edit inserted, for `caret_move`. |
 | `selection_fill` | `Option<Color>` | The selection highlight's color; `None` is the scheme's `primary` at 30% while `tint_scheme`, else `text_tint` at 30% alpha. |
-| `selection_foreground` | `Option<Color>` | The colour of the selected glyphs; `None` keeps each glyph's own colour. |
+| `selection_foreground` | `Option<Color>` | The color of the selected glyphs; `None` keeps each glyph's own color. |
 | `selection_radius` | `f32` | The corner radius of the highlight, in pixels (one rectangle per line); `0` is square. |
 | `obscured` | `bool` | A password field — every character paints as a bullet, and its text never leaves through copy or cut. |
 | `wrap` | `Option<bool>` | `Some(true)` wraps a multiline input's lines at its width (by word); `Some(false)` keeps each line whole and scrolls sideways. |
@@ -1580,7 +1580,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn fit<'a>(&self, text: &'a str) -> &'a str` | `text` cut to what `room` allows, on a character boundary. |
 | `fn fit_after_removing<'a>(&self, text: &'a str, removed: usize) -> &'a str` | New: `fit` with `removed` characters out of the text first (see `room_after_removing`). |
 | `fn fold_marker(&self) -> Option<&str>` | The `fold_marker` set, `None` for the default marker. |
-| `fn fold_marker_color(&self) -> Option<Color>` | The `fold_marker_color` set, `None` for the text's colour. |
+| `fn fold_marker_color(&self) -> Option<Color>` | The `fold_marker_color` set, `None` for the text's color. |
 | `fn follows_caret(&self, focused: bool) -> bool` | Whether the scroll offsets follow the caret by the shaped layout (`follow_caret`), rather than the editor heuristic in… |
 | `fn history_begin(&mut self, kind: EditKind, whitespace: bool, now: Instant)` | Starts recording an action (see `History::begin`); nothing without a history. |
 | `fn history_end(&mut self)` | Ends the action, with the selection as it is now. |
@@ -1621,8 +1621,8 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `selectable` | `bool` | Whether a press and drag on the text selects it, and Copy takes the selection. |
 | `selection` | `Option<(usize, usize)>` | The selected bytes as `(anchor, focus)`, either order. |
 | `vertical_align` | `VerticalAlign` | Where the laid-out lines sit in the node's content box when the box is taller than they are. |
-| `selection_fill` | `Option<Color>` | The highlight behind selected text; `None` is the scheme's `primary` at 30% while the text has no `fill` of its own, else the text colour at 30%.… |
-| `selection_foreground` | `Option<Color>` | The colour of the selected glyphs; `None` keeps each glyph's own colour. |
+| `selection_fill` | `Option<Color>` | The highlight behind selected text; `None` is the scheme's `primary` at 30% while the text has no `fill` of its own, else the text color at 30%.… |
+| `selection_foreground` | `Option<Color>` | The color of the selected glyphs; `None` keeps each glyph's own color. |
 | `selection_radius` | `f32` | The corner radius of the highlight, in pixels (one rectangle per line); `0` is square. |
 
 | Method | Description |
@@ -1639,7 +1639,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- | --- |
 | `start` | `usize` |  |
 | `end` | `usize` |  |
-| `color` | `Option<Color>` | The glyph colour. |
+| `color` | `Option<Color>` | The glyph color. |
 | `weight` | `Option<f32>` | An OpenType weight (`100.0..=950.0`). |
 | `italic` | `Option<bool>` | `Some(true)` italic, `Some(false)` upright. |
 | `underline` | `bool` |  |
@@ -1808,8 +1808,8 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn resolve_list_focus(&mut self) -> Vec<(Option<NodeId>, Option<NodeId>)>` | Moves focus into the rows `focus_list_row` was waiting for and that are built now (call it after layout), as long as focus is still in their list or… |
 | `fn resolve_text_part(&self, id: NodeId) -> Option<TextPart>` | What the synthetic accessibility id `id` stands for, if it is the run or link of one of this tree's text nodes (0.5.4, #151). |
 | `fn root_of(&self, id: NodeId) -> NodeId` | Returns the top of a node's tree, or the node itself if it has no parent. |
-| `fn scheme_colors(&self) -> &SchemeColors` | The scheme colours a node with no colour of its own paints in. |
-| `fn scheme_revision(&self) -> u64` | How many times the scheme colours changed. |
+| `fn scheme_colors(&self) -> &SchemeColors` | The scheme colors a node with no color of its own paints in. |
+| `fn scheme_revision(&self) -> u64` | How many times the scheme colors changed. |
 | `fn scroll_axis_by(&mut self, id: NodeId, axis: ScrollAxis, delta: f64)` | `scroll_scroll_view_by` along one axis. |
 | `fn scroll_by_key(&mut self, view: NodeId, key: Key) -> bool` | Scrolls a view for a key: arrows by a line, Page keys by a page, Home and End to the ends. |
 | `fn scroll_into_view(&mut self, id: NodeId) -> bool` | Scrolls the enclosing scroll views just enough to show a node. |
@@ -1846,7 +1846,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn set_outline_when_inactive(&mut self, shown: bool)` | `Window.outline_when_inactive` (`false` hides a focused node's focus outline while the window has no focus, the UX specification's "Window loses… |
 | `fn set_pointer_capture(&mut self, node: Option<NodeId>)` | Routes all later pointer events to a node until capture is cleared. |
 | `fn set_reduced_motion_override(&mut self, reduced: Option<bool>)` | The window's own say, `None` to follow the OS. |
-| `fn set_scheme_colors(&mut self, colors: SchemeColors) -> bool` | Sets the scheme colours; `true` when they changed, in which case every node is repainted at the next frame. |
+| `fn set_scheme_colors(&mut self, colors: SchemeColors) -> bool` | Sets the scheme colors; `true` when they changed, in which case every node is repainted at the next frame. |
 | `fn set_sticky(&mut self, id: NodeId, inset: Option<f64>)` | Advances every running animation to `now`. |
 | `fn set_terminal_selection_start(&mut self, id: NodeId, row: u16, col: u16) -> bool` | Starts a terminal selection at a cell, collapsing any existing selection. |
 | `fn set_text_access_lines(&mut self, lines: HashMap<NodeId, Vec<AccessLine>>)` | Hands the tree the shaped lines of its text nodes, for their runs' bounds and character positions (the text renderer makes them; see `AccessLine`). |
@@ -2312,13 +2312,13 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 ### GradientShape { #gradientshape }
 
-*enum.* Where a gradient's colours run.
+*enum.* Where a gradient's colors run.
 
 **Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html)
 
 | Variant | Payload | Description |
 | --- | --- | --- |
-| `Linear` | `{ angle_deg: f64 }` | Along a line through the box's centre at `angle_deg` (0 up, 90 right, 180 down), as long as the box is along that direction, as CSS's… |
+| `Linear` | `{ angle_deg: f64 }` | Along a line through the box's center at `angle_deg` (0 up, 90 right, 180 down), as long as the box is along that direction, as CSS's… |
 | `Radial` | `{ center: (f64, f64), radius: f64 }` | Outward from `center` (fractions of the box, `(0.5, 0.5)` its middle). |
 | `Sweep` | `{ center: (f64, f64), start_deg: f64 }` | Around `center`, starting `start_deg` clockwise from up. |
 
@@ -2331,7 +2331,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Variant | Payload | Description |
 | --- | --- | --- |
 | `Box` |  | The node's box, with its corners rounded as painted: how every node was hit before, and the default. |
-| `Painted` |  | What is painted: the fill region (when the fill has colour or a gradient) united with the stroke (when the stroke has width and colour), so a click… |
+| `Painted` |  | What is painted: the fill region (when the fill has color or a gradient) united with the stroke (when the stroke has width and color), so a click in… |
 
 | Method | Description |
 | --- | --- |
@@ -2453,7 +2453,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Variant | Payload | Description |
 | --- | --- | --- |
 | `Page` |  | Scroll one page toward the press, repeating while held. |
-| `Jump` |  | Put the thumb's centre at the press and carry on dragging. |
+| `Jump` |  | Put the thumb's center at the press and carry on dragging. |
 | `None` |  | Nothing: the press goes to what is under the lane. |
 
 | Method | Description |
@@ -2528,7 +2528,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 | Variant | Payload | Description |
 | --- | --- | --- |
-| `Circle` |  | The circle inscribed in the node's box, centred; an ellipse if the box is not square would be a different shape, so this one stays round. |
+| `Circle` |  | The circle inscribed in the node's box, centered; an ellipse if the box is not square would be a different shape, so this one stays round. |
 | `Rounded` | `(CornerRadii)` | The box with these corner radii (top-left, top-right, bottom-right, bottom-left), independent of the node's own `corner_radius`. |
 | `Path` | `{ data: PathData, view_box: Rect }` | Any path, fitted into the box by `view_box` like a path node's own. |
 
@@ -2605,15 +2605,15 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `Above` |  | Above the anchor. |
 | `Start` |  | Before the anchor on the horizontal axis (left, in left-to-right text). |
 | `End` |  | After the anchor on the horizontal axis. |
-| `TopStart` |  | The node's centre on the anchor's top-start corner, for a badge or a marker. |
+| `TopStart` |  | The node's center on the anchor's top-start corner, for a badge or a marker. |
 | `TopEnd` |  |  |
 | `BottomStart` |  |  |
 | `BottomEnd` |  |  |
-| `Center` |  | The node's centre on the anchor's centre. |
+| `Center` |  | The node's center on the anchor's center. |
 
 | Method | Description |
 | --- | --- |
-| `fn is_point(self) -> bool` | Whether this names a point of the anchor (a corner or its centre) rather than a side of it. |
+| `fn is_point(self) -> bool` | Whether this names a point of the anchor (a corner or its center) rather than a side of it. |
 | `fn opposite(self) -> Self` | Returns the placement on the opposite side of the anchor. |
 | `fn origin(self, anchor: AnchorBox, w: f64, h: f64) -> (f64, f64)` | Where a node `w` x `h` goes against `anchor`, as its top-left corner, before any offset. |
 | `fn origin_aligned(self, anchor: AnchorBox, w: f64, h: f64, align: Align) -> (f64, f64)` | `origin` with the node aligned to the anchor's `align` edge (or its middle) on the axis along the anchor's side; a point ignores it. |
@@ -2641,7 +2641,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Variant | Payload | Description |
 | --- | --- | --- |
 | `Number` | `{ min: f64, max: f64 }` | A finite number from `min` to `max`. |
-| `Colour` |  | A colour. |
+| `Color` |  | A color. |
 | `Flag` |  | `true` or `false`. |
 | `Choice` | `(&'static [&'static str])` | One of these names, by index. |
 | `Easing` |  | A preset name or a cubic bezier (`Easing`). |
@@ -2660,7 +2660,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Variant | Payload | Description |
 | --- | --- | --- |
 | `Number` | `(f64)` |  |
-| `Colour` | `(Color)` |  |
+| `Color` | `(Color)` |  |
 | `Flag` | `(bool)` |  |
 | `Choice` | `(u8)` | The index into the property's `Kind::Choice` names. |
 | `Easing` | `(Easing)` |  |
@@ -2696,7 +2696,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 ### SchemeRole { #schemerole }
 
-*enum.* One named colour of the scheme.
+*enum.* One named color of the scheme.
 
 **Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
 
@@ -2754,7 +2754,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 | Method | Description |
 | --- | --- |
-| `const fn baseline(self, scheme: Scheme) -> Color` | The baseline colour of this role in `scheme`. |
+| `const fn baseline(self, scheme: Scheme) -> Color` | The baseline color of this role in `scheme`. |
 | `fn from_name(name: &str) -> Option<Self>` |  |
 | `fn name(self) -> &'static str` | The role's snake-case name, as Python spells it. |
 
@@ -2801,7 +2801,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Variant | Payload | Description |
 | --- | --- | --- |
 | `Spec` |  | The Tesserae UX spec: a `both` scroll view. |
-| `Legacy` |  | What a `vertical` or `horizontal` scroll view always had: a 4 px thumb with the colour's own alpha, a 6 px slop, no lane click, a page that is the… |
+| `Legacy` |  | What a `vertical` or `horizontal` scroll view always had: a 4 px thumb with the color's own alpha, a 6 px slop, no lane click, a page that is the… |
 | `List` |  | What a virtual list always had: the legacy bar, and a page of nine tenths of the viewport. |
 | `Terminal` |  | A terminal's history bar. |
 | `Field` |  | A multiline text input's own bar (`tree/field_bar.rs`). |
@@ -2888,8 +2888,8 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 | Method | Description |
 | --- | --- |
-| `fn applies_to_terminal(self) -> bool` | Whether a terminal's history bar takes the property (0.6.12, UXREQ-006): the bar's measures, colours, fades, arrows and lane, and the page and its… |
-| `fn applies_to_text_input(self) -> bool` | Whether a multiline text input's own bar takes the property (0.6.13): the bar's measures, colours, fades, arrows and lane, the page and its repeat… |
+| `fn applies_to_terminal(self) -> bool` | Whether a terminal's history bar takes the property (0.6.12, UXREQ-006): the bar's measures, colors, fades, arrows and lane, and the page and its… |
+| `fn applies_to_text_input(self) -> bool` | Whether a multiline text input's own bar takes the property (0.6.13): the bar's measures, colors, fades, arrows and lane, the page and its repeat… |
 | `fn choices(self) -> Option<&'static [&'static str]>` | The choice names of the property, for a `Kind::Choice` one. |
 | `fn from_name(name: &str) -> Option<Self>` | The property called `name`. |
 | `const fn kind(self) -> Kind` | How its value is checked. |
@@ -2970,7 +2970,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 ### Spread { #spread }
 
-*enum.* What a gradient does past one pass of its ramp (TRE-REQ-006): hold the last colour, start the ramp again, or run it back.
+*enum.* What a gradient does past one pass of its ramp (TRE-REQ-006): hold the last color, start the ramp again, or run it back.
 
 **Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
 
@@ -3100,7 +3100,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 ### VerticalAlign { #verticalalign }
 
-*enum.* Where text sits in the vertical room its node's content box leaves it: at the top, centred, or at the bottom.
+*enum.* Where text sits in the vertical room its node's content box leaves it: at the top, centered, or at the bottom.
 
 **Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html), [`Hash`](https://doc.rust-lang.org/std/hash/trait.Hash.html)
 
@@ -3188,7 +3188,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `KEY_LINE` | `f64` | How far an arrow key, or a click on an arrow button, scrolls: `key_line`, `scrollbar_arrow_step`. |
 | `KEY_SCROLL_LINE` | `f64` | How far an arrow key scrolls a scroll view, in pixels. |
 | `MAX_SCROLL_MILLIS` | `f64` | The most a time property takes: an hour, in milliseconds. |
-| `OUTLINE_ROLE` | `SchemeRole` | The role an outline with no colour of its own takes from its window's scheme: the focus ring of the UX specification (`Focus Ring`, "Colour: role… |
+| `OUTLINE_ROLE` | `SchemeRole` | The role an outline with no color of its own takes from its window's scheme: the focus ring of the UX specification (`Focus Ring`, "Color: role… |
 | `PAGE_DELAY` | `Duration` | A press on the lane pages again after this long, then every `PAGE_REPEAT`: `page_repeat_delay_ms`, `page_repeat_ms`. |
 | `PAGE_FRACTION` | `f64` | How much of the viewport a page (Page Up/Down, a click on the lane) scrolls: the viewport less a tenth, so a line of context stays: `page_fraction`. |
 | `PAGE_REPEAT` | `Duration` |  |
@@ -3249,7 +3249,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 
 ### FieldColors { #fieldcolors }
 
-*struct.* The three colours a text input paints besides its text: what `draw_field_with` takes.
+*struct.* The three colors a text input paints besides its text: what `draw_field_with` takes.
 
 **Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html)
 
@@ -3261,8 +3261,8 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 
 | Method | Description |
 | --- | --- |
-| `fn from_scheme(state: &TextFieldState, scheme: &SchemeColors, alpha: f64) -> Self` | A field with no colour of its own: each of the three is the field's own setting, or the scheme's role. |
-| `fn from_tint(state: &TextFieldState, text: Color) -> Self` | A field with a colour of its own: each of the three is the field's own setting, or `text` at 60% (placeholder), as it is (caret) and at 30%… |
+| `fn from_scheme(state: &TextFieldState, scheme: &SchemeColors, alpha: f64) -> Self` | A field with no color of its own: each of the three is the field's own setting, or the scheme's role. |
+| `fn from_tint(state: &TextFieldState, text: Color) -> Self` | A field with a color of its own: each of the three is the field's own setting, or `text` at 60% (placeholder), as it is (caret) and at 30%… |
 
 ### FontSpec { #fontspec }
 
@@ -3305,7 +3305,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn render_over(&mut self, scene: &Scene, encoder: &mut CommandEncoder, target: &TextureView)` | Renders a scene on top of the target's existing pixels without clearing anything. |
 | `fn resources_mut(&self) -> RefMut<'_, Resources>` | Gives access to the renderer's resources, which glyph drawing needs. |
 | `fn run_shader_passes(&mut self, tree: &Tree, root: NodeId, width: u16, height: u16, time: f32, scale: f64, device: &Device, queue: &Queue, text: &mut TextRenderer, geometry: &mut GeometryCache) -> ShaderTextures` | Runs this frame's shader passes and offscreen effect renders in dependency order. |
-| `fn set_backdrop(&mut self, color: Color) -> bool` | The colour the frame is cleared to before the scene paints (default transparent); returns whether it changed, in which case the whole frame is out… |
+| `fn set_backdrop(&mut self, color: Color) -> bool` | The color the frame is cleared to before the scene paints (default transparent); returns whether it changed, in which case the whole frame is out of… |
 | `fn shader_pass_count(&self) -> usize` | How many shader passes the last `run_shader_passes` recorded. |
 | `fn shaders_animated(&self) -> bool` | Whether a shader drawn by the last `run_shader_passes` is animated. |
 | `fn sharing(shared: &SharedRenderer, format: TextureFormat) -> Self` | A `FrameRenderer` that draws with `shared`'s renderer and resources (0.5.9, #235), for a surface of `format` (the format `shared` was made for). |
@@ -3515,10 +3515,10 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn access_lines(&mut self, node_id: NodeId, state: &TextState, at: TextPlacement) -> Vec<AccessLine>` | The shown lines of a static text node, with where each character sits, for its accessibility runs. |
 | `fn draw(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TextState, at: TextPlacement, node_id: NodeId)` | Shapes and wraps a text node's content and draws its glyphs into the scene. |
 | `fn draw_field(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TextFieldState, at: TextPlacement, show_caret: bool, node_id: NodeId)` | Draws an editable text field, including its selection and optionally its caret. |
-| `fn draw_field_with(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TextFieldState, at: TextPlacement, show_caret: bool, node_id: NodeId, colors: FieldColors)` | `draw_field` with the placeholder, caret and selection colours given, for a field whose colours the window's scheme decides… |
+| `fn draw_field_with(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TextFieldState, at: TextPlacement, show_caret: bool, node_id: NodeId, colors: FieldColors)` | `draw_field` with the placeholder, caret and selection colors given, for a field whose colors the window's scheme decides… |
 | `fn draw_painted(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TextState, at: TextPlacement, node_id: NodeId, gradient: Option<&Gradient>, selection_fill: Option<Color>)` | `draw`, with the glyphs painted by a gradient (0.5.4, #129) instead of the flat `at.color`, resolved against the shaped text's own extent (not the… |
 | `fn draw_terminal(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TerminalState, at: TextPlacement, show_caret: bool, node_id: NodeId)` | Draws a terminal's cell grid with backgrounds, glyphs and optionally the cursor. |
-| `fn draw_terminal_with(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TerminalState, at: TextPlacement, show_caret: bool, node_id: NodeId, palette: &ResolvedPalette)` | `draw_terminal` with the palette resolved by the caller: the terminal's own colours and, where it has none, its window's scheme… |
+| `fn draw_terminal_with(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TerminalState, at: TextPlacement, show_caret: bool, node_id: NodeId, palette: &ResolvedPalette)` | `draw_terminal` with the palette resolved by the caller: the terminal's own colors and, where it has none, its window's scheme… |
 | `fn evict_stale_layouts(&mut self, tree: &Tree)` | Drops cached text layouts belonging to nodes that no longer exist in the tree. |
 | `fn field_caret_rect(&mut self, state: &TextFieldState, at: TextPlacement) -> Rect` | The caret's rectangle in the field's own coordinates (`at` placing the text in the node, scroll offsets already in it): the bar's, with… |
 | `fn field_content_extent(&mut self, state: &TextFieldState, viewport: (f32, f32)) -> Option<((f64, f64), u64)>` | How big the shaped text of input `state` is, `(width, height)` in pixels, for a content box `viewport` wide (a wrapped input's lines break at it)… |
@@ -3571,7 +3571,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn prepare(&mut self, tree: &Tree, root: NodeId, width: u16, height: u16, partial: bool, device: &Device, queue: &Queue) -> Damage` | Uploads images, drops stale caches and returns what changed since the last frame. |
 | `fn reset(&mut self)` | Makes the next frame a full one. |
 | `fn resize(&mut self, device: &Device, width: u32, height: u32)` | Resizes the kept target; a recreated one has lost its frame, so the next is drawn in full. |
-| `fn set_backdrop(&mut self, color: Color)` | The colour every frame is cleared to before the scene paints over it (default transparent). |
+| `fn set_backdrop(&mut self, color: Color)` | The color every frame is cleared to before the scene paints over it (default transparent). |
 | `fn set_glyph_cache(&mut self, on: bool)` | Draws text from the glyph cache (see `TextRenderer::set_glyph_cache`). |
 | `fn set_persistent(&mut self, device: &Device, width: u32, height: u32, on: bool) -> bool` | Keeps the frame or lets it go, live. |
 | `fn set_profiling(&mut self, on: bool)` | Turns the per-node timing of the paint walk on or off (default off: it costs two clock reads a node). |

@@ -36,7 +36,7 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// 0.5.4 (#111): whether text may use the machine's installed fonts, for
 /// families it names that aren't registered and for the glyphs the registered
-/// ones lack (CJK, Hebrew, Indic, colour emoji). Off by default: text is then
+/// ones lack (CJK, Hebrew, Indic, color emoji). Off by default: text is then
 /// the same on every machine, which is what tests and screenshots rely on.
 static SYSTEM_FONTS: AtomicBool = AtomicBool::new(false);
 

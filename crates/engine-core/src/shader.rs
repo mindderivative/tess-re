@@ -13,7 +13,7 @@
 //! [`Shader::assembled`] for its pipeline, [`Shader::uniform_bytes`] for the
 //! uniform buffer, and [`frame_block`] for the `frame` buffer.
 //!
-//! **Colour convention.** `shade` returns straight-alpha RGBA, like an
+//! **Color convention.** `shade` returns straight-alpha RGBA, like an
 //! `image`'s pixels, and an effect's `content(uv)` returns the node's rendered
 //! pixels the same way; tess_re converts at the edges.
 
@@ -889,11 +889,11 @@ mod tests {
         let list = uniforms(&[
             ("amount", UniformValue::F32(0.5)),
             ("tint", UniformValue::Vec4([1.0, 0.5, 0.25, 1.0])),
-            ("centre", UniformValue::Vec2([3.0, 4.0])),
+            ("center", UniformValue::Vec2([3.0, 4.0])),
             ("axis", UniformValue::Vec3([0.0, 1.0, 0.0])),
             ("last", UniformValue::F32(9.0)),
         ]);
-        let source = "fn shade(p: Pixel) -> vec4<f32> {\n    return u.tint * u.amount + vec4<f32>(u.centre, u.axis.y, u.last);\n}\n";
+        let source = "fn shade(p: Pixel) -> vec4<f32> {\n    return u.tint * u.amount + vec4<f32>(u.center, u.axis.y, u.last);\n}\n";
         let shader =
             Shader::new(source.into(), list.clone(), vec![], ShaderMode::Fill, false).unwrap();
 

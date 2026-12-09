@@ -138,7 +138,7 @@ The damage tracker walks only the nodes that changed (see
 tracker also walk the whole tree and panic if the two disagree, so run the
 suites that way after touching anything that writes to a node, the layout or
 the tracker, and CI does: `TESS_RE_DAMAGE_VERIFY=1 cargo test --workspace`. The
-randomised `damage_incremental` tests drive it with thousands of edits.
+randomized `damage_incremental` tests drive it with thousands of edits.
 `TESS_RE_DAMAGE_FULL=1` turns the shortcut off, to compare timings.
 
 `stubtest` compares the type stub with the built extension, so run it after
@@ -237,7 +237,7 @@ change). Run the live tests the change touches in both lanes before opening it.
 ### What the KWin lane covers
 
 `[kwin]` variants of: `test_first_present_live.py` (window: hold, `ready()`, deadline two-sided bound,
-background colour), `test_first_present_layers_live.py` (layer surface and popup: hold, `ready()`,
+background color), `test_first_present_layers_live.py` (layer surface and popup: hold, `ready()`,
 deadline, configure ack while held, settings made while held, parent closed while held),
 `test_popup_geometry_live.py` and (with PR #346) `test_popup_edge_margin_live.py` (placement by the body,
 flip by the body, edge margin), `test_popup_grab_live.py` (grab, click away, keyboard, Escape, a held
@@ -255,7 +255,7 @@ Each row is pinned by a test, so it stays true.
 
 | What | KWin (virtual) | sway (headless) | Test |
 |---|---|---|---|
-| A new toplevel | keeps the size it asked for (200x200), centred, with a title bar of its own | tiled over the whole output, size ignored | `test_compositor_differences_live.py` |
+| A new toplevel | keeps the size it asked for (200x200), centered, with a title bar of its own | tiled over the whole output, size ignored | `test_compositor_differences_live.py` |
 | Keyboard while a popup holds a grab (the bar below asked for `keyboard="none"` or `"on_demand"`) | goes to the popup: the focused node gets `key_down`, Escape included (the TRE-REQ-024 finding: an `xdg_popup` grab owns the keyboard) | stays with the bar (or nobody): the popup never hears the key | `test_popup_grab_live.py` |
 | Escape with a grabbing popup | the compositor does not end the popup; the key is the popup's | same: nobody ends it | `test_popup_grab_live.py`. The `PopupWindow` docs used to say Escape dismisses; it does not on either compositor (corrected in `layer-window.md` and the stub), an app closes the popup from a `key_down` handler |
 | Click away while a popup is **held** (`first_present`) | ignored: the grab is inert until the popup is mapped; `ready()` shows it | dismisses the unmapped popup (`closed`, reason `dismissed`); it is never shown | `test_popup_grab_live.py`. The grab has to be requested with the role (a grab cannot be asked for after the first commit), so tre cannot defer it |

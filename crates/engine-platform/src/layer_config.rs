@@ -370,7 +370,7 @@ impl PopupEdge {
 /// popup that extends away from the edge it attaches to (anchor and gravity on the same side)
 /// needs the edge pulled back by the margin to keep the body on it, one on the other side needs the
 /// rectangle grown by both margins, so that the flipped popup (anchor and gravity both inverted) is
-/// as far from it. A popup centred on the anchor point moves by half the difference; a centred
+/// as far from it. A popup centered on the anchor point moves by half the difference; a centered
 /// anchor with an edge gravity cannot be right both ways and is left alone.
 fn grow_axis(
     start: i32,
@@ -921,10 +921,10 @@ mod tests {
     }
 
     #[test]
-    fn a_popup_centred_on_the_anchor_moves_by_half_the_difference() {
+    fn a_popup_centered_on_the_anchor_moves_by_half_the_difference() {
         let fit = margined(PopupEdge::Bottom, PopupEdge::None, (0, 6, 0, 2)).edge_fit();
         assert_eq!(fit.anchor_rect.0, 200 + 2);
-        // A centred anchor with an edge gravity is left alone.
+        // A centered anchor with an edge gravity is left alone.
         let fit = margined(PopupEdge::None, PopupEdge::BottomRight, (8, 6, 4, 2)).edge_fit();
         assert_eq!(fit.anchor_rect, (200, 100, 40, 20));
     }

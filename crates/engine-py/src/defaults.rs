@@ -76,7 +76,7 @@ pub(crate) fn blank_kind(kind: &str, cols: u16, rows: u16) -> Option<(NodeKind, 
             black,
         ),
         "text_input" => {
-            // A text input's colours are the window scheme's until `fill` sets them.
+            // A text input's colors are the window scheme's until `fill` sets them.
             let mut state = TextFieldState::new("", "Roboto", 400.0, 16.0);
             state.tint_scheme = true;
             (NodeKind::TextField(Box::new(state)), transparent)

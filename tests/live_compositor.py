@@ -89,9 +89,9 @@ class Shot:
         i = (y * self.width + x) * 3
         return tuple(self.rgb[i : i + 3])  # type: ignore[return-value]
 
-    def find(self, colour: tuple[int, int, int]) -> tuple[int, int, int, int] | None:
-        """The bounding box (left, top, right, bottom) of every pixel of `colour`, or None."""
-        needle = bytes(colour)
+    def find(self, color: tuple[int, int, int]) -> tuple[int, int, int, int] | None:
+        """The bounding box (left, top, right, bottom) of every pixel of `color`, or None."""
+        needle = bytes(color)
         xs, ys = [], []
         for y in range(self.height):
             row = self.rgb[y * self.width * 3 : (y + 1) * self.width * 3]
@@ -122,7 +122,7 @@ def screenshot() -> Shot:
 
 
 def pixel(x: int, y: int) -> tuple[int, int, int]:
-    """The colour at output coordinates (x, y)."""
+    """The color at output coordinates (x, y)."""
     if active() == "sway":
         out = subprocess.run(
             ["grim", "-g", f"{x},{y} 1x1", "-t", "ppm", "-"], capture_output=True, check=False

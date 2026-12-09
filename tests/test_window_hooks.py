@@ -1,4 +1,4 @@
-"""0.6.12 (P11): the window's title-bar, resize-border and shadow behaviour are properties.
+"""0.6.12 (P11): the window's title-bar, resize-border and shadow behavior are properties.
 Headless: the OS moves, resizes and shades the window, but the decision -- which action a
 double-click on the drag region takes, which cursor a border zone asks for -- runs under
 `simulate`."""

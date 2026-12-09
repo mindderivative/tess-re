@@ -44,7 +44,7 @@ b.on("frame", lambda event: frames.append(time.monotonic()))
 
 def change(n):
     changes.append(time.monotonic())
-    card.set(fill=(20 + 30 * n, 90, 200, 255))  # always a new colour: a no-op draws nothing
+    card.set(fill=(20 + 30 * n, 90, 200, 255))  # always a new color: a no-op draws nothing
 
 
 for i in range(CHANGES):

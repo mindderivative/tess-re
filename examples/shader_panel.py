@@ -57,7 +57,7 @@ label = window.create(
     text="Julia set, drawn by a fill shader",
     font_size=22,
     fill=(255, 255, 255, 255),
-    # The panel centres its children, which would leave a text node zero wide
+    # The panel centers its children, which would leave a text node zero wide
     # and wrapped one word to a line; "fit-content" sizes it to its text.
     width="fit-content",
     height="fit-content",

@@ -1,6 +1,6 @@
 //! 0.6.11 (UXREQ-008): which outline a node draws now. The plain one always; the focus one only
 //! while the node has keyboard focus that is visible (a text input also for pointer focus); the
-//! colour from the window's scheme when the node names none.
+//! color from the window's scheme when the node names none.
 
 use engine_core::{
     NodeId, NodeKind, OutlineStyle, Outlines, PaintProperties, Scheme, SchemeColors, SchemeRole,
@@ -87,7 +87,7 @@ fn a_text_input_shows_its_focus_outline_for_pointer_focus_too() {
 }
 
 #[test]
-fn the_default_colour_is_the_scheme_role_of_the_window() {
+fn the_default_color_is_the_scheme_role_of_the_window() {
     let (mut tree, child) = focused(NodeKind::Rect);
     for scheme in [Scheme::Light, Scheme::Dark] {
         tree.set_scheme_colors(SchemeColors::baseline(scheme));
@@ -96,7 +96,7 @@ fn the_default_colour_is_the_scheme_role_of_the_window() {
             SchemeRole::Secondary.baseline(scheme)
         );
     }
-    // A colour of the node's own wins.
+    // A color of the node's own wins.
     let own = Color::from_rgba8(1, 2, 3, 255);
     let node = tree.get_mut(child).unwrap();
     node.paint.outline.as_mut().unwrap().focus.color = Some(own);

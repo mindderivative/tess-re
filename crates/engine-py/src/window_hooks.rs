@@ -1,4 +1,4 @@
-//! 0.6.12 (P11): window-level behaviour that used to be fixed -- what a double-click on the drag
+//! 0.6.12 (P11): window-level behavior that used to be fixed -- what a double-click on the drag
 //! region does, which cursor each resize edge shows, and whether an undecorated window keeps the
 //! OS's shadow. Each is a window property whose default is how it always behaved (`None`).
 //!

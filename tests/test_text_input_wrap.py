@@ -134,7 +134,7 @@ def test_a_scrolling_input_scrolls_while_typing():
 
 
 def test_ellipsis_cuts_the_line_until_the_input_is_edited():
-    # 0.6.11: a single-line input centres its line by default, a text node starts at the top: the
+    # 0.6.11: a single-line input centers its line by default, a text node starts at the top: the
     # input asks for `start` so the two are drawn alike.
     window, field = scene(overflow="ellipsis", vertical_align="start")
     # What the engine already draws for a text node with an ellipsis, in a box of the same size.
@@ -164,7 +164,7 @@ def test_clip_cuts_at_the_box_edge_and_never_scrolls():
     assert field.caret_rect()[0] > 100, "so the caret is past the edge"
 
 
-def test_clearing_a_property_gives_back_the_old_behaviour():
+def test_clearing_a_property_gives_back_the_old_behavior():
     window, field = scene(overflow="scroll")
     field.set(overflow=None)
     assert field.get("overflow") is None

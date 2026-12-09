@@ -291,7 +291,7 @@ device pixels, everything under it moved by the same distance, no other node pai
 it, nothing above it fades, blends or blurs, and at least 200 nodes move with it (a copy
 costs about as much as redrawing fewer). Anything else redraws as before. Text edges drawn
 by the copy can differ from a fresh draw by one level in a pixel or two, because a glyph
-is rasterised from where it sits in the window; nothing else differs, and a later full
+is rasterized from where it sits in the window; nothing else differs, and a later full
 redraw re-draws them. How much it saves depends on the machine and the content: it
 removes the redraw of the view, but not the walk over its nodes. Set the environment
 variable `TESS_RE_SCROLL_BLIT_OFF=1` to turn it off while measuring or chasing a rendering bug.
@@ -333,7 +333,7 @@ can no longer be clicked.
 **Placement (0.5.6).** `set(x=, y=)` puts the window's top-left corner at that place on the
 desktop, in logical pixels; with only one of them, the other stays where the window is.
 `get("x")`/`get("y")` read the window's place (before it opens, what was set), or `None`
-where the system doesn't say. `center()` centres the open window on its monitor and
+where the system doesn't say. `center()` centers the open window on its monitor and
 returns `False` if it can't. `set(always_on_top=True)` keeps the window above others,
 `set(resizable=False)` stops the user resizing it, and `set(skip_taskbar=True)` keeps it
 off the taskbar (Windows only; elsewhere it raises `ValueError`). All of them take effect
@@ -346,10 +346,10 @@ live, or at open if set before `App.run()`.
 | `resizable` | yes | yes | yes | yes |
 | `skip_taskbar` | yes | no | no | no |
 
-Window `parent`/`transient_for`, `modal` and centring on a parent are not provided: winit has
+Window `parent`/`transient_for`, `modal` and centering on a parent are not provided: winit has
 no modal windows on any platform, and a transient parent only on Windows.
 
-Notes: draw straight-alpha colours as always; the renderer premultiplies for the
+Notes: draw straight-alpha colors as always; the renderer premultiplies for the
 surface. An app that wants shadows draws them itself (the OS draws none around a
 transparent undecorated window on every platform). A transparent window with partial
 redraw still redraws exactly: cleared areas become transparent again.
@@ -423,13 +423,13 @@ offset is rounded to a whole device pixel so its edges and glyphs sit on the gri
 This applies only to nodes whose ancestors add no scale of their own: under a node
 with a paint `scale` (a hover zoom, say) offsets stay exact, so a child moves
 smoothly as that scale animates instead of stepping by whole pixels.
-**Colour scheme (0.6.11).** `Window(scheme=...)`, `LayerWindow(scheme=...)` and `PopupWindow(scheme=...)`, and
+**Color scheme (0.6.11).** `Window(scheme=...)`, `LayerWindow(scheme=...)` and `PopupWindow(scheme=...)`, and
 `window.set(scheme=...)`, take `"light"`, `"dark"`, `"auto"` (follow the OS flag `get("dark")`; light while unknown or
 before the window opens) or `None` (follow the `App`'s, the default). `get("scheme")` is what the window follows,
 `get("scheme_resolved")` (read-only) is `"light"` or `"dark"`. `set(scheme_colors={role: (r, g, b, a)})` overrides
 single roles of the baseline (replacing earlier overrides; `None` or `{}` clears; an unknown role raises `ValueError`
 listing the valid ones), and `get("scheme_colors")` is the whole resolved table; `tess_re.scheme_colors("light" | "dark")`
-is the baseline. See [Colour scheme](../guide/painting.md#colour-scheme-0611) for what the scheme covers.
+is the baseline. See [Color scheme](../guide/painting.md#color-scheme-0611) for what the scheme covers.
 
 **`get(name)`** reads `width`, `height`, `title`, `scale_factor` (`1.0`
 until `App.run()` opens the window), `dark` — the OS's current appearance,
@@ -723,12 +723,12 @@ asks for frames on Wayland (a resize still presents without waiting, as before).
 
 On macOS and Windows an app can flash the OS's default background, the wrong light or dark, between the window
 appearing and its first drawn frame (UX spec AC-TH-7 and AC-TH-8). These hold the first frame back until the app says it
-is complete, and give every frame a clear colour that matches the app.
+is complete, and give every frame a clear color that matches the app.
 
 | Name | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `first_present` (constructor only) | `"immediate"`, `"on_ready"` or an `int` of milliseconds, 1 to 600000 | `"immediate"` | When the first frame is presented. `"immediate"` is as before: when it is drawn. `"on_ready"`: not until the app calls `window.ready()`. An `int`: `"on_ready"`, but at the latest that many milliseconds after the OS window was made, whether or not `ready()` was called |
-| `background` | `(r, g, b, a)` of 0-255 ints, or `None` | `None`: the window scheme's `surface` role (`#FEF7FF` light, `#141218` dark) | The colour every frame is cleared to before the scene paints over it. Anything the app paints wins; it shows where the root and its children leave pixels bare, and in a window made see-through (`transparent=True`) it is what shows over the desktop. Settable before the window opens and live |
+| `background` | `(r, g, b, a)` of 0-255 ints, or `None` | `None`: the window scheme's `surface` role (`#FEF7FF` light, `#141218` dark) | The color every frame is cleared to before the scene paints over it. Anything the app paints wins; it shows where the root and its children leave pixels bare, and in a window made see-through (`transparent=True`) it is what shows over the desktop. Settable before the window opens and live |
 | `first_presented` | `bool` | | `get` only: whether the first frame has been presented |
 | `ready()` | method | | Tells a held window its first frame is complete. A no-op on a window that presents immediately, for a window that is already presented, and for every call after the first. Callable from a listener, a timer or `LoopHandle.call_soon`, before or after the window opens |
 
@@ -740,7 +740,7 @@ app.thread_handle().call_soon(window.ready)     # or window.after(0, window.read
 app.run()
 
 Window(first_present=500)                      # shown when ready(), or after 500 ms, whichever is first
-Window(background=(18, 18, 18, 255))            # the clear colour; None is the scheme's `surface`
+Window(background=(18, 18, 18, 255))            # the clear color; None is the scheme's `surface`
 window.set(background=None)
 ```
 
@@ -755,7 +755,7 @@ the compositor shows nothing; verified on sway (the first `wl_surface.attach` wi
 after the deadline). *X11, macOS, Windows*: the OS window is also created hidden and shown right after the first
 frame is presented, and the occlusion pause (`pause_when_occluded`) is ignored while the first frame is awaited.
 **This is written but unverified here** (only Linux Wayland is testable); the hidden window must still deliver redraw
-requests on those platforms for the first frame to be drawn. `background` is a clear colour, not a window-class brush:
+requests on those platforms for the first frame to be drawn. `background` is a clear color, not a window-class brush:
 before the first present the OS's own default shows for as long as the window is visible without a frame, which is
 exactly what `"on_ready"` avoids.
 
@@ -785,7 +785,7 @@ pixels (device independent, like `touch_slop`); a bad value (not a number, not f
 | `gesture_double_tap_ms` | ms, 0 to 3600000 | `300` | A second tap within this of the first is a double tap (`count` 2); `0` makes none |
 | `gesture_double_tap_px` | px, 0 to 1e6 | `30` | ... and within this distance of the first |
 | `gesture_swipe_speed` | px/s, 0 to 1e6 | `600` | A pan is a `swipe` if it lifts at least this fast ... |
-| `gesture_swipe_px` | px, 0 to 1e6 | `40` | ... and has travelled at least this far |
+| `gesture_swipe_px` | px, 0 to 1e6 | `40` | ... and has traveled at least this far |
 | `gesture_rotate_slop` | radians, 0 to pi | `0.12` (about 7 degrees) | How far two fingers have to turn before it is a `rotate`; less is the wobble of a pinch |
 | `multi_click_ms` | ms, 0 to 3600000 | `500` | Primary presses in text (static text, `text_input`, terminal) within this and `multi_click_px` of the one before count 2 and 3: a double click selects the word, a triple click the line. `0` makes none |
 | `multi_click_px` | px, 0 to 1e6 | `4` | ... within this distance. Also how far apart the two presses of a title-bar double click (`window_region="drag"`) may be; its time stays the platform's |

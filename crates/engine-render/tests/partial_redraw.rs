@@ -706,7 +706,7 @@ fn a_child_overflowing_its_parent_is_repainted() {
     );
 }
 
-/// A 4x4 RGBA8 image of one colour.
+/// A 4x4 RGBA8 image of one color.
 fn solid_image(rgba: [u8; 4]) -> peniko::ImageData {
     peniko::ImageData {
         data: peniko::Blob::from(rgba.repeat(16)),
