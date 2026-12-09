@@ -10,6 +10,7 @@ mod activation;
 mod app;
 mod canvas;
 mod caret;
+mod clipboard;
 mod clock;
 mod container_selection;
 mod cursor_image;
@@ -88,6 +89,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyLayerWindow>()?;
     m.add_class::<PyPopupWindow>()?;
     m.add_class::<PyOutput>()?;
+    m.add_class::<clipboard::PyClipboard>()?;
+    m.add_class::<clipboard::PyClipboardEvent>()?;
     m.add(
         "UnsupportedPlatform",
         m.py().get_type::<layer_window::UnsupportedPlatform>(),

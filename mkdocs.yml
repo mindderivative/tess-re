@@ -55,6 +55,7 @@ nav:
       - Painting: guide/painting.md
       - Animation: guide/animation.md
       - Events and Input: guide/events-and-input.md
+      - Clipboard: guide/clipboard.md
       - Text: guide/text.md
       - Accessibility: guide/accessibility.md
       - Layers: guide/layers.md

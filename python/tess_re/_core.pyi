@@ -39,6 +39,8 @@ __all__ = [
     "LayerWindow",
     "PopupWindow",
     "Output",
+    "Clipboard",
+    "ClipboardEvent",
     "Node",
     "Painter",
     "Event",
@@ -1551,6 +1553,94 @@ class Output:
     def __eq__(self, other: object, /) -> bool: ...
     def __hash__(self) -> int: ...
 
+@final
+class ClipboardEvent:
+    """What an `App.on("clipboard_changed", handler)` handler receives: the clipboard (or the
+    primary selection) now offers these types. **There is deliberately no data here**: the app
+    decides from the types whether to read, so a password manager's entry (see
+    `x-kde-passwordManagerHint`) is never copied just because it changed."""
+
+    @property
+    def mimes(self) -> list[str]:
+        """The MIME types now on offer, in the owner's order; empty when the selection was
+        cleared. At most 64 are kept and names over 255 bytes are dropped."""
+        ...
+    @property
+    def primary(self) -> bool:
+        """`True` for the primary selection (select to copy, middle-click to paste), `False`
+        for the clipboard."""
+        ...
+    @property
+    def own(self) -> bool:
+        """`True` when this app called `Clipboard.write` or `clear` for it. It says nothing
+        about the content now: another client's selection at the same moment can be reported
+        this way, and one whose types exactly match the write just made may not be reported at
+        all. Use `serial` or read the data to know what is selected."""
+        ...
+    @property
+    def serial(self) -> int:
+        """Names this selection: pass it to `Clipboard.read(serial=...)` so the read is refused if
+        the selection has changed since this event (a later change has a larger number)."""
+        ...
+
+@final
+class Clipboard:
+    """`app.clipboard`: the compositor's clipboard and primary selection, over Wayland
+    data-control (`ext_data_control_v1`, else `zwlr_data_control_v1`: KWin, sway). No keyboard
+    focus is needed, so a bar can use it. Only the first seat is used.
+
+    Runtime conditions never raise: no data-control protocol, a format that is not on offer, a
+    timeout, too much data and a refused write give `None` or `False`.
+
+    **Privacy.** The change event carries types only. Clipboard content is never logged, not at
+    debug level either, and no error text contains any. A read waits at most `timeout` seconds
+    (default 0.5, at most 30) for at most 64 MiB, and never blocks the event loop's other
+    threads (the GIL is released). A write takes only `image/png`, `text/plain;charset=utf-8`,
+    `text/plain`, `text/uri-list` and `x-kde-passwordManagerHint`, at most 8 formats and 64 MiB
+    in all. What a write offers is lost when the app exits (or another client takes the
+    clipboard) unless a clipboard manager copied it. Set `x-kde-passwordManagerHint` to
+    `b"secret"` in the same write to ask clipboard managers to skip an entry, and look for it in
+    `mimes()` before reading someone else's."""
+
+    def supported(self) -> str | None:
+        """The protocol in use (`"ext-data-control-v1"` or `"zwlr-data-control-v1"`), or `None`:
+        no Wayland display, a compositor without either protocol, or the connection is gone.
+        The first call connects (usually a few milliseconds)."""
+        ...
+    def mimes(self, primary: bool = False) -> list[str]:
+        """The MIME types on offer now (`primary`: the primary selection); empty when nothing
+        is selected or the clipboard is unsupported. Reads no data and does not wait."""
+        ...
+    def serial(self, primary: bool = False) -> int:
+        """The serial of the selection now: it changes whenever the selection does (another
+        client's copy, this app's `write` or `clear`). Read it **before** `mimes()` and pass it to
+        `read(serial=...)`; `0` where the clipboard is unsupported or nothing has been seen."""
+        ...
+    def read(self, mime: str, primary: bool = False, timeout: float = 0.5, serial: int | None = None) -> bytes | None:
+        """The data offered as `mime`, or `None` when the clipboard is unsupported, nothing is
+        selected, `mime` is not on offer, the owner did not finish within `timeout` seconds, or
+        the data is over 64 MiB. Blocks the calling thread for at most `timeout`.
+
+        With `serial` (a `ClipboardEvent.serial`, or `serial()`) the read is refused (`None`)
+        when the selection has changed since that number was taken: a decision made on the
+        types of a selection (above all the password hint) holds for the data read. Without it
+        the read takes whatever is selected when it runs, which may not be what the types you
+        looked at described. Pass the event's `primary` too."""
+        ...
+    def write(self, items: dict[str, bytes], primary: bool = False) -> bool:
+        """Offers every entry of `items` (MIME type to `bytes`) as one selection. `False` for a
+        format outside the allowlist, more than 8 formats, no formats, more than 64 MiB in all, an
+        unsupported clipboard, or a compositor that did not answer in two seconds (the request
+        is then withdrawn: `False` means it was not applied, or, only if the clipboard thread was
+        already past that check, applied late); nothing is offered otherwise. Raises
+        `ValueError` only when `items` is not a dict of `str` to `bytes` (wrong-type scalar
+        arguments to other methods raise `TypeError`, as in any pyo3 call). Calling it again
+        replaces the previous write at once; `clipboard_changed` follows with `own=True`."""
+        ...
+    def clear(self, primary: bool = False) -> None:
+        """Empties the clipboard (`primary`: the primary selection), whoever set it."""
+        ...
+
 class UnsupportedPlatform(RuntimeError):
     """A feature this platform does not have: `LayerWindow` needs a Wayland compositor with
     the layer-shell protocol."""
@@ -1610,6 +1700,13 @@ class App:
         Every handle from one `App` shares the same queue.
         """
         ...
+    @property
+    def clipboard(self) -> Clipboard:
+        """The compositor's clipboard and primary selection: any format, an image included, and
+        no keyboard focus needed (Wayland data-control). Nothing is started until it is used
+        (`supported()`, `read`, `write`, ... or `on("clipboard_changed", ...)`), never at import.
+        `Window.read_clipboard` / `write_clipboard` are unchanged and still text only."""
+        ...
     def run(self, max_frames: int | None = None, keep_alive: bool = False) -> None:
         """Blocks, pumping every added window's real event loop, until
         every window closes (or, if given, `max_frames` is reached on
@@ -1634,7 +1731,7 @@ class App:
         now (so it works before `run()`). Empty where the platform cannot say (not
         Wayland)."""
         ...
-    def on(self, event: Literal["output_added", "output_removed", "output_updated", "connection_lost"], handler: Callable[..., object]) -> None:
+    def on(self, event: Literal["output_added", "output_removed", "output_updated", "connection_lost", "clipboard_changed"], handler: Callable[..., object]) -> None:
         """(0.5.8) Registers `handler(output)` for a screen being plugged in, removed, or
         moved, resized, rescaled or rotated. One handler per event; a second replaces
         the first. Outputs that exist when the app starts are not "added": read them
@@ -1644,16 +1741,29 @@ class App:
         (0.6.10) `"connection_lost"`: `handler()` (no argument) is called once when the
         compositor goes away while `run()` is going, before its windows hear `closed`
         (reason `"connection_lost"`) and before `run()` returns normally. The app is
-        still its own: save state, then exit or wait for a compositor and run again."""
+        still its own: save state, then exit or wait for a compositor and run again.
+
+        `"clipboard_changed"`: `handler(event)` (or `handler()`) is called, on the loop's
+        thread while `run()` is going, each time the clipboard or the primary selection
+        changes, whoever changed it. `event` is a `ClipboardEvent`: the MIME types on offer,
+        whether it is the primary selection, whether this app set it; **never the data**.
+        Decide from the types (see `Clipboard.read` and `x-kde-passwordManagerHint`) before
+        reading. Registering starts the clipboard connection (`App.clipboard`); where
+        there is no data-control protocol the handler is never called."""
         ...
-    def off(self, event: Literal["output_added", "output_removed", "output_updated", "connection_lost"]) -> None:
-        """(0.5.8) Removes the handler for an output event or for `"connection_lost"`."""
+    def off(self, event: Literal["output_added", "output_removed", "output_updated", "connection_lost", "clipboard_changed"]) -> None:
+        """(0.5.8) Removes the handler for an output event, for `"connection_lost"` or for
+        `"clipboard_changed"`."""
         ...
-    def simulate(self, event: Literal["output_added", "output_removed", "output_updated"], **fields: Any) -> None:
+    def simulate(self, event: Literal["output_added", "output_removed", "output_updated", "clipboard_changed"], **fields: Any) -> None:
         """(0.5.8) Delivers an output event as the compositor would, for tests with no
         display: `app.simulate("output_added", name="DP-2", width=2560, height=1440)`.
         Fields: `name` (required), `description`, `x`, `y`, `width`, `height`,
-        `scale_factor`, `transform`."""
+        `scale_factor`, `transform`.
+
+        `"clipboard_changed"` takes `mimes` (a list of `str`, default empty), `primary` and
+        `own` (`bool`, default `False`) and `serial` (`int`, default 0) and calls the handler at
+        once with a `ClipboardEvent`; nothing is read from or written to any clipboard."""
         ...
 
 @final

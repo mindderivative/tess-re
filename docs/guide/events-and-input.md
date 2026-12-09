@@ -230,6 +230,9 @@ service is reachable they return `None` and `False`. What a window writes
 stays on the clipboard while it runs. An `obscured` text input never copies
 or cuts.
 
+For images and other formats, the primary selection, and a change event, use
+[`app.clipboard`](clipboard.md).
+
 ## Window events
 
 `window.on(event, handler)` listens to the window itself:

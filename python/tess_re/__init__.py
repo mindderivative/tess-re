@@ -18,6 +18,8 @@ the reactivity layer (`Signal`, `Computed`, `Effect`, `ViewModel`, `batch`,
 
 from tess_re._core import (
     App,
+    Clipboard,
+    ClipboardEvent,
     Painter,
     CursorImage,
     Event,
@@ -50,6 +52,8 @@ MONOSPACE_FONT_FAMILY = "Hack Nerd Font Mono"
 
 __all__ = [
     "App",
+    "Clipboard",
+    "ClipboardEvent",
     "Painter",
     "CursorImage",
     "Event",

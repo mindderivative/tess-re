@@ -160,6 +160,15 @@ app closed itself. `off("connection_lost")` removes the handler; a handler that 
 To wait for a compositor to come back, ask `tess_re.supports("layer_shell", refresh=True)` until it
 is true, then build the windows and `run()` again ([layer surfaces](layer-window.md)).
 
+## `clipboard` and `clipboard_changed`
+
+**`app.clipboard`** is the compositor's clipboard and primary selection: any format, no keyboard focus
+needed, started on first use. **`app.on("clipboard_changed", handler)`** calls `handler(event)` when either
+changes, with the types on offer (`event.mimes`), `event.primary` and `event.own`, and **never the data**;
+`app.off("clipboard_changed")` removes it and `app.simulate("clipboard_changed", mimes=[...])` delivers one
+without a compositor. A handler runs on the loop's thread in `run()`. The full API, the write allowlist, the
+64 MiB and 0.5 s limits and the privacy rules are in the [Clipboard guide](../guide/clipboard.md).
+
 ## GPU memory
 
 Windows share one GPU device (0.5.9, #220), and a device asks the driver's allocator for memory in

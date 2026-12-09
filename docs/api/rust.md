@@ -3684,6 +3684,22 @@ The `winit` event loop, window creation, platform input translation and the acce
 | `fn is_empty(self) -> bool` |  |
 | `fn names(self) -> Vec<&'static str>` | The edge names set, in the order top, bottom, left, right. |
 
+### ClipboardHost { #clipboardhost }
+
+*struct.* The app's handle to the clipboard thread.
+
+**Implements:** [`Drop`](https://doc.rust-lang.org/std/ops/trait.Drop.html)
+
+| Method | Description |
+| --- | --- |
+| `fn clear(&self, primary: bool)` | Empties the selection (whoever set it). |
+| `fn mimes(&self, primary: bool) -> Vec<String>` | The formats on offer now (`primary`: the primary selection). |
+| `fn protocol(&self) -> Option<&'static str>` | The protocol in use: `"ext-data-control-v1"` or `"zwlr-data-control-v1"`; `None` once the thread has ended (the compositor went away). |
+| `fn read(&self, mime: &str, primary: bool, serial: Option<u64>, timeout: Duration, cap: usize) -> Option<Vec<u8>>` | The data on offer as `mime`, or `None`: nothing selected, the format is not on offer, the owner did not finish within `timeout` (at most… |
+| `fn serial(&self, primary: bool) -> u64` | The serial of the selection now (`primary`: the primary selection): changes whenever the selection does, so a value read together with `mimes` names… |
+| `fn start(on_change: impl Fn(ClipboardChange) + Send + 'static) -> Result<Self, ClipboardError>` | Starts the thread. |
+| `fn write(&self, items: Vec<(String, Vec<u8>)>, primary: bool) -> Result<bool, WriteRefusal>` | Offers `items` (format, bytes) as the selection, all at once. |
+
 ### ConfigError { #configerror }
 
 *struct.* Why a configuration was refused: the Python-level key, and what is wrong.
@@ -3979,6 +3995,18 @@ The `winit` event loop, window creation, platform input translation and the acce
 | `Supported` |  | The compositor offers `zwlr_layer_shell_v1`. |
 | `Headless` |  | No display at all (a CI run): a layer window can be built and driven with `simulate`, `advance` and `snapshot`, but not opened. |
 | `Unsupported` | `(String)` | A display with no layer shell (X11, GNOME's Mutter, Windows, macOS); the string says why. |
+
+### ClipboardError { #clipboarderror }
+
+*enum.* Why the clipboard could not start.
+
+**Implements:** [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `NoDisplay` |  | No Wayland connection (no display, or a compositor that refused us). |
+| `NoProtocol` |  | The compositor has neither `ext_data_control_v1` nor `zwlr_data_control_v1`, or no seat. |
+| `Thread` |  | The thread could not be started or did not answer in time. |
 
 ### CloseReason { #closereason }
 

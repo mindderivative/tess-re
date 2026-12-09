@@ -79,6 +79,11 @@ pub struct AppState {
     output_listeners: crate::outputs::OutputListeners,
     /// TRE-REQ-026: `on("connection_lost", fn)`, called once when the compositor goes away mid-run.
     connection_lost: RefCell<Option<Py<PyAny>>>,
+    /// The clipboard thread's handle, shared with every `app.clipboard` object
+    /// (`clipboard.rs`); started on first use.
+    clipboard: Arc<crate::clipboard::ClipboardShared>,
+    /// `on("clipboard_changed", fn)`.
+    clipboard_listener: crate::clipboard::ClipboardListener,
     /// 0.6.11: the colour scheme a window follows when it sets none (`App(scheme=...)`).
     scheme: Cell<crate::scheme::Setting>,
     /// 0.6.11 (P12): `App.set_defaults`, shared with every window added to the app.
@@ -888,12 +893,15 @@ impl App {
             Some(value) => crate::scheme::Setting::parse(value, "App")?,
             None => crate::scheme::Setting::Auto,
         };
+        let calls = CallQueue::default();
         Ok(Self(ThreadBound::new(AppState {
             windows: RefCell::new(Vec::new()),
             live: Rc::new(RefCell::new(None)),
-            calls: CallQueue::default(),
+            calls: calls.clone(),
             output_listeners: Default::default(),
             connection_lost: RefCell::new(None),
+            clipboard: crate::clipboard::ClipboardShared::new(calls),
+            clipboard_listener: Default::default(),
             scheme: Cell::new(scheme),
             defaults: Default::default(),
         })))
@@ -955,6 +963,13 @@ impl App {
         LoopHandle::new(self.calls.clone())
     }
 
+    /// The compositor's clipboard and primary selection (Wayland data-control): any format, no
+    /// keyboard focus needed. Nothing is started until it is used.
+    #[getter]
+    fn clipboard(&self) -> crate::clipboard::PyClipboard {
+        crate::clipboard::PyClipboard::new(self.clipboard.clone())
+    }
+
     /// 0.5.8 (#202): the screens the compositor has, top to bottom and left to right: name,
     /// position and size (logical pixels), scale and rotation. Read now, so it works
     /// before `run()`; empty where the platform cannot say (not Wayland).
@@ -983,6 +998,14 @@ impl App {
             *self.connection_lost.borrow_mut() = Some(handler);
             return Ok(());
         }
+        if event == crate::clipboard::CLIPBOARD_CHANGED {
+            let wants = crate::clipboard::check_handler(py, &handler)?;
+            *self.clipboard_listener.borrow_mut() = Some((handler, wants));
+            // Start listening now: the first change must not be missed for want of a first read.
+            let shared = self.clipboard.clone();
+            py.detach(move || shared.host());
+            return Ok(());
+        }
         let name = crate::outputs::EVENTS
             .iter()
             .copied()
@@ -1005,6 +1028,10 @@ impl App {
             *self.connection_lost.borrow_mut() = None;
             return Ok(());
         }
+        if event == crate::clipboard::CLIPBOARD_CHANGED {
+            *self.clipboard_listener.borrow_mut() = None;
+            return Ok(());
+        }
         let name = crate::outputs::EVENTS
             .iter()
             .copied()
@@ -1025,6 +1052,11 @@ impl App {
         event: &str,
         fields: Option<&Bound<'_, pyo3::types::PyDict>>,
     ) -> PyResult<()> {
+        if event == crate::clipboard::CLIPBOARD_CHANGED {
+            let change = crate::clipboard::simulated(fields)?;
+            crate::clipboard::deliver(&self.clipboard_listener, py, change);
+            return Ok(());
+        }
         let name = crate::outputs::EVENTS
             .iter()
             .copied()
@@ -1045,6 +1077,9 @@ impl App {
         if let Some(handler) = self.connection_lost.borrow().as_ref() {
             visit.call(handler)?;
         }
+        if let Some((handler, _)) = self.clipboard_listener.borrow().as_ref() {
+            visit.call(handler)?;
+        }
         for dict in self.defaults.borrow().dicts() {
             visit.call(dict)?;
         }
@@ -1060,6 +1095,7 @@ impl App {
         }
         self.output_listeners.borrow_mut().clear();
         *self.connection_lost.borrow_mut() = None;
+        *self.clipboard_listener.borrow_mut() = None;
         // Clearing cannot fail for `None`.
         let _ = self.defaults.borrow_mut().clear(None);
     }
@@ -1265,6 +1301,8 @@ impl App {
         let calls_for_wake = self.calls.clone();
         let calls_for_lifecycle = self.calls.clone();
         let calls_for_setup = self.calls.clone();
+        let clipboard_for_frame = (self.clipboard.clone(), self.clipboard_listener.clone());
+        let clipboard_for_wake = clipboard_for_frame.clone();
 
         // 0.4.0: why a window's GPU setup failed, raised once the loop
         // has stopped.
@@ -1679,6 +1717,11 @@ impl App {
                 // `runtimes` or any tree is held here, so the callable
                 // is free to touch any window's tree.
                 calls_for_frame.drain(py);
+                crate::clipboard::deliver_pending(
+                    &clipboard_for_frame.0,
+                    &clipboard_for_frame.1,
+                    py,
+                );
                 // #264: after this frame, a wake if it left another window's tree changed.
                 // Declared before `runtimes` below so it drops after that borrow is released.
                 let _cross_window = CrossWindowWake {
@@ -3008,6 +3051,11 @@ impl App {
                 on_wake: Some(Box::new(move || {
                     Python::attach(|py| {
                         calls_for_wake.drain(py);
+                        crate::clipboard::deliver_pending(
+                            &clipboard_for_wake.0,
+                            &clipboard_for_wake.1,
+                            py,
+                        );
                         crate::node_handles::reclaim();
                         run_without_drawing(&runtimes_for_wake, py);
                     });

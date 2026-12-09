@@ -1,4 +1,5 @@
 {
+  "tests/test_clipboard_live.py": 6,
  "tests/test_layer_window_live.py": 408,
  "tests/test_first_present_layers_live.py": 140,
  "tests/test_hover_layer_rest_live.py": 76,

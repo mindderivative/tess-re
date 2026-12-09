@@ -37,6 +37,10 @@ smithay-client-toolkit = { version = "0.19.2", default-features = false }
 wayland-backend = { version = "0.3.10", features = ["client_system"] }
 # 0.5.8 (#201): tess_re binds `zwlr_layer_shell_v1` itself, at version 5 (the toolkit binds up to 4).
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+# The clipboard thread (`clipboard_host.rs`) binds `ext_data_control_manager_v1` first, which is
+# in this crate's `staging` set; the same version the toolkit already pulls in, so nothing new
+# is built (the feature adds one generated module).
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 # 0.5.8 (#200): a layer surface's accessibility tree. `accesskit_winit` needs a window; this
 # is its Linux backend, already in the lock at this version with these features.
 accesskit_unix = { version = "0.23.0", default-features = false, features = ["async-io"] }

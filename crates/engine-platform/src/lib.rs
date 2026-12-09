@@ -79,6 +79,9 @@
 //! update_if_active`, which already gates on activation state.
 
 pub mod appearance;
+pub mod clipboard;
+#[cfg(target_os = "linux")]
+mod clipboard_host;
 mod coalesce;
 pub mod cursors;
 mod keylog;
@@ -96,6 +99,8 @@ mod layer_loop;
 #[cfg(target_os = "linux")]
 mod layer_surface;
 pub mod outputs;
+#[cfg(target_os = "linux")]
+pub use clipboard_host::{ClipboardError, ClipboardHost};
 #[cfg(target_os = "linux")]
 pub use layer_loop::window_id as layer_window_id;
 pub mod titlebar;

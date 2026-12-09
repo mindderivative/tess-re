@@ -1,0 +1,412 @@
+//! `App.clipboard` and the `clipboard_changed` event: the app's way to the clipboard thread of
+//! `engine_platform::ClipboardHost` (Wayland data-control: any format, the primary selection, no
+//! keyboard focus needed). `Window.read_clipboard` / `write_clipboard` are a separate, older
+//! path and are not touched here.
+//!
+//! **Privacy.** The event carries the offered MIME types only: the app looks at them
+//! (`x-kde-passwordManagerHint`) before it reads anything. Nothing in this file logs or
+//! formats clipboard bytes, and no error text contains any. The limits live in
+//! `engine_platform::clipboard`: 64 MiB, 0.5 s by default, a write allowlist.
+//!
+//! **Threads.** The Python objects only ever hold an `Arc<ClipboardShared>`, so they are
+//! `Send + Sync` and a blocking call releases the GIL. The clipboard thread never touches
+//! Python: it pushes a [`ClipboardChange`] (formats and two flags) onto a bounded queue and
+//! wakes the event loop, and the loop thread hands the queue to the app's handler at the top
+//! of its next frame (`deliver_pending`). A change that arrives while no loop runs waits in
+//! the queue, bounded: the oldest are dropped.
+//!
+//! **Lifetime.** The thread starts the first time the app uses `app.clipboard` or registers a
+//! `clipboard_changed` handler, never at import; it stops when the last holder of the host
+//! (the `App` and any `Clipboard` object) is gone. Whatever a write offered is lost then
+//! unless a clipboard manager copied it.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use engine_platform::clipboard::{
+    ClipboardChange, MAX_BYTES, MAX_MIME_LEN, MAX_READ_TIMEOUT, MAX_WRITE_ITEMS, check_write,
+};
+use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::{PyBytes, PyDict};
+
+use crate::thread_handle::CallQueue;
+
+/// The event name for `App.on` / `App.off` / `App.simulate`.
+pub(crate) const CLIPBOARD_CHANGED: &str = "clipboard_changed";
+
+/// Changes kept for the loop while it is not draining; the oldest go first.
+const MAX_PENDING: usize = 16;
+
+/// `App`'s handler for `clipboard_changed`: the callable and whether it takes the event.
+pub(crate) type ClipboardListener = Rc<RefCell<Option<(Py<PyAny>, bool)>>>;
+
+#[cfg(target_os = "linux")]
+use engine_platform::ClipboardHost as Host;
+
+/// Off Linux there is no clipboard thread: the clipboard reports itself unsupported.
+#[cfg(not(target_os = "linux"))]
+struct Host;
+
+#[cfg(not(target_os = "linux"))]
+impl Host {
+    fn start(_: impl Fn(ClipboardChange) + Send + 'static) -> Result<Self, ()> {
+        Err(())
+    }
+    fn protocol(&self) -> Option<&'static str> {
+        None
+    }
+    fn mimes(&self, _: bool) -> Vec<String> {
+        Vec::new()
+    }
+    fn serial(&self, _: bool) -> u64 {
+        0
+    }
+    fn read(&self, _: &str, _: bool, _: Option<u64>, _: Duration, _: usize) -> Option<Vec<u8>> {
+        None
+    }
+    fn write(
+        &self,
+        _: Vec<(String, Vec<u8>)>,
+        _: bool,
+    ) -> Result<bool, engine_platform::clipboard::WriteRefusal> {
+        Ok(false)
+    }
+    fn clear(&self, _: bool) {}
+}
+
+enum Slot {
+    /// Not started: nothing has asked for the clipboard yet.
+    Idle,
+    Running(Arc<Host>),
+    /// Starting failed (no Wayland, no data-control): remembered, not retried.
+    Unavailable,
+}
+
+/// What the `App` and its `Clipboard` objects share. `Send + Sync`.
+pub(crate) struct ClipboardShared {
+    slot: Mutex<Slot>,
+    pending: Arc<Mutex<VecDeque<ClipboardChange>>>,
+    calls: CallQueue,
+}
+
+impl ClipboardShared {
+    pub(crate) fn new(calls: CallQueue) -> Arc<Self> {
+        Arc::new(Self {
+            slot: Mutex::new(Slot::Idle),
+            pending: Arc::default(),
+            calls,
+        })
+    }
+
+    /// The running host, starting it on first use; `None` when the platform has no clipboard
+    /// thread to offer. May take a moment on the first call (the thread connects to the
+    /// compositor): call it with the GIL released.
+    pub(crate) fn host(&self) -> Option<Arc<Host>> {
+        let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        match &*slot {
+            Slot::Running(host) => return Some(host.clone()),
+            Slot::Unavailable => return None,
+            Slot::Idle => {}
+        }
+        let pending = self.pending.clone();
+        let calls = self.calls.clone();
+        let started = Host::start(move |change| {
+            {
+                let mut queue = pending.lock().unwrap_or_else(PoisonError::into_inner);
+                if queue.len() >= MAX_PENDING {
+                    queue.pop_front();
+                }
+                queue.push_back(change);
+            }
+            // Wakes the event loop, if one runs; the lock above is already released.
+            calls.wake();
+        });
+        match started {
+            Ok(host) => {
+                let host = Arc::new(host);
+                *slot = Slot::Running(host.clone());
+                Some(host)
+            }
+            Err(_) => {
+                *slot = Slot::Unavailable;
+                None
+            }
+        }
+    }
+
+    fn take_pending(&self) -> Vec<ClipboardChange> {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain(..)
+            .collect()
+    }
+}
+
+/// What a `clipboard_changed` handler receives: the formats now on offer and two flags. There
+/// is deliberately no data here (read it with `Clipboard.read` once the formats say it is fine).
+#[pyclass(name = "ClipboardEvent", frozen, skip_from_py_object)]
+pub struct PyClipboardEvent {
+    mimes: Vec<String>,
+    primary: bool,
+    own: bool,
+    serial: u64,
+}
+
+impl From<ClipboardChange> for PyClipboardEvent {
+    fn from(change: ClipboardChange) -> Self {
+        Self {
+            mimes: change.mimes,
+            primary: change.primary,
+            own: change.own,
+            serial: change.serial,
+        }
+    }
+}
+
+#[pymethods]
+impl PyClipboardEvent {
+    /// The MIME types now on offer, in the owner's order; empty when the selection was cleared.
+    #[getter]
+    fn mimes(&self) -> Vec<String> {
+        self.mimes.clone()
+    }
+
+    /// Whether it is the primary selection rather than the clipboard.
+    #[getter]
+    fn primary(&self) -> bool {
+        self.primary
+    }
+
+    /// Whether this app called `write` or `clear` for it. Not a statement about the content now:
+    /// a selection another client makes at the same moment can be reported this way too (and
+    /// one that exactly matches the formats just written may not be reported at all).
+    #[getter]
+    fn own(&self) -> bool {
+        self.own
+    }
+
+    /// Names this selection: pass it to `Clipboard.read(serial=...)` so the read is refused if
+    /// the selection has changed since this event.
+    #[getter]
+    fn serial(&self) -> u64 {
+        self.serial
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ClipboardEvent(mimes={:?}, primary={}, own={}, serial={})",
+            self.mimes,
+            if self.primary { "True" } else { "False" },
+            if self.own { "True" } else { "False" },
+            self.serial,
+        )
+    }
+}
+
+/// `app.clipboard`: the compositor's clipboard and primary selection.
+#[pyclass(name = "Clipboard", frozen, skip_from_py_object)]
+pub struct PyClipboard {
+    shared: Arc<ClipboardShared>,
+}
+
+impl PyClipboard {
+    pub(crate) fn new(shared: Arc<ClipboardShared>) -> Self {
+        Self { shared }
+    }
+
+    /// The host, started with the GIL released.
+    fn host(&self, py: Python<'_>) -> Option<Arc<Host>> {
+        py.detach(|| self.shared.host())
+    }
+}
+
+#[pymethods]
+impl PyClipboard {
+    /// The protocol in use (`"ext-data-control-v1"` or `"zwlr-data-control-v1"`), or `None`:
+    /// no Wayland display, no data-control protocol in the compositor, or the connection is gone.
+    fn supported(&self, py: Python<'_>) -> Option<&'static str> {
+        self.host(py).and_then(|host| host.protocol())
+    }
+
+    /// The MIME types on offer now (`primary`: the primary selection). Empty when nothing is
+    /// selected or the clipboard is unsupported. Does not read any data.
+    #[pyo3(signature = (primary=false))]
+    fn mimes(&self, py: Python<'_>, primary: bool) -> Vec<String> {
+        self.host(py)
+            .map(|host| host.mimes(primary))
+            .unwrap_or_default()
+    }
+
+    /// The serial of the selection now (`primary`: the primary selection): it changes whenever
+    /// the selection does (another client's copy, this app's `write` or `clear`), so it names
+    /// the selection `mimes()` listed when read **before** `mimes()`. `0` before anything has
+    /// been seen or where the clipboard is unsupported. Pass it, or an event's `serial`, to
+    /// `read`.
+    #[pyo3(signature = (primary=false))]
+    fn serial(&self, py: Python<'_>, primary: bool) -> u64 {
+        self.host(py).map_or(0, |host| host.serial(primary))
+    }
+
+    /// The data on offer as `mime`, or `None`: unsupported, nothing selected, `mime` not on offer,
+    /// the owner did not finish within `timeout` seconds (at most 30), or more than 64 MiB.
+    /// Blocks the calling thread (with the GIL released) for at most `timeout`.
+    ///
+    /// With `serial` the read happens only if that is still the selection's serial when the
+    /// clipboard thread resolves it; if the selection changed since (the event or `serial()` the
+    /// number came from), the result is `None`. Use it whenever the decision to read rests on
+    /// `mimes` (above all the password hint): without it the read takes whatever is selected
+    /// when it runs. `primary` must be the event's `primary`.
+    #[pyo3(signature = (mime, primary=false, timeout=0.5, serial=None))]
+    fn read<'py>(
+        &self,
+        py: Python<'py>,
+        mime: &str,
+        primary: bool,
+        timeout: f64,
+        serial: Option<u64>,
+    ) -> Option<Bound<'py, PyBytes>> {
+        if mime.len() > MAX_MIME_LEN {
+            return None;
+        }
+        let host = self.host(py)?;
+        let wait = if timeout.is_nan() || timeout <= 0.0 {
+            Duration::ZERO
+        } else {
+            Duration::from_secs_f64(timeout.min(MAX_READ_TIMEOUT.as_secs_f64()))
+        };
+        let mime = mime.to_string();
+        let bytes = py.detach(move || host.read(&mime, primary, serial, wait, MAX_BYTES))?;
+        Some(PyBytes::new(py, &bytes))
+    }
+
+    /// Offers `items` (MIME type to `bytes`) as the selection, all at once. `False` when the
+    /// write is refused (a format outside the allowlist, more than 8 formats, more than 64 MiB
+    /// in all, no formats), or the clipboard is unsupported or did not answer. Raises
+    /// `ValueError` only for `items` that is not a dict of `str` to `bytes`.
+    #[pyo3(signature = (items, primary=false))]
+    fn write(&self, py: Python<'_>, items: &Bound<'_, PyAny>, primary: bool) -> PyResult<bool> {
+        let wrong = || {
+            PyValueError::new_err(
+                "Clipboard.write: items must be a dict of MIME type (str) to bytes",
+            )
+        };
+        let dict = items.cast::<PyDict>().map_err(|_| wrong())?;
+        if dict.len() > MAX_WRITE_ITEMS {
+            return Ok(false);
+        }
+        let mut given: Vec<(String, Bound<'_, PyBytes>)> = Vec::with_capacity(dict.len());
+        for (key, value) in dict.iter() {
+            let mime: String = key.extract().map_err(|_| wrong())?;
+            let bytes = value.cast_into::<PyBytes>().map_err(|_| wrong())?;
+            given.push((mime, bytes));
+        }
+        // Refused on the names and sizes alone, before any byte is copied.
+        if check_write(
+            given
+                .iter()
+                .map(|(mime, bytes)| (mime.as_str(), bytes.as_bytes().len())),
+        )
+        .is_err()
+        {
+            return Ok(false);
+        }
+        let owned: Vec<(String, Vec<u8>)> = given
+            .iter()
+            .map(|(mime, bytes)| (mime.clone(), bytes.as_bytes().to_vec()))
+            .collect();
+        let Some(host) = self.host(py) else {
+            return Ok(false);
+        };
+        Ok(py
+            .detach(move || host.write(owned, primary))
+            .unwrap_or(false))
+    }
+
+    /// Empties the clipboard (`primary`: the primary selection), whoever set it. Does nothing
+    /// where the clipboard is unsupported.
+    #[pyo3(signature = (primary=false))]
+    fn clear(&self, py: Python<'_>, primary: bool) {
+        if let Some(host) = self.host(py) {
+            py.detach(move || host.clear(primary));
+        }
+    }
+}
+
+/// Calls the app's handler for each change the clipboard thread queued (none: nothing to do).
+/// Runs on the loop thread with the GIL held. Changes with no handler registered are dropped.
+pub(crate) fn deliver_pending(
+    shared: &ClipboardShared,
+    listener: &ClipboardListener,
+    py: Python<'_>,
+) {
+    for change in shared.take_pending() {
+        deliver(listener, py, change);
+    }
+}
+
+/// Calls the handler once, logging what it raises. The handler is looked up per change: it may
+/// `off` or replace itself.
+pub(crate) fn deliver(listener: &ClipboardListener, py: Python<'_>, change: ClipboardChange) {
+    let Some((handler, wants)) = listener
+        .borrow()
+        .as_ref()
+        .map(|(handler, wants)| (handler.clone_ref(py), *wants))
+    else {
+        return;
+    };
+    let result = Py::new(py, PyClipboardEvent::from(change)).and_then(|event| {
+        if wants {
+            handler.call1(py, (event,))
+        } else {
+            handler.call0(py)
+        }
+    });
+    if let Err(err) = result {
+        crate::dispatch::log_uncaught_exception(&err, py);
+    }
+}
+
+/// The checks `App.on("clipboard_changed", handler)` makes.
+pub(crate) fn check_handler(py: Python<'_>, handler: &Py<PyAny>) -> PyResult<bool> {
+    if !handler.bind(py).is_callable() {
+        return Err(PyTypeError::new_err(
+            "App.on: the clipboard_changed handler must be callable",
+        ));
+    }
+    crate::dispatch::wants_event(py, handler)
+}
+
+/// `App.simulate("clipboard_changed", mimes=[...], primary=False, own=False, serial=0)`, for
+/// tests with no display.
+pub(crate) fn simulated(fields: Option<&Bound<'_, PyDict>>) -> PyResult<ClipboardChange> {
+    let mut change = ClipboardChange {
+        mimes: Vec::new(),
+        primary: false,
+        own: false,
+        serial: 0,
+    };
+    if let Some(fields) = fields {
+        for (key, value) in fields.iter() {
+            let key: String = key.extract()?;
+            let bad = || PyValueError::new_err(format!("App.simulate: `{key}` has the wrong type"));
+            match key.as_str() {
+                "mimes" => change.mimes = value.extract().map_err(|_| bad())?,
+                "primary" => change.primary = value.extract().map_err(|_| bad())?,
+                "own" => change.own = value.extract().map_err(|_| bad())?,
+                "serial" => change.serial = value.extract().map_err(|_| bad())?,
+                other => {
+                    return Err(PyValueError::new_err(format!(
+                        "App.simulate: unknown field `{other}`; a clipboard_changed event has \
+                         mimes, primary, own and serial"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(change)
+}

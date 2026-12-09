@@ -144,7 +144,7 @@ pub(crate) fn simulated(fields: Option<&Bound<'_, PyDict>>) -> PyResult<OutputIn
 
 pub(crate) fn unknown_event(name: &str) -> PyErr {
     PyValueError::new_err(format!(
-        "unknown app event {name:?} -- valid events: {}",
+        "unknown app event {name:?} -- valid events: {}, connection_lost, clipboard_changed",
         EVENTS.join(", ")
     ))
 }

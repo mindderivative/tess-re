@@ -45,6 +45,8 @@ CLASS_DESCRIPTIONS = {
     "LayerWindow": "A window the compositor places: a bar, panel, dock or OSD (a Wayland layer surface).",
     "PopupWindow": "A menu or flyout the compositor places beside a rectangle of its parent (a Wayland xdg_popup).",
     "Output": "A screen the compositor has: its connector name, position, size, scale and rotation.",
+    "Clipboard": "The compositor's clipboard and primary selection: any format, read and write, with limits (`app.clipboard`).",
+    "ClipboardEvent": "What an `App.on(\"clipboard_changed\", ...)` handler receives: the formats on offer, never the data.",
     "UnsupportedPlatform": "Raised where a feature needs a platform this process is not on (a `LayerWindow` without a layer shell).",
 }
 GUIDE = {
@@ -53,6 +55,8 @@ GUIDE = {
     "LayerWindow": "reference/layer-window.md",
     "PopupWindow": "reference/layer-window.md#popupwindow",
     "Output": "reference/outputs.md",
+    "Clipboard": "guide/clipboard.md",
+    "ClipboardEvent": "guide/clipboard.md#the-change-event",
     "UnsupportedPlatform": "reference/layer-window.md#errors",
     "Node": "reference/node.md",
     "Event": "reference/events.md",
@@ -439,7 +443,7 @@ def main() -> int:
     tree = ast.parse(STUB.read_text())
     classes = {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
     funcs = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
-    order = ["App", "LoopHandle", "StatsHandle", "TimerHandle", "Window", "LayerWindow", "PopupWindow", "Output", "Node", "Event", "Painter", "Gradient", "CursorImage", "Shader", "ShaderError", "UnsupportedPlatform"]
+    order = ["App", "LoopHandle", "StatsHandle", "TimerHandle", "Window", "LayerWindow", "PopupWindow", "Output", "Clipboard", "ClipboardEvent", "Node", "Event", "Painter", "Gradient", "CursorImage", "Shader", "ShaderError", "UnsupportedPlatform"]
     missing = set(classes) - set(order)
     if missing:
         print(f"classes not in the page order: {sorted(missing)}", file=sys.stderr)

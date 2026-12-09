@@ -16,6 +16,8 @@ A quick reference to everything `import tess_re` gives you: each class with its 
 | [`LayerWindow`](#layerwindow) | A window the compositor places: a bar, panel, dock or OSD (a Wayland layer surface). |
 | [`PopupWindow`](#popupwindow) | A menu or flyout the compositor places beside a rectangle of its parent (a Wayland xdg_popup). |
 | [`Output`](#output) | A screen the compositor has: its connector name, position, size, scale and rotation. |
+| [`Clipboard`](#clipboard) | The compositor's clipboard and primary selection: any format, read and write, with limits (`app.clipboard`). |
+| [`ClipboardEvent`](#clipboardevent) | What an `App.on("clipboard_changed", ...)` handler receives: the formats on offer, never the data. |
 | [`Node`](#node) | A handle to one node in a window's tree: properties, animation, events, structure. |
 | [`Event`](#event) | What a listener receives when it takes one argument; never constructed directly. |
 | [`Painter`](#painter) | The drawing surface a canvas node's `draw` callback receives. |
@@ -33,6 +35,12 @@ Opens and drives one or more windows together in one blocking `run()`.
 
 **Constructor:** `App(scheme: Literal['light', 'dark', 'auto'] | None=None)`
 
+**Properties:**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `clipboard` | `Clipboard` | The compositor's clipboard and primary selection: any format, an image included, and no keyboard focus needed (Wayland… |
+
 **Methods:**
 
 | Method | Description |
@@ -41,13 +49,13 @@ Opens and drives one or more windows together in one blocking `run()`.
 | `clear_defaults(kind: str \| None=None) -> None` | Removes the app's defaults for `kind`, or all of them. |
 | `get(name: Literal['scheme']) -> Literal['light', 'dark', 'auto']` | Reads `scheme`. |
 | `get_defaults(kind: str \| None=None) -> dict[str, Any]` | The app's defaults: `{property: value}` for `kind`, or `{kind: {property: value}}` for all. |
-| `off(event: Literal['output_added', 'output_removed', 'output_updated', 'connection_lost']) -> None` | Removes the handler for an output event or for `"connection_lost"`. |
+| `off(event) -> None` | Removes the handler for an output event, for `"connection_lost"` or for `"clipboard_changed"`. |
 | `on(event, handler) -> None` | Registers `handler(output)` for a screen being plugged in, removed, or moved, resized, rescaled or rotated. |
 | `outputs() -> list[Output]` | The screens the compositor has, top to bottom and left to right, read now (so it works before `run()`). |
 | `run(max_frames: int \| None=None, keep_alive: bool=False) -> None` | Opens every added window and runs the event loop until they all close, or `max_frames`. |
 | `set(*, scheme: Literal['light', 'dark', 'auto']=...) -> None` | Sets `scheme`, live: every window that sets none of its own repaints in it. |
 | `set_defaults(kind: str \| Mapping[str, Mapping[str, Any]], **props: Any) -> None` | `Window.set_defaults` for every window of this app: the baseline look of the nodes its windows create afterwards, unless the… |
-| `simulate(event: Literal['output_added', 'output_removed', 'output_updated'], **fields: Any) -> None` | Delivers an output event as the compositor would, for tests with no display: `app.simulate("output_added", name="DP-2"… |
+| `simulate(event, **fields) -> None` | Delivers an output event as the compositor would, for tests with no display: `app.simulate("output_added", name="DP-2"… |
 | `thread_handle() -> LoopHandle` | A thread-safe handle to this `App`'s event loop. |
 
 **Events:** none.
@@ -260,6 +268,42 @@ A screen the compositor has: its connector name, position, size, scale and rotat
 | `height` | `int` | The logical height, in pixels. |
 | `scale_factor` | `float` | Physical over logical pixels: 1.5 on a 1.5x output. |
 | `transform` | `str` | `"normal"`, `"90"`, `"180"`, `"270"`, or one of those after `"flipped_"`. |
+
+**Events:** none.
+
+## Clipboard { #clipboard }
+
+The compositor's clipboard and primary selection: any format, read and write, with limits (`app.clipboard`).
+
+**Inherits:** [`object`](https://docs.python.org/3/library/functions.html#object)  ·  **Details:** [Clipboard reference](../guide/clipboard.md)
+
+**Methods:**
+
+| Method | Description |
+| --- | --- |
+| `clear(primary: bool=False) -> None` | Empties the clipboard (`primary`: the primary selection), whoever set it. |
+| `mimes(primary: bool=False) -> list[str]` | The MIME types on offer now (`primary`: the primary selection); empty when nothing is selected or the clipboard is unsupported. |
+| `read(mime: str, primary: bool=False, timeout: float=0.5, serial: int \| None=None) -> bytes \| None` | The data offered as `mime`, or `None` when the clipboard is unsupported, nothing is selected, `mime` is not on offer, the owner… |
+| `serial(primary: bool=False) -> int` | The serial of the selection now: it changes whenever the selection does (another client's copy, this app's `write` or `clear`). |
+| `supported() -> str \| None` | The protocol in use (`"ext-data-control-v1"` or `"zwlr-data-control-v1"`), or `None`: no Wayland display, a compositor without… |
+| `write(items: dict[str, bytes], primary: bool=False) -> bool` | Offers every entry of `items` (MIME type to `bytes`) as one selection. |
+
+**Events:** none.
+
+## ClipboardEvent { #clipboardevent }
+
+What an `App.on("clipboard_changed", ...)` handler receives: the formats on offer, never the data.
+
+**Inherits:** [`object`](https://docs.python.org/3/library/functions.html#object)  ·  **Details:** [ClipboardEvent reference](../guide/clipboard.md#the-change-event)
+
+**Properties:**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `mimes` | `list[str]` | The MIME types now on offer, in the owner's order; empty when the selection was cleared. |
+| `primary` | `bool` | `True` for the primary selection (select to copy, middle-click to paste), `False` for the clipboard. |
+| `own` | `bool` | `True` when this app called `Clipboard.write` or `clear` for it. |
+| `serial` | `int` | Names this selection: pass it to `Clipboard.read(serial=...)` so the read is refused if the selection has changed since this… |
 
 **Events:** none.
 
