@@ -3558,7 +3558,8 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `display_span_maps` | `u64` | Offsets `draw_field` mapped to display offsets for syntax spans (two per span per paint). |
 | `stamp_hash_bytes` | `u64` | Bytes of an input's text hashed to make its follow, extent and line-block stamps. |
 | `measure_calls` | `u64` | Calls of `TextRenderer::measure` (a fit-content text node's size). |
-| `measure_shapes` | `u64` | Layouts `measure` shaped. |
+| `measure_shapes` | `u64` | Layouts `measure` shaped: the calls its memo had no answer for. |
+| `measure_hits` | `u64` | Calls `measure` answered from its memo, without shaping: `measure_calls` is `measure_shapes` plus this. |
 
 ### TextPlacement { #textplacement }
 

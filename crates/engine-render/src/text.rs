@@ -28,6 +28,7 @@ use peniko::{Blob, Color};
 use vello_gpu::{Resources, Scene};
 
 use crate::fonts;
+use crate::measure_cache::{MeasureCache, MeasureKey};
 
 const ROBOTO_REGULAR: &[u8] = include_bytes!("../assets/fonts/Roboto-Regular.ttf");
 const ROBOTO_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Roboto-Medium.ttf");
@@ -512,6 +513,57 @@ fn visible_height(layout: &parley::Layout<[u8; 4]>, options: &TextOptions) -> f3
     }
 }
 
+/// What `TextRenderer::shape_measure` found: the size, and from which width on it is the same.
+struct Measured {
+    size: (f32, f32),
+    /// `Some(n)`: the size is this one at every width from `n` up (`fitting_advance`).
+    fits_from: Option<f32>,
+}
+
+/// The width from which `layout`, broken at `width`, is the layout every wider width gives too,
+/// so the size measured from it is the same at all of them: `Some(n)` when no line was broken
+/// for the width (each ends at a newline or at the end of the text), no line is wider than
+/// `width`, and no cluster has a negative advance. `n` is the widest line's advance, its
+/// trailing whitespace included.
+///
+/// Why `n` and up is exact: `parley` breaks a line when appending the next cluster takes it past
+/// the width (`next_x > max_advance`), and a line's `advance` is the sum it ends with. With
+/// no negative advance the sum only grows along a line, so every partial sum is at most the
+/// line's advance, at most `n`: at `n` or more no cluster overflows, there is no break but the
+/// newlines (which the width does not decide), and the same decisions are taken at every such
+/// width. The layout under `width` is one of them, because none of its lines broke, and no line
+/// is wider than `width`: nothing in it overflowed (an overflowing word with no break
+/// opportunity before it is appended and widens its line past `width`, which this checks). Shaping
+/// does not depend on the width; alignment only moves lines. A line's height, and so the
+/// measured height, depends on the lines and their order only.
+fn fitting_advance(layout: &parley::Layout<[u8; 4]>, width: f32) -> Option<f32> {
+    let mut widest = 0.0_f32;
+    for i in 0..layout.len() {
+        let line = layout.get(i)?;
+        if matches!(
+            line.break_reason(),
+            parley::BreakReason::Regular | parley::BreakReason::Emergency
+        ) {
+            return None;
+        }
+        let advance = line.metrics().advance;
+        // Also false for NaN.
+        if !(0.0..=width).contains(&advance) {
+            return None;
+        }
+        // A NaN advance is not a good one either.
+        let negative = |advance: f32| advance.is_nan() || advance < 0.0;
+        if line
+            .runs()
+            .any(|run| run.clusters().any(|cluster| negative(cluster.advance())))
+        {
+            return None;
+        }
+        widest = widest.max(advance);
+    }
+    Some(widest)
+}
+
 /// M96: `content` laid out for a text node: styled, broken into lines, and
 /// -- with `ellipsis` -- each shown line that's cut (the last one past
 /// `max_lines`, or any wider than `max_width` when not wrapping) shortened
@@ -612,8 +664,11 @@ pub struct TextCounters {
     pub stamp_hash_bytes: u64,
     /// Calls of `TextRenderer::measure` (a fit-content text node's size).
     pub measure_calls: u64,
-    /// Layouts `measure` shaped. Equal to `measure_calls` while `measure` is not cached.
+    /// Layouts `measure` shaped: the calls its memo had no answer for.
     pub measure_shapes: u64,
+    /// Calls `measure` answered from its memo, without shaping: `measure_calls` is
+    /// `measure_shapes` plus this.
+    pub measure_hits: u64,
 }
 
 /// Owns `parley`'s font/layout state across frames -- font discovery and
@@ -683,6 +738,9 @@ pub struct TextRenderer {
     stamp_hash_bytes: u64,
     measure_calls: u64,
     measure_shapes: u64,
+    measure_hits: u64,
+    /// What `measure` has measured, kept by everything that decides the answer.
+    measure_cache: MeasureCache,
     /// The accessibility lines last made for a node, with what they were made
     /// from (the layout's `built` and the placement), so an unchanged node is
     /// not walked again on every accessibility refresh.
@@ -789,6 +847,8 @@ impl TextRenderer {
             stamp_hash_bytes: 0,
             measure_calls: 0,
             measure_shapes: 0,
+            measure_hits: 0,
+            measure_cache: MeasureCache::new(),
             access_cache: HashMap::new(),
             access_builds: 0,
             monospace_cell_cache: HashMap::new(),
@@ -865,6 +925,7 @@ impl TextRenderer {
             stamp_hash_bytes: self.stamp_hash_bytes,
             measure_calls: self.measure_calls,
             measure_shapes: self.measure_shapes,
+            measure_hits: self.measure_hits,
         }
     }
 
@@ -922,7 +983,29 @@ impl TextRenderer {
     /// M96: the size `content` takes laid out with `font` -- wrapped within
     /// `max_width` when given (and when `font.options.wrap`), cut to its
     /// line limit -- as `(width, height)`, exactly as a text node with
-    /// those properties paints it. Not cached per node.
+    /// those properties paints it. Not cached per node: answered from a bounded memo of what
+    /// this renderer measured (`MeasureCache`), kept by every input below, so a layout pass
+    /// that asks again about an unchanged text shapes nothing.
+    ///
+    /// What decides the answer, line by line of `shape_measure` (each is in the memo's key, or
+    /// fixed, or cannot change it):
+    /// - `content`, `font.family`, `font.weight`, `font.size`, `font.line_height`: the key.
+    /// - `font.options`: `italic`, `letter_spacing`, `wrap`, `max_lines`, `ellipsis` and `spans`
+    ///   (every styled range, compared whole, a color or link included) are the key; the other
+    ///   fields (the selection, `selectable`, `vertical_align`) are paint and input state that
+    ///   `shape_measure` never reads, and the destructuring below stops compiling when one is
+    ///   added, until it is put on one side or the other.
+    /// - `max_width`: the width the lines break at, `None` being `f32::MAX`. It enters
+    ///   `build_text_layout` only to break lines when `wrap` and to cut a line with `ellipsis`,
+    ///   so a text with neither is measured at one width, whatever is asked. At a width a text
+    ///   with `wrap` and no `ellipsis` fits whole (see `fitting_advance`) the answer is the same
+    ///   at every wider one.
+    /// - Fixed: no per-span brushes (`&[]`, painting passes them, measuring has no use for
+    ///   them), alignment `Start` (it moves lines, it does not size them), scale 1.0.
+    /// - The fonts: the collection this renderer shapes with (`font_generation`, which also
+    ///   changes with the system-fonts setting) and the families text falls back to, read from
+    ///   the process-wide registry as it is at the call (its `generation`). The memo is emptied
+    ///   when either moves.
     pub fn measure(
         &mut self,
         content: &str,
@@ -930,8 +1013,62 @@ impl TextRenderer {
         max_width: Option<f32>,
     ) -> (f32, f32) {
         self.measure_calls += 1;
+        let FontSpec {
+            family,
+            weight,
+            size,
+            line_height,
+            options,
+        } = font;
+        let TextOptions {
+            italic,
+            letter_spacing,
+            wrap,
+            max_lines,
+            ellipsis,
+            spans,
+            selectable: _,
+            selection: _,
+            vertical_align: _,
+            selection_fill: _,
+            selection_foreground: _,
+            selection_radius: _,
+        } = options;
+        let key = MeasureKey {
+            content,
+            family,
+            weight: *weight,
+            size: *size,
+            line_height: *line_height,
+            italic: *italic,
+            letter_spacing: *letter_spacing,
+            wrap: *wrap,
+            max_lines: *max_lines,
+            ellipsis: *ellipsis,
+            spans,
+        };
+        let width = if *wrap || *ellipsis {
+            max_width.unwrap_or(f32::MAX)
+        } else {
+            f32::MAX
+        };
+        self.measure_cache
+            .sync((fonts::generation(), self.font_generation));
+        let hash = self.measure_cache.hash(&key);
+        if let Some(size) = self.measure_cache.get(hash, &key, width) {
+            self.measure_hits += 1;
+            return size;
+        }
         self.measure_shapes += 1;
-        let width = max_width.unwrap_or(f32::MAX);
+        let measured = self.shape_measure(content, font, width);
+        self.measure_cache
+            .insert(hash, &key, width, measured.size, measured.fits_from);
+        measured.size
+    }
+
+    /// `measure` without its memo: shapes and breaks `content` at `width` and reads the size of
+    /// the lines shown. The only place a measurement is made; tests compare the memo with it.
+    fn shape_measure(&mut self, content: &str, font: &FontSpec<'_>, width: f32) -> Measured {
         let layout = build_text_layout(
             &mut self.font_cx,
             &mut self.layout_cx,
@@ -946,7 +1083,17 @@ impl TextRenderer {
             .filter_map(|i| layout.get(i))
             .map(|line| inked_width(line.metrics()))
             .fold(0.0_f32, f32::max);
-        (widest, visible_height(&layout, font.options))
+        // With `ellipsis` a cut line's text depends on the width; with no `wrap` the width is
+        // not used at all (`measure` passes one width for it).
+        let fits_from = if font.options.wrap && !font.options.ellipsis {
+            fitting_advance(&layout, width)
+        } else {
+            None
+        };
+        Measured {
+            size: (widest, visible_height(&layout, font.options)),
+            fits_from,
+        }
     }
 
     /// M32 Phase 1 (§5, §8, §10): the real per-font-size monospace cell
@@ -1058,6 +1205,8 @@ impl TextRenderer {
             stamp_hash_bytes: _,
             measure_calls: _,
             measure_shapes: _,
+            measure_hits: _,
+            measure_cache: _,
         } = self;
         if stale {
             *shapes += 1;
@@ -7073,5 +7222,680 @@ mod tests {
         .join()
         .unwrap();
         assert_eq!(from_thread, 0, "another thread took it too");
+    }
+}
+
+/// `TextRenderer::measure` and its memo (`MeasureCache`): a memoized answer is the one a fresh
+/// measurement gives, for every input that decides it, and a repeated layout pass shapes nothing.
+/// CPU only: no GPU, no window.
+#[cfg(test)]
+mod measure_tests {
+    use super::*;
+    use crate::measure_cache::MeasureCache;
+    use engine_core::{FitContent, PaintProperties};
+    use std::sync::Mutex;
+    use taffy::prelude::{AvailableSpace, FlexWrap, Size, Style, length};
+
+    /// A deterministic generator: the same cases on every run.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((self.0 >> 33) % n as u64) as usize
+        }
+
+        fn pick<'a, T>(&mut self, of: &'a [T]) -> &'a T {
+            &of[self.below(of.len())]
+        }
+    }
+
+    /// Registering a font moves the process-wide generation every memo is keyed by, and tests that
+    /// do hold this lock.
+    fn registry_lock() -> std::sync::MutexGuard<'static, ()> {
+        crate::fonts::REGISTRY_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The inputs of a `measure` call, owned.
+    #[derive(Clone)]
+    struct Case {
+        content: String,
+        family: &'static str,
+        weight: f32,
+        size: f32,
+        line_height: Option<f32>,
+        options: TextOptions,
+    }
+
+    impl Case {
+        fn new(content: &str) -> Self {
+            Self {
+                content: content.to_string(),
+                family: "Roboto",
+                weight: 400.0,
+                size: 14.0,
+                line_height: None,
+                options: TextOptions::default(),
+            }
+        }
+
+        fn font(&self) -> FontSpec<'_> {
+            FontSpec {
+                family: self.family,
+                weight: self.weight,
+                size: self.size,
+                line_height: self.line_height,
+                options: &self.options,
+            }
+        }
+
+        /// Through the memo.
+        fn measure(&self, renderer: &mut TextRenderer, width: Option<f32>) -> (f32, f32) {
+            renderer.measure(&self.content, &self.font(), width)
+        }
+
+        /// What a measurement was before the memo: shaped and broken from nothing.
+        fn uncached(&self, renderer: &mut TextRenderer, width: Option<f32>) -> (f32, f32) {
+            renderer
+                .shape_measure(&self.content, &self.font(), width.unwrap_or(f32::MAX))
+                .size
+        }
+
+        /// The width from which the size does not change, when the text has one.
+        fn fits_from(&self, renderer: &mut TextRenderer) -> Option<f32> {
+            renderer
+                .shape_measure(&self.content, &self.font(), f32::MAX)
+                .fits_from
+        }
+    }
+
+    /// Text of every kind that decides a break: words, runs of spaces, trailing space, newlines,
+    /// tabs, no-break spaces, one word wider than any line, right-to-left words, characters the
+    /// font lacks, ligatures and combining marks.
+    const PIECES: [&str; 22] = [
+        "a",
+        "hello",
+        "wor ld",
+        "Tesserae",
+        "quick",
+        "brown fox",
+        "Supercalifragilisticexpialidocious",
+        "https://example.com/a/very/long/path?with=query&and=more",
+        "مرحبا",
+        "مرحبا بالعالم",
+        "日本語のテキスト",
+        "שלום",
+        "naïve",
+        "e\u{301}e\u{301}",
+        "fi ffi fl",
+        "—",
+        "a\u{a0}b",
+        "😀",
+        "x-y-z",
+        "12,345.67",
+        "(parens) [brackets]",
+        "tab\tbed",
+    ];
+    const SEPARATORS: [&str; 8] = [" ", " ", " ", "  ", "\n", "\r\n", "\t", "\u{a0}"];
+
+    fn random_text(rng: &mut Lcg) -> String {
+        let mut text = String::new();
+        for i in 0..rng.below(9) {
+            // `let` first: inferring the element type from `push_str`'s argument alone picks the
+            // unsized `str` on some compilers (the MSRV one).
+            if i > 0 || rng.below(12) == 0 {
+                let separator = rng.pick(&SEPARATORS);
+                text.push_str(separator);
+            }
+            let piece = rng.pick(&PIECES);
+            text.push_str(piece);
+        }
+        if rng.below(4) == 0 {
+            let separator = rng.pick(&SEPARATORS);
+            text.push_str(separator);
+        }
+        text
+    }
+
+    fn random_case(rng: &mut Lcg) -> Case {
+        let mut case = Case::new(&random_text(rng));
+        case.family = *rng.pick(&["Roboto", "Roboto", "Hack Nerd Font Mono", "No Such Family"]);
+        case.weight = *rng.pick(&[400.0, 400.0, 500.0, 700.0]);
+        case.size = *rng.pick(&[10.0, 12.0, 14.0, 14.5, 20.0, 31.3]);
+        case.line_height = *rng.pick(&[None, None, Some(1.0_f32), Some(1.5)]);
+        case.options.italic = rng.below(5) == 0;
+        // Zero, positive and negative: a negative spacing can give a cluster a negative advance.
+        case.options.letter_spacing = *rng.pick(&[0.0, 0.0, 0.0, 0.5, 2.0, -0.4]);
+        case.options.wrap = rng.below(10) != 0;
+        case.options.max_lines = *rng.pick(&[None, None, Some(1_usize), Some(2), Some(3)]);
+        case.options.ellipsis = rng.below(4) == 0;
+        for _ in 0..rng.below(3) {
+            let len = case.content.len() + 3;
+            let start = rng.below(len);
+            case.options.spans.push(TextSpan {
+                start,
+                end: start + rng.below(len),
+                weight: *rng.pick(&[None, Some(700.0_f32)]),
+                italic: *rng.pick(&[None, Some(true), Some(false)]),
+                font_size: *rng.pick(&[None, Some(20.0_f32)]),
+                font_family: rng
+                    .pick(&[None, Some("Hack Nerd Font Mono".to_string())])
+                    .clone(),
+                underline: rng.below(2) == 0,
+                color: *rng.pick(&[None, Some(Color::from_rgba8(9, 8, 7, 255))]),
+                ..Default::default()
+            });
+        }
+        case
+    }
+
+    /// The widths a case is asked at: the usual probes, around the widths its text breaks at
+    /// (`fits_from` and a float either side of it, a pixel either side), and arbitrary ones.
+    fn widths_for(rng: &mut Lcg, fits_from: Option<f32>) -> Vec<Option<f32>> {
+        let mut widths = vec![None, Some(0.0), Some(1.0), Some(f32::MAX)];
+        if let Some(n) = fits_from {
+            let bits = n.to_bits();
+            widths.extend([n, n + 1.0, n - 1.0, n - 0.5, n * 2.0 + 10.0].map(Some));
+            widths.push(Some(f32::from_bits(bits + 1)));
+            if bits > 0 {
+                widths.push(Some(f32::from_bits(bits - 1)));
+            }
+        }
+        for _ in 0..4 {
+            widths.push(Some(rng.below(4000) as f32 / 10.0));
+        }
+        widths.retain(|w| w.is_none_or(|w| w >= 0.0));
+        widths
+    }
+
+    /// The memo is invisible: for random texts, options and widths, in every order, a memoized
+    /// answer is bit for bit the uncached one, the first time and again.
+    #[test]
+    fn the_memo_gives_the_answer_an_uncached_measure_gives() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let mut rng = Lcg(0x5EED);
+        let mut asked = 0;
+        for _ in 0..110 {
+            let case = random_case(&mut rng);
+            let fits_from = case.fits_from(&mut renderer);
+            let mut widths = widths_for(&mut rng, fits_from);
+            // A different order for every case: what is known when a width is asked changes.
+            for i in (1..widths.len()).rev() {
+                widths.swap(i, rng.below(i + 1));
+            }
+            for pass in 0..2 {
+                for &width in &widths {
+                    let got = case.measure(&mut renderer, width);
+                    let want = case.uncached(&mut renderer, width);
+                    assert_eq!(
+                        got, want,
+                        "pass {pass}: {:?} at {width:?}, {:?} {} {:?} {:?}",
+                        case.content, case.family, case.size, case.line_height, case.options
+                    );
+                    asked += 1;
+                }
+            }
+        }
+        let counters = renderer.counters();
+        assert_eq!(counters.measure_calls, asked);
+        assert_eq!(
+            counters.measure_calls,
+            counters.measure_shapes + counters.measure_hits,
+            "every call is a shape or a hit"
+        );
+        // A case is asked at up to 16 widths and an entry keeps 8, so not every repeat hits.
+        assert!(
+            counters.measure_hits * 3 > counters.measure_calls,
+            "many repeats and widths a natural size covers are hits: {counters:?}"
+        );
+    }
+
+    /// The edge of the natural-size shortcut: at the width a text fits whole, and a float either
+    /// side of it, the memo agrees with a fresh measurement, for the texts where a break
+    /// decision is closest (a trailing space that may or may not hang, a newline, a word wider
+    /// than the line, mixed directions, negative letter spacing).
+    #[test]
+    fn the_natural_size_is_exact_at_the_width_a_text_fits() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let texts = [
+            "",
+            " ",
+            "   ",
+            "foo ",
+            "foo  ",
+            "foo\n",
+            "foo\n\n",
+            "foo\nbar baz",
+            " leading",
+            "a b c d e f g h",
+            "Supercalifragilisticexpialidocious",
+            "one Supercalifragilisticexpialidocious two",
+            "مرحبا بالعالم",
+            "hello مرحبا world",
+            "a\u{a0}b c",
+            "日本語のテキスト",
+            "fi ffi fl",
+            "e\u{301}e\u{301} x",
+            "tab\tsep x",
+            "12,345.67 (a) [b]-c",
+        ];
+        type Tweak = fn(&mut Case);
+        let tweaks: [Tweak; 9] = [
+            |_| {},
+            |c| c.options.max_lines = Some(1),
+            |c| c.options.max_lines = Some(2),
+            |c| c.line_height = Some(1.5),
+            |c| c.options.italic = true,
+            |c| c.options.letter_spacing = 1.0,
+            |c| c.options.letter_spacing = -0.5,
+            |c| c.family = "Hack Nerd Font Mono",
+            |c| {
+                c.size = 31.3;
+                c.options.spans.push(TextSpan {
+                    start: 1,
+                    end: 4,
+                    weight: Some(700.0),
+                    ..Default::default()
+                });
+            },
+        ];
+        let mut shortcut_taken = 0;
+        for text in texts {
+            for tweak in tweaks {
+                let mut case = Case::new(text);
+                tweak(&mut case);
+                let Some(n) = case.fits_from(&mut renderer) else {
+                    continue;
+                };
+                let mut around = vec![n, n + 0.001, n + 1.0, n + 100.0, n - 0.001, n - 1.0];
+                around.push(f32::from_bits(n.to_bits() + 1));
+                if n > 0.0 {
+                    around.push(f32::from_bits(n.to_bits() - 1));
+                }
+                // The widest line known first, as `fit_size` asks (no width).
+                let natural = case.measure(&mut renderer, None);
+                assert_eq!(natural, case.uncached(&mut renderer, None));
+                for width in around.into_iter().filter(|w| *w >= 0.0) {
+                    let shapes = renderer.counters().measure_shapes;
+                    let got = case.measure(&mut renderer, Some(width));
+                    let want = case.uncached(&mut renderer, Some(width));
+                    assert_eq!(
+                        got, want,
+                        "{text:?} at {width:?} (fits from {n:?}): {:?}",
+                        case.options
+                    );
+                    if width >= n {
+                        assert_eq!(
+                            renderer.counters().measure_shapes,
+                            shapes,
+                            "{text:?} at {width:?}, at or over {n:?}, is answered from the natural size"
+                        );
+                        assert_eq!(got, natural, "{text:?} at {width:?}");
+                        shortcut_taken += 1;
+                    }
+                }
+            }
+        }
+        assert!(shortcut_taken > 100, "{shortcut_taken}");
+    }
+
+    /// A text that wraps, a text that cuts with an ellipsis, a text that cannot wrap and a text
+    /// with a negative advance each have the memo they should: the first is answered at every
+    /// width from its natural one, the second only at the widths it was measured at, the third
+    /// at any, and the last at the widths it was measured at, as no natural size is proved for it.
+    #[test]
+    fn which_widths_a_memoized_text_answers() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let shapes = |r: &TextRenderer| r.counters().measure_shapes;
+
+        let wrapping = Case::new("hello wrapping world");
+        let natural = wrapping.measure(&mut renderer, None);
+        let before = shapes(&renderer);
+        for width in [natural.0 + 1.0, 1000.0, 99999.0, f32::MAX] {
+            assert_eq!(wrapping.measure(&mut renderer, Some(width)), natural);
+        }
+        assert_eq!(shapes(&renderer), before, "wide enough: no shaping");
+        let narrow = wrapping.measure(&mut renderer, Some(30.0));
+        assert_eq!(
+            shapes(&renderer),
+            before + 1,
+            "a narrow width wraps: shaped"
+        );
+        assert!(
+            narrow.1 > natural.1,
+            "it wrapped: {narrow:?} vs {natural:?}"
+        );
+        assert_eq!(wrapping.measure(&mut renderer, Some(30.0)), narrow);
+        assert_eq!(shapes(&renderer), before + 1, "and then it is known");
+
+        let mut cutting = Case::new("hello cutting world");
+        cutting.options.wrap = false;
+        cutting.options.ellipsis = true;
+        let wide = cutting.measure(&mut renderer, None);
+        let before = shapes(&renderer);
+        let cut = cutting.measure(&mut renderer, Some(40.0));
+        assert!(cut.0 < wide.0, "{cut:?} vs {wide:?}");
+        assert_eq!(
+            shapes(&renderer),
+            before + 1,
+            "an ellipsis depends on the width"
+        );
+        let wider = cutting.measure(&mut renderer, Some(wide.0 + 3.0));
+        assert_eq!(wider, cutting.uncached(&mut renderer, Some(wide.0 + 3.0)));
+        assert_eq!(
+            shapes(&renderer),
+            before + 2,
+            "no shortcut with an ellipsis"
+        );
+
+        let mut one_line = Case::new("hello one line world");
+        one_line.options.wrap = false;
+        let line = one_line.measure(&mut renderer, None);
+        let before = shapes(&renderer);
+        for width in [0.0, 1.0, 40.0, 1000.0] {
+            assert_eq!(one_line.measure(&mut renderer, Some(width)), line);
+        }
+        assert_eq!(shapes(&renderer), before, "no wrap: the width is not used");
+
+        // A letter spacing of -20 px at 14 px gives every cluster a negative advance: a line's
+        // advance is no longer the largest sum along it, so no natural size is known.
+        let mut squeezed = Case::new("hello squeezed world");
+        squeezed.options.letter_spacing = -20.0;
+        assert_eq!(squeezed.fits_from(&mut renderer), None);
+        let first = squeezed.measure(&mut renderer, None);
+        let before = shapes(&renderer);
+        let wide = squeezed.measure(&mut renderer, Some(500.0));
+        assert_eq!(wide, squeezed.uncached(&mut renderer, Some(500.0)));
+        assert_eq!(
+            shapes(&renderer),
+            before + 1,
+            "no natural size: measured at its own width"
+        );
+        assert_eq!(squeezed.measure(&mut renderer, Some(500.0)), wide);
+        assert_eq!(squeezed.measure(&mut renderer, None), first);
+        assert_eq!(shapes(&renderer), before + 1);
+    }
+
+    /// Each input of the key changes the answer or is measured again, and what cannot change it
+    /// (the selection, `selectable`, the vertical alignment and the other paint state) is not in
+    /// the key; a span's color is, and a link-only span is measured once.
+    #[test]
+    fn a_changed_input_is_measured_again_and_paint_state_is_not() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let base = Case::new("The quick brown fox jumps over the lazy dog");
+        let reference = base.measure(&mut renderer, Some(120.0));
+        let shapes = |r: &TextRenderer| r.counters().measure_shapes;
+        assert_eq!(base.measure(&mut renderer, Some(120.0)), reference);
+        let mut count = shapes(&renderer);
+
+        type Change = fn(&mut Case);
+        let shaping: [(&str, Change); 14] = [
+            ("content", |c| c.content.push('!')),
+            ("family", |c| c.family = "Hack Nerd Font Mono"),
+            ("weight", |c| c.weight = 700.0),
+            ("size", |c| c.size = 15.0),
+            ("line height", |c| c.line_height = Some(2.0)),
+            ("italic", |c| c.options.italic = true),
+            ("letter spacing", |c| c.options.letter_spacing = 1.0),
+            ("wrap", |c| c.options.wrap = false),
+            ("max lines", |c| c.options.max_lines = Some(1)),
+            ("ellipsis", |c| c.options.ellipsis = true),
+            ("span weight", |c| {
+                c.options.spans = vec![TextSpan {
+                    start: 0,
+                    end: 9,
+                    weight: Some(700.0),
+                    ..Default::default()
+                }]
+            }),
+            ("span size", |c| {
+                c.options.spans = vec![TextSpan {
+                    start: 4,
+                    end: 9,
+                    font_size: Some(30.0),
+                    ..Default::default()
+                }]
+            }),
+            ("span color", |c| {
+                c.options.spans = vec![TextSpan {
+                    start: 4,
+                    end: 9,
+                    color: Some(Color::from_rgba8(1, 2, 3, 255)),
+                    ..Default::default()
+                }]
+            }),
+            ("span range", |c| {
+                c.options.spans = vec![TextSpan {
+                    start: 4,
+                    end: 10,
+                    underline: true,
+                    ..Default::default()
+                }]
+            }),
+        ];
+        for (what, change) in shaping {
+            let mut case = base.clone();
+            change(&mut case);
+            let got = case.measure(&mut renderer, Some(120.0));
+            count += 1;
+            assert_eq!(shapes(&renderer), count, "{what}: shaped again");
+            assert_eq!(got, case.uncached(&mut renderer, Some(120.0)), "{what}");
+        }
+        // A width the text does not wrap at is not the same width: the wrapped one is not it.
+        let narrow = base.measure(&mut renderer, Some(60.0));
+        assert_ne!(narrow, reference);
+        assert_eq!(shapes(&renderer), count + 1);
+        // And the original is still known.
+        assert_eq!(base.measure(&mut renderer, Some(120.0)), reference);
+        assert_eq!(shapes(&renderer), count + 1);
+
+        let mut painted = base.clone();
+        painted.options.selectable = true;
+        painted.options.selection = Some((2, 9));
+        painted.options.vertical_align = engine_core::VerticalAlign::End;
+        painted.options.selection_fill = Some(Color::from_rgba8(1, 2, 3, 255));
+        painted.options.selection_foreground = Some(Color::from_rgba8(4, 5, 6, 255));
+        painted.options.selection_radius = 3.0;
+        assert_eq!(painted.measure(&mut renderer, Some(120.0)), reference);
+        assert_eq!(
+            shapes(&renderer),
+            count + 1,
+            "paint state is not in the key"
+        );
+        let mut linked = base.clone();
+        linked.options.spans = vec![TextSpan {
+            start: 0,
+            end: 3,
+            link: Some("https://example.com".to_string()),
+            ..Default::default()
+        }];
+        let first = linked.measure(&mut renderer, Some(120.0));
+        assert_eq!(first, reference, "a link adds no styling");
+        let after = shapes(&renderer);
+        assert_eq!(linked.measure(&mut renderer, Some(120.0)), first);
+        assert_eq!(shapes(&renderer), after);
+    }
+
+    /// Registering a font changes what the families a text falls back to, and the renderer's own
+    /// collection, resolve to: the memo is emptied, and the text is measured with the new font.
+    #[test]
+    fn registering_a_font_empties_the_memo() {
+        let _guard = registry_lock();
+        crate::fonts::register_font(HACK_NERD_FONT_MONO.to_vec()).expect("real font");
+        let mut renderer = TextRenderer::with_bundled_fonts(&[ROBOTO_REGULAR]);
+        // As if built before the registration: Roboto only, and behind the registry.
+        renderer.font_generation = u64::MAX;
+        renderer.registered_font_count = 0;
+        renderer.font_cx.collection = Collection::new(CollectionOptions {
+            shared: false,
+            system_fonts: false,
+        });
+        renderer
+            .font_cx
+            .collection
+            .register_fonts(Blob::new(Arc::new(ROBOTO_REGULAR.to_vec())), None);
+
+        let mut case = Case::new("MMMMMMMMMM");
+        case.family = MONOSPACE_FONT_FAMILY;
+        case.size = 100.0;
+        let roboto = case.measure(&mut renderer, None);
+        assert_eq!(case.measure(&mut renderer, None), roboto);
+        let counters = renderer.counters();
+        assert_eq!((counters.measure_shapes, counters.measure_hits), (1, 1));
+
+        assert!(
+            renderer.sync_registered_fonts(),
+            "a stale renderer picks up the registry"
+        );
+        let hack = case.measure(&mut renderer, None);
+        assert_eq!(
+            renderer.counters().measure_shapes,
+            2,
+            "measured again with the new font"
+        );
+        assert_ne!(hack, roboto, "Hack is a different width from Roboto");
+        assert!(
+            (550.0..650.0).contains(&hack.0),
+            "ten Hack Ms at 100 px are about 600 wide: {hack:?}"
+        );
+        assert_eq!(hack, case.uncached(&mut renderer, None));
+        assert_eq!(case.measure(&mut renderer, None), hack);
+        assert_eq!(renderer.counters().measure_hits, 2);
+    }
+
+    /// The memo holds at most what it is given, whatever is measured, and the answers stay right.
+    #[test]
+    fn the_memo_is_bounded() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        renderer.measure_cache = MeasureCache::with_limits(40, 64 << 10);
+        let mut rng = Lcg(77);
+        for i in 0..300 {
+            let case = Case::new(&format!("{} {}", random_text(&mut rng), i));
+            let width = Some(20.0 + rng.below(200) as f32);
+            assert_eq!(
+                case.measure(&mut renderer, width),
+                case.uncached(&mut renderer, width)
+            );
+            assert!(
+                renderer.measure_cache.len() <= 40,
+                "{}",
+                renderer.measure_cache.len()
+            );
+            assert!(renderer.measure_cache.bytes() <= 64 << 10);
+        }
+        assert!(renderer.measure_cache.len() >= 20);
+    }
+
+    /// The `editor_labels` benchmark's setup (300 fit-content wrapping labels in a wrapping flex
+    /// container whose width changes 10 times), counted: the first layout measures every label,
+    /// and no later layout shapes any text again.
+    #[test]
+    fn fit_content_labels_are_not_shaped_again_by_later_layouts() {
+        let _guard = registry_lock();
+        const LABELS: usize = 300;
+        const PASSES: usize = 10;
+        let shaper = Arc::new(Mutex::new(TextRenderer::new()));
+        let mut tree = Tree::new();
+        let measuring = Arc::clone(&shaper);
+        tree.set_text_measure(Box::new(move |state, max_width| {
+            let font = FontSpec {
+                family: &state.font_family,
+                weight: state.font_weight,
+                size: state.font_size,
+                line_height: state.line_height,
+                options: &state.options,
+            };
+            measuring
+                .lock()
+                .unwrap()
+                .measure(&state.content, &font, max_width)
+        }));
+        let root = tree.insert(
+            NodeKind::Container,
+            Style {
+                display: taffy::Display::Flex,
+                flex_wrap: FlexWrap::Wrap,
+                gap: Size {
+                    width: length(6.0),
+                    height: length(6.0),
+                },
+                ..Default::default()
+            },
+            PaintProperties::new(Color::from_rgba8(0x1C, 0x1B, 0x1F, 0xFF), 0.0, 1.0),
+        );
+        let mut rng = Lcg(0x1ABE1);
+        for _ in 0..LABELS {
+            let mut content = String::new();
+            for word in 0..1 + rng.below(4) {
+                if word > 0 {
+                    content.push(' ');
+                }
+                for _ in 0..2 + rng.below(7) {
+                    content.push((b'a' + rng.below(26) as u8) as char);
+                }
+            }
+            let mut state = TextState {
+                content,
+                font_family: "Roboto".to_string(),
+                font_weight: 400.0,
+                font_size: 14.0,
+                align: TextAlign::Start,
+                line_height: None,
+                options: Default::default(),
+            };
+            state.options.wrap = true;
+            let label = tree.insert(
+                NodeKind::Text(state),
+                Style::default(),
+                PaintProperties::new(Color::from_rgba8(0xEE, 0xEE, 0xEE, 0xFF), 0.0, 1.0),
+            );
+            tree.add_child(root, label);
+            tree.set_fit_content(
+                label,
+                FitContent {
+                    width: true,
+                    height: true,
+                },
+            );
+        }
+        let layout = |tree: &mut Tree, width: f32| {
+            tree.compute_layout(
+                root,
+                Size {
+                    width: AvailableSpace::Definite(width),
+                    height: AvailableSpace::Definite(700.0),
+                },
+            );
+        };
+        layout(&mut tree, 1100.0);
+        let setup = shaper.lock().unwrap().counters();
+        assert!(setup.measure_shapes >= LABELS as u64, "{setup:?}");
+        for pass in 0..PASSES {
+            layout(&mut tree, 1100.0 - 40.0 * (pass + 1) as f32);
+        }
+        let after = shaper.lock().unwrap().counters();
+        let calls = after.measure_calls - setup.measure_calls;
+        let shapes = after.measure_shapes - setup.measure_shapes;
+        let hits = after.measure_hits - setup.measure_hits;
+        eprintln!(
+            "editor_labels shape: setup {setup:?}; later {PASSES} layouts: {calls} calls, \
+             {shapes} shapes, {hits} hits"
+        );
+        assert_eq!(calls, shapes + hits);
+        assert!(calls >= (PASSES * LABELS) as u64, "{calls} calls");
+        assert_eq!(
+            shapes, 0,
+            "every size a later layout asks for was asked for by the first"
+        );
     }
 }

@@ -28,6 +28,7 @@ mod geometry_cache;
 mod gpu_timer;
 mod gpu_watch;
 mod image_cache;
+mod measure_cache;
 mod outline;
 mod persistent_target;
 mod present;

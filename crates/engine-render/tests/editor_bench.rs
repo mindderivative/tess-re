@@ -505,6 +505,7 @@ impl<'a> Rig<'a> {
                 stamp_hash_bytes: after.stamp_hash_bytes - before.stamp_hash_bytes,
                 measure_calls: after.measure_calls - before.measure_calls,
                 measure_shapes: after.measure_shapes - before.measure_shapes,
+                measure_hits: after.measure_hits - before.measure_hits,
             },
             damage,
         }
@@ -865,5 +866,9 @@ fn editor_labels() {
     println!(
         "BENCH editor_labels measure_shapes_per_layout {:.1}",
         per(after.measure_shapes - before.measure_shapes)
+    );
+    println!(
+        "BENCH editor_labels measure_hits_per_layout {:.1}",
+        per(after.measure_hits - before.measure_hits)
     );
 }
