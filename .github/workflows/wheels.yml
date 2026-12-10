@@ -88,6 +88,33 @@ jobs:
           name: wheels-linux
           path: dist/*.whl
 
+  # A wheel that imports is not a wheel that works: install the manylinux wheel for this runner's
+  # Python into an empty venv and run tools/wheel_smoke.py (no display; the software Vulkan driver
+  # stands in for a GPU) BEFORE anything is published: the editor APIs, the clipboard and the
+  # hooks must really be in the binary.
+  smoke:
+    needs: [linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheels-linux
+          path: dist
+      - name: Install the software Vulkan driver the headless window needs
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - name: Install the wheel for this Python into an empty venv and run the smoke test
+        run: |
+          python3 -m venv .smoke
+          tag="cp$(python3 -c 'import sys; print(f"{sys.version_info.major}{sys.version_info.minor}")')"
+          wheel="$(ls dist/*-${tag}-${tag}-*.whl | head -n 1)"
+          echo "smoke-testing $wheel"
+          .smoke/bin/pip install "$wheel"
+          env -u DISPLAY -u WAYLAND_DISPLAY .smoke/bin/python tools/wheel_smoke.py
+
   # ARCHITECTURE.md's own §13 text names both wheels and a source
   # distribution -- `maturin build --sdist` is the real, dedicated
   # flag for it, a single platform-agnostic archive, not a per-OS job.
@@ -203,7 +230,7 @@ jobs:
   # environment is also where required reviewers can gate an upload,
   # which is permanent: PyPI never accepts the same version twice.
   pypi:
-    needs: [linux, sdist]
+    needs: [linux, sdist, smoke]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

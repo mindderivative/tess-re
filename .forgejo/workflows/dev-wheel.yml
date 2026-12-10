@@ -66,6 +66,13 @@ jobs:
           # a machine like this one.
           maturin build --release --compatibility linux -m crates/engine-py/Cargo.toml -o dist
           ls -la dist
+      - name: Smoke-test the wheel in an empty venv before publishing it
+        env:
+          WANTED: ${{ inputs.version }}
+        run: |
+          uv venv --python "${{ inputs.python }}" .smoke
+          uv pip install --python .smoke/bin/python dist/*.whl
+          tools/with_adapter.sh lvp -- env -u DISPLAY -u WAYLAND_DISPLAY .smoke/bin/python tools/wheel_smoke.py --expect-version "$WANTED"
       - name: Publish to the Forgejo PyPI registry
         env:
           UV_PUBLISH_USERNAME: ${{ secrets.PYPI_PUBLISH_USER }}
