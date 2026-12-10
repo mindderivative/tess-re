@@ -179,7 +179,14 @@ def stage(before: list[str], action: list[str], missing: list) -> str:
         return "stage 3: tre got the key (%s) but no node gained focus (no FOCUS line)" % keys
     if not missing:
         return ""
-    return "stage 4: tre focus moved (%s) but Orca said nothing matching: AT-SPI focus event not emitted/received, or Orca has no active window" % (focus or keys)
+    updates = [line for line in new if line.startswith("A11Y_UPDATE")]
+    if not updates:
+        return ("stage 3b: tre focus moved (%s) but the engine handed AT-SPI NO accessibility update after the key (no A11Y_UPDATE line): "
+                "the update waits for a drawn frame and the compositor sent no frame callback" % (focus or keys))
+    if focus and not any("moved=yes" in line for line in updates):
+        return "stage 3c: %d update(s) followed the key but none moved the focus (%s)" % (len(updates), updates[-1])
+    return "stage 4: tre focus moved (%s) and %d update(s) followed (last: %s) but Orca said nothing matching: AT-SPI focus event not emitted/received, or Orca has no active window" % (
+        focus or keys, len(updates), updates[-1])
 
 
 def orca_log() -> None:

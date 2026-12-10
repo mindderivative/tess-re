@@ -923,3 +923,12 @@ See [A code editor from a text input](guide/text.md) and the Text input table in
   now a window, named after the window `title` (and renamed when `window.set(title=...)` changes it) unless you gave the
   root a `label` or a `role` of your own. Nothing to change in an app; a test that read the root's role as
   `unknown` over AT-SPI now reads `frame`. A `LayerWindow` and a `PopupWindow` keep the root they had.
+
+### Fixes
+
+- **A screen reader is told of a focus or state change even when the compositor sends no frame callback.** On Wayland a
+  window's next frame, and with it the accessibility update, waited for the compositor's frame callback. A compositor
+  that never sends one (a window it is not showing, a headless session without compositing) left every update unsent:
+  tre moved its focus on Tab but an AT-SPI client never heard `object:state-changed:focused`. A redraw still unanswered
+  after 100 ms now sends the accessibility tree by itself; a window whose frames come as usual builds nothing extra.
+  Layer surfaces and popups are not covered yet. Nothing to change in an app.
