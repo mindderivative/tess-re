@@ -669,6 +669,23 @@ pub struct TextCounters {
     /// Calls `measure` answered from its memo, without shaping: `measure_calls` is
     /// `measure_shapes` plus this.
     pub measure_hits: u64,
+    /// Rectangles the per-glyph selected check (`glyph_selected`) looked at, when a text or an
+    /// input has `selection_foreground` set and some of it is selected. Each glyph is tested
+    /// against the selection's rectangles, one per selected line, until one holds it, so a
+    /// select-all makes it as many tests per glyph as the glyph's line has rectangles before it.
+    pub selection_rect_tests: u64,
+}
+
+/// Plain event counts of what painting a terminal did, since its `TextRenderer` was made (read
+/// with [`TextRenderer::terminal_counters`]; counting costs one integer add per event). What
+/// fingerprinting a terminal hashes is the damage tracker's, in `DamageStats::terminal_cells_hashed`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TerminalCounters {
+    /// Strings `draw_terminal_with` built for a run's text (one per run, blank runs included:
+    /// the string is built before the run cache or the blank test is asked).
+    pub run_strings: u64,
+    /// Calls of `terminal_cell_effective_colors`, from the background loop and the glyph loop.
+    pub color_lookups: u64,
 }
 
 /// Owns `parley`'s font/layout state across frames -- font discovery and
@@ -739,6 +756,10 @@ pub struct TextRenderer {
     measure_calls: u64,
     measure_shapes: u64,
     measure_hits: u64,
+    /// Rectangles the per-glyph selected check looked at (`TextCounters::selection_rect_tests`).
+    selection_rect_tests: u64,
+    /// What painting terminals did (`TerminalCounters`).
+    terminal_counters: TerminalCounters,
     /// What `measure` has measured, kept by everything that decides the answer.
     measure_cache: MeasureCache,
     /// The accessibility lines last made for a node, with what they were made
@@ -848,6 +869,8 @@ impl TextRenderer {
             measure_calls: 0,
             measure_shapes: 0,
             measure_hits: 0,
+            selection_rect_tests: 0,
+            terminal_counters: TerminalCounters::default(),
             measure_cache: MeasureCache::new(),
             access_cache: HashMap::new(),
             access_builds: 0,
@@ -926,7 +949,13 @@ impl TextRenderer {
             measure_calls: self.measure_calls,
             measure_shapes: self.measure_shapes,
             measure_hits: self.measure_hits,
+            selection_rect_tests: self.selection_rect_tests,
         }
+    }
+
+    /// What painting terminals did so far (see [`TerminalCounters`]). Read-only; for benchmarks.
+    pub fn terminal_counters(&self) -> TerminalCounters {
+        self.terminal_counters
     }
 
     /// M86: registers any fonts added to the process-global registry
@@ -1206,6 +1235,8 @@ impl TextRenderer {
             measure_calls: _,
             measure_shapes: _,
             measure_hits: _,
+            selection_rect_tests: _,
+            terminal_counters: _,
             measure_cache: _,
         } = self;
         if stale {
@@ -1495,6 +1526,7 @@ impl TextRenderer {
         // 0.6.12 (P8): or in `selection_fill`, as rounded as `selection_radius` says, and the
         // glyphs in it in `selection_foreground`.
         let mut selected_rects: Vec<(usize, Rect)> = Vec::new();
+        let mut rect_tests: u64 = 0;
         if let Some((anchor, focus)) = state.options.selection
             && anchor != focus
         {
@@ -1589,7 +1621,13 @@ impl TextRenderer {
                     // `selection_foreground`.
                     Some(foreground) => {
                         let (selected, rest): (Vec<_>, Vec<_>) = glyphs.partition(|g| {
-                            glyph_selected(&selected_rects, line_index, g.x, g.advance)
+                            glyph_selected(
+                                &selected_rects,
+                                line_index,
+                                g.x,
+                                g.advance,
+                                &mut rect_tests,
+                            )
                         });
                         run_glyphs.fill(scene, resources, rest.iter().map(&place));
                         if !selected.is_empty() {
@@ -1614,6 +1652,7 @@ impl TextRenderer {
         if clipped {
             scene.pop_layer();
         }
+        self.selection_rect_tests += rect_tests;
     }
 
     /// Shared by `draw_field` and `hit_test_position` (M18 Phase 1,
@@ -2406,6 +2445,7 @@ impl TextRenderer {
         // `state.cursor` itself, remapped through `to_display_offset`
         // whenever whitespace substitution is active (M31 Phase 3).
         let mut emitted: u64 = 0;
+        let mut rect_tests: u64 = 0;
         let mut selected_rects: Vec<(usize, Rect)> = Vec::new();
         if let Some(anchor) = anchor_for_layout
             && anchor != cursor_for_layout
@@ -2480,7 +2520,13 @@ impl TextRenderer {
                     emitted += 1;
                     let color = match selection_foreground {
                         Some(foreground)
-                            if glyph_selected(&selected_rects, line_index, g.x, g.advance) =>
+                            if glyph_selected(
+                                &selected_rects,
+                                line_index,
+                                g.x,
+                                g.advance,
+                                &mut rect_tests,
+                            ) =>
                         {
                             foreground
                         }
@@ -2598,6 +2644,7 @@ impl TextRenderer {
             self.caret_paints.remove(&node_id);
         }
         self.glyphs_emitted += emitted;
+        self.selection_rect_tests += rect_tests;
     }
 
     /// 0.5.6 (#165): the layout a field paints, built without drawing, and a
@@ -3273,6 +3320,14 @@ impl TextRenderer {
             _ => None,
         };
 
+        // Counted here, added to the renderer's at the end (the loops below borrow it).
+        let color_lookups = std::cell::Cell::new(0u64);
+        let mut run_strings = 0u64;
+        let effective = |cell: &TerminalCell| {
+            color_lookups.set(color_lookups.get() + 1);
+            terminal_cell_effective_colors(cell, palette)
+        };
+
         for row in 0..state.rows {
             // Real background runs: a contiguous span of cells sharing
             // one real *effective* bg color, painted as one rect --
@@ -3284,11 +3339,9 @@ impl TextRenderer {
             // colors`'s own doc comment.
             let mut col = 0u16;
             while col < state.cols {
-                let bg = terminal_cell_effective_colors(state.cell(row, col), palette).1;
+                let bg = effective(state.cell(row, col)).1;
                 let mut end = col + 1;
-                while end < state.cols
-                    && terminal_cell_effective_colors(state.cell(row, end), palette).1 == bg
-                {
+                while end < state.cols && effective(state.cell(row, end)).1 == bg {
                     end += 1;
                 }
                 if bg != Color::TRANSPARENT {
@@ -3368,7 +3421,7 @@ impl TextRenderer {
                 {
                     return foreground;
                 }
-                let fg = terminal_cell_effective_colors(cell, palette).0;
+                let fg = effective(cell).0;
                 if cell.dim {
                     crate::with_opacity(fg, f64::from(state.dim_opacity))
                 } else {
@@ -3393,6 +3446,7 @@ impl TextRenderer {
                     end += 1;
                 }
                 let run: String = (col..end).map(|c| state.cell(row, c).ch).collect();
+                run_strings += 1;
                 if fg != Color::TRANSPARENT && !run.trim().is_empty() {
                     let font_weight = if bold { state.bold_weight } else { 400.0 };
                     let layout = self.shaped_terminal_run(
@@ -3482,6 +3536,8 @@ impl TextRenderer {
                 col = end;
             }
         }
+        self.terminal_counters.run_strings += run_strings;
+        self.terminal_counters.color_lookups += color_lookups.get();
 
         // The real cursor, painted last (on top of every real cell) -- only while this terminal
         // is the `Tree`'s own real, live focused node, the identical real `show_caret` gate
@@ -4555,11 +4611,19 @@ fn selection_rects(layout: &parley::Layout<[u8; 4]>, selection: &Selection) -> V
 /// 0.6.12 (P8): whether a glyph at `x` (layout coordinates, `advance` wide) on line `line` is
 /// inside one of `rects`: the glyph's middle is the test, so a ligature or a glyph the
 /// highlight's edge cuts goes with the side most of it is on.
-fn glyph_selected(rects: &[(usize, Rect)], line: usize, x: f32, advance: f32) -> bool {
+/// `tests` counts the rectangles looked at (`TextCounters::selection_rect_tests`).
+fn glyph_selected(
+    rects: &[(usize, Rect)],
+    line: usize,
+    x: f32,
+    advance: f32,
+    tests: &mut u64,
+) -> bool {
     let middle = f64::from(x + advance / 2.0);
-    rects
-        .iter()
-        .any(|(l, r)| *l == line && (r.x0..r.x1).contains(&middle))
+    rects.iter().any(|(l, r)| {
+        *tests += 1;
+        *l == line && (r.x0..r.x1).contains(&middle)
+    })
 }
 
 /// 0.6.12 (P8): fills one highlight rectangle with the paint already set, its corners rounded by

@@ -66,8 +66,8 @@ pub use profile::{FrameProfile, KindCost, NodeCost, SLOWEST as PROFILE_SLOWEST};
 pub use shader_pass::{ShaderPasses, ShaderTextures};
 pub use snapshot::{Snapshot, snapshot, snapshot_with};
 pub use text::{
-    FieldColors, FontSpec, MONOSPACE_FONT_FAMILY, SharedFieldMemo, TextCounters, TextPlacement,
-    TextRenderer,
+    FieldColors, FontSpec, MONOSPACE_FONT_FAMILY, SharedFieldMemo, TerminalCounters, TextCounters,
+    TextPlacement, TextRenderer,
 };
 pub use window_renderer::WindowRenderer;
 

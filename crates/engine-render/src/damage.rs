@@ -433,6 +433,21 @@ pub struct DamageStats {
     /// Nodes whose pixels were hashed (`record_hasher`), in full walks and in incremental
     /// ones, a bailed incremental walk's work included.
     pub nodes_fingerprinted: u64,
+    /// Cells of terminals hashed (`terminal_fingerprint` hashes every cell of a terminal each
+    /// time the terminal is fingerprinted: its whole grid, whether one cell changed or not).
+    /// Counted where `nodes_fingerprinted` is; a terminal inside a shader effect's subtree is
+    /// hashed by that effect's fingerprint and is not counted.
+    pub terminal_cells_hashed: u64,
+}
+
+impl DamageStats {
+    /// One node's pixels are about to be hashed.
+    fn count_fingerprint(&mut self, kind: &NodeKind) {
+        self.nodes_fingerprinted += 1;
+        if let NodeKind::Terminal(state) = kind {
+            self.terminal_cells_hashed += state.cells.len() as u64;
+        }
+    }
 }
 
 /// Remembers each node's painted rect and fingerprint from the last frame.
@@ -485,7 +500,7 @@ struct Recorder<'a> {
     root_context: u64,
     special: bool,
     visited: usize,
-    fingerprinted: &'a mut u64,
+    stats: &'a mut DamageStats,
 }
 
 impl Default for DamageTracker {
@@ -759,7 +774,7 @@ impl DamageTracker {
             root_context: context_hash(Affine::scale(self.scale), window, 1.0, None, 0),
             special: false,
             visited: 0,
-            fingerprinted: &mut self.stats.nodes_fingerprinted,
+            stats: &mut self.stats,
         };
         walk::walk(tree, root, Affine::scale(self.scale), window, &mut recorder);
         self.special = recorder.special;
@@ -1081,7 +1096,7 @@ impl DamageTracker {
             removed: Vec::new(),
             changes: Vec::new(),
             visited: 0,
-            fingerprinted: &mut self.stats.nodes_fingerprinted,
+            stats: &mut self.stats,
             scale: self.scale,
         };
         pass.register();
@@ -1135,7 +1150,7 @@ struct Pass<'a> {
     removed: Vec<NodeId>,
     changes: Vec<Change>,
     visited: usize,
-    fingerprinted: &'a mut u64,
+    stats: &'a mut DamageStats,
     /// The window's scale: what layout offsets snap to.
     scale: f64,
 }
@@ -1206,7 +1221,7 @@ impl Pass<'_> {
         if is_special(v.node) {
             return Err(Bail);
         }
-        *self.fingerprinted += 1;
+        self.stats.count_fingerprint(&v.node.kind);
         let (hasher, content, scroll, offset, overlay) = record_hasher(self.tree, self.time, &v);
         let (base, fingerprint) = seal(&hasher, overlay);
         if matches!(v.node.kind, NodeKind::TextField(_)) {
@@ -1626,7 +1641,7 @@ impl<'t> walk::Visitor<'t> for Recorder<'_> {
         ));
         // Fast and fixed-seed: a frame's fingerprints compare with the
         // last frame's, and nothing adversarial picks what's hashed.
-        *self.fingerprinted += 1;
+        self.stats.count_fingerprint(&v.node.kind);
         let (mut hasher, content, scroll, offset, overlay) = record_hasher(self.tree, self.time, v);
         // 0.5.4 (#110): a backdrop blur shows what is behind it, so anything
         // painted before it that reaches its box or the blur's reach is part

@@ -4,7 +4,7 @@
 //! many glyphs go in the scene and how much of the window is damaged are the same on every run,
 //! so a change's effect shows exactly when two runs are compared (before and after, in a PR body).
 //!
-//! Five scenarios; the first three and `editor_bar_fade` each frame going through the app's own `WindowRenderer` (damage walk, scene,
+//! The scenarios, the first three, `editor_bar_fade`, `editor_select_all` and the terminal ones each frame going through the app's own `WindowRenderer` (damage walk, scene,
 //! GPU) after the input and the follow step the window runs after an event:
 //!
 //! - `editor_keystroke`: the input is focused, 50 characters are typed through `Tree::dispatch`;
@@ -15,6 +15,17 @@
 //!   no input while it waits and fades out. Prints `frames`, `fade_frames` (frames that damaged
 //!   anything), `damage_area_fraction_per_frame` (mean over all the frames) and
 //!   `damage_area_fraction_per_damaged_frame` (mean over the fade frames);
+//! - `editor_select_all`: everything selected with `selection_foreground` set, 20 frames (the
+//!   highlight's color alternates, so the input repaints in full each frame). Prints the usual
+//!   metrics and `selection_rect_tests_per_frame` (`TextCounters::selection_rect_tests`:
+//!   rectangles the per-glyph selected check looked at);
+//! - `terminal_output`: a 120 x 40 terminal grid of colored words, 200 frames each scrolling one
+//!   row and writing a new bottom row, then 50 idle frames in which only the cursor blink phase
+//!   flips. Prints, for the output phase (`terminal_output`) and the idle one (`terminal_idle`):
+//!   `frames`, `run_strings_per_frame` (`TerminalCounters::run_strings`), `cells_hashed_per_frame`
+//!   (`DamageStats::terminal_cells_hashed`), `color_lookups_per_frame`
+//!   (`TerminalCounters::color_lookups`), `shapes_per_frame` (runs the run cache missed) and
+//!   `damage_area_fraction_per_frame`;
 //! - `editor_pointer`: 100 pointer moves over the input (undo history on) in a window that also
 //!   holds a background tree of about 2000 nodes (see below). It draws no frames, it counts hit testing.
 //!
@@ -55,11 +66,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use engine_core::{
-    FitContent, InputEvent, Key, NodeId, NodeKind, PaintProperties, PropValue, ScrollDelta,
-    ScrollProp, Show, TextAlign, TextFieldState, TextState, Tree,
+    CellColor, FitContent, InputEvent, Key, NodeId, NodeKind, PaintProperties, PropValue,
+    ScrollDelta, ScrollProp, Show, TerminalCell, TerminalState, TextAlign, TextFieldState,
+    TextState, Tree,
 };
 use engine_render::{
-    Damage, DamageStats, FontSpec, TextCounters, TextPlacement, TextRenderer, WindowRenderer,
+    Damage, DamageStats, FontSpec, MONOSPACE_FONT_FAMILY, TerminalCounters, TextCounters,
+    TextPlacement, TextRenderer, WindowRenderer,
 };
 use peniko::Color;
 use peniko::kurbo::Point;
@@ -74,6 +87,12 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// The input's width when a background tree sits to its right.
 const FIELD_WIDTH: f32 = 700.0;
 const FRAME: Duration = Duration::from_millis(16);
+/// The terminal grid of `terminal_output`.
+const TERM_COLS: u16 = 120;
+const TERM_ROWS: u16 = 40;
+/// Frames of `terminal_output`'s output phase and idle phase.
+const TERM_OUTPUT_FRAMES: usize = 200;
+const TERM_IDLE_FRAMES: usize = 50;
 
 /// A small deterministic generator (the same text on every run and machine).
 struct Lcg(u64);
@@ -122,6 +141,20 @@ fn source(lines: usize) -> (String, Vec<(std::ops::Range<usize>, Color)>) {
         }
     }
     (text, spans)
+}
+
+/// One row of terminal output: ten words of nine letters, each followed by a space, then blank
+/// cells to the end of the row. The words take four colors in turn (so neighbors always differ),
+/// the spaces and the blanks the default ink: 20 runs of one ink a row (10 words, 9 spaces
+/// between them, and the last space with the blanks after it).
+fn terminal_line(rng: &mut Lcg, row: &mut [TerminalCell]) {
+    for (i, cell) in row.iter_mut().enumerate() {
+        *cell = TerminalCell::blank();
+        if i < 100 && i % 10 < 9 {
+            cell.ch = (b'a' + (rng.next() % 26) as u8) as char;
+            cell.fg = CellColor::Indexed(1 + (i / 10 % 4) as u8);
+        }
+    }
 }
 
 /// What a busy window holds besides its editor, to the right of it, about 2000 nodes:
@@ -227,6 +260,43 @@ impl<'a> Rig<'a> {
         Self::build(device, queue, lines, true, true)
     }
 
+    /// A window holding one terminal grid of `TERM_COLS` x `TERM_ROWS` cells, full of colored
+    /// words (`terminal_line`), focused. `field` is the terminal.
+    fn terminal(device: &'a wgpu::Device, queue: &'a wgpu::Queue) -> Self {
+        let mut tree = Tree::new();
+        let root = tree.insert(
+            NodeKind::Container,
+            Style {
+                size: Size {
+                    width: length(f32::from(WIDTH)),
+                    height: length(f32::from(HEIGHT)),
+                },
+                ..Default::default()
+            },
+            PaintProperties::new(Color::from_rgba8(0x1C, 0x1B, 0x1F, 0xFF), 0.0, 1.0),
+        );
+        let mut state = TerminalState::new(TERM_COLS, TERM_ROWS, MONOSPACE_FONT_FAMILY, 12.0);
+        let mut rng = Lcg(0x7E57);
+        let columns = usize::from(TERM_COLS);
+        for row in state.cells.chunks_exact_mut(columns) {
+            terminal_line(&mut rng, row);
+        }
+        state.cursor_row = TERM_ROWS - 1;
+        let terminal = tree.insert(
+            NodeKind::Terminal(Box::new(state)),
+            support::placed(
+                10.0,
+                10.0,
+                f32::from(WIDTH) - 20.0,
+                f32::from(HEIGHT) - 20.0,
+            ),
+            PaintProperties::new(Color::from_rgba8(0x25, 0x24, 0x29, 0xFF), 0.0, 1.0),
+        );
+        tree.add_child(root, terminal);
+        tree.set_focus_to(terminal);
+        Self::assemble(device, queue, tree, root, terminal)
+    }
+
     fn build(
         device: &'a wgpu::Device,
         queue: &'a wgpu::Queue,
@@ -234,29 +304,6 @@ impl<'a> Rig<'a> {
         background: bool,
         history: bool,
     ) -> Self {
-        let image = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("editor bench swapchain image"),
-            size: wgpu::Extent3d {
-                width: u32::from(WIDTH),
-                height: u32::from(HEIGHT),
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let view = image.create_view(&wgpu::TextureViewDescriptor::default());
-        let renderer = WindowRenderer::new(
-            device,
-            queue,
-            FORMAT,
-            u32::from(WIDTH),
-            u32::from(HEIGHT),
-            true,
-        );
         let mut tree = Tree::new();
         let root = tree.insert(
             NodeKind::Container,
@@ -306,6 +353,40 @@ impl<'a> Rig<'a> {
             add_background(&mut tree, root);
         }
         tree.set_focus_to(field);
+        Self::assemble(device, queue, tree, root, field)
+    }
+
+    /// The window round `tree`: a renderer, a stand-in swapchain image, the setup frames.
+    fn assemble(
+        device: &'a wgpu::Device,
+        queue: &'a wgpu::Queue,
+        tree: Tree,
+        root: NodeId,
+        field: NodeId,
+    ) -> Self {
+        let image = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("editor bench swapchain image"),
+            size: wgpu::Extent3d {
+                width: u32::from(WIDTH),
+                height: u32::from(HEIGHT),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = image.create_view(&wgpu::TextureViewDescriptor::default());
+        let renderer = WindowRenderer::new(
+            device,
+            queue,
+            FORMAT,
+            u32::from(WIDTH),
+            u32::from(HEIGHT),
+            true,
+        );
         let mut rig = Self {
             device,
             queue,
@@ -481,6 +562,30 @@ impl<'a> Rig<'a> {
         self.frame();
     }
 
+    /// `measure`, with the terminal paint's counters and the damage tracker's count of terminal
+    /// cells hashed.
+    fn measure_terminal(
+        &mut self,
+        steps: usize,
+        step: impl FnMut(&mut Self, usize),
+    ) -> TerminalMeasured {
+        let terminal = self.renderer.text().terminal_counters();
+        let stats = self.renderer.damage_stats();
+        let measured = self.measure(steps, step);
+        let after = self.renderer.text().terminal_counters();
+        TerminalMeasured {
+            frames: measured.frames,
+            text: measured.counters,
+            terminal: TerminalCounters {
+                run_strings: after.run_strings - terminal.run_strings,
+                color_lookups: after.color_lookups - terminal.color_lookups,
+            },
+            cells_hashed: self.renderer.damage_stats().terminal_cells_hashed
+                - stats.terminal_cells_hashed,
+            damage: measured.damage,
+        }
+    }
+
     /// Runs `steps` frames, each after `step(rig, i)` (the input), and the follow step; returns
     /// what the text renderer counted and the damage, over those frames only.
     fn measure(&mut self, steps: usize, mut step: impl FnMut(&mut Self, usize)) -> Measured {
@@ -506,6 +611,7 @@ impl<'a> Rig<'a> {
                 measure_calls: after.measure_calls - before.measure_calls,
                 measure_shapes: after.measure_shapes - before.measure_shapes,
                 measure_hits: after.measure_hits - before.measure_hits,
+                selection_rect_tests: after.selection_rect_tests - before.selection_rect_tests,
             },
             damage,
         }
@@ -724,7 +830,95 @@ fn editor_bench() {
         sum / f64::from(damaged.max(1))
     );
 
+    // editor_select_all: everything selected with `selection_foreground` set; 20 frames, each
+    // with the highlight's color changed so that the input repaints in full.
+    let mut rig = Rig::new(&device, &queue, lines);
+    let field = rig.field;
+    if let NodeKind::TextField(state) = &mut rig.tree.get_mut(field).unwrap().kind {
+        state.selection_foreground = Some(Color::from_rgba8(0xFF, 0xFF, 0xFF, 0xFF));
+    }
+    assert!(rig.tree.select_all_text_field(field));
+    let fills = [
+        Color::from_rgba8(0x26, 0x4F, 0x78, 0xFF),
+        Color::from_rgba8(0x3A, 0x5F, 0x88, 0xFF),
+    ];
+    let m = rig.measure(20, |rig, i| {
+        if let NodeKind::TextField(state) = &mut rig.tree.get_mut(field).unwrap().kind {
+            state.selection_fill = Some(fills[i % 2]);
+        }
+    });
+    report("editor_select_all", &m);
+    println!(
+        "BENCH editor_select_all selection_rect_tests_per_frame {:.1}",
+        m.counters.selection_rect_tests as f64 / f64::from(m.frames)
+    );
+
+    terminal_output(&device, &queue);
+
     editor_labels();
+}
+
+/// terminal_output: a 120 x 40 terminal in a window. 200 frames each appending one line of
+/// output (every row moves up by one, a new row at the bottom: what a scrolling terminal does to
+/// its grid), then 50 frames in which nothing is written and only the cursor's blink phase
+/// flips (the one wake an idle terminal has). Prints `terminal_output ...` and
+/// `terminal_idle ...`, the same metrics for each phase.
+fn terminal_output(device: &wgpu::Device, queue: &wgpu::Queue) {
+    let mut rig = Rig::terminal(device, queue);
+    let terminal = rig.field;
+    let mut rng = Lcg(0x0DD5);
+    let columns = usize::from(TERM_COLS);
+    let output = rig.measure_terminal(TERM_OUTPUT_FRAMES, |rig, _| {
+        if let NodeKind::Terminal(state) = &mut rig.tree.get_mut(terminal).unwrap().kind {
+            state.cells.copy_within(columns.., 0);
+            let last = state.cells.len() - columns;
+            terminal_line(&mut rng, &mut state.cells[last..]);
+        }
+    });
+    report_terminal("terminal_output", &output);
+    let idle = rig.measure_terminal(TERM_IDLE_FRAMES, |rig, i| {
+        if let NodeKind::Terminal(state) = &mut rig.tree.get_mut(terminal).unwrap().kind {
+            state.caret_on = i % 2 == 1;
+        }
+    });
+    report_terminal("terminal_idle", &idle);
+}
+
+/// What a terminal phase counted.
+struct TerminalMeasured {
+    frames: u32,
+    text: TextCounters,
+    terminal: TerminalCounters,
+    cells_hashed: u64,
+    damage: f64,
+}
+
+fn report_terminal(scenario: &str, m: &TerminalMeasured) {
+    let frames = f64::from(m.frames);
+    let per = |n: u64| n as f64 / frames;
+    let line = |metric: &str, value: String| println!("BENCH {scenario} {metric} {value}");
+    line("frames", m.frames.to_string());
+    line(
+        "run_strings_per_frame",
+        format!("{:.1}", per(m.terminal.run_strings)),
+    );
+    line(
+        "cells_hashed_per_frame",
+        format!("{:.1}", per(m.cells_hashed)),
+    );
+    line(
+        "color_lookups_per_frame",
+        format!("{:.1}", per(m.terminal.color_lookups)),
+    );
+    // Runs shaped: the run cache missed (`field_builds`; a terminal shapes nothing else).
+    line(
+        "shapes_per_frame",
+        format!("{:.1}", per(m.text.paint_shapes + m.text.field_builds)),
+    );
+    line(
+        "damage_area_fraction_per_frame",
+        format!("{:.5}", m.damage / frames),
+    );
 }
 
 fn report_resize(nodes: usize, m: &Measured, before: DamageStats, after: DamageStats) {
