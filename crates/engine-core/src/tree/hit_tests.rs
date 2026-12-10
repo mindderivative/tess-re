@@ -583,6 +583,79 @@ fn a_layout_that_writes_no_node_still_drops_the_kept_answer() {
     );
 }
 
+/// A layout pass that runs taffy but leaves every node's box as it was (only the available
+/// space changes, and the root's size is fixed) does not count in `layout_epoch`, so the kept
+/// answers stay valid: they read nothing the pass changed.
+#[test]
+fn a_layout_that_moves_nothing_keeps_the_kept_answer() {
+    let mut tree = Tree::new();
+    let root = tree.insert(
+        NodeKind::Container,
+        Style {
+            size: Size {
+                width: length(200.0),
+                height: length(200.0),
+            },
+            ..Default::default()
+        },
+        paint(0.0),
+    );
+    let card = tree.insert(
+        NodeKind::Rect,
+        Style {
+            position: Position::Absolute,
+            inset: TaffyRect {
+                left: auto(),
+                top: length(10.0),
+                right: length(10.0),
+                bottom: auto(),
+            },
+            size: Size {
+                width: length(50.0),
+                height: length(50.0),
+            },
+            ..Default::default()
+        },
+        paint(0.0),
+    );
+    tree.add_child(root, card);
+    layout(&mut tree, root, 200.0, 200.0);
+    let over_card = Point::new(160.0, 30.0);
+    assert_eq!(tree.hit_test(root, over_card), Some(card));
+
+    let (revision, epoch) = (tree.nodes.revision(), tree.layout_epoch());
+    let (walks, reused) = (tree.hit_test_walks(), tree.hit_test_reused());
+    layout(&mut tree, root, 400.0, 400.0);
+    assert_eq!(tree.nodes.revision(), revision, "no node was written");
+    assert_eq!(tree.layout_epoch(), epoch, "no box changed");
+    assert_eq!(tree.hit_test(root, over_card), Some(card));
+    assert_eq!(tree.hit_test_walks(), walks, "the kept answer was reused");
+    assert_eq!(tree.hit_test_reused() - reused, 1);
+
+    // A node that moves ends it.
+    tree.set_layout_style(
+        card,
+        Style {
+            position: Position::Absolute,
+            inset: TaffyRect {
+                left: length(0.0),
+                top: length(0.0),
+                right: auto(),
+                bottom: auto(),
+            },
+            size: Size {
+                width: length(50.0),
+                height: length(50.0),
+            },
+            ..Default::default()
+        },
+    );
+    layout(&mut tree, root, 400.0, 400.0);
+    assert_ne!(tree.layout_epoch(), epoch, "the card moved");
+    assert_eq!(tree.hit_test(root, over_card), Some(root));
+    assert_eq!(tree.hit_test(root, Point::new(10.0, 10.0)), Some(card));
+}
+
 /// Every point of a grid over (and around) a 300 x 300 window gets the unpruned walk's
 /// answer, asked cold and again from the kept answer.
 fn agree(tree: &Tree, root: NodeId) {

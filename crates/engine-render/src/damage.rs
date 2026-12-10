@@ -1044,8 +1044,8 @@ impl DamageTracker {
     ///
     /// Nothing else can have changed pixels, because a node's pixels follow
     /// from its own state (reached only through the tree's node map, which
-    /// notes every mutable access), its place (layout, which counts its own
-    /// computations), what it is placed under (rechecked for every node
+    /// notes every mutable access), its place (layout, whose epoch counts the
+    /// passes that changed any node's computed box), what it is placed under (rechecked for every node
     /// reached), and a few tree-wide things (focus, fonts, scale, size, the
     /// root), all rechecked here. A shader or backdrop blur paints from other
     /// nodes and the clock: meeting one hands over to the full walk. So does
@@ -3288,5 +3288,716 @@ mod tests {
         rig.paint();
         rig.fade(0.5, 1.0);
         whole_input_or_window(&rig.frame());
+    }
+
+    /// Perf (renderer audit F6): `Tree::layout_epoch` counts the layout passes that changed a
+    /// computed layout, so a pass that moves nothing leaves the damage walk incremental. CPU
+    /// only. Every frame is cross-checked by a verifying tracker (the incremental walk against
+    /// the full one), and the epoch's rule is checked against an independent compare of every
+    /// node's layout before and after each pass.
+    mod layout_epoch {
+        use super::*;
+        use engine_core::{
+            Anchored, CalcLen, OverlayMeta, Placement, ScrollViewState, TextAlign, TextState,
+        };
+        use std::collections::HashMap;
+        use taffy::prelude::percent;
+
+        const SW: u16 = 400;
+        const SH: u16 = 300;
+
+        fn paint() -> PaintProperties {
+            PaintProperties::new(Color::from_rgba8(0x40, 0x80, 0xC0, 0xFF), 0.0, 1.0)
+        }
+
+        fn fixed(w: f32, h: f32) -> Style {
+            Style {
+                size: Size {
+                    width: length(w),
+                    height: length(h),
+                },
+                ..Default::default()
+            }
+        }
+
+        fn at(x: f32, y: f32, w: f32, h: f32) -> Style {
+            Style {
+                position: Position::Absolute,
+                inset: TaffyRect {
+                    left: length(x),
+                    top: length(y),
+                    right: auto(),
+                    bottom: auto(),
+                },
+                ..fixed(w, h)
+            }
+        }
+
+        fn text(content: &str) -> NodeKind {
+            NodeKind::Text(TextState {
+                content: content.to_string(),
+                font_family: "Roboto".to_string(),
+                font_weight: 400.0,
+                font_size: 14.0,
+                align: TextAlign::Start,
+                line_height: None,
+                options: Default::default(),
+            })
+        }
+
+        /// xorshift64*: enough for picking edits.
+        struct Rng(u64);
+
+        impl Rng {
+            fn next(&mut self) -> u64 {
+                self.0 ^= self.0 >> 12;
+                self.0 ^= self.0 << 25;
+                self.0 ^= self.0 >> 27;
+                self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+            }
+            fn below(&mut self, n: usize) -> usize {
+                (self.next() % n as u64) as usize
+            }
+            fn range(&mut self, low: f32, high: f32) -> f32 {
+                low + (high - low) * (self.next() % 1000) as f32 / 1000.0
+            }
+        }
+
+        struct Scene {
+            tree: Tree,
+            root: NodeId,
+            /// Every node made (some since removed: `alive` filters them).
+            all: Vec<NodeId>,
+            tracker: DamageTracker,
+            text: TextRenderer,
+            /// What layout is asked for.
+            available: (f32, f32),
+            /// Every node's layout after the last `layout`.
+            last: HashMap<NodeId, taffy::Layout>,
+            /// Passes the epoch counted, and passes it did not.
+            bumped: u32,
+            quiet: u32,
+        }
+
+        impl Scene {
+            fn new(root_style: Style) -> Self {
+                let mut tree = Tree::new();
+                // 7 px a character, 14 px a line: the layout is under test, not a font.
+                tree.set_text_measure(Box::new(|state, _| {
+                    (state.content.chars().count() as f32 * 7.0, 14.0)
+                }));
+                let root = tree.insert(NodeKind::Container, root_style, paint());
+                Self {
+                    tree,
+                    root,
+                    all: vec![root],
+                    tracker: DamageTracker::with_verification(),
+                    text: TextRenderer::new(),
+                    available: (f32::from(SW), f32::from(SH)),
+                    last: HashMap::new(),
+                    bumped: 0,
+                    quiet: 0,
+                }
+            }
+
+            fn add(&mut self, parent: NodeId, kind: NodeKind, style: Style) -> NodeId {
+                let id = self.tree.insert(kind, style, paint());
+                self.tree.add_child(parent, id);
+                self.all.push(id);
+                id
+            }
+
+            fn alive(&self) -> Vec<NodeId> {
+                self.all
+                    .iter()
+                    .copied()
+                    .filter(|&id| self.tree.get(id).is_some())
+                    .collect()
+            }
+
+            /// One layout pass. Checks the epoch's rule: it moved exactly when some node's
+            /// computed layout differs from what it was after the last pass (or the node is
+            /// new), and by at most one. Says whether it moved.
+            fn layout(&mut self) -> bool {
+                let epoch = self.tree.layout_epoch();
+                self.tree.compute_layout(
+                    self.root,
+                    Size {
+                        width: AvailableSpace::Definite(self.available.0),
+                        height: AvailableSpace::Definite(self.available.1),
+                    },
+                );
+                let after: HashMap<NodeId, taffy::Layout> = self
+                    .alive()
+                    .into_iter()
+                    .map(|id| (id, *self.tree.layout(id)))
+                    .collect();
+                let differs = after
+                    .iter()
+                    .any(|(id, layout)| self.last.get(id) != Some(layout));
+                let moved = self.tree.layout_epoch() != epoch;
+                assert_eq!(
+                    moved, differs,
+                    "the epoch moves exactly when a computed layout changed"
+                );
+                assert!(self.tree.layout_epoch() - epoch <= 1);
+                self.last = after;
+                if moved {
+                    self.bumped += 1;
+                } else {
+                    self.quiet += 1;
+                }
+                moved
+            }
+
+            /// A layout pass and a damage walk; says whether the epoch moved.
+            fn frame(&mut self) -> (bool, Damage) {
+                let moved = self.layout();
+                let damage = self
+                    .tracker
+                    .damage(&self.tree, self.root, SW, SH, &mut self.text);
+                (moved, damage)
+            }
+
+            fn stats(&self) -> DamageStats {
+                self.tracker.stats()
+            }
+
+            fn set_text(&mut self, id: NodeId, content: &str) {
+                if let NodeKind::Text(state) = &mut self.tree.get_mut(id).unwrap().kind {
+                    state.content = content.to_string();
+                }
+                self.tree.relayout(id);
+            }
+        }
+
+        #[test]
+        fn a_layout_that_moves_nothing_keeps_the_damage_walk_incremental() {
+            // The editor_resize bench's shape: the available space changes, the root's own
+            // size is fixed, no node moves.
+            let mut scene = Scene::new(fixed(f32::from(SW), f32::from(SH)));
+            for i in 0..200 {
+                let (x, y) = ((i % 20) as f32 * 18.0, (i / 20) as f32 * 18.0);
+                scene.add(scene.root, NodeKind::Rect, at(x, y, 16.0, 16.0));
+            }
+            let (moved, damage) = scene.frame();
+            assert!(moved, "the first pass counts: every node is new");
+            assert_eq!(damage, Damage::Full);
+            let (moved, damage) = scene.frame();
+            assert!(!moved, "nothing was asked again");
+            assert_eq!(damage, Damage::None);
+
+            let before = scene.stats();
+            for step in 1..=5 {
+                let step = step as f32;
+                scene.available = (f32::from(SW) - 3.0 * step, f32::from(SH) - 2.0 * step);
+                let (moved, damage) = scene.frame();
+                assert!(!moved, "no node moved");
+                assert_eq!(damage, Damage::None);
+            }
+            let after = scene.stats();
+            assert_eq!(after.full_walks, before.full_walks);
+            assert_eq!(after.incremental_walks - before.incremental_walks, 5);
+            assert_eq!(after.nodes_fingerprinted, before.nodes_fingerprinted);
+        }
+
+        #[test]
+        fn a_node_written_during_a_layout_that_moves_nothing_is_still_damaged() {
+            let mut scene = Scene::new(fixed(f32::from(SW), f32::from(SH)));
+            let rects: Vec<NodeId> = (0..50)
+                .map(|i| {
+                    let (x, y) = ((i % 10) as f32 * 30.0, (i / 10) as f32 * 30.0);
+                    scene.add(scene.root, NodeKind::Rect, at(x, y, 20.0, 20.0))
+                })
+                .collect();
+            scene.frame();
+            scene.frame();
+            let before = scene.stats();
+            scene.available = (390.0, 290.0);
+            scene
+                .tree
+                .get_mut(rects[7])
+                .unwrap()
+                .paint
+                .background
+                .current = Color::from_rgba8(255, 0, 0, 255);
+            // A style write that lays out the same.
+            let same = scene.tree.get(rects[9]).unwrap().layout_style.clone();
+            scene.tree.set_layout_style(rects[9], same);
+            let (moved, damage) = scene.frame();
+            assert!(!moved);
+            assert!(matches!(damage, Damage::Rects(_)), "{damage:?}");
+            let after = scene.stats();
+            assert_eq!(after.full_walks, before.full_walks, "still incremental");
+            assert_eq!(after.incremental_walks - before.incremental_walks, 1);
+            assert!(
+                after.nodes_fingerprinted - before.nodes_fingerprinted <= 4,
+                "only the written nodes and the path to them"
+            );
+        }
+
+        #[test]
+        fn a_layout_that_moves_a_node_counts_and_walks_the_whole_tree() {
+            // A percent-sized root: the available space moves its right-bottom child.
+            let mut scene = Scene::new(Style {
+                size: Size {
+                    width: percent(1.0),
+                    height: percent(1.0),
+                },
+                ..Default::default()
+            });
+            let badge = scene.add(
+                scene.root,
+                NodeKind::Rect,
+                Style {
+                    position: Position::Absolute,
+                    inset: TaffyRect {
+                        left: auto(),
+                        top: auto(),
+                        right: length(10.0),
+                        bottom: length(10.0),
+                    },
+                    ..fixed(30.0, 20.0)
+                },
+            );
+            scene.frame();
+            scene.frame();
+            let old = scene.tree.layout(badge).location;
+            let before = scene.stats();
+            scene.available = (300.0, 200.0);
+            let (moved, damage) = scene.frame();
+            assert!(moved);
+            assert_ne!(scene.tree.layout(badge).location, old);
+            assert_ne!(damage, Damage::None);
+            assert_eq!(scene.stats().full_walks - before.full_walks, 1);
+        }
+
+        #[test]
+        fn a_resize_that_changes_a_flex_childs_size_counts() {
+            let mut scene = Scene::new(Style {
+                size: Size {
+                    width: percent(1.0),
+                    height: length(100.0),
+                },
+                ..Default::default()
+            });
+            let first = scene.add(scene.root, NodeKind::Rect, fixed(100.0, 40.0));
+            let grows = scene.add(
+                scene.root,
+                NodeKind::Rect,
+                Style {
+                    flex_grow: 1.0,
+                    ..fixed(10.0, 40.0)
+                },
+            );
+            let last = scene.add(scene.root, NodeKind::Rect, fixed(50.0, 40.0));
+            scene.frame();
+            scene.frame();
+            let (width, last_x) = (
+                scene.tree.layout(grows).size.width,
+                scene.tree.layout(last).location.x,
+            );
+            scene.available = (300.0, f32::from(SH));
+            let (moved, damage) = scene.frame();
+            assert!(moved);
+            assert_ne!(damage, Damage::None);
+            assert_ne!(scene.tree.layout(grows).size.width, width);
+            assert_ne!(scene.tree.layout(last).location.x, last_x);
+            assert_eq!(scene.tree.layout(first).location.x, 0.0);
+            // And back to the same again: nothing more.
+            let (moved, damage) = scene.frame();
+            assert!(!moved);
+            assert_eq!(damage, Damage::None);
+        }
+
+        #[test]
+        fn a_scroll_views_content_growing_counts_and_the_same_style_does_not() {
+            let mut scene = Scene::new(fixed(f32::from(SW), f32::from(SH)));
+            let view = scene.add(
+                scene.root,
+                NodeKind::ScrollView(ScrollViewState::new(false)),
+                at(20.0, 20.0, 100.0, 100.0),
+            );
+            let content = scene.add(view, NodeKind::Container, fixed(100.0, 400.0));
+            for i in 0..8 {
+                scene.add(
+                    content,
+                    NodeKind::Rect,
+                    at(5.0, i as f32 * 50.0, 80.0, 40.0),
+                );
+            }
+            scene.frame();
+            scene.frame();
+            let height = |scene: &Scene| scene.tree.layout(content).size.height;
+            assert_eq!(height(&scene), 400.0);
+
+            scene.tree.set_layout_style(content, fixed(100.0, 600.0));
+            let (moved, damage) = scene.frame();
+            assert!(moved);
+            assert_eq!(height(&scene), 600.0);
+            assert_ne!(damage, Damage::None);
+
+            let same = scene.tree.get(content).unwrap().layout_style.clone();
+            scene.tree.set_layout_style(content, same);
+            let before = scene.stats();
+            let (moved, _) = scene.frame();
+            assert!(!moved, "the same style lays out the same");
+            assert_eq!(scene.stats().full_walks, before.full_walks);
+
+            // Scrolling moves what the view shows.
+            if let NodeKind::ScrollView(state) = &mut scene.tree.get_mut(view).unwrap().kind {
+                state.scroll.current = 120.0;
+            }
+            let (_, damage) = scene.frame();
+            assert_ne!(damage, Damage::None);
+        }
+
+        #[test]
+        fn a_text_whose_measured_size_changes_counts_and_one_that_does_not_does_not() {
+            let mut scene = Scene::new(fixed(f32::from(SW), f32::from(SH)));
+            let a = scene.add(scene.root, text("abcd"), Style::default());
+            let b = scene.add(scene.root, text("efgh"), Style::default());
+            scene.frame();
+            scene.frame();
+            let b_x = scene.tree.layout(b).location.x;
+
+            // Same length, same measure: the box stays, the text is still redrawn.
+            let before = scene.stats();
+            scene.set_text(a, "wxyz");
+            let (moved, damage) = scene.frame();
+            assert!(!moved);
+            assert!(matches!(damage, Damage::Rects(_)), "{damage:?}");
+            assert_eq!(scene.stats().full_walks, before.full_walks);
+
+            // Longer: its box grows and its neighbor moves.
+            scene.set_text(a, "wxyz and more");
+            let (moved, damage) = scene.frame();
+            assert!(moved);
+            assert_ne!(damage, Damage::None);
+            assert!(scene.tree.layout(b).location.x > b_x);
+        }
+
+        #[test]
+        fn an_anchored_nodes_placement_counts_when_it_moves() {
+            let mut scene = Scene::new(fixed(f32::from(SW), f32::from(SH)));
+            let target = scene.add(scene.root, NodeKind::Rect, at(50.0, 50.0, 60.0, 20.0));
+            let badge = scene.add(scene.root, NodeKind::Rect, at(0.0, 0.0, 40.0, 10.0));
+            assert!(scene.tree.set_anchor(
+                badge,
+                Some(Anchored {
+                    anchor: target,
+                    placement: Placement::Below,
+                    offset: (0.0, 0.0),
+                }),
+            ));
+            scene.frame();
+            scene.frame();
+            let gap = |scene: &Scene| {
+                let (bx, by) = scene.tree.absolute_position(badge);
+                let (tx, ty) = scene.tree.absolute_position(target);
+                (bx - tx, by - ty)
+            };
+            let gap_below = gap(&scene);
+            assert_eq!(gap_below.1, 20.0, "just below the target");
+
+            // The anchor moves by its layout.
+            scene
+                .tree
+                .set_layout_style(target, at(150.0, 100.0, 60.0, 20.0));
+            let (moved, _) = scene.frame();
+            assert!(moved);
+            assert_eq!(gap(&scene), gap_below, "the badge went along");
+
+            // Nothing changed: the passes after it count nothing.
+            scene.available = (390.0, 290.0);
+            let before = scene.stats();
+            let (moved, damage) = scene.frame();
+            assert!(!moved);
+            assert_eq!(damage, Damage::None);
+            assert_eq!(scene.stats().full_walks, before.full_walks);
+
+            // The anchor moves by a transform, with no layout: the badge is placed again.
+            scene
+                .tree
+                .get_mut(target)
+                .unwrap()
+                .paint
+                .node_transform
+                .translate_x
+                .current = 25.0;
+            let (moved, damage) = scene.frame();
+            assert!(moved);
+            assert_ne!(damage, Damage::None);
+            assert_eq!(gap(&scene), gap_below, "the badge followed the transform");
+        }
+
+        /// The parts of a random world the edits treat specially.
+        struct Parts {
+            /// The flex containers under the root: their own style and transform are edited,
+            /// so an ancestor moves while its children's layouts (relative to it) stay quiet.
+            groups: Vec<NodeId>,
+            /// The scroll view.
+            view: NodeId,
+            /// Nodes whose style the layout or the test owns: the scroll view and its
+            /// content, the anchored badge, the layer, the calc-sized box.
+            locked: Vec<NodeId>,
+        }
+
+        /// A tree of boxes, flex rows and columns, text, a scroll view, an anchored badge, a
+        /// layer placed against a group and a calc-sized box, under a root sized to the
+        /// available space, edited at random: styles (changed and rewritten the same), the
+        /// available space (which moves the root's size, and with it the calc box and the
+        /// layer), text, nodes added and removed, scroll offsets, transforms and styles of
+        /// the groups. Every frame the epoch is checked against the layouts, and the damage
+        /// against the full walk.
+        fn random_world(seed: u64) -> (Scene, Rng, Parts) {
+            let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let mut scene = Scene::new(Style {
+                size: Size {
+                    width: percent(1.0),
+                    height: percent(1.0),
+                },
+                ..Default::default()
+            });
+            let mut groups = Vec::new();
+            for _ in 0..4 {
+                let mut style = fixed(rng.range(60.0, 140.0), rng.range(50.0, 120.0));
+                style.flex_grow = rng.below(2) as f32;
+                style.flex_direction = if rng.below(2) == 0 {
+                    taffy::FlexDirection::Row
+                } else {
+                    taffy::FlexDirection::Column
+                };
+                let group = scene.add(scene.root, NodeKind::Container, style);
+                for _ in 0..(2 + rng.below(4)) {
+                    leaf(&mut scene, &mut rng, group);
+                }
+                groups.push(group);
+            }
+            let view = scene.add(
+                scene.root,
+                NodeKind::ScrollView(ScrollViewState::new(false)),
+                at(250.0, 20.0, 100.0, 100.0),
+            );
+            let content = scene.add(view, NodeKind::Container, fixed(100.0, 300.0));
+            for i in 0..5 {
+                scene.add(
+                    content,
+                    NodeKind::Rect,
+                    at(5.0, i as f32 * 50.0, 60.0, 40.0),
+                );
+            }
+            let (a, b) = (scene.all[2], scene.all[3]);
+            let anchored = scene.tree.set_anchor(
+                b,
+                Some(Anchored {
+                    anchor: a,
+                    placement: Placement::Below,
+                    offset: (2.0, 2.0),
+                }),
+            );
+            // A layer, placed against a group at every layout.
+            let layer = scene
+                .tree
+                .insert(NodeKind::Rect, at(0.0, 0.0, 60.0, 30.0), paint());
+            scene.all.push(layer);
+            scene.tree.open_overlay(
+                scene.root,
+                groups[1],
+                layer,
+                OverlayMeta {
+                    anchor: Some(groups[1]),
+                    placement: Some(Placement::Below),
+                    ..Default::default()
+                },
+            );
+            // A box whose width is half the root's less 10 px.
+            let calc = scene.add(
+                scene.root,
+                NodeKind::Rect,
+                Style {
+                    position: Position::Absolute,
+                    inset: TaffyRect {
+                        left: length(10.0),
+                        top: length(250.0),
+                        right: auto(),
+                        bottom: auto(),
+                    },
+                    size: Size {
+                        width: auto(),
+                        height: length(20.0),
+                    },
+                    ..Default::default()
+                },
+            );
+            scene.tree.set_calc_size(
+                calc,
+                false,
+                Some(CalcLen {
+                    percent: 0.5,
+                    px: -10.0,
+                }),
+            );
+            let mut locked = vec![view, content, layer, calc];
+            if anchored {
+                locked.push(b);
+            }
+            (
+                scene,
+                rng,
+                Parts {
+                    groups,
+                    view,
+                    locked,
+                },
+            )
+        }
+
+        fn leaf(scene: &mut Scene, rng: &mut Rng, parent: NodeId) -> NodeId {
+            let mut style = fixed(rng.range(10.0, 60.0), rng.range(10.0, 40.0));
+            style.flex_grow = rng.below(2) as f32;
+            if rng.below(4) == 0 {
+                style.margin = TaffyRect {
+                    left: length(rng.range(0.0, 8.0)),
+                    right: length(0.0),
+                    top: length(rng.range(0.0, 8.0)),
+                    bottom: length(0.0),
+                };
+            }
+            let kind = if rng.below(4) == 0 {
+                text("some text")
+            } else {
+                NodeKind::Rect
+            };
+            scene.add(parent, kind, style)
+        }
+
+        fn edit(scene: &mut Scene, rng: &mut Rng, parts: &Parts) {
+            let alive = scene.alive();
+            // Leaves whose style and place are the edits' to change.
+            let free: Vec<NodeId> = alive
+                .iter()
+                .copied()
+                .filter(|id| {
+                    *id != scene.root && !parts.locked.contains(id) && !parts.groups.contains(id)
+                })
+                .collect();
+            // Anything but the root: transforms and colors.
+            let any: Vec<NodeId> = alive
+                .iter()
+                .copied()
+                .filter(|id| *id != scene.root)
+                .collect();
+            if free.is_empty() {
+                return;
+            }
+            let id = free[rng.below(free.len())];
+            match rng.below(14) {
+                0 | 1 => {
+                    let mut style = fixed(rng.range(10.0, 80.0), rng.range(10.0, 60.0));
+                    style.flex_grow = rng.below(2) as f32;
+                    scene.tree.set_layout_style(id, style);
+                }
+                2 => {
+                    // The same style again, on a leaf or a group.
+                    let id = if rng.below(2) == 0 {
+                        id
+                    } else {
+                        parts.groups[rng.below(parts.groups.len())]
+                    };
+                    let same = scene.tree.get(id).unwrap().layout_style.clone();
+                    scene.tree.set_layout_style(id, same);
+                }
+                3 | 4 => {
+                    // Often the same as before, so some passes run taffy and change nothing.
+                    scene.available = [
+                        (400.0, 300.0),
+                        (400.0, 300.0),
+                        (397.0, 297.0),
+                        (390.0, 300.0),
+                        (400.0, 288.0),
+                    ][rng.below(5)];
+                }
+                5 => {
+                    if matches!(scene.tree.get(id).unwrap().kind, NodeKind::Text(_)) {
+                        let content = "t".repeat(1 + rng.below(14));
+                        scene.set_text(id, &content);
+                    }
+                }
+                6 => {
+                    let group = parts.groups[rng.below(parts.groups.len())];
+                    leaf(scene, rng, group);
+                }
+                7 => {
+                    scene.tree.remove(id);
+                }
+                8 => {
+                    let target = any[rng.below(any.len())];
+                    let color = Color::from_rgba8(rng.below(256) as u8, 40, 90, 255);
+                    scene.tree.get_mut(target).unwrap().paint.background.current = color;
+                }
+                9 => {
+                    if let NodeKind::ScrollView(state) =
+                        &mut scene.tree.get_mut(parts.view).unwrap().kind
+                    {
+                        state.scroll.current = f64::from(rng.range(0.0, 200.0));
+                    }
+                }
+                10 => {
+                    // Any node, groups, the scroll view and the anchor's target included.
+                    let target = any[rng.below(any.len())];
+                    let transform = &mut scene.tree.get_mut(target).unwrap().paint.node_transform;
+                    transform.translate_x.current = f64::from(rng.range(-15.0, 15.0));
+                    transform.translate_y.current = f64::from(rng.range(-15.0, 15.0));
+                }
+                11 | 12 => {
+                    // A group moves or resizes: its leaves' own layouts are relative to it.
+                    let group = parts.groups[rng.below(parts.groups.len())];
+                    let mut style = scene.tree.get(group).unwrap().layout_style.clone();
+                    style.margin.left = length(rng.range(0.0, 30.0));
+                    if rng.below(2) == 0 {
+                        style.size.width = length(rng.range(60.0, 140.0));
+                    }
+                    scene.tree.set_layout_style(group, style);
+                }
+                _ => {
+                    // The anchor's own place: its style, whatever it is.
+                    let anchor = scene.all[2];
+                    if scene.tree.get(anchor).is_some() && !parts.locked.contains(&anchor) {
+                        let style = fixed(rng.range(10.0, 80.0), rng.range(10.0, 60.0));
+                        scene.tree.set_layout_style(anchor, style);
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn random_edits_and_layouts_agree_with_the_full_walk_and_the_layouts() {
+            let (mut bumped, mut quiet, mut incremental) = (0, 0, 0);
+            for seed in 0..150 {
+                let (mut scene, mut rng, parts) = random_world(seed);
+                scene.frame();
+                for frame in 0..50 {
+                    for _ in 0..rng.below(4) {
+                        edit(&mut scene, &mut rng, &parts);
+                    }
+                    // A panic here is reported with its seed and frame below.
+                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        scene.frame();
+                    }));
+                    if let Err(panic) = outcome {
+                        eprintln!("seed {seed}, frame {frame}");
+                        std::panic::resume_unwind(panic);
+                    }
+                }
+                bumped += scene.bumped;
+                quiet += scene.quiet;
+                incremental += scene.stats().incremental_walks;
+            }
+            // Both kinds of pass happened, so both paths were checked, and the quiet ones
+            // left the walk incremental at least some of the time.
+            assert!(bumped > 100 && quiet > 100, "{bumped} counted, {quiet} not");
+            assert!(incremental > 50, "{incremental} incremental walks");
+        }
     }
 }

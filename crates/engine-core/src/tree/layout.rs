@@ -214,10 +214,11 @@ impl Tree {
         let asked = (root, available_space);
         let clean =
             self.last_layout == Some(asked) && !self.taffy.dirty(root_taffy).unwrap_or(true);
+        let mut ran = false;
         if !clean {
             self.run_taffy(root_taffy, available_space);
             self.last_layout = Some(asked);
-            self.layout_epoch += 1;
+            ran = true;
         }
         // M36 Phase 1 (§5, §7, §11.7): the identical real "container-
         // level state drives one real child's own real layout_style,
@@ -229,7 +230,7 @@ impl Tree {
         // caller pays nothing extra.
         if self.sync_scroll_view_layouts() {
             self.run_taffy(root_taffy, available_space);
-            self.layout_epoch += 1;
+            ran = true;
         }
         // M37 (§5, §7, §11.7): the real fix for the hit-test-after-
         // scroll bug M36's own investigation found in `VirtualList` --
@@ -239,21 +240,61 @@ impl Tree {
         // anything materialized yet.
         if self.sync_virtual_list_layouts() {
             self.run_taffy(root_taffy, available_space);
-            self.layout_epoch += 1;
+            ran = true;
         }
         // 0.5.7 (#178): sizes that mix units, resolved against their parents' boxes.
         if !self.calc_nodes.is_empty() {
-            self.settle_calc_sizes(root_taffy, available_space);
+            ran |= self.settle_calc_sizes(root_taffy, available_space);
         }
         // 0.5.7 (#179): nodes placed against another node, once the anchors'
         // positions are known. Every call, not only after a taffy pass: an
         // anchor moves with a scroll or a transform without any layout.
         if !self.anchored_nodes.is_empty() {
-            self.settle_anchored(root_taffy, available_space);
+            ran |= self.settle_anchored(root_taffy, available_space);
         }
         // M96: anchored layers go where they fit, once their sizes are known.
         if self.place_layers(root) {
             self.run_taffy(root_taffy, available_space);
+            ran = true;
+        }
+        if ran {
+            self.publish_layouts();
+        }
+    }
+
+    /// Counts the passes of `compute_layout` that changed anything (`layout_epoch`):
+    /// compares every node's computed layout, as `Tree::layout` hands it out (taffy's
+    /// rounded one, with its content size, scrollbar size, border, padding, margin and
+    /// order), with what it was after the last pass that ran taffy, and counts the pass
+    /// if any differs or a node has none yet. One compare of a few floats per node, no
+    /// hashing. Everything that reads a node's place reads it through `Tree::layout`
+    /// (the damage walk, hit testing, the paints), so a pass that leaves all of them
+    /// as they were leaves every such reader's answer as it was. (A node removed
+    /// since is not a layout change: its parent, which lost a child, was written
+    /// to, and the siblings' own layouts are compared.)
+    fn publish_layouts(&mut self) {
+        let mut changed = false;
+        for (id, &taffy_node) in &self.taffy_nodes {
+            let Ok(now) = self.taffy.layout(taffy_node) else {
+                continue;
+            };
+            match self.layout_shadow.get_mut(id) {
+                Some(was) if *was == *now => {}
+                Some(was) => {
+                    *was = *now;
+                    changed = true;
+                }
+                None => {
+                    self.layout_shadow.insert(id, *now);
+                    changed = true;
+                }
+            }
+        }
+        if self.layout_shadow.len() > self.taffy_nodes.len() {
+            let live = &self.taffy_nodes;
+            self.layout_shadow.retain(|id, _| live.contains_key(id));
+        }
+        if changed {
             self.layout_epoch += 1;
         }
     }
@@ -365,12 +406,13 @@ impl Tree {
     }
 
     /// Places every anchored node against its anchor and lays out again while any
-    /// of them moved, up to `ANCHOR_PASSES` times.
-    fn settle_anchored(&mut self, root: taffy::NodeId, available: Size<AvailableSpace>) {
+    /// of them moved, up to `ANCHOR_PASSES` times. Returns whether taffy ran.
+    fn settle_anchored(&mut self, root: taffy::NodeId, available: Size<AvailableSpace>) -> bool {
+        let mut ran = false;
         for pass in 0..=ANCHOR_PASSES {
             let moved = self.place_anchored();
             if moved.is_empty() {
-                return;
+                return ran;
             }
             if pass == ANCHOR_PASSES {
                 for id in moved {
@@ -382,8 +424,9 @@ impl Tree {
                 }
             }
             self.run_taffy(root, available);
-            self.layout_epoch += 1;
+            ran = true;
         }
+        ran
     }
 
     /// Writes each anchored node's place into its style, from its anchor's last
@@ -491,12 +534,14 @@ impl Tree {
     }
 
     /// Resolves every calc size against its parent's laid-out box and lays out
-    /// again while any of them changed, up to `CALC_PASSES` times.
-    fn settle_calc_sizes(&mut self, root: taffy::NodeId, available: Size<AvailableSpace>) {
+    /// again while any of them changed, up to `CALC_PASSES` times. Returns whether
+    /// taffy ran.
+    fn settle_calc_sizes(&mut self, root: taffy::NodeId, available: Size<AvailableSpace>) -> bool {
+        let mut ran = false;
         for pass in 0..=CALC_PASSES {
             let changed = self.resolve_calc_sizes();
             if changed.is_empty() {
-                return;
+                return ran;
             }
             if pass == CALC_PASSES {
                 for (id, height) in changed {
@@ -518,8 +563,9 @@ impl Tree {
                 }
             }
             self.run_taffy(root, available);
-            self.layout_epoch += 1;
+            ran = true;
         }
+        ran
     }
 
     /// Writes each calc side's current size into its style, from its parent's

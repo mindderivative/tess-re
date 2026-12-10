@@ -104,9 +104,13 @@ pub struct Tree {
     /// 0.5.8 (#205): whether `window_region="drag_margin"` may be set: only on a layer
     /// surface's tree.
     margin_drag_allowed: bool,
-    /// 0.5.4 (#125): counts the times taffy computed a layout, so a consumer
-    /// can tell that no node moved or changed size since it last looked.
+    /// 0.5.4 (#125): counts the layout passes whose result differs from the
+    /// one before (`publish_layouts`), so a consumer can tell that no node moved,
+    /// changed size or changed any other computed box since it last looked.
     layout_epoch: u64,
+    /// The computed layout of every node as of the last pass that ran taffy, to
+    /// tell whether the next pass changed anything (`publish_layouts`).
+    layout_shadow: SecondaryMap<NodeId, taffy::Layout>,
     taffy_nodes: SecondaryMap<NodeId, taffy::NodeId>,
     /// Each text leaf carries its own `NodeId` as taffy's node context, so the
     /// measure function (see `text_measure`) can find the text it measures.
@@ -379,6 +383,7 @@ impl Tree {
             field_rows: None,
             snap_pending: Vec::new(),
             taffy_nodes: SecondaryMap::new(),
+            layout_shadow: SecondaryMap::new(),
             taffy: TaffyTree::new(),
             text_measure: None,
             calc_nodes: Vec::new(),
@@ -864,8 +869,12 @@ impl Tree {
         self.nodes.take_touched()
     }
 
-    /// 0.5.4 (#125): how many times a layout has been computed. While it is
-    /// unchanged, no node's position or size has.
+    /// 0.5.4 (#125): counts the layout passes that changed a computed layout. A
+    /// pass that ran taffy but left every node's box where it was (a window size
+    /// change that moves nothing, a style write that lays out the same) does not
+    /// count; the first pass, and any that adds a node or changes any node's
+    /// location, size, content size, scrollbar size, border, padding, margin or
+    /// order, does. While it is unchanged, nothing a layout reader sees has.
     pub fn layout_epoch(&self) -> u64 {
         self.layout_epoch
     }

@@ -1803,7 +1803,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn item_parent(&self, host: NodeId) -> Option<NodeId>` | The node whose children are the items `host` chooses: `host` itself, or, for a scroll view, the one child that holds its content. |
 | `fn layer_defaults(&self) -> LayerDefaults` | The policy a layer follows when it sets no viewport margin or flip threshold of its own. |
 | `fn layout(&self, id: NodeId) -> &Layout` | Returns a node's computed layout box from the last layout pass. |
-| `fn layout_epoch(&self) -> u64` | How many times a layout has been computed. |
+| `fn layout_epoch(&self) -> u64` | Counts the layout passes that changed a computed layout. |
 | `fn layout_target(&self, id: NodeId, prop: LayoutProp) -> Option<f64>` | Where `id`'s running animation of `prop` is heading. |
 | `fn list_selection_key(&mut self, key: Key, shift: bool) -> ListKey` | The key `key` (with the held modifiers) pressed while focus is in a list that chooses rows (AC-SLT-2, 3, 5): Up, Down, Home, End, Page Up and Page… |
 | `fn local_to_window(&self, id: NodeId, point: Point) -> Point` | Converts a point in a node's own space into window space. |

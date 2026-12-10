@@ -106,8 +106,9 @@ impl Tree {
     /// second way of computing it.
     ///
     /// The answer is reused by the next call for the same root and point while no node
-    /// has been reached mutably (`Nodes::revision`) and no layout has run
-    /// (`layout_epoch`): those are everything a walk reads. Any write, even one that
+    /// has been reached mutably (`Nodes::revision`) and no layout pass has changed a
+    /// computed layout (`layout_epoch`, which a pass that leaves every node's box as it was
+    /// does not move): those are everything a walk reads. Any write, even one that
     /// changes nothing, drops it, so a reused answer is never a stale one.
     pub fn hit_test_local(&self, root: NodeId, point: Point) -> Option<(NodeId, Point)> {
         let stamp = (self.nodes.revision(), self.layout_epoch);
