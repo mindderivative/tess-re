@@ -342,6 +342,19 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `underline` | `bool` |  |
 | `strikethrough` | `bool` |  |
 
+### FieldText { #fieldtext }
+
+*struct.* The text of an input (`TextFieldState::content`).
+
+**Implements:** [`Deref`](https://doc.rust-lang.org/std/ops/trait.Deref.html) to `String`, [`DerefMut`](https://doc.rust-lang.org/std/ops/trait.DerefMut.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`From<String>`](https://doc.rust-lang.org/std/convert/trait.From.html), [`From<&str>`](https://doc.rust-lang.org/std/convert/trait.From.html), `AsRef<str>`, [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Display`](https://doc.rust-lang.org/std/fmt/trait.Display.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`PartialEq<str>`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`PartialEq<&str>`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`PartialEq<String>`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`PartialEq<FieldText>`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html)
+
+| Method | Description |
+| --- | --- |
+| `fn hash64(&self) -> u64` | A 64-bit hash of the text: the same for the same text, taken (reading every byte) once after each change and kept until the next. |
+| `fn hash_pending(&self) -> bool` | Whether `hash64` has to read the text: it changed since the hash was last taken. |
+| `fn new(text: impl Into<String>) -> Self` |  |
+| `fn set(&mut self, text: impl Into<String>)` | Replaces the text. |
+
 ### FitContent { #fitcontent }
 
 *struct.* Which sides of a text node are the size of its text, written `width="fit-content"` and `height="fit-content"`.
@@ -1428,7 +1441,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Field | Type | Description |
 | --- | --- | --- |
 | `shaped_fields_calls` | `u64` | Calls of `Tree::shaped_fields`. |
-| `shaped_fields_nodes_visited` | `u64` | Nodes `Tree::shaped_fields` looked at (every node of the tree, per call, when the tree holds any text input). |
+| `shaped_fields_nodes_visited` | `u64` | Text inputs `Tree::shaped_fields` looked at (those of the tree, per call: not every node). |
 
 ### TerminalCell { #terminalcell }
 
@@ -1526,7 +1539,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `content` | `String` | The field's text. |
+| `content` | `FieldText` | The field's text. |
 | `font_family` | `String` | The font family. |
 | `font_weight` | `f32` | The font weight, 400.0 being normal. |
 | `font_size` | `f32` | The font size in pixels. |
@@ -3543,7 +3556,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `shaped_bytes` | `u64` | Bytes of text given to `shaped_layout` and `build_field_layout` to shape. |
 | `glyphs_emitted` | `u64` | Glyphs `draw_field` put in the scene (every glyph of every line: no culling counts). |
 | `display_span_maps` | `u64` | Offsets `draw_field` mapped to display offsets for syntax spans (two per span per paint). |
-| `stamp_hash_bytes` | `u64` | Bytes of an input's text hashed to make its follow, extent and line-block stamps (the text is hashed whole on every check of a stamp, whether or not… |
+| `stamp_hash_bytes` | `u64` | Bytes of an input's text hashed to make its follow, extent and line-block stamps. |
 | `measure_calls` | `u64` | Calls of `TextRenderer::measure` (a fit-content text node's size). |
 | `measure_shapes` | `u64` | Layouts `measure` shaped. |
 

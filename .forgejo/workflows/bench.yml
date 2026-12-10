@@ -27,9 +27,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Hand the workspace to the unprivileged user and point target/ at the main cache
+      - name: Hand the workspace to the unprivileged user and point target/ at a cache of this ref (concurrent runs of different branches must not share one)
         shell: bash
-        run: tools/ci_cache_dir.sh bench
+        env:
+          REF: ${{ github.ref_name }}
+        run: tools/ci_cache_dir.sh bench "ref-$(printf %s "$REF" | tr -c "A-Za-z0-9._-" "-")"
       - name: Run the benchmark
         run: tools/with_adapter.sh lvp -- cargo test -p engine-render --test editor_bench --release -- --ignored --nocapture 2>&1 | tee bench.txt
       - name: The BENCH lines

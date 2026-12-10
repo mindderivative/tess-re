@@ -90,8 +90,7 @@ pub enum LayoutAnimError {
 pub struct SweepStats {
     /// Calls of `Tree::shaped_fields`.
     pub shaped_fields_calls: u64,
-    /// Nodes `Tree::shaped_fields` looked at (every node of the tree, per call, when the tree
-    /// holds any text input).
+    /// Text inputs `Tree::shaped_fields` looked at (those of the tree, per call: not every node).
     pub shaped_fields_nodes_visited: u64,
 }
 
@@ -265,8 +264,11 @@ pub struct Tree {
     /// 0.5.4 (#150): how many `Image` and `Svg` nodes the tree holds, so a
     /// per-frame consumer of them can skip scanning a tree that has none.
     image_count: usize,
-    /// #285: how many text inputs the tree holds.
-    text_field_count: usize,
+    /// #285: the text inputs the tree holds, kept as nodes are added and removed, so a per-event
+    /// consumer of them (`shaped_fields`, `bar_fields`) visits them and not every node of the
+    /// tree. Ordered, so they come in the order of the nodes' slots. A node's kind never changes
+    /// after it is inserted (`shaped_fields` checks it in debug builds).
+    text_fields: std::collections::BTreeSet<NodeId>,
     svg_count: usize,
     /// 0.5.4 (review): which nodes those are, kept as nodes are added and
     /// removed, so the per-frame image and SVG sync visits them and not every
@@ -412,7 +414,7 @@ impl Tree {
             scrollbar_pressed: false,
             text_press: None,
             image_count: 0,
-            text_field_count: 0,
+            text_fields: Default::default(),
             svg_count: 0,
             image_ids: Default::default(),
             svg_ids: Default::default(),
@@ -520,7 +522,6 @@ impl Tree {
             NodeKind::VirtualList(_) => self.virtual_list_count += 1,
             NodeKind::Terminal(_) => self.terminal_count += 1,
             NodeKind::Image(_) => self.image_count += 1,
-            NodeKind::TextField(_) => self.text_field_count += 1,
             NodeKind::Svg(_) => self.svg_count += 1,
             _ => {}
         }
@@ -576,6 +577,9 @@ impl Tree {
             }
             NodeKind::Svg(_) => {
                 self.svg_ids.insert(id);
+            }
+            NodeKind::TextField(_) => {
+                self.text_fields.insert(id);
             }
             _ => {}
         }
@@ -907,7 +911,9 @@ impl Tree {
             NodeKind::ScrollView(_) => self.scroll_view_count -= 1,
             NodeKind::VirtualList(_) => self.virtual_list_count -= 1,
             NodeKind::Terminal(_) => self.terminal_count -= 1,
-            NodeKind::TextField(_) => self.text_field_count -= 1,
+            NodeKind::TextField(_) => {
+                self.text_fields.remove(&id);
+            }
             NodeKind::Image(_) => {
                 self.image_count -= 1;
                 self.image_ids.remove(&id);

@@ -731,7 +731,7 @@ impl Tree {
         if self.scroll_view_count == 0
             && self.virtual_list_count == 0
             && self.terminal_count == 0
-            && self.text_field_count == 0
+            && self.text_fields.is_empty()
             && self.scrollbar_hover.is_none()
         {
             return;

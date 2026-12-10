@@ -521,7 +521,7 @@ fn parse_known(
                 NodeKind::TextField(state) if state.content != text => {
                     state.cursor = text.len();
                     state.selection_anchor = None;
-                    state.content = text;
+                    state.content.set(text);
                     // A different text is a new document: there is nothing to undo back to.
                     state.clear_history();
                 }
@@ -1487,7 +1487,7 @@ pub(crate) fn read_kind_prop(
 fn read_known(name: &str, kind: &NodeKind, py: Python<'_>) -> PyResult<Py<PyAny>> {
     match (name, kind) {
         ("text", NodeKind::Text(s)) => to_py(&s.content, py),
-        ("text", NodeKind::TextField(s)) => to_py(&s.content, py),
+        ("text", NodeKind::TextField(s)) => to_py(&*s.content, py),
         ("font_family", NodeKind::Text(s)) => to_py(&s.font_family, py),
         ("font_family", NodeKind::TextField(s)) => to_py(&s.font_family, py),
         ("font_weight", NodeKind::Text(s)) => to_py(f64::from(s.font_weight), py),

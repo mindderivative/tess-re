@@ -606,8 +606,9 @@ pub struct TextCounters {
     pub glyphs_emitted: u64,
     /// Offsets `draw_field` mapped to display offsets for syntax spans (two per span per paint).
     pub display_span_maps: u64,
-    /// Bytes of an input's text hashed to make its follow, extent and line-block stamps (the
-    /// text is hashed whole on every check of a stamp, whether or not anything changed).
+    /// Bytes of an input's text hashed to make its follow, extent and line-block stamps. The text
+    /// is hashed once after each change (`FieldText::hash64`), not on every check of a stamp, so
+    /// it is 0 for an event that edits nothing.
     pub stamp_hash_bytes: u64,
     /// Calls of `TextRenderer::measure` (a fit-content text node's size).
     pub measure_calls: u64,
@@ -910,9 +911,12 @@ impl TextRenderer {
         true
     }
 
-    /// Counts the text an input's stamp is about to hash (`TextCounters::stamp_hash_bytes`).
+    /// Counts the text an input's stamp is about to hash (`TextCounters::stamp_hash_bytes`): the
+    /// whole of it if it changed since the hash was last taken, none if the kept hash serves.
     fn note_stamp(&mut self, state: &TextFieldState) {
-        self.stamp_hash_bytes += state.content.len() as u64;
+        if state.content.hash_pending() {
+            self.stamp_hash_bytes += state.content.len() as u64;
+        }
     }
 
     /// M96: the size `content` takes laid out with `font` -- wrapped within
@@ -3481,7 +3485,7 @@ fn follow_stamp(
 ) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    state.content.hash(&mut h);
+    state.content.hash64().hash(&mut h);
     state.cursor.hash(&mut h);
     state.font_family.hash(&mut h);
     state.font_weight.to_bits().hash(&mut h);
@@ -3513,7 +3517,7 @@ fn follow_stamp(
 fn extent_stamp(state: &TextFieldState, width: f32) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    state.content.hash(&mut h);
+    state.content.hash64().hash(&mut h);
     state.preedit.hash(&mut h);
     state.placeholder.hash(&mut h);
     state.folded_ranges.hash(&mut h);
@@ -4202,7 +4206,7 @@ impl FieldLineBlocks {
 fn lines_stamp(state: &TextFieldState, width: f32) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    state.content.hash(&mut h);
+    state.content.hash64().hash(&mut h);
     state.folded_ranges.hash(&mut h);
     state.fold_marker().hash(&mut h);
     (state.show_whitespace, state.obscured, state.multiline).hash(&mut h);
@@ -6407,6 +6411,112 @@ mod tests {
             (v - (bottom - f64::from(viewport.1))).abs() < 0.5,
             "line 39 is the last row of the unwrapped text and ends the view: {v} vs {bottom}"
         );
+    }
+
+    /// Perf (F7): the text an input's stamps hash is hashed once after each change
+    /// (`FieldText::hash64`), not on every check of a stamp.
+    mod event_sweeps {
+        use super::*;
+
+        fn wrapped_field() -> TextFieldState {
+            let text = "the quick brown fox jumps over the lazy dog\n".repeat(40);
+            let mut state = TextFieldState::new(text, "Roboto", 400.0, 14.0);
+            state.multiline = true;
+            state.wrap = Some(true);
+            state
+        }
+
+        /// The stamps a settled input holds, as the window's follow step leaves them.
+        fn settle(renderer: &mut TextRenderer, state: &mut TextFieldState, viewport: (f32, f32)) {
+            let (h, v, stamp) = renderer
+                .follow_caret(state, viewport)
+                .expect("the caret at the end scrolls down");
+            state.horizontal_scroll_offset.current = h;
+            state.scroll_offset.current = v;
+            state.follow_stamp = stamp;
+            let (extent, stamp) = renderer
+                .field_content_extent(state, viewport)
+                .expect("measured");
+            state.content_extent = extent;
+            state.extent_stamp = stamp;
+        }
+
+        #[test]
+        fn a_stamp_hashes_the_text_once_per_change_and_not_per_check() {
+            let _guard = registry_lock();
+            let mut renderer = TextRenderer::new();
+            let mut state = wrapped_field();
+            let viewport = (200.0, 80.0);
+            let len = state.content.len() as u64;
+            let bytes = |renderer: &TextRenderer| renderer.counters().stamp_hash_bytes;
+            assert_eq!(bytes(&renderer), 0);
+
+            // A new text: the follow reads it once, and the extent after it finds the hash kept.
+            settle(&mut renderer, &mut state, viewport);
+            assert_eq!(bytes(&renderer), len);
+
+            // Settled: however many events check the stamps, no text is hashed.
+            for _ in 0..50 {
+                assert_eq!(renderer.follow_caret(&state, viewport), None);
+                assert_eq!(renderer.field_content_extent(&state, viewport), None);
+            }
+            assert_eq!(bytes(&renderer), len);
+
+            // The caret moves (an arrow key, a click): the follow works it out again, and still no
+            // text is hashed.
+            state.cursor = 0;
+            assert!(renderer.follow_caret(&state, viewport).is_some());
+            assert_eq!(bytes(&renderer), len);
+
+            // A change of the text is read once more, for both stamps together.
+            state.content.push('x');
+            assert!(renderer.follow_caret(&state, viewport).is_some());
+            assert!(renderer.field_content_extent(&state, viewport).is_some());
+            assert_eq!(bytes(&renderer), len + state.content.len() as u64);
+        }
+
+        /// What each stamp is worked out from: the hash of the text stands for the text, so a
+        /// text of the same length differs, the same text again does not, and the caret is in the
+        /// follow stamp only.
+        #[test]
+        fn the_stamps_follow_the_text_and_the_caret() {
+            let viewport = (100.0f32, 20.0f32);
+            let stamps = |state: &TextFieldState| {
+                (
+                    follow_stamp(state, viewport, 0.0, 0.0),
+                    extent_stamp(state, viewport.0),
+                    lines_stamp(state, viewport.0),
+                )
+            };
+            let mut state = TextFieldState::new("hello world", "Roboto", 400.0, 14.0);
+            let base = stamps(&state);
+            // The same text in another state (and the hash taken or not) is the same stamps.
+            let twin = TextFieldState::new("hello world", "Roboto", 400.0, 14.0);
+            twin.content.hash64();
+            assert_eq!(stamps(&twin), base);
+
+            // The caret only: the follow stamp changes, those of the text's shape do not.
+            state.cursor = 3;
+            let moved = stamps(&state);
+            assert_ne!(moved.0, base.0, "the caret is part of the follow stamp");
+            assert_eq!((moved.1, moved.2), (base.1, base.2));
+            state.cursor = 11;
+            assert_eq!(stamps(&state), base);
+
+            // The text, the same length: all three change, and change back with it.
+            state.content.replace_range(0..1, "J");
+            let edited = stamps(&state);
+            assert!(edited.0 != base.0 && edited.1 != base.1 && edited.2 != base.2);
+            state.content.replace_range(0..1, "h");
+            assert_eq!(stamps(&state), base);
+            // Longer, shorter, and replaced as a whole.
+            state.content.push('!');
+            assert!(stamps(&state).0 != base.0);
+            state.content.set("hello world");
+            assert_eq!(stamps(&state), base);
+            state.content.set("");
+            assert!(stamps(&state).1 != base.1);
+        }
     }
 
     /// Draws input `state` into a scratch scene, as a frame does.

@@ -111,12 +111,8 @@ impl Tree {
     /// The text inputs whose scrollbar is on: the ones the window's text renderer measures
     /// (`set_text_field_extent`). Empty without any text input in the tree.
     pub fn bar_fields(&self) -> Vec<NodeId> {
-        if self.text_field_count == 0 {
-            return Vec::new();
-        }
-        self.nodes
-            .iter()
-            .filter(|(_, node)| matches!(&node.kind, NodeKind::TextField(state) if state.bar_on()))
+        self.text_field_nodes()
+            .filter(|(_, state)| state.bar_on())
             .map(|(id, _)| id)
             .collect()
     }

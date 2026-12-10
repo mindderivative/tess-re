@@ -753,6 +753,142 @@ pub const SCROLLBAR_MIN_LENGTH: f64 = 32.0;
 /// doc comment, quoted directly).
 pub const SCROLLBAR_GRAB_SLOP: f64 = 6.0;
 
+/// The text of an input (`TextFieldState::content`). Reads as a `String` (`Deref`); every way to
+/// change it (`DerefMut`, `set`) forgets the hash of the text kept for the text renderer's stamps
+/// (`hash64`), so that hash can never belong to an older text, and an unchanged text is hashed
+/// once, not on every event. Asking for `&mut` counts as a change, even if nothing is written,
+/// which costs only a hash again.
+///
+/// Not `Clone`, so `content.clone()` is still a `String`.
+pub struct FieldText {
+    text: String,
+    /// The hash of `text` (never 0), or 0 when it was not taken since the text last changed.
+    hash: std::sync::atomic::AtomicU64,
+}
+
+impl FieldText {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            hash: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// Replaces the text.
+    pub fn set(&mut self, text: impl Into<String>) {
+        self.text = text.into();
+        *self.hash.get_mut() = 0;
+    }
+
+    /// A 64-bit hash of the text: the same for the same text, taken (reading every byte) once
+    /// after each change and kept until the next.
+    pub fn hash64(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        use std::sync::atomic::Ordering::Relaxed;
+        let kept = self.hash.load(Relaxed);
+        if kept != 0 {
+            return kept;
+        }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.text.hash(&mut h);
+        let hash = h.finish() | 1;
+        self.hash.store(hash, Relaxed);
+        hash
+    }
+
+    /// Whether `hash64` has to read the text: it changed since the hash was last taken.
+    pub fn hash_pending(&self) -> bool {
+        self.hash.load(std::sync::atomic::Ordering::Relaxed) == 0
+    }
+}
+
+impl std::ops::Deref for FieldText {
+    type Target = String;
+
+    fn deref(&self) -> &String {
+        &self.text
+    }
+}
+
+impl std::ops::DerefMut for FieldText {
+    fn deref_mut(&mut self) -> &mut String {
+        *self.hash.get_mut() = 0;
+        &mut self.text
+    }
+}
+
+impl Default for FieldText {
+    fn default() -> Self {
+        Self::new(String::new())
+    }
+}
+
+impl From<String> for FieldText {
+    fn from(text: String) -> Self {
+        Self::new(text)
+    }
+}
+
+impl From<&str> for FieldText {
+    fn from(text: &str) -> Self {
+        Self::new(text)
+    }
+}
+
+impl AsRef<str> for FieldText {
+    fn as_ref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl std::fmt::Debug for FieldText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.text, f)
+    }
+}
+
+impl std::fmt::Display for FieldText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.text, f)
+    }
+}
+
+impl PartialEq for FieldText {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+    }
+}
+
+impl PartialEq<str> for FieldText {
+    fn eq(&self, other: &str) -> bool {
+        self.text == other
+    }
+}
+
+impl PartialEq<&str> for FieldText {
+    fn eq(&self, other: &&str) -> bool {
+        self.text == *other
+    }
+}
+
+impl PartialEq<String> for FieldText {
+    fn eq(&self, other: &String) -> bool {
+        self.text == *other
+    }
+}
+
+impl PartialEq<FieldText> for String {
+    fn eq(&self, other: &FieldText) -> bool {
+        *self == other.text
+    }
+}
+
+impl PartialEq<FieldText> for &str {
+    fn eq(&self, other: &FieldText) -> bool {
+        *self == other.text
+    }
+}
+
 /// M15 Phase 1 (§5, §16.7): mirrors `TextState`'s own four font/content
 /// fields exactly (so `engine-render`'s own layout-building code can be
 /// shared between the two), plus real editable-field state. `cursor`/
@@ -769,7 +905,7 @@ pub const SCROLLBAR_GRAB_SLOP: f64 = 6.0;
 /// identical real reason `ScrollViewState`'s own doc comment already
 /// states for its own `Animated<T>` field.
 pub struct TextFieldState {
-    pub content: String,
+    pub content: FieldText,
     pub font_family: String,
     pub font_weight: f32,
     pub font_size: f32,
@@ -1436,7 +1572,7 @@ impl TextFieldState {
         let content = content.into();
         let cursor = content.len();
         Self {
-            content,
+            content: FieldText::new(content),
             font_family: font_family.into(),
             font_weight,
             font_size,

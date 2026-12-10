@@ -11450,7 +11450,7 @@ fn set_text_from_the_app_replaces_the_text_and_leaves_its_ranges_alone() {
     // The app's own `set(text=...)` writes `content` directly: no shifting, it re-sets them.
     let (mut tree, _root, field) = ranged_scene("abcdef", 0, 1..3, 1..3, 1..3);
     if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
-        state.content = "xyz".to_string();
+        state.content.set("xyz");
     }
     assert_eq!(ranges(&tree, field), (vec![1..3], vec![1..3], vec![1..3]));
 }
@@ -12447,4 +12447,432 @@ fn an_edit_call_notes_the_caret_move_and_works_without_a_history() {
     assert_eq!(text_and_caret(&tree, field), ("XYabc".to_string(), 5, None));
     assert_eq!(tree.take_caret_changes().len(), 1);
     assert!(field_state(&tree, field).history.is_none());
+}
+
+/// Perf (F7): what the window's per-event steps ask the tree about its text inputs looks at the
+/// text inputs, not at every node, and the text of an input is hashed once per change.
+mod event_sweeps {
+    use super::*;
+    use std::hash::{Hash, Hasher};
+
+    fn paint() -> PaintProperties {
+        PaintProperties::new(Color::from_rgba8(0, 0, 0, 0), 0.0, 1.0)
+    }
+
+    fn rects(tree: &mut Tree, parent: NodeId, n: usize) {
+        for _ in 0..n {
+            let rect = tree.insert(NodeKind::Rect, Style::default(), paint());
+            tree.add_child(parent, rect);
+        }
+    }
+
+    fn input(tree: &mut Tree, parent: NodeId, content: &str) -> NodeId {
+        let kind = NodeKind::TextField(Box::new(TextFieldState::new(
+            content, "Roboto", 400.0, 16.0,
+        )));
+        let id = tree.insert(kind, Style::default(), paint());
+        tree.add_child(parent, id);
+        id
+    }
+
+    /// Makes `shaped_fields` list input `id` (or not): a `wrap` change waiting for the renderer.
+    fn wanted(tree: &mut Tree, id: NodeId, on: bool) {
+        let NodeKind::TextField(state) = &mut tree.get_mut(id).unwrap().kind else {
+            panic!("expected a TextField node");
+        };
+        state.scroll_anchor = on.then_some(crate::ScrollAnchor {
+            horizontal: 0.0,
+            vertical: 0.0,
+            wrap: Some(false),
+            overflow: None,
+        });
+    }
+
+    /// One `shaped_fields` call: the inputs it lists (sorted: the order of a set of ids is not
+    /// the point), and how many nodes it looked at.
+    fn listed(tree: &Tree) -> (Vec<NodeId>, u64) {
+        let before = tree.sweep_stats();
+        let mut ids = tree.shaped_fields();
+        let after = tree.sweep_stats();
+        assert_eq!(after.shaped_fields_calls - before.shaped_fields_calls, 1);
+        ids.sort();
+        (
+            ids,
+            after.shaped_fields_nodes_visited - before.shaped_fields_nodes_visited,
+        )
+    }
+
+    fn sorted(mut ids: Vec<NodeId>) -> Vec<NodeId> {
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn shaped_fields_looks_at_the_text_inputs_and_not_at_the_other_nodes() {
+        let mut tree = Tree::new();
+        let root = tree.insert(NodeKind::Container, Style::default(), paint());
+        rects(&mut tree, root, 500);
+        assert_eq!(listed(&tree), (vec![], 0), "no input: nothing to look at");
+
+        let a = input(&mut tree, root, "a");
+        rects(&mut tree, root, 100);
+        let b = input(&mut tree, root, "b");
+        assert!(tree.node_count() > 600);
+        // Two inputs, neither wants shaping: both are looked at, and only they.
+        assert_eq!(listed(&tree), (vec![], 2));
+        wanted(&mut tree, b, true);
+        assert_eq!(listed(&tree), (vec![b], 2));
+        wanted(&mut tree, a, true);
+        assert_eq!(listed(&tree), (sorted(vec![a, b]), 2));
+        // The condition is the one it was: an anchor ending takes the input out of the list.
+        wanted(&mut tree, a, false);
+        assert_eq!(listed(&tree), (vec![b], 2));
+    }
+
+    #[test]
+    fn the_text_inputs_follow_adding_and_removing_them_and_whole_subtrees() {
+        let mut tree = Tree::new();
+        let root = tree.insert(NodeKind::Container, Style::default(), paint());
+        rects(&mut tree, root, 50);
+        let a = input(&mut tree, root, "a");
+        let b = input(&mut tree, root, "b");
+        wanted(&mut tree, a, true);
+        wanted(&mut tree, b, true);
+        assert_eq!(listed(&tree), (sorted(vec![a, b]), 2));
+
+        // A removed input leaves the set, and a new one made in its slot does not inherit it.
+        assert!(tree.remove(a));
+        assert_eq!(listed(&tree), (vec![b], 1));
+        let c = input(&mut tree, root, "c");
+        assert_ne!(a, c, "a new id for the reused slot");
+        wanted(&mut tree, c, true);
+        assert_eq!(listed(&tree), (sorted(vec![b, c]), 2));
+
+        // Removing a parent removes the inputs under it, however deep.
+        let group = tree.insert(NodeKind::Container, Style::default(), paint());
+        tree.add_child(root, group);
+        let inner = tree.insert(NodeKind::Container, Style::default(), paint());
+        tree.add_child(group, inner);
+        let (d, e) = (input(&mut tree, group, "d"), input(&mut tree, inner, "e"));
+        wanted(&mut tree, d, true);
+        wanted(&mut tree, e, true);
+        assert_eq!(listed(&tree), (sorted(vec![b, c, d, e]), 4));
+        assert!(tree.remove(group));
+        assert_eq!(listed(&tree), (sorted(vec![b, c]), 2));
+
+        // Detaching is not removing: the input stays in the tree, and in the list.
+        tree.detach(root, b);
+        assert_eq!(listed(&tree), (sorted(vec![b, c]), 2));
+        assert!(tree.remove(b) && tree.remove(c));
+        assert_eq!(listed(&tree), (vec![], 0));
+    }
+
+    #[test]
+    fn bar_fields_looks_at_the_text_inputs_too() {
+        use crate::scrollbar_props::{Prop, Show, Value};
+        let mut tree = Tree::new();
+        let root = tree.insert(NodeKind::Container, Style::default(), paint());
+        rects(&mut tree, root, 200);
+        assert!(tree.bar_fields().is_empty());
+        let (plain, barred) = (
+            input(&mut tree, root, "plain"),
+            input(&mut tree, root, "barred"),
+        );
+        let NodeKind::TextField(state) = &mut tree.get_mut(barred).unwrap().kind else {
+            panic!("expected a TextField node");
+        };
+        state.multiline = true;
+        assert!(
+            state
+                .bar
+                .settings
+                .set(Prop::Show, Some(Value::Choice(Show::Always.index())))
+        );
+        assert_eq!(tree.bar_fields(), vec![barred]);
+        assert!(tree.remove(barred));
+        assert!(tree.bar_fields().is_empty());
+        assert!(tree.remove(plain));
+    }
+
+    /// The set is kept at insertion and removal, as `image_ids` is: a node whose kind is replaced
+    /// afterwards would be missed or listed stale. Nothing replaces a kind, and a debug build says
+    /// so if something does.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "a node's kind was changed")]
+    fn a_node_that_becomes_a_text_input_after_it_was_made_is_caught_in_a_debug_build() {
+        let mut tree = Tree::new();
+        let root = tree.insert(NodeKind::Container, Style::default(), paint());
+        input(&mut tree, root, "a");
+        let rect = tree.insert(NodeKind::Rect, Style::default(), paint());
+        tree.add_child(root, rect);
+        tree.get_mut(rect).unwrap().kind =
+            NodeKind::TextField(Box::new(TextFieldState::new("", "Roboto", 400.0, 16.0)));
+        tree.shaped_fields();
+    }
+
+    /// What `FieldText::hash64` must say about `text`, worked out apart from it.
+    fn hash_of(text: &str) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        text.hash(&mut h);
+        h.finish() | 1
+    }
+
+    /// Takes the hash of the input's text (as the text renderer's stamps do), runs `change`, and
+    /// checks that the text changed, the hash kept was forgotten, and the next is the new text's.
+    fn forgets(
+        name: &str,
+        scene: (Tree, NodeId, NodeId),
+        change: impl FnOnce(&mut Tree, NodeId, NodeId),
+    ) {
+        let (mut tree, root, field) = scene;
+        let before = field_state(&tree, field).content.clone();
+        let kept = field_state(&tree, field).content.hash64();
+        assert_eq!(kept, hash_of(&before), "{name}: the hash is the text's");
+        assert!(!field_state(&tree, field).content.hash_pending(), "{name}");
+        change(&mut tree, root, field);
+        let state = field_state(&tree, field);
+        assert_ne!(state.content, before, "{name}: the text changed");
+        assert!(
+            state.content.hash_pending(),
+            "{name}: the change must forget the hash kept for the old text"
+        );
+        assert_eq!(
+            state.content.hash64(),
+            hash_of(&state.content),
+            "{name}: the new hash is the new text's"
+        );
+        assert_ne!(state.content.hash64(), kept, "{name}");
+    }
+
+    fn text_input(tree: &mut Tree, root: NodeId, text: &str) {
+        tree.dispatch(
+            root,
+            InputEvent::TextInput(text.to_string()),
+            Instant::now(),
+        );
+    }
+
+    fn typed(text: &str) -> (Tree, NodeId, NodeId) {
+        let (mut tree, root, field) = history_scene("");
+        let (t0, mut clock) = (Instant::now(), 0);
+        type_run(&mut tree, root, t0, &mut clock, text);
+        (tree, root, field)
+    }
+
+    #[test]
+    fn every_way_the_text_of_an_input_changes_forgets_the_hash_kept_for_it() {
+        let scene = || multiline_field_scene("hello world");
+        forgets("typing", scene(), |t, root, _| text_input(t, root, "x"));
+        forgets("paste", scene(), |t, root, _| {
+            t.dispatch(root, InputEvent::PasteRequested, Instant::now());
+            text_input(t, root, "pasted\ntext");
+        });
+        forgets("backspace", scene(), |t, root, _| {
+            dispatch_key(t, root, Key::Backspace);
+        });
+        forgets("delete", scene(), |t, root, _| {
+            dispatch_key(t, root, Key::Home);
+            dispatch_key(t, root, Key::Delete);
+        });
+        forgets("space", scene(), |t, root, _| {
+            dispatch_key(t, root, Key::Space);
+        });
+        forgets("enter", scene(), |t, root, _| {
+            dispatch_key(t, root, Key::Enter);
+        });
+        forgets("tab", scene(), |t, root, _| {
+            dispatch_key(t, root, Key::Tab);
+        });
+        forgets("cut", scene(), |t, _, field| {
+            assert!(t.select_all_text_field(field));
+            assert_eq!(
+                t.cut_text_field_selection(field).as_deref(),
+                Some("hello world")
+            );
+        });
+        forgets("typing over a selection", scene(), |t, root, field| {
+            assert!(t.select_all_text_field(field));
+            text_input(t, root, "z");
+        });
+        forgets("overwrite", scene(), |t, root, field| {
+            let NodeKind::TextField(state) = &mut t.get_mut(field).unwrap().kind else {
+                panic!("expected a TextField node");
+            };
+            state.overwrite = true;
+            dispatch_key(t, root, Key::Home);
+            text_input(t, root, "J");
+        });
+        forgets("an IME commit", scene(), |t, root, _| {
+            t.dispatch(
+                root,
+                InputEvent::ImePreedit("にほん".to_string(), None),
+                Instant::now(),
+            );
+            t.dispatch(
+                root,
+                InputEvent::ImePreedit(String::new(), None),
+                Instant::now(),
+            );
+            text_input(t, root, "日本");
+        });
+        forgets("undo", typed("abc"), |t, _, field| {
+            assert!(t.undo_text_field(field));
+        });
+        let mut undone = typed("abc");
+        assert!(undone.0.undo_text_field(undone.2));
+        forgets("redo", undone, |t, _, field| {
+            assert!(t.redo_text_field(field));
+        });
+        forgets("edit()", scene(), |t, _, field| {
+            assert!(
+                t.edit_text_field(field, &[ed(0, 5, "HELLO"), ed(6, 6, ">")], None, false)
+                    .unwrap()
+            );
+        });
+        // The state's own ways to change the text, and the `String` the field derefs to.
+        let through = |change: fn(&mut TextFieldState)| {
+            move |t: &mut Tree, _: NodeId, field: NodeId| {
+                let NodeKind::TextField(state) = &mut t.get_mut(field).unwrap().kind else {
+                    panic!("expected a TextField node");
+                };
+                change(state);
+            }
+        };
+        forgets(
+            "set the text",
+            scene(),
+            through(|s| s.content.set("another")),
+        );
+        forgets("splice", scene(), through(|s| s.splice(0..5, "J")));
+        forgets("insert", scene(), through(|s| s.insert(0, "x")));
+        forgets("undo_edit", scene(), through(|s| s.undo_edit(0, "x", None)));
+        forgets("push", scene(), through(|s| s.content.push('!')));
+        forgets("clear", scene(), through(|s| s.content.clear()));
+        forgets(
+            "replace_range of the same length",
+            scene(),
+            through(|s| s.content.replace_range(0..1, "J")),
+        );
+        forgets(
+            "replacing the whole field text",
+            scene(),
+            through(|s| s.content = "another".into()),
+        );
+    }
+
+    #[test]
+    fn events_that_edit_nothing_keep_the_hash_of_the_text() {
+        let (mut tree, root, field) = multiline_field_scene("hello world\nsecond line\nthird");
+        {
+            let NodeKind::TextField(state) = &mut tree.get_mut(field).unwrap().kind else {
+                panic!("expected a TextField node");
+            };
+            state.set_history(true);
+        }
+        tree.compute_layout(
+            root,
+            Size {
+                width: AvailableSpace::Definite(400.0),
+                height: AvailableSpace::Definite(300.0),
+            },
+        );
+        let kept = field_state(&tree, field).content.hash64();
+        let still = |tree: &Tree, what: &str| {
+            let content = &field_state(tree, field).content;
+            assert!(!content.hash_pending(), "{what} forgot the hash");
+            assert_eq!(content.hash64(), kept, "{what}");
+        };
+        let at = |x: f64, y: f64| Point::new(x, y);
+        for (what, event) in [
+            (
+                "a pointer move",
+                InputEvent::PointerMoved {
+                    position: at(30.0, 10.0),
+                },
+            ),
+            (
+                "a pointer move away",
+                InputEvent::PointerMoved {
+                    position: at(900.0, 900.0),
+                },
+            ),
+            (
+                "ArrowLeft",
+                InputEvent::KeyPressed {
+                    key: Key::ArrowLeft,
+                    shift: false,
+                },
+            ),
+            (
+                "ArrowUp",
+                InputEvent::KeyPressed {
+                    key: Key::ArrowUp,
+                    shift: false,
+                },
+            ),
+            (
+                "Home",
+                InputEvent::KeyPressed {
+                    key: Key::Home,
+                    shift: false,
+                },
+            ),
+            (
+                "End",
+                InputEvent::KeyPressed {
+                    key: Key::End,
+                    shift: false,
+                },
+            ),
+            (
+                "Shift+ArrowRight",
+                InputEvent::KeyPressed {
+                    key: Key::ArrowRight,
+                    shift: true,
+                },
+            ),
+            (
+                "Insert",
+                InputEvent::KeyPressed {
+                    key: Key::Insert,
+                    shift: false,
+                },
+            ),
+            (
+                "a composition",
+                InputEvent::ImePreedit("に".to_string(), Some((0, 3))),
+            ),
+            (
+                "the composition ending",
+                InputEvent::ImePreedit(String::new(), None),
+            ),
+            ("Copy", InputEvent::Copy),
+            (
+                "a wheel step",
+                InputEvent::Scroll {
+                    delta: ScrollDelta::Pixels(0.0, -40.0),
+                    position: at(30.0, 10.0),
+                },
+            ),
+        ] {
+            tree.dispatch(root, event, Instant::now());
+            still(&tree, what);
+        }
+        assert!(tree.set_text_field_cursor(field, 3));
+        still(&tree, "set_text_field_cursor");
+        assert!(tree.select_all_text_field(field));
+        still(&tree, "select_all_text_field");
+        assert!(tree.extend_text_field_selection(field, 2));
+        still(&tree, "extend_text_field_selection");
+        assert_eq!(tree.text_field_selected_text(field).as_deref(), Some("he"));
+        still(&tree, "reading the selection");
+        tree.set_text_field_scroll(field, 3.0, 4.0, 5);
+        still(&tree, "set_text_field_scroll");
+        tree.set_text_field_extent(field, (10.0, 20.0), 6);
+        still(&tree, "set_text_field_extent");
+        tree.shaped_fields();
+        tree.bar_fields();
+        still(&tree, "the sweeps");
+    }
 }

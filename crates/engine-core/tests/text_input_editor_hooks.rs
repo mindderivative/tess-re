@@ -33,9 +33,9 @@ fn state_mut(tree: &mut Tree, id: NodeId) -> &mut TextFieldState {
 fn lines_are_counted_like_an_editor_counts_them() {
     let mut s = TextFieldState::new("", "Roboto", 400.0, 14.0);
     assert_eq!(s.line_count(), 1, "an empty text has one line");
-    s.content = "one".to_string();
+    s.content.set("one");
     assert_eq!(s.line_count(), 1);
-    s.content = "one\ntwo\n".to_string();
+    s.content.set("one\ntwo\n");
     assert_eq!(
         s.line_count(),
         3,

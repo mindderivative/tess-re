@@ -142,35 +142,49 @@ impl Tree {
         self.sweeps.get()
     }
 
+    /// The text inputs of the tree, in the order of their nodes, from the set the tree keeps
+    /// (`Tree::text_fields`): no walk over the other nodes.
+    pub(super) fn text_field_nodes(&self) -> impl Iterator<Item = (NodeId, &TextFieldState)> {
+        // Only a tree with text inputs is checked: one without has nothing to list or to cost.
+        debug_assert!(
+            self.text_fields.is_empty()
+                || self.text_fields.len()
+                    == self
+                        .nodes
+                        .values()
+                        .filter(|n| matches!(n.kind, NodeKind::TextField(_)))
+                        .count(),
+            "a node's kind was changed after it was made: the tree lists its text inputs"
+        );
+        self.text_fields
+            .iter()
+            .filter_map(|&id| match &self.nodes.get(id)?.kind {
+                NodeKind::TextField(state) => Some((id, &**state)),
+                _ => None,
+            })
+    }
+
     /// #285: the text inputs the window's text renderer must shape to work something out for,
     /// which `engine-core` cannot do (no font): those whose scroll follows the caret by the
     /// shaped layout (see `TextFieldState::follows_caret`), and (0.6.13) those whose scrollbar is
     /// on, whose thumb is sized from the shaped text (`set_text_field_extent`). Empty without any
-    /// text input in the tree.
+    /// text input in the tree; looks at the text inputs only, however many other nodes there are.
     pub fn shaped_fields(&self) -> Vec<NodeId> {
         let mut sweeps = self.sweeps.get();
         sweeps.shaped_fields_calls += 1;
-        if self.text_field_count == 0 {
-            self.sweeps.set(sweeps);
-            return Vec::new();
-        }
-        sweeps.shaped_fields_nodes_visited += self.nodes.len() as u64;
+        sweeps.shaped_fields_nodes_visited += self.text_fields.len() as u64;
         self.sweeps.set(sweeps);
         let focused = self.focused();
-        self.nodes
-            .iter()
-            .filter(|(id, node)| match &node.kind {
-                NodeKind::TextField(state) => {
-                    state.follows_caret(focused == Some(*id))
-                        || state.bar_on()
-                        // A `wrap` change waiting for the renderer to keep the view's top.
-                        || state.scroll_anchor.is_some()
-                        // A single-line input that lost the focus goes back to its start.
-                        || (state.resets_when_unfocused()
-                            && (state.horizontal_scroll_offset.current != 0.0
-                                || state.scroll_offset.current != 0.0))
-                }
-                _ => false,
+        self.text_field_nodes()
+            .filter(|(id, state)| {
+                state.follows_caret(focused == Some(*id))
+                    || state.bar_on()
+                    // A `wrap` change waiting for the renderer to keep the view's top.
+                    || state.scroll_anchor.is_some()
+                    // A single-line input that lost the focus goes back to its start.
+                    || (state.resets_when_unfocused()
+                        && (state.horizontal_scroll_offset.current != 0.0
+                            || state.scroll_offset.current != 0.0))
             })
             .map(|(id, _)| id)
             .collect()
