@@ -1878,8 +1878,6 @@ impl TextRenderer {
             )
         };
 
-        self.display_span_maps += 2 * display_spans.len() as u64;
-
         // M95: an empty field shows its placeholder instead, in its own
         // color, with the caret at its start.
         let showing_placeholder =
