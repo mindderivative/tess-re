@@ -54,10 +54,13 @@
 //!
 //! The fingerprint code destructures every state struct without `..`: a
 //! field added later won't compile until someone decides whether it
-//! affects paint. A large terminal or canvas is fingerprinted in full every
-//! frame, with a fast hash (`foldhash`) rather than a content counter: a
-//! counter bumped where content is written would be instrumentation again,
-//! and these states' fields are written directly.
+//! affects paint. A large canvas is fingerprinted in full every frame, with a
+//! fast hash (`foldhash`) rather than a content counter: a counter bumped
+//! where content is written would be instrumentation again, and its fields
+//! are written directly. A terminal's grid is the exception: `TerminalCells`
+//! cannot be written except through `DerefMut`, which takes a fresh revision,
+//! so the revision stands for the cells (`terminal_fingerprint`) and the grid
+//! is not read to see whether it changed.
 //!
 //! The rects then merge into a small set (the user's decision D3): any
 //! that overlap merge, then the closest pairs until at most `MAX_RECTS`
@@ -70,7 +73,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hash, Hasher};
 
 use engine_core::{
-    CanvasState, CellColor, DrawCommand, Edge, ImageState, ItemExtent, Node, NodeId, NodeKind,
+    CanvasState, DrawCommand, Edge, ImageState, ItemExtent, Node, NodeId, NodeKind,
     PaintProperties, PathState, ScrollProp, ScrollViewState, Scroller, TerminalState,
     TextFieldState, TextOptions, TextState, Tree, VirtualListState, fit_transform,
 };
@@ -273,16 +276,36 @@ fn seal(hasher: &impl Hasher, overlay: Overlay) -> (u64, u64) {
 /// caret's rect: a text input that is focused and shows its caret (it is drawn by the engine),
 /// with no composition in progress and no selection. Anything else (an unfocused input paints
 /// no caret; a selection or a composition is drawn around it) is damaged as a whole.
+///
+/// A terminal's cursor is the same, where it is drawn (`terminal_cursor_blinks`) over the live
+/// screen, not a view scrolled back into the history. A selection does not matter to it: the
+/// cursor is painted last, over whatever is there, and a redraw of its rect repaints that.
 fn caret_eligible(tree: &Tree, id: NodeId, node: &Node) -> bool {
-    let NodeKind::TextField(state) = &node.kind else {
-        return false;
-    };
-    tree.focused() == Some(id)
-        && state.caret_visible
-        && state.preedit.as_deref().is_none_or(str::is_empty)
-        && state
-            .selection_anchor
-            .is_none_or(|anchor| anchor == state.cursor)
+    match &node.kind {
+        NodeKind::TextField(state) => {
+            tree.focused() == Some(id)
+                && state.caret_visible
+                && state.preedit.as_deref().is_none_or(str::is_empty)
+                && state
+                    .selection_anchor
+                    .is_none_or(|anchor| anchor == state.cursor)
+        }
+        NodeKind::Terminal(state) => {
+            terminal_cursor_blinks(state, tree.focused() == Some(id)) && state.history_back == 0
+        }
+        _ => false,
+    }
+}
+
+/// Whether the blink phase of a terminal's cursor is part of its pixels: it is focused (an
+/// unfocused terminal draws its cursor, if at all, as an outline that does not blink), the
+/// cursor is shown and it is inside the grid. Mirrors the cursor's own test in
+/// `TextRenderer::draw_terminal_with`.
+fn terminal_cursor_blinks(state: &TerminalState, focused: bool) -> bool {
+    focused
+        && state.cursor_visible
+        && state.cursor_row < state.rows
+        && state.cursor_col < state.cols
 }
 
 /// Perf (F4): the change from `before` (if the node had a record) to `now`.
@@ -433,20 +456,12 @@ pub struct DamageStats {
     /// Nodes whose pixels were hashed (`record_hasher`), in full walks and in incremental
     /// ones, a bailed incremental walk's work included.
     pub nodes_fingerprinted: u64,
-    /// Cells of terminals hashed (`terminal_fingerprint` hashes every cell of a terminal each
-    /// time the terminal is fingerprinted: its whole grid, whether one cell changed or not).
-    /// Counted where `nodes_fingerprinted` is; a terminal inside a shader effect's subtree is
-    /// hashed by that effect's fingerprint and is not counted.
-    pub terminal_cells_hashed: u64,
 }
 
 impl DamageStats {
     /// One node's pixels are about to be hashed.
-    fn count_fingerprint(&mut self, kind: &NodeKind) {
+    fn count_fingerprint(&mut self) {
         self.nodes_fingerprinted += 1;
-        if let NodeKind::Terminal(state) = kind {
-            self.terminal_cells_hashed += state.cells.len() as u64;
-        }
     }
 }
 
@@ -1221,10 +1236,10 @@ impl Pass<'_> {
         if is_special(v.node) {
             return Err(Bail);
         }
-        self.stats.count_fingerprint(&v.node.kind);
+        self.stats.count_fingerprint();
         let (hasher, content, scroll, offset, overlay) = record_hasher(self.tree, self.time, &v);
         let (base, fingerprint) = seal(&hasher, overlay);
-        if matches!(v.node.kind, NodeKind::TextField(_)) {
+        if matches!(v.node.kind, NodeKind::TextField(_) | NodeKind::Terminal(_)) {
             self.text.note_field_stamp(id, base);
         }
         let painted = round_out(painted_rect(
@@ -1641,7 +1656,7 @@ impl<'t> walk::Visitor<'t> for Recorder<'_> {
         ));
         // Fast and fixed-seed: a frame's fingerprints compare with the
         // last frame's, and nothing adversarial picks what's hashed.
-        self.stats.count_fingerprint(&v.node.kind);
+        self.stats.count_fingerprint();
         let (mut hasher, content, scroll, offset, overlay) = record_hasher(self.tree, self.time, v);
         // 0.5.4 (#110): a backdrop blur shows what is behind it, so anything
         // painted before it that reaches its box or the blur's reach is part
@@ -1658,7 +1673,7 @@ impl<'t> walk::Visitor<'t> for Recorder<'_> {
             }
         }
         let (base, fingerprint) = seal(&hasher, overlay);
-        if matches!(v.node.kind, NodeKind::TextField(_)) {
+        if matches!(v.node.kind, NodeKind::TextField(_) | NodeKind::Terminal(_)) {
             self.text.note_field_stamp(v.id, base);
         }
         self.special |= is_special(v.node);
@@ -2079,6 +2094,16 @@ fn node_fingerprint_with(
         NodeKind::Terminal(state) => {
             focused.hash(h); // the cursor
             terminal_fingerprint(h, state);
+            // The blink phase, apart when the caller keeps the overlay apart (the damage
+            // records), as for a text input's caret; and not at all where it is not drawn (an
+            // unfocused terminal, a hidden or out-of-grid cursor), where a flip changes nothing.
+            let mut overlay = overlay;
+            if terminal_cursor_blinks(state, focused) {
+                match overlay.as_deref_mut() {
+                    Some(overlay) => overlay.caret = 1 + u64::from(state.caret_on),
+                    None => state.caret_on.hash(h),
+                }
+            }
             bar_fade(h, overlay, &**state);
         }
     }
@@ -2690,7 +2715,8 @@ fn terminal_fingerprint(h: &mut impl Hasher, state: &TerminalState) {
         caret_shape,
         caret_width,
         caret_blink_ms: _,
-        caret_on,
+        // Hashed apart, with the cursor: see `terminal_cursor_blinks`.
+        caret_on: _,
         caret_epoch: _,
         caret_unfocused,
         bold_weight,
@@ -2714,7 +2740,6 @@ fn terminal_fingerprint(h: &mut impl Hasher, state: &TerminalState) {
     (
         *caret_shape as u8,
         caret_width.to_bits(),
-        caret_on,
         *caret_unfocused as u8,
     )
         .hash(h);
@@ -2728,30 +2753,9 @@ fn terminal_fingerprint(h: &mut impl Hasher, state: &TerminalState) {
     selection_radius.to_bits().hash(h);
     cols.hash(h);
     rows.hash(h);
-    for cell in cells {
-        let engine_core::TerminalCell {
-            ch,
-            fg,
-            bg,
-            bold,
-            dim,
-            italic,
-            underline,
-            inverse,
-        } = cell;
-        ch.hash(h);
-        for cell_color in [fg, bg] {
-            match cell_color {
-                CellColor::Default => 0u8.hash(h),
-                CellColor::Indexed(i) => (1u8, *i).hash(h),
-                CellColor::Rgb(c) => {
-                    2u8.hash(h);
-                    color(h, *c);
-                }
-            }
-        }
-        (bold, dim, italic, underline, inverse).hash(h);
-    }
+    // The cells are their revision (`TerminalCells`): every write takes a fresh one, so equal
+    // revisions are equal cells, and an unchanged grid is not read.
+    cells.revision().hash(h);
     (cursor_col, cursor_row, cursor_visible).hash(h);
     font_family.hash(h);
     font_size.to_bits().hash(h);
@@ -4014,5 +4018,436 @@ mod tests {
             assert!(bumped > 100 && quiet > 100, "{bumped} counted, {quiet} not");
             assert!(incremental > 50, "{incremental} incremental walks");
         }
+    }
+}
+
+#[cfg(test)]
+mod terminal_tests {
+    //! Perf (F10): a terminal's fingerprint reads its cells' revision, not the cells, so it
+    //! must change with every write to them and with nothing else that is not painted; and a
+    //! blink of its cursor damages the cursor's cell, not the terminal. CPU only: the cursor's
+    //! rect a paint would have recorded is put in the `TextRenderer` by hand
+    //! (`set_caret_paint_for_test`); the paint side is covered by the `terminal_caret_*` tests
+    //! of `text.rs` and by `tests/terminal_blink_partial.rs`.
+
+    use super::*;
+    use engine_core::{CaretShape, PaintProperties, TerminalCell, UnfocusedCursor};
+    use peniko::Color;
+    use taffy::prelude::{AvailableSpace, Position, Rect as TaffyRect, Size, Style, auto, length};
+
+    const W: u16 = 400;
+    const H: u16 = 300;
+    /// The terminal's box in the window.
+    const BOX: Rect = Rect::new(20.0, 30.0, 220.0, 150.0);
+    const COLS: u16 = 10;
+    const ROWS: u16 = 4;
+    /// Where the cursor is.
+    const CURSOR: (u16, u16) = (1, 3);
+
+    struct Rig {
+        tree: Tree,
+        root: NodeId,
+        term: NodeId,
+        tracker: DamageTracker,
+        text: TextRenderer,
+    }
+
+    impl Rig {
+        /// A focused terminal in a window, two frames in (the first is full, the second empty),
+        /// its cursor recorded as painted in its cell.
+        fn new() -> Self {
+            let mut tree = Tree::new();
+            let color = Color::from_rgba8(0x40, 0x40, 0x40, 0xFF);
+            let root = tree.insert(
+                NodeKind::Container,
+                Style {
+                    size: Size {
+                        width: length(f32::from(W)),
+                        height: length(f32::from(H)),
+                    },
+                    ..Default::default()
+                },
+                PaintProperties::new(color, 0.0, 1.0),
+            );
+            let mut state = TerminalState::new(COLS, ROWS, crate::MONOSPACE_FONT_FAMILY, 16.0);
+            state.cursor_row = CURSOR.0;
+            state.cursor_col = CURSOR.1;
+            for (i, cell) in state.cells.iter_mut().enumerate() {
+                cell.ch = char::from(b'a' + (i % 26) as u8);
+            }
+            let term = tree.insert(
+                NodeKind::Terminal(Box::new(state)),
+                Style {
+                    position: Position::Absolute,
+                    inset: TaffyRect {
+                        left: length(20.0),
+                        top: length(30.0),
+                        right: auto(),
+                        bottom: auto(),
+                    },
+                    size: Size {
+                        width: length(200.0),
+                        height: length(120.0),
+                    },
+                    ..Default::default()
+                },
+                PaintProperties::new(color, 0.0, 1.0),
+            );
+            tree.add_child(root, term);
+            tree.set_focus_to(term);
+            let mut rig = Self {
+                tree,
+                root,
+                term,
+                tracker: DamageTracker::with_verification(),
+                text: TextRenderer::new(),
+            };
+            assert_eq!(rig.frame(), Damage::Full);
+            assert_eq!(rig.frame(), Damage::None);
+            rig.paint();
+            rig
+        }
+
+        fn frame(&mut self) -> Damage {
+            self.tree.compute_layout(
+                self.root,
+                Size {
+                    width: AvailableSpace::Definite(f32::from(W)),
+                    height: AvailableSpace::Definite(f32::from(H)),
+                },
+            );
+            self.tracker
+                .damage(&self.tree, self.root, W, H, &mut self.text)
+        }
+
+        /// The cursor's cell in the terminal's own coordinates.
+        fn cell(&mut self) -> Rect {
+            let (font_family, font_size) = {
+                let state = self.state();
+                (state.font_family.clone(), state.font_size)
+            };
+            let natural = self.text.monospace_cell_size(&font_family, font_size);
+            let (cw, ch) = self.state().cell_size(natural);
+            let (cw, ch) = (f64::from(cw), f64::from(ch));
+            let (row, col) = (f64::from(CURSOR.0), f64::from(CURSOR.1));
+            Rect::new(col * cw, row * ch, (col + 1.0) * cw, (row + 1.0) * ch)
+        }
+
+        /// The cursor's cell in the window.
+        fn cell_in_window(&mut self) -> Rect {
+            let cell = self.cell();
+            Affine::translate((BOX.x0, BOX.y0)).transform_rect_bbox(cell)
+        }
+
+        /// What painting the frame the tracker just walked leaves behind: the cursor in its cell.
+        fn paint(&mut self) {
+            let base = self.tracker.records.get(self.term).unwrap().base;
+            let cell = self.cell();
+            self.text.set_caret_paint_for_test(self.term, base, cell);
+        }
+
+        fn state(&mut self) -> &mut TerminalState {
+            match &mut self.tree.get_mut(self.term).unwrap().kind {
+                NodeKind::Terminal(state) => state,
+                _ => unreachable!("the terminal"),
+            }
+        }
+    }
+
+    fn rects(damage: &Damage) -> &[Rect] {
+        match damage {
+            Damage::Rects(rects) => rects,
+            other => panic!("expected damage rects, got {other:?}"),
+        }
+    }
+
+    /// The damage is the terminal's whole box (and a margin), or the whole window.
+    fn whole_terminal(damage: &Damage) {
+        assert!(
+            matches!(damage, Damage::Full) || rects(damage).iter().any(|r| r.contains_rect(BOX)),
+            "expected the terminal's box in {damage:?}"
+        );
+    }
+
+    #[test]
+    fn a_terminal_blink_damages_the_cursor_cell_and_both_phases_the_same_rect() {
+        let mut rig = Rig::new();
+        let cell = rig.cell_in_window();
+        rig.state().caret_on = false;
+        let off = rig.frame();
+        let [off_rect] = rects(&off) else {
+            panic!("one rect, got {off:?}");
+        };
+        assert!(
+            off_rect.contains_rect(cell),
+            "{off_rect:?} must hold {cell:?}"
+        );
+        // The cell, its margin, and whole pixels: far below the terminal's box.
+        assert!(
+            off_rect.area() <= cell.inflate(3.0, 3.0).area(),
+            "{off_rect:?}"
+        );
+        assert!(off_rect.area() < BOX.area() / 20.0);
+        rig.paint();
+        rig.state().caret_on = true;
+        assert_eq!(rig.frame(), off, "the same rect both ways");
+        rig.paint();
+        rig.state().caret_on = false;
+        assert_eq!(rig.frame(), off);
+    }
+
+    #[test]
+    fn a_terminal_blink_with_a_selection_damages_only_the_cursor_cell() {
+        // The cursor is painted last, over the selection; a redraw of its cell repaints both.
+        let mut rig = Rig::new();
+        rig.state().selection_start = Some((0, 1));
+        rig.state().selection_end = Some((2, 4));
+        whole_terminal(&rig.frame());
+        rig.paint();
+        let cell = rig.cell_in_window();
+        rig.state().caret_on = false;
+        let damage = rig.frame();
+        let [rect] = rects(&damage) else {
+            panic!("one rect, got {damage:?}");
+        };
+        assert!(rect.contains_rect(cell) && rect.area() < BOX.area() / 20.0);
+    }
+
+    #[test]
+    fn a_terminal_blink_of_each_cursor_shape_damages_the_same_cell() {
+        for shape in [CaretShape::Block, CaretShape::Bar, CaretShape::Underline] {
+            let mut rig = Rig::new();
+            rig.state().caret_shape = shape;
+            // Block is what it was (nothing changes); the others are a change to the terminal.
+            let first = rig.frame();
+            if shape == CaretShape::Block {
+                assert_eq!(first, Damage::None);
+            } else {
+                whole_terminal(&first);
+            }
+            rig.paint();
+            let cell = rig.cell_in_window();
+            rig.state().caret_on = false;
+            let damage = rig.frame();
+            let [rect] = rects(&damage) else {
+                panic!("{shape:?}: one rect, got {damage:?}");
+            };
+            assert!(rect.contains_rect(cell), "{shape:?}: {rect:?}");
+            assert!(rect.area() < BOX.area() / 20.0, "{shape:?}: {rect:?}");
+        }
+    }
+
+    #[test]
+    fn a_terminal_change_of_cells_cursor_or_selection_damages_the_whole_terminal() {
+        let mut rig = Rig::new();
+        rig.state().cells[0].ch = 'Z';
+        whole_terminal(&rig.frame());
+        rig.paint();
+
+        rig.state().cursor_col = 5;
+        whole_terminal(&rig.frame());
+        rig.paint();
+
+        rig.state().selection_start = Some((0, 0));
+        rig.state().selection_end = Some((0, 4));
+        whole_terminal(&rig.frame());
+    }
+
+    #[test]
+    fn a_terminal_blink_with_another_change_damages_the_whole_terminal() {
+        let mut rig = Rig::new();
+        rig.state().caret_on = false;
+        rig.state().cells[7].ch = 'Z';
+        whole_terminal(&rig.frame());
+
+        let mut rig = Rig::new();
+        rig.state().caret_on = false;
+        let blue = Color::from_rgba8(0, 0, 0xFF, 0xFF);
+        rig.tree.get_mut(rig.term).unwrap().paint.background.current = blue;
+        whole_terminal(&rig.frame());
+    }
+
+    #[test]
+    fn a_terminal_blink_without_a_known_cursor_paint_damages_the_whole_terminal() {
+        // Never painted.
+        let mut rig = Rig::new();
+        rig.text = TextRenderer::new();
+        rig.state().caret_on = false;
+        whole_terminal(&rig.frame());
+
+        // Painted in another state than the one recorded.
+        let mut rig = Rig::new();
+        let base = rig.tracker.records.get(rig.term).unwrap().base;
+        let cell = rig.cell();
+        rig.text.set_caret_paint_for_test(rig.term, base ^ 1, cell);
+        rig.state().caret_on = false;
+        whole_terminal(&rig.frame());
+
+        // A cursor reaching past what the terminal paints.
+        let mut rig = Rig::new();
+        let base = rig.tracker.records.get(rig.term).unwrap().base;
+        rig.text
+            .set_caret_paint_for_test(rig.term, base, Rect::new(30.0, 400.0, 40.0, 416.0));
+        rig.state().caret_on = false;
+        whole_terminal(&rig.frame());
+    }
+
+    #[test]
+    fn a_terminal_blink_with_the_view_scrolled_into_the_history_damages_the_whole_terminal() {
+        let mut rig = Rig::new();
+        rig.state().set_history(10, 3);
+        whole_terminal(&rig.frame());
+        rig.paint();
+        rig.state().caret_on = false;
+        whole_terminal(&rig.frame());
+    }
+
+    #[test]
+    fn a_terminal_blink_where_the_cursor_is_not_drawn_changes_nothing() {
+        // Unfocused (hidden, or an outline that does not blink).
+        for outline in [false, true] {
+            let mut rig = Rig::new();
+            rig.state().caret_unfocused = if outline {
+                UnfocusedCursor::Outline
+            } else {
+                UnfocusedCursor::Hidden
+            };
+            rig.tree.clear_focus();
+            whole_terminal(&rig.frame());
+            rig.state().caret_on = false;
+            assert_eq!(rig.frame(), Damage::None, "unfocused, outline {outline}");
+            rig.state().caret_on = true;
+            assert_eq!(rig.frame(), Damage::None, "unfocused, outline {outline}");
+        }
+
+        // A hidden cursor, and one outside the grid.
+        let mut rig = Rig::new();
+        rig.state().cursor_visible = false;
+        whole_terminal(&rig.frame());
+        rig.state().caret_on = false;
+        assert_eq!(rig.frame(), Damage::None, "hidden cursor");
+
+        let mut rig = Rig::new();
+        rig.state().cursor_col = COLS;
+        whole_terminal(&rig.frame());
+        rig.state().caret_on = false;
+        assert_eq!(rig.frame(), Damage::None, "cursor outside the grid");
+    }
+
+    #[test]
+    fn a_terminal_fingerprint_changes_with_every_painted_field_and_with_every_write_to_the_cells() {
+        type Change = Box<dyn Fn(&mut TerminalState)>;
+        let blue = Color::from_rgba8(0, 0, 0xFF, 0xFF);
+        let changes: Vec<(&str, Change)> = vec![
+            ("an index write", Box::new(|s| s.cells[3].ch = 'Z')),
+            (
+                "a write of one attribute",
+                Box::new(|s| s.cells[3].bold = true),
+            ),
+            (
+                "a color",
+                Box::new(move |s| s.cells[3].fg = engine_core::CellColor::Rgb(blue)),
+            ),
+            ("fill", Box::new(|s| s.cells.fill(TerminalCell::blank()))),
+            (
+                "iter_mut",
+                Box::new(|s| s.cells.iter_mut().for_each(|c| c.inverse = true)),
+            ),
+            (
+                "a loop over &mut",
+                Box::new(|s| {
+                    for cell in &mut s.cells {
+                        cell.italic = true;
+                    }
+                }),
+            ),
+            (
+                "copy_within",
+                Box::new(|s| s.cells.copy_within(COLS as usize.., 0)),
+            ),
+            (
+                "set",
+                Box::new(|s| {
+                    let mut cells = s.cells.to_vec();
+                    cells[0].ch = 'Q';
+                    s.cells.set(cells);
+                }),
+            ),
+            ("resize_grid", Box::new(|s| s.resize_grid(COLS + 2, ROWS))),
+            (
+                "resize_grid rows",
+                Box::new(|s| s.resize_grid(COLS, ROWS - 1)),
+            ),
+            ("cursor_col", Box::new(|s| s.cursor_col = 4)),
+            ("cursor_row", Box::new(|s| s.cursor_row = 2)),
+            ("cursor_visible", Box::new(|s| s.cursor_visible = false)),
+            ("font_family", Box::new(|s| s.font_family = "Roboto".into())),
+            ("font_size", Box::new(|s| s.font_size = 14.0)),
+            ("selection", Box::new(|s| s.selection_start = Some((0, 0)))),
+            (
+                "palette background",
+                Box::new(move |s| s.palette.background = blue),
+            ),
+            (
+                "palette foreground",
+                Box::new(move |s| s.palette.foreground = Some(blue)),
+            ),
+            ("palette ansi", Box::new(move |s| s.palette.ansi[1] = blue)),
+            ("line_height", Box::new(|s| s.line_height = Some(1.5))),
+            ("caret_shape", Box::new(|s| s.caret_shape = CaretShape::Bar)),
+            ("caret_width", Box::new(|s| s.caret_width = 4.0)),
+            (
+                "caret_unfocused",
+                Box::new(|s| s.caret_unfocused = UnfocusedCursor::Outline),
+            ),
+            ("bold_weight", Box::new(|s| s.bold_weight = 600.0)),
+            ("dim_opacity", Box::new(|s| s.dim_opacity = 0.3)),
+            (
+                "underline_offset",
+                Box::new(|s| s.underline_offset = Some(2.0)),
+            ),
+            (
+                "underline_thickness",
+                Box::new(|s| s.underline_thickness = Some(2.0)),
+            ),
+            (
+                "selection_foreground",
+                Box::new(move |s| s.selection_foreground = Some(blue)),
+            ),
+            ("selection_radius", Box::new(|s| s.selection_radius = 3.0)),
+            ("history", Box::new(|s| s.set_history(10, 2))),
+            ("line_px", Box::new(|s| s.line_px = 19.0)),
+            ("scroll", Box::new(|s| s.scroll.current = 7.0)),
+        ];
+        for (what, change) in &changes {
+            let mut rig = Rig::new();
+            change(rig.state());
+            assert_ne!(rig.frame(), Damage::None, "{what} must damage the terminal");
+        }
+    }
+
+    #[test]
+    fn a_terminal_fingerprint_ignores_what_is_not_painted() {
+        let mut rig = Rig::new();
+        rig.state().caret_blink_ms = 500;
+        rig.state().caret_epoch = Some(std::time::Instant::now());
+        rig.state().escape_chord = None;
+        assert_eq!(rig.frame(), Damage::None);
+        // Reading the cells, or the state around them, is no change.
+        let _ = rig.state().cells.iter().count();
+        let _ = rig.state().cell(0, 0);
+        assert_eq!(rig.frame(), Damage::None);
+    }
+
+    #[test]
+    fn a_terminal_copy_of_the_state_paints_as_the_original_does() {
+        // A clone has the same cells and so the same revision: the node swapped for a copy of
+        // itself is not a change.
+        let mut rig = Rig::new();
+        let copy = rig.state().clone();
+        if let NodeKind::Terminal(state) = &mut rig.tree.get_mut(rig.term).unwrap().kind {
+            **state = copy;
+        }
+        assert_eq!(rig.frame(), Damage::None);
     }
 }

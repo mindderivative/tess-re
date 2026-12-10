@@ -22,8 +22,8 @@
 //! - `terminal_output`: a 120 x 40 terminal grid of colored words, 200 frames each scrolling one
 //!   row and writing a new bottom row, then 50 idle frames in which only the cursor blink phase
 //!   flips. Prints, for the output phase (`terminal_output`) and the idle one (`terminal_idle`):
-//!   `frames`, `run_strings_per_frame` (`TerminalCounters::run_strings`), `cells_hashed_per_frame`
-//!   (`DamageStats::terminal_cells_hashed`), `color_lookups_per_frame`
+//!   `frames`, `run_strings_per_frame` (`TerminalCounters::run_strings`),
+//!   `color_lookups_per_frame`
 //!   (`TerminalCounters::color_lookups`), `shapes_per_frame` (runs the run cache missed) and
 //!   `damage_area_fraction_per_frame`;
 //! - `editor_pointer`: 100 pointer moves over the input (undo history on) in a window that also
@@ -562,15 +562,13 @@ impl<'a> Rig<'a> {
         self.frame();
     }
 
-    /// `measure`, with the terminal paint's counters and the damage tracker's count of terminal
-    /// cells hashed.
+    /// `measure`, with the terminal paint's counters.
     fn measure_terminal(
         &mut self,
         steps: usize,
         step: impl FnMut(&mut Self, usize),
     ) -> TerminalMeasured {
         let terminal = self.renderer.text().terminal_counters();
-        let stats = self.renderer.damage_stats();
         let measured = self.measure(steps, step);
         let after = self.renderer.text().terminal_counters();
         TerminalMeasured {
@@ -580,8 +578,6 @@ impl<'a> Rig<'a> {
                 run_strings: after.run_strings - terminal.run_strings,
                 color_lookups: after.color_lookups - terminal.color_lookups,
             },
-            cells_hashed: self.renderer.damage_stats().terminal_cells_hashed
-                - stats.terminal_cells_hashed,
             damage: measured.damage,
         }
     }
@@ -889,7 +885,6 @@ struct TerminalMeasured {
     frames: u32,
     text: TextCounters,
     terminal: TerminalCounters,
-    cells_hashed: u64,
     damage: f64,
 }
 
@@ -901,10 +896,6 @@ fn report_terminal(scenario: &str, m: &TerminalMeasured) {
     line(
         "run_strings_per_frame",
         format!("{:.1}", per(m.terminal.run_strings)),
-    );
-    line(
-        "cells_hashed_per_frame",
-        format!("{:.1}", per(m.cells_hashed)),
     );
     line(
         "color_lookups_per_frame",
