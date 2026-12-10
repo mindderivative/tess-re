@@ -7,6 +7,18 @@ and paths, not buttons and switches, so a widget declares what it is. A `LayerWi
 panel, an overlay menu) is published the same way, as one more window of the application; see
 [the LayerWindow reference](../reference/layer-window.md#accessibility).
 
+## The window
+
+The accessibility root of every `Window` is a top-level **window** (AccessKit `Window`, AT-SPI `frame`), named after the
+window's `title` (it follows `window.set(title=...)`). On Linux that is what lets a screen reader treat the window as the
+active one: AT-SPI announces a window to a reader only for a root with that role, and tre tells it when the OS gives the window
+focus or takes it away (`window:activate`, the `active` state), for a `Window` through `accesskit_winit` and for a `LayerWindow` through its
+own adapter. Without it Orca keeps another application's window as the active one and says nothing when tre's focus moves.
+A `label` you set on the root wins over the title; so does a `role` you set (a root you make a `"dialog"` is a dialog, and a
+reader is then not told the window was created, so leave the root alone for an ordinary window).
+A `LayerWindow` and a `PopupWindow` are not frames: their root keeps the role you gave it (none by default) and is named after
+the surface namespace (see [Hidden surfaces](#hidden-surfaces)).
+
 ## Role, name, and state
 
 ```python

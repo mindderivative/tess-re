@@ -66,6 +66,7 @@ created only after Forgejo CI is green on that commit (the Orchestrator checks b
 **The clipboard on a real KWin.** `kwin-clipboard.yml` (manual dispatch only, not a required check) builds the branch's wheel, installs it in the
 `localhost/tess-ci-kwin:arch` image, starts a throwaway KWin (`--virtual`) with Klipper (`tools/ci/kwin/`) and runs `tests/kwin_clipboard_ci.py`:
 `app.clipboard` against `ext_data_control`, `wl-copy`/`wl-paste` and Klipper's history (a password-hinted write must not be kept). No real clipboard is touched.
+`kwin-orca.yml` (manual, an experiment) runs `tests/kwin_orca_app.py` in the same kind of session on lavapipe with Orca and checks what Orca speaks for it (`tests/kwin_orca_ci.py`); it prints the app's output and the AT-SPI tree before asserting.
 
 ## The GitHub project
 
@@ -410,6 +411,14 @@ modifiers at that moment, `sent` the kinds of input event the engine forwarded f
 modifiers line is `{"mono": ..., "ev": "mods", "mods": {...}}`. The file holds what was typed:
 enable it only for a diagnosis. Layer surfaces read the keyboard through xkbcommon, not `winit`,
 and are not logged.
+
+## Accessibility update log
+
+When a screen reader does not follow the focus, set `TESS_RE_A11Y_LOG=1` before starting the app. Every accessibility
+update the engine hands to the platform (a `Window`, a `LayerWindow` or a `PopupWindow`) then prints one line on
+stderr: `A11Y_UPDATE mono=12.500 window=WindowId(..) nodes=9 focus=Button:Save moved=yes`. `focus` is the node the update
+names as focused (the root when nothing is), `moved` says it differs from that window's previous update. No line after
+a key means no update was pushed; a line without `moved=yes` means tre's focus did not move. Unset, nothing is formatted.
 
 ## Checking transparent windows on a new platform
 

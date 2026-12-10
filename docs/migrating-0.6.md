@@ -911,3 +911,24 @@ See [A code editor from a text input](guide/text.md) and the Text input table in
 ### Internal (Rust)
 
 `TextFieldState` keeps the hooks in a boxed `editor` (`style_spans()`, `current_line_fill()`, `line_fills()`, `fold_marker()`, `fold_marker_color()`); `Tree::watch_text_scroll` and `take_text_scroll_changes` report scroll changes; `elide_folded_ranges`, `to_display_offset_folded` and `from_display_offset_folded` take the marker.
+
+## Unreleased
+
+### New
+
+- **New: a window's accessibility root is a top-level window named after its title.** On Linux a screen reader (Orca) follows
+  an app only through a node with the role window (AT-SPI `frame`): it learns of the window, marks it active when the OS
+  focuses it, and then follows the focus inside. The root of a `Window` used to be a plain container with no name (AT-SPI
+  role `unknown`), so Orca never treated tre's window as the active one and spoke nothing for its focus changes. The root is
+  now a window, named after the window `title` (and renamed when `window.set(title=...)` changes it) unless you gave the
+  root a `label` or a `role` of your own. Nothing to change in an app; a test that read the root's role as
+  `unknown` over AT-SPI now reads `frame`. A `LayerWindow` and a `PopupWindow` keep the root they had.
+
+### Fixes
+
+- **A screen reader is told of a focus or state change even when the compositor sends no frame callback.** On Wayland a
+  window's next frame, and with it the accessibility update, waited for the compositor's frame callback. A compositor
+  that never sends one (a window it is not showing, a headless session without compositing) left every update unsent:
+  tre moved its focus on Tab but an AT-SPI client never heard `object:state-changed:focused`. A redraw still unanswered
+  after 100 ms now sends the accessibility tree by itself; a window whose frames come as usual builds nothing extra.
+  Layer surfaces and popups are not covered yet. Nothing to change in an app.

@@ -2,7 +2,7 @@
 # Throwaway headless Plasma 6 session for CI (image localhost/tess-ci-kwin:arch). Never touches a real session:
 # private XDG_RUNTIME_DIR, private D-Bus session bus, KWin on its own socket.
 #
-#   source tools/ci/kwin-session.sh start     # exports WAYLAND_DISPLAY, XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS
+#   source tools/ci/kwin-session.sh start     # exports KWIN_CI_DIR, WAYLAND_DISPLAY, XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS
 #   ... run tests ...
 #   source tools/ci/kwin-session.sh stop      # kills everything it started, removes the runtime dir
 #
@@ -18,6 +18,7 @@ kwin_ci_fail() { echo "kwin-session: $*" >&2; for f in kwin klipper; do [ -s "$K
 kwin_ci_start() {
   [ -n "${KWIN_CI_PIDS:-}" ] && { echo "kwin-session: already started" >&2; return 1; }
   KWIN_CI_DIR=$(mktemp -d /tmp/kwin-ci.XXXXXX) || return 1
+  export KWIN_CI_DIR
   export XDG_RUNTIME_DIR="$KWIN_CI_DIR/run"; mkdir -m 700 "$XDG_RUNTIME_DIR"
   export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true
   export KWIN_COMPOSE=Q KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 QT_QPA_PLATFORM=wayland

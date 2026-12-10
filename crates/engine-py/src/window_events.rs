@@ -1161,7 +1161,9 @@ impl PyWindow {
             if let Some(window) = self.handles.os_window.borrow().as_ref() {
                 window.set_title(&title);
             }
-            *self.title.borrow_mut() = title;
+            *self.handles.title.borrow_mut() = title;
+            // The root's accessible name follows the title: the next frame sends it.
+            self.handles.tree.borrow_mut().mark_dirty();
         }
         if let Some(color) = background {
             self.handles.first_present.set_background(color);
@@ -1405,6 +1407,7 @@ impl PyWindow {
                 .into_any()
                 .unbind(),
             "title" => self
+                .handles
                 .title
                 .borrow()
                 .clone()

@@ -179,9 +179,9 @@ where
             // opens answers the connection.
             LayerAccessEvent::InitialTree => {
                 if layer.opened {
-                    layer
-                        .access
-                        .update_if_active(|| build_access_update(window));
+                    layer.access.update_if_active(|| {
+                        crate::access_log::logged(window, || build_access_update(window))
+                    });
                 }
             }
             LayerAccessEvent::Action(request) => {
@@ -261,9 +261,9 @@ where
                         layer.needs_frame = true;
                         layer.animating = true;
                         // A screen reader that connected before the surface opened is waiting.
-                        layer
-                            .access
-                            .update_if_active(|| (self.build_access_update)(wid));
+                        layer.access.update_if_active(|| {
+                            crate::access_log::logged(wid, || (self.build_access_update)(wid))
+                        });
                     }
                 } else {
                     controller.destroy(id);
@@ -382,9 +382,9 @@ where
                 continue;
             };
             // What a screen reader sees follows what was just drawn, as for a window.
-            layer
-                .access
-                .update_if_active(|| (self.build_access_update)(wid));
+            layer.access.update_if_active(|| {
+                crate::access_log::logged(wid, || (self.build_access_update)(wid))
+            });
             layer.frame += 1;
             layer.animating = still || layer.max_frames.is_some();
             layer.needs_frame = layer.animating;

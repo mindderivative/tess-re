@@ -136,6 +136,9 @@ pub(crate) struct WindowHandles {
     pub(crate) timers: crate::timers::SharedTimers,
     /// T-051: the callbacks of `request_activation_token`, waiting for their token.
     pub(crate) activation: crate::activation::SharedActivation,
+    /// The window's title, in a `RefCell` so `Window.set` takes `&self`. The accessibility
+    /// tree names the root after it, so a screen reader hears the window's name.
+    pub(crate) title: Rc<RefCell<String>>,
     /// 0.5.6 (#163): wakes the loop for the earliest timer; set while it runs.
     pub(crate) alarm: crate::timers::SharedAlarm,
     /// 0.5.4 (#146): the font generation this window's SVG text was last
@@ -242,8 +245,6 @@ pub(crate) struct WindowHandles {
 
 pub struct WindowState {
     pub(crate) handles: WindowHandles,
-    /// 0.5.6 (#159): in a `RefCell` so `Window.set` takes `&self`.
-    pub(crate) title: RefCell<String>,
 }
 
 /// 0.5.0 M2: a window icon -- straight-alpha RGBA8 bytes, width, height.
@@ -379,8 +380,8 @@ impl PyWindow {
         let tree = Rc::new(RefCell::new(tree));
         let handlers: HandlerMap = Rc::new(RefCell::new(HashMap::new()));
         Ok(Self(ThreadBound::new(WindowState {
-            title: RefCell::new(title.to_string()),
             handles: WindowHandles {
+                title: Rc::new(RefCell::new(title.to_string())),
                 tree,
                 root,
                 width: Rc::new(Cell::new(width)),

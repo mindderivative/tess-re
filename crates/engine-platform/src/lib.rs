@@ -78,6 +78,7 @@
 //! build in this module already goes through `access_adapter::
 //! update_if_active`, which already gates on activation state.
 
+mod access_log;
 pub mod appearance;
 pub mod clipboard;
 #[cfg(target_os = "linux")]
@@ -953,13 +954,49 @@ struct PerWindow {
     /// `request_redraw()` call, below) doesn't accidentally drop the
     /// whole loop to `ControlFlow::Wait` before it's ever painted once.
     animating: bool,
+    /// Since when a redraw this loop asked for has gone unanswered (`None`: none is waiting).
+    /// Cleared when the frame runs. See [`stalled_access`].
+    redraw_wanted_since: Option<std::time::Instant>,
 }
 
 impl PerWindow {
     /// Asks for a redraw, noting that this loop asked for it.
     fn request_redraw(&mut self) {
         self.app_requested = true;
+        self.redraw_wanted_since
+            .get_or_insert_with(std::time::Instant::now);
         self.window.request_redraw();
+    }
+}
+
+/// How long a requested redraw may wait for its frame before the accessibility tree is sent
+/// without it.
+const ACCESS_STALL: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// What a window with a redraw waiting since `since` owes the accessibility adapter at `now`.
+#[derive(Debug, PartialEq, Eq)]
+enum StalledAccess {
+    /// No redraw is waiting.
+    Idle,
+    /// One is, but its frame may still come: look again at this time.
+    At(std::time::Instant),
+    /// It has waited past [`ACCESS_STALL`]: send the tree now.
+    Now,
+}
+
+/// A window's accessibility update normally goes out after its frame (`RedrawRequested`). On
+/// Wayland that frame waits for the compositor's frame callback (`pre_present_notify`), and a
+/// compositor that never sends one (a window it is not showing, a headless session without
+/// compositing) leaves every redraw unanswered: a focus move or a toggled state then never
+/// reaches a screen reader, which hears nothing of a window that is plainly taking input. A
+/// frame that comes within [`ACCESS_STALL`] carries the update as always; only a redraw that
+/// is still waiting after that sends it alone, so an ordinarily paced window builds no extra
+/// update.
+fn stalled_access(since: Option<std::time::Instant>, now: std::time::Instant) -> StalledAccess {
+    match since {
+        None => StalledAccess::Idle,
+        Some(since) if now.duration_since(since) >= ACCESS_STALL => StalledAccess::Now,
+        Some(since) => StalledAccess::At(since + ACCESS_STALL),
     }
 }
 
@@ -1005,6 +1042,37 @@ impl<C, F, A, N, X, L> MultiWindowApp<C, F, A, N, X, L> {
                 (self.on_input)(*id, InputEvent::PointerMoved { position });
                 win.request_redraw();
             }
+        }
+    }
+
+    /// Sends the accessibility tree of every window whose redraw has gone unanswered past
+    /// [`ACCESS_STALL`], and has the loop wake in time for those that are still within it.
+    fn flush_stalled_access(&mut self, event_loop: &ActiveEventLoop)
+    where
+        A: FnMut(WindowId) -> accesskit::TreeUpdate,
+    {
+        let now = std::time::Instant::now();
+        let mut next: Option<std::time::Instant> = None;
+        for (&id, win) in &mut self.windows {
+            match stalled_access(win.redraw_wanted_since, now) {
+                StalledAccess::Idle => {}
+                StalledAccess::At(at) => next = Some(next.map_or(at, |n| n.min(at))),
+                StalledAccess::Now => {
+                    win.redraw_wanted_since = None;
+                    let build = &mut self.build_access_update;
+                    win.access_adapter
+                        .update_if_active(|| access_log::logged(id, || build(id)));
+                }
+            }
+        }
+        // Only a loop that would sleep forever is given a deadline, and a deadline already
+        // reached is taken back: `WaitUntil` in the past would spin the loop.
+        match (next, event_loop.control_flow()) {
+            (Some(at), ControlFlow::Wait | ControlFlow::WaitUntil(_)) => {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(at));
+            }
+            (None, ControlFlow::WaitUntil(_)) => event_loop.set_control_flow(ControlFlow::Wait),
+            _ => {}
         }
     }
 
@@ -1087,6 +1155,7 @@ where
         // The end of the batch: a move no later event or frame flushed is dispatched now.
         self.flush_moves();
         self.run_layer_frames(event_loop);
+        self.flush_stalled_access(event_loop);
         // 0.6.10 (#247): the pass's redraws came before this; a wake no frame answered runs the
         // host's queued work here, drawing nothing.
         if std::mem::take(&mut self.wake_pending)
@@ -1237,6 +1306,7 @@ where
                         reduced_motion: None,
                         high_contrast: None,
                         animating: true,
+                        redraw_wanted_since: None,
                     },
                 );
             }
@@ -1248,8 +1318,11 @@ where
                         ..
                     } = self;
                     if let Some(win) = windows.get_mut(&event.window_id) {
-                        win.access_adapter
-                            .update_if_active(|| build_access_update(event.window_id));
+                        win.access_adapter.update_if_active(|| {
+                            access_log::logged(event.window_id, || {
+                                build_access_update(event.window_id)
+                            })
+                        });
                     }
                 }
                 // M4 Phase 2 (§10): a real platform accessibility client
@@ -1437,6 +1510,7 @@ where
                 }
             }
             WindowEvent::RedrawRequested => {
+                win.redraw_wanted_since = None;
                 let os_requested = !std::mem::take(&mut win.app_requested);
                 *frame_ran = true;
                 let real_still_animating = on_frame(window_id, win.frame, os_requested);
@@ -1454,8 +1528,9 @@ where
                 // a real interactive app) gets Phase 2's idle-CPU benefit.
                 let still_animating = real_still_animating || win.max_frames.is_some();
                 win.animating = still_animating;
-                win.access_adapter
-                    .update_if_active(|| build_access_update(window_id));
+                win.access_adapter.update_if_active(|| {
+                    access_log::logged(window_id, || build_access_update(window_id))
+                });
                 win.frame += 1;
                 if let Some(max) = win.max_frames
                     && win.frame >= max
@@ -1802,6 +1877,32 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_redraw_that_waits_past_the_stall_sends_the_accessibility_tree_alone() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        assert_eq!(stalled_access(None, now), StalledAccess::Idle);
+        // Just asked: its frame may still come, so look again when the stall would end.
+        assert_eq!(
+            stalled_access(Some(now), now),
+            StalledAccess::At(now + ACCESS_STALL)
+        );
+        let since = now - Duration::from_millis(40);
+        assert_eq!(
+            stalled_access(Some(since), now),
+            StalledAccess::At(since + ACCESS_STALL)
+        );
+        // Still unanswered after the stall (a compositor that sends no frame callback): send it.
+        assert_eq!(
+            stalled_access(Some(now - ACCESS_STALL), now),
+            StalledAccess::Now
+        );
+        assert_eq!(
+            stalled_access(Some(now - Duration::from_secs(5)), now),
+            StalledAccess::Now
+        );
+    }
 
     // Design Principle 5: validated standalone against real `winit`
     // enum values, no live `EventLoop` needed -- `translate_pointer_button`/

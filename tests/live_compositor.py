@@ -419,7 +419,7 @@ BTN_LEFT = 0x110
 #: key names the tests use and their evdev codes
 # xkb's real modifier bits (the default keymap): Shift 1, Control 4, Mod1 (Alt) 8.
 MOD_MASK = {"Shift": 1, "Ctrl": 4, "Alt": 8}
-KEYS = {"Escape": 1, "a": 30, "Shift": 42, "Ctrl": 29, "Alt": 56}
+KEYS = {"Escape": 1, "Tab": 15, "a": 30, "Shift": 42, "Ctrl": 29, "Alt": 56}
 
 
 class KWinInput(_Wayland):

@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+"""What Orca SPEAKS for a tre window, on a real KWin (kwin_wayland --virtual) in a throwaway CI session. EXPERIMENT.
+
+Run by `.forgejo/workflows/kwin-orca.yml` inside `localhost/tess-ci-kwin:arch` after `kwin-session.sh start` and
+`screenreader.sh start` (needs WAYLAND_DISPLAY, XDG_RUNTIME_DIR, the session bus, SR_SPEECH, `kwin-input`). Not collected
+by pytest. Whether a tre (winit/wgpu) window opens in that session without a GPU is the open question, so it is
+diagnostic-first: it launches `tests/kwin_orca_app.py` on lavapipe (software Vulkan), prints the app's stdout/stderr,
+whether the window shows up on the AT-SPI bus and the tree summary, and only then drives the keyboard and asserts speech.
+Exit 0 = window up and every utterance heard; 1 = a check failed; 2 = the window never appeared (diagnostics printed).
+
+Iteration 2 (run 1646: the window opened and is on AT-SPI with the right roles, but Orca spoke nothing for it). The driver now
+shows WHERE the chain breaks, stage by stage, for each key:
+  1. KWin activation: a one-shot KWin script (org.kde.kwin.Scripting, output in kwin.log) lists the windows (caption, class, active,
+     geometry) and makes the app's window the active one; listed again afterward. The script prints `js: TRE_OUT <id> <json>` into
+     $KWIN_CI_DIR/kwin.log, which the session script must export (it did not, so the driver read /tmp/kwin.log and found nothing).
+  2. key delivery: the app prints `KEY <key>` for every key that reaches its tree, `WINDOW_FOCUS true|false` when the OS gives or takes focus.
+  3. tre focus: the app prints `FOCUS <name>` when a node gains keyboard focus.
+  4. AT-SPI focus / Orca: Orca's debug log is filtered for the app and focus lines; the speech file is compared.
+Iteration 3 (run 1694: the window is now a `frame`, Orca's active window and locus of focus are the app's frame, tre gets the keys and
+moves its focus, but Orca never leaves the frame and speaks nothing: no focus event from a tre node reaches it). New: a standalone AT-SPI
+listener (tools/ci/kwin/atspi-events.py) started before the app logs every focused/active/window event any client would get; the
+AT-SPI state sets (focusable, focused, active, showing, ...) are dumped before any focus request, after the first key and at the end;
+the engine prints `A11Y_UPDATE` lines (TESS_RE_A11Y_LOG=1: one per accessibility update, with the node it says has the focus); the app
+prints its frame count with each key; all focus lines of Orca's debug log are printed, not only the tail.
+Before any key it also moves AT-SPI focus to the Save button (atspi-focus.py) and clicks it with the pointer. One attempt: the app's
+root is a top-level window (AT-SPI `frame`, named after the title) by default, which Orca needs to treat the window as the active one.
+
+Expected speech per step (Orca's wording varies by version: every group needs ONE of its alternatives, case-insensitive,
+somewhere in what was spoken since the key was sent):
+
+  key      window must speak
+  (click)  "Save" + "button" (the pointer click or the AT-SPI request that focuses Save first; a Tab then goes on to Subscribe)
+  Tab      "Subscribe" + "check box"/"checkbox" + "not checked"/"unchecked"
+  space    "checked"
+  Tab      "Name" + "text"/"edit"/"entry"
+  Tab      "Item 1" + "List with 3 items" (Orca says the list size on entering the list;
+           it does not speak "n of m" for list items by default: the position is on the AT-SPI
+           bus, guarded by the sway live tests)
+  Tab      "Fruit" + "collapsed"
+  Return   "expanded"
+  Return   "collapsed"
+"""
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+SPEECH = os.environ["SR_SPEECH"]
+# The session script exports KWIN_CI_DIR; SR_SPEECH (exported by the screen reader script) lives in the same directory.
+KWIN_DIR = os.environ.get("KWIN_CI_DIR") or os.path.dirname(SPEECH)
+ATSPI = os.path.join(ROOT, "tools", "ci", "kwin", "atspi-focus.py")
+APP_OUT = os.path.join(KWIN_DIR, "kwin-orca-app.log")
+CAPTION = "kwin-orca-app"
+
+# (what we do, [group of alternatives, ...]); every group needs one hit in the speech after the action.
+STEPS = [
+    (["key", "Tab"], [["Save"], ["button"]]),
+    (["key", "Tab"], [["Subscribe"], ["check box", "checkbox"], ["not checked", "unchecked", "not selected"]]),
+    (["key", "space"], [["checked"]]),
+    (["key", "Tab"], [["Name"], ["text", "edit", "entry"]]),
+    (["key", "Tab"], [["Item 1"], ["List with 3 items", "3 items"]]),
+    (["key", "Tab"], [["Item 2"]]),
+    (["key", "Tab"], [["Item 3"]]),
+    (["key", "Tab"], [["Fruit"], ["collapsed", "expandable"]]),
+    (["key", "Return"], [["expanded"]]),
+    (["key", "Return"], [["collapsed"]]),
+]
+
+
+def say(tag: str, text: str = "") -> None:
+    print(f"{tag} {text}".rstrip(), flush=True)
+
+
+def spoken() -> list[str]:
+    try:
+        with open(SPEECH, encoding="utf-8", errors="replace") as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+
+
+def app_lines() -> list[str]:
+    try:
+        with open(APP_OUT, encoding="utf-8", errors="replace") as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+
+
+def run(cmd: list[str], timeout: float = 30) -> str:
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return out.stdout + out.stderr
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"(failed: {error})"
+
+
+def atspi_dump() -> str:
+    return run(["/usr/bin/python3", ATSPI, "--dump"])
+
+
+def find_icd() -> str | None:
+    for pattern in ("/usr/share/vulkan/icd.d/lvp_icd*.json", "/etc/vulkan/icd.d/lvp_icd*.json"):
+        hits = sorted(glob.glob(pattern))
+        if hits:
+            return hits[0]
+    return None
+
+
+def kwin_script(source: str, timeout: float = 10.0):
+    """Runs a one-shot KWin script (org.kde.kwin.Scripting over busctl) and returns what it passed to emit(value).
+    `print` goes to kwin.log only because the workflow exports QT_LOGGING_RULES before starting KWin; None if nothing came."""
+    token = os.urandom(4).hex()
+    marker = f"TRE_OUT {token} "
+    path = os.path.join(KWIN_DIR, f"tre-script-{token}.js")
+    with open(path, "w") as handle:
+        handle.write(f'function emit(v) {{ print("{marker}" + JSON.stringify(v)); }}\n' + source)
+    out = run(["busctl", "--user", "call", "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", path,
+               f"tre-{token}"], 10)
+    match = re.search(r"i (\d+)", out)
+    if not match:
+        say("DIAG", f"KWin loadScript failed: {out.strip()}")
+        return None
+    run_out = run(["busctl", "--user", "call", "org.kde.KWin", f"/Scripting/Script{match.group(1)}", "org.kde.kwin.Script", "run"], 10)
+    result = None
+    end = time.monotonic() + timeout
+    while time.monotonic() < end and result is None:
+        try:
+            with open(os.path.join(KWIN_DIR, "kwin.log"), errors="ignore") as text:
+                for line in text:
+                    if marker in line:
+                        result = json.loads(line.split(marker, 1)[1])
+        except OSError:
+            pass
+        time.sleep(0.2)
+    run(["busctl", "--user", "call", "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", f"tre-{token}"], 10)
+    os.unlink(path)
+    if result is None:
+        say("DIAG", f"the KWin script printed nothing into kwin.log (run: {run_out.strip()!r}); is QT_LOGGING_RULES exported?")
+    return result
+
+
+WINDOWS = """
+emit(workspace.windowList().map(function (w) {
+    var c = w.clientGeometry, f = w.frameGeometry;
+    return {caption: String(w.caption), cls: String(w.resourceClass), active: !!w.active, minimized: !!w.minimized,
+            client: {x: c.x, y: c.y, width: c.width, height: c.height},
+            frame: {x: f.x, y: f.y, width: f.width, height: f.height}};
+}));
+"""
+ACTIVATE = """
+var n = 0;
+workspace.windowList().forEach(function (w) { if (String(w.caption).indexOf("%s") >= 0) { workspace.activeWindow = w; n++; } });
+emit(n);
+""" % CAPTION
+
+
+def windows(title: str) -> list[dict]:
+    found = kwin_script(WINDOWS)
+    say(title, "KWin windows: " + json.dumps(found))
+    return found or []
+
+
+def app_window(found: list[dict]) -> dict | None:
+    return next((w for w in found if CAPTION in w["caption"]), None)
+
+
+def stage(before: list[str], action: list[str], missing: list) -> str:
+    """Which link of key -> focus -> speech broke, from what the app printed since the key."""
+    new = app_lines()[len(before):]
+    keys = [line for line in new if line.startswith("KEY")]
+    focus = [line for line in new if line.startswith("FOCUS")]
+    if not keys:
+        return "stage 1/2: the key never reached tre (no KEY line): KWin did not give the window keyboard focus, or kwin-input did not deliver"
+    if action[1] == "Tab" and not focus:
+        return "stage 3: tre got the key (%s) but no node gained focus (no FOCUS line)" % keys
+    if not missing:
+        return ""
+    updates = [line for line in new if line.startswith("A11Y_UPDATE")]
+    if not updates:
+        return ("stage 3b: tre focus moved (%s) but the engine handed AT-SPI NO accessibility update after the key (no A11Y_UPDATE line): "
+                "the update waits for a drawn frame and the compositor sent no frame callback" % (focus or keys))
+    if focus and not any("moved=yes" in line for line in updates):
+        return "stage 3c: %d update(s) followed the key but none moved the focus (%s)" % (len(updates), updates[-1])
+    return "stage 4: tre focus moved (%s) and %d update(s) followed (last: %s) but Orca said nothing matching: AT-SPI focus event not emitted/received, or Orca has no active window" % (
+        focus or keys, len(updates), updates[-1])
+
+
+def orca_log() -> None:
+    path = os.path.join(KWIN_DIR, "orca-debug.log")
+    try:
+        lines = open(path, errors="replace").read().splitlines()
+    except OSError:
+        say("DIAG", f"no {path}")
+        return
+    pick = [l for l in lines if re.search(r"python3|kwin-orca-app|focus|activate|window", l, re.I)]
+    say("----", f"Orca debug log: {len(pick)} of {len(lines)} lines mention python/the app/focus/activate/window; last 80")
+    say("\n".join(pick[-80:]))
+    # Every focus event line Orca logged (so none is cut off by the tail above), and what it did with the ones about the app.
+    events = [l for l in lines if re.search(r"state-changed:focused|state-changed:active|focus:|window:activate|locus of focus|active window", l, re.I)]
+    say("----", f"Orca debug log: all {len(events)} focus/activate event lines (of {len(lines)})")
+    say("\n".join(events[-600:]))
+    # Orca (event_manager._ignore, default.py _on_focused_changed) drops a focus event silently when the source "lacks focused
+    # state", or when the frame above it cannot be the active window (not `active`, not `showing`, iconified, app unknown to AT-SPI).
+    # Those decisions are logged near the event: print the lines that name them, then 8 lines of context after each focus event
+    # whose line mentions one of the app's widgets.
+    reasons = [l for l in lines if re.search(
+        r"lacks focused state|did not update state|can be active window|lacks active state|lacks showing state|is iconified|"
+        r"unknown to AT-SPI2|could not find top-level|Ignoring|Not ignoring|obsoleted|is in frame|not in the active window", l)]
+    say("----", f"Orca debug log: {len(reasons)} lines that say why an event was ignored or a window refused; last 300")
+    say("\n".join(reasons[-300:]))
+    widgets = re.compile(r"Save|Subscribe|Name|Item [123]|Fruit|kwin-orca-app")
+    shown = []
+    for i, l in enumerate(lines):
+        if re.search(r"state-changed:focused|focus:", l) and widgets.search(l):
+            shown.append("\n".join(lines[max(0, i - 1):i + 9]))
+    say("----", f"Orca debug log: {len(shown)} focus events of the app's widgets, each with its following lines; last 20")
+    say("\n--\n".join(shown[-20:]))
+
+
+def read_file(path: str) -> str:
+    try:
+        return open(path, errors="replace").read().rstrip()
+    except OSError as error:
+        return f"(no {path}: {error})"
+
+
+def states(name: str = "") -> str:
+    """The AT-SPI state set of the app's windows and of every focused or active node (and of the nodes named `name`)."""
+    args = ["--states", "--app", "python"] + (["--name", name] if name else [])
+    return run(["/usr/bin/python3", ATSPI, *args])
+
+
+def start_listener(path: str):
+    """The AT-SPI event listener (tools/ci/kwin/atspi-events.py): what any screen reader would be sent, started before the app."""
+    handle = open(path + ".err", "w")
+    proc = subprocess.Popen(["/usr/bin/python3", os.path.join(ROOT, "tools", "ci", "kwin", "atspi-events.py"), path],
+                            stdout=handle, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and "LISTENING" not in read_file(path):
+        time.sleep(0.2)
+    say("INFO", "AT-SPI event listener: " + read_file(path)[:300] + " " + read_file(path + ".err")[:500])
+    return proc
+
+
+def stop_listener(proc, path: str) -> None:
+    proc.terminate()
+    try:
+        proc.wait(5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    say("----", "AT-SPI events seen by the standalone listener, in full")
+    say(read_file(path))
+
+
+def attempt(env: dict) -> int:
+    """One run of the app: 0 pass, 1 a check failed, 2 the window never appeared."""
+    failed = 0
+    events_log = os.path.join(KWIN_DIR, "atspi-events.log")
+    listener = start_listener(events_log)
+    log = open(APP_OUT, "w")
+    proc = subprocess.Popen([sys.executable, "-u", os.path.join(HERE, "kwin_orca_app.py")], env=env, stdout=log,
+                            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    mapped = False
+    dump = ""
+    end = time.monotonic() + 40
+    while time.monotonic() < end and proc.poll() is None:
+        dump = atspi_dump()
+        if CAPTION in dump or "Subscribe" in dump:
+            mapped = True
+            break
+        time.sleep(1)
+    time.sleep(1.5)
+    log.flush()
+    say("----", f"app output ({APP_OUT}), exit code {proc.poll()}")
+    say("\n".join(app_lines()))
+    say("----", "AT-SPI tree")
+    say(atspi_dump() if proc.poll() is None else dump)
+    if proc.poll() is not None:
+        say("DIAG", "the tre process exited before showing up on AT-SPI: read its output above (GPU adapter? Wayland surface?)")
+        listener.terminate()
+        return 2
+    if not mapped:
+        say("DIAG", "tre is running but never appeared on the AT-SPI bus within 40 s")
+        say("----", "speech so far")
+        say("\n".join(spoken()))
+        listener.terminate()
+        proc.terminate()
+        return 2
+    say("INFO", "MAPPED: the tre window is on the AT-SPI bus")
+    say("INFO", "top-level node is a frame named after the window: " + str(f"frame: '{CAPTION}'" in dump))
+    time.sleep(2)
+
+    # 1. KWin: who is active, then activate the app's window
+    found = windows("BEFORE-ACTIVATE")
+    win = app_window(found)
+    say("INFO", "app window known to KWin: " + ("yes" if win else "NO (not in KWin's window list)"))
+    say("INFO", f"KWin activation script touched {kwin_script(ACTIVATE)} window(s)")
+    time.sleep(1)
+    win = app_window(windows("AFTER-ACTIVATE"))
+    say("INFO", "app window active in KWin: " + str(bool(win and win["active"])))
+    say("INFO", "app saw WINDOW_FOCUS: " + str([l for l in app_lines() if l.startswith("WINDOW_FOCUS")]))
+    # 2. AT-SPI focus on Save (Orca should speak it when it follows AT-SPI focus)
+    say("INFO", "AT-SPI states before any focus request:")
+    say(states("Save"))
+    focus_mark = mark = len(spoken())
+    before = app_lines()
+    say("INFO", "atspi-focus Save: " + run(["/usr/bin/python3", ATSPI, "--role", "button", "--name", "Save", "--timeout", "5"]).strip())
+    time.sleep(1.5)
+    say("INFO", "after atspi focus: app printed " + str(app_lines()[len(before):]) + "; Orca spoke " + str(spoken()[mark:]))
+    # 3. pointer click on Save: the window's client area origin plus the button's center
+    if win:
+        x = win["client"]["x"] + 60
+        y = win["client"]["y"] + 18
+        mark, before = len(spoken()), app_lines()
+        say("INFO", f"pointer click at {x},{y} (window client origin {win['client']['x']},{win['client']['y']})")
+        run(["kwin-input", "move", str(x), str(y), "click"], 15)
+        time.sleep(1.5)
+        say("INFO", "after click: app printed " + str(app_lines()[len(before):]) + "; Orca spoke " + str(spoken()[mark:]))
+        windows("AFTER-CLICK")
+    else:
+        say("INFO", "no pointer click: KWin does not list the window")
+
+    steps = STEPS
+    focus_lines = [line for line in app_lines() if line.startswith("FOCUS")]
+    if focus_lines and focus_lines[-1] == "FOCUS Save":
+        # The click or the AT-SPI request already focused Save, so Tab goes on to Subscribe: Save is checked above.
+        steps = STEPS[1:]
+        heard = "\n".join(spoken()[focus_mark:]).lower()
+        missing = [g for g in STEPS[0][1] if not any(alt.lower() in heard for alt in g)]
+        say("FAIL" if missing else "PASS", f"focus Save (click / AT-SPI): spoken {spoken()[focus_mark:]}, missing {missing}")
+        failed += 1 if missing else 0
+    first = True
+    for action, groups in steps:
+        mark, before = len(spoken()), app_lines()
+        run(["kwin-input", *action], 15)
+        want = " ".join(action)
+        end = time.monotonic() + 8
+        missing = groups
+        while time.monotonic() < end:
+            text = "\n".join(spoken()[mark:]).lower()
+            missing = [g for g in groups if not any(alt.lower() in text for alt in g)]
+            if not missing:
+                break
+            time.sleep(0.25)
+        new = spoken()[mark:]
+        why = stage(before, action, missing)
+        if missing:
+            failed += 1
+            say("FAIL", f"{want}: missing {[' / '.join(g) for g in missing]}; spoken: {new}; app: {app_lines()[len(before):]}; {why}")
+        else:
+            say("PASS", f"{want}: {new}")
+        if first:
+            first = False
+            say("INFO", "AT-SPI states right after the first key (the node tre focused should say `focused`, the frame `active`):")
+            say(states("Subscribe"))
+            say("INFO", "AT-SPI events so far:")
+            say(read_file(events_log))
+    say("----", "everything spoken")
+    say("\n".join(spoken()))
+    say("----", "app output at the end")
+    say("\n".join(app_lines()))
+    windows("END")
+    say("----", "AT-SPI states at the end")
+    say(states())
+    orca_log()
+    stop_listener(listener, events_log)
+    proc.terminate()
+    time.sleep(1)
+    return 1 if failed else 0
+
+
+def main() -> int:
+    env = dict(os.environ)
+    env.pop("DISPLAY", None)
+    icd = find_icd()
+    say("INFO", f"lavapipe ICD: {icd}")
+    if icd:
+        env["VK_ICD_FILENAMES"] = icd
+    env["WGPU_BACKEND"] = "vulkan"
+    env["TESS_RE_A11Y_LOG"] = "1"  # the engine prints an A11Y_UPDATE line per accessibility update it hands to AT-SPI
+    env.setdefault("RUST_LOG", "info")
+    for name in ("WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "GTK_A11Y", "NO_AT_BRIDGE"):
+        say("INFO", f"{name}={env.get(name)}")
+    say("INFO", "vulkaninfo: " + (subprocess.run("vulkaninfo --summary 2>&1 | grep -iE 'deviceName|driverName|ERROR' | head",
+                                                  shell=True, capture_output=True, text=True, env=env).stdout.strip() or "(none)"))
+    code = attempt(env)
+    say("SUMMARY", "result (0 pass, 1 a check failed, 2 window never appeared): " + str(code))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
