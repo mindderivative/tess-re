@@ -90,11 +90,13 @@ jobs:
       - name: Start KWin and Orca, run the tre window, assert what Orca speaks (logs are printed whatever happens)
         shell: bash {0}
         run: |
+          # KWin scripts print into kwin.log only with these rules (tests/kwin_orca_ci.py lists and activates windows with a script)
+          export QT_LOGGING_RULES="kwin_scripting.debug=true;js.debug=true" QT_FORCE_STDERR_LOGGING=1
           source tools/ci/kwin/kwin-session.sh start || exit 1
           source tools/ci/kwin/screenreader.sh start || echo "::warning::Orca did not start: the run goes on for the diagnostics"
           /tmp/orcavenv/bin/python tests/kwin_orca_ci.py
           status=$?
-          for f in orca-debug.log orca.out spd.log atspi.log; do
+          for f in kwin.log orca-debug.log orca.out spd.log atspi.log; do
             echo "=== tail of $KWIN_CI_DIR/$f"; tail -n 60 "$KWIN_CI_DIR/$f" 2>&1 || true
           done
           ls -la "$KWIN_CI_DIR" || true
