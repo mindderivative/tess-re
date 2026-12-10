@@ -66,6 +66,7 @@ created only after Forgejo CI is green on that commit (the Orchestrator checks b
 **The clipboard on a real KWin.** `kwin-clipboard.yml` (manual dispatch only, not a required check) builds the branch's wheel, installs it in the
 `localhost/tess-ci-kwin:arch` image, starts a throwaway KWin (`--virtual`) with Klipper (`tools/ci/kwin/`) and runs `tests/kwin_clipboard_ci.py`:
 `app.clipboard` against `ext_data_control`, `wl-copy`/`wl-paste` and Klipper's history (a password-hinted write must not be kept). No real clipboard is touched.
+`kwin-orca.yml` (manual, an experiment) runs `tests/kwin_orca_app.py` in the same kind of session on lavapipe with Orca and checks what Orca speaks for it (`tests/kwin_orca_ci.py`); it prints the app's output and the AT-SPI tree before asserting.
 
 ## The GitHub project
 

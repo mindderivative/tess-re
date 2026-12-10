@@ -1,0 +1,104 @@
+# EXPERIMENT: does a tre window open on a headless KWin (no GPU, lavapipe) and does Orca speak its role, name and state?
+# Manual only, not a required check. Start it with
+#   fj -H http://192.168.4.202:3000 actions dispatch kwin-orca.yml <branch> -r phil/tess-re
+# Same two jobs as kwin-clipboard.yml: `wheel` builds this branch's release wheel into the shared /cache volume; `kwin` installs
+# it in `localhost/tess-ci-kwin:arch`, starts the private KWin session and Orca (tools/ci/kwin/), and runs tests/kwin_orca_ci.py,
+# which launches tests/kwin_orca_app.py and prints diagnostics (app output, AT-SPI tree) BEFORE it asserts anything, so a window that
+# does not open still gives a readable log. Every log is printed even when a step fails. One kwin job at a time on the runner.
+name: KWin Orca
+on:
+  workflow_dispatch:
+    inputs:
+      python:
+        description: "CPython version of the wheel (must be the Arch image's Python, which rolls: the job names both if they differ)"
+        default: "3.14"
+concurrency:
+  group: kwin-session
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  wheel:
+    name: "Build the release wheel"
+    runs-on: ubuntu-latest
+    container:
+      image: localhost/tess-ci:24.04
+      options: --memory=6g
+      volumes:
+        - /mnt/appdata/ci-cache/tess-re:/cache
+    env:
+      HOME: /home/ubuntu
+      CARGO_HOME: /cache/cargo
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Hand the workspace to the unprivileged user and point target/ at this job's cache
+        run: tools/ci_cache_dir.sh devwheel kwin-orca
+      - name: Build the wheel (maturin, release)
+        shell: runuser -u ubuntu -- env HOME=/home/ubuntu bash -eo pipefail {0}
+        run: |
+          uv venv --python "${{ inputs.python }}" .venv
+          uv pip install --python .venv/bin/python "maturin>=1.7,<2.0"
+          export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
+          # Plain `linux` tag, as in dev-wheel.yml: the extension links this image's libfontconfig, which manylinux_2_28 refuses.
+          maturin build --release --compatibility linux -m crates/engine-py/Cargo.toml -o dist
+          ls -la dist
+      - name: Leave the wheel on the shared volume for the kwin job (and drop wheels older than two days)
+        run: |
+          dir=/cache/kwin-wheel/${{ github.run_id }}
+          install -d -m 755 /cache/kwin-wheel
+          rm -rf "$dir"
+          install -d -m 755 "$dir"
+          cp dist/*.whl "$dir"/
+          chmod 644 "$dir"/*.whl
+          find /cache/kwin-wheel -mindepth 1 -maxdepth 1 -type d -mtime +1 -exec rm -rf {} +
+          ls -la "$dir"
+  kwin:
+    name: "Orca speaks a tre window on KWin"
+    needs: wheel
+    runs-on: ubuntu-latest
+    container:
+      image: localhost/tess-ci-kwin:arch
+      volumes:
+        - /mnt/appdata/ci-cache/tess-re:/cache:ro
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: "Install the wheel (the extension is built for one CPython minor, which must be the image's)"
+        run: |
+          whl=$(ls /cache/kwin-wheel/${{ github.run_id }}/*.whl)
+          echo "wheel: $(basename "$whl")"
+          want=$(basename "$whl" | sed -E 's/^.*-(cp[0-9]+)-.*$/\1/')
+          have=$(python3 -c 'import sys; print("cp%d%d" % sys.version_info[:2])')
+          echo "wheel is built for $want; this image's python3 is $have ($(python3 --version))"
+          if [ "$want" != "$have" ]; then
+            echo "::error::wheel is built for $want but the image's python3 is $have: dispatch again with python=${have:2:1}.${have:3} (the image rolls with Arch; ask homelab-architect if it must change)"
+            exit 1
+          fi
+          uv venv --python "$(command -v python3)" /tmp/orcavenv
+          uv pip install --offline --no-deps --python /tmp/orcavenv/bin/python "$whl"
+          if ! /tmp/orcavenv/bin/python -c 'import tess_re; print("tess_re imports:", tess_re.__file__)'; then
+            so=$(ls /tmp/orcavenv/lib/python*/site-packages/tess_re/_core*.so)
+            echo "missing libraries of $so:"; ldd "$so" | grep "not found" || true
+            exit 1
+          fi
+      - name: Start KWin and Orca, run the tre window, assert what Orca speaks (logs are printed whatever happens)
+        shell: bash {0}
+        run: |
+          source tools/ci/kwin/kwin-session.sh start || exit 1
+          source tools/ci/kwin/screenreader.sh start || echo "::warning::Orca did not start: the run goes on for the diagnostics"
+          /tmp/orcavenv/bin/python tests/kwin_orca_ci.py
+          status=$?
+          for f in orca-debug.log orca.out spd.log atspi.log; do
+            echo "=== tail of $KWIN_CI_DIR/$f"; tail -n 60 "$KWIN_CI_DIR/$f" 2>&1 || true
+          done
+          ls -la "$KWIN_CI_DIR" || true
+          source tools/ci/kwin/screenreader.sh stop
+          source tools/ci/kwin/kwin-session.sh stop
+          echo "exit status of the checks: $status (2 = the tre window never appeared, see the diagnostics above)"
+          exit $status

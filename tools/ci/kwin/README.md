@@ -6,3 +6,5 @@ private D-Bus session, `kwin_wayland --virtual`), copied unchanged from the serv
 (no screenshots, no window rendering), only Wayland protocols and D-Bus services.
 `.forgejo/workflows/kwin-clipboard.yml` uses the session to run `tests/kwin_clipboard_ci.py`. Do not edit the two scripts here:
 change the kit and copy it again.
+`atspi-focus.py` and `screenreader.sh` (Orca with its speech captured to `$SR_SPEECH`, `screenreader_wait_for`) are copied unchanged from the same
+kit for `.forgejo/workflows/kwin-orca.yml` (`tests/kwin_orca_ci.py`: an experiment, does a tre window open here and what does Orca speak).
