@@ -63,6 +63,10 @@ and `Cargo.lock` is bumped on the branch. Nothing is released until it is told t
 `pypi` environment) and `docs.yml` (the Pages deploy). All CI runs on Forgejo (`.forgejo/workflows/ci.yml`). A tag is
 created only after Forgejo CI is green on that commit (the Orchestrator checks before tagging).
 
+**The clipboard on a real KWin.** `kwin-clipboard.yml` (manual dispatch only, not a required check) builds the branch's wheel, installs it in the
+`localhost/tess-ci-kwin:arch` image, starts a throwaway KWin (`--virtual`) with Klipper (`tools/ci/kwin/`) and runs `tests/kwin_clipboard_ci.py`:
+`app.clipboard` against `ext_data_control`, `wl-copy`/`wl-paste` and Klipper's history (a password-hinted write must not be kept). No real clipboard is touched.
+
 ## The GitHub project
 
 Work is tracked on the GitHub project **Tesserae Rendering Engine** (project 3 of

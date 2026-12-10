@@ -1,0 +1,96 @@
+# Proves tre's App clipboard on a REAL KWin (kwin_wayland --virtual, ext_data_control) with REAL Klipper running: no human, no
+# real clipboard, nothing touched outside the job container. Manual only: not a required check. Start it with
+#   fj -H http://192.168.4.202:3000 actions dispatch kwin-clipboard.yml <branch> -r phil/tess-re
+# Job 1 builds this branch's release wheel in the normal CI image and leaves it on the shared host volume; job 2 installs it in
+# the Arch image `localhost/tess-ci-kwin:arch` (tools/ci/kwin/README.md), starts the throwaway session and runs
+# tests/kwin_clipboard_ci.py. No secrets and no registry are used. One kwin job at a time on the whole runner.
+name: KWin clipboard
+on:
+  workflow_dispatch:
+    inputs:
+      python:
+        description: "CPython version of the wheel (must be the Arch image's Python, which rolls: the job names both if they differ)"
+        default: "3.14"
+concurrency:
+  group: kwin-session
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  wheel:
+    name: "Build the release wheel"
+    runs-on: ubuntu-latest
+    container:
+      image: localhost/tess-ci:24.04
+      options: --memory=6g
+      volumes:
+        - /mnt/appdata/ci-cache/tess-re:/cache
+    env:
+      HOME: /home/ubuntu
+      CARGO_HOME: /cache/cargo
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Hand the workspace to the unprivileged user and point target/ at this job's cache
+        run: tools/ci_cache_dir.sh devwheel kwin-clipboard
+      - name: Build the wheel (maturin, release)
+        shell: runuser -u ubuntu -- env HOME=/home/ubuntu bash -eo pipefail {0}
+        run: |
+          uv venv --python "${{ inputs.python }}" .venv
+          uv pip install --python .venv/bin/python "maturin>=1.7,<2.0"
+          export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
+          # Plain `linux` tag, as in dev-wheel.yml: the extension links this image's libfontconfig, which manylinux_2_28 refuses.
+          maturin build --release --compatibility linux -m crates/engine-py/Cargo.toml -o dist
+          ls -la dist
+      - name: Leave the wheel on the shared volume for the kwin job (and drop wheels older than two days)
+        run: |
+          dir=/cache/kwin-wheel/${{ github.run_id }}
+          install -d -m 755 /cache/kwin-wheel
+          rm -rf "$dir"
+          install -d -m 755 "$dir"
+          cp dist/*.whl "$dir"/
+          chmod 644 "$dir"/*.whl
+          find /cache/kwin-wheel -mindepth 1 -maxdepth 1 -type d -mtime +1 -exec rm -rf {} +
+          ls -la "$dir"
+  kwin:
+    name: "Clipboard on KWin and Klipper"
+    needs: wheel
+    runs-on: ubuntu-latest
+    container:
+      image: localhost/tess-ci-kwin:arch
+      volumes:
+        - /mnt/appdata/ci-cache/tess-re:/cache:ro
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: "Install the wheel (the extension is built for one CPython minor, which must be the image's)"
+        run: |
+          whl=$(ls /cache/kwin-wheel/${{ github.run_id }}/*.whl)
+          echo "wheel: $(basename "$whl")"
+          want=$(basename "$whl" | sed -E 's/^.*-(cp[0-9]+)-.*$/\1/')
+          have=$(python3 -c 'import sys; print("cp%d%d" % sys.version_info[:2])')
+          echo "wheel is built for $want; this image's python3 is $have ($(python3 --version))"
+          if [ "$want" != "$have" ]; then
+            echo "::error::wheel is built for $want but the image's python3 is $have: dispatch again with python=${have:2:1}.${have:3} (the image rolls with Arch; ask homelab-architect if it must change)"
+            exit 1
+          fi
+          uv venv --python "$(command -v python3)" /tmp/clipvenv
+          uv pip install --offline --no-deps --python /tmp/clipvenv/bin/python "$whl"
+          if ! /tmp/clipvenv/bin/python -c 'import tess_re; print("tess_re imports:", tess_re.__file__)'; then
+            so=$(ls /tmp/clipvenv/lib/python*/site-packages/tess_re/_core*.so)
+            echo "missing libraries of $so:"; ldd "$so" | grep "not found" || true
+            exit 1
+          fi
+      - name: Start a throwaway KWin and Klipper session and run the clipboard checks
+        shell: bash {0}
+        run: |
+          source tools/ci/kwin/kwin-session.sh start || exit 1
+          /tmp/clipvenv/bin/python tests/kwin_clipboard_ci.py
+          status=$?
+          source tools/ci/kwin/kwin-session.sh stop
+          exit $status
