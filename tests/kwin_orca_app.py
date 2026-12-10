@@ -26,7 +26,15 @@ def log(*parts):
 
 
 w.on("active", lambda e: log("WINDOW_FOCUS", str(bool(e.active)).lower()))
-w.root.on("key_down", lambda e: log("KEY", getattr(e, "key", "?")))
+
+
+def on_key(e):
+    # frames drawn so far: if it does not grow between two keys, no frame (so no accessibility update) follows a key
+    stats = w.frame_stats()
+    log("KEY", getattr(e, "key", "?"), "frames=%d skipped=%d" % (stats["frames"], stats["skipped"]))
+
+
+w.root.on("key_down", on_key)
 GRAY = (0xDD, 0xDD, 0xDD, 0xFF)
 DARK = (0x20, 0x20, 0x20, 0xFF)
 

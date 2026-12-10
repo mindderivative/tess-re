@@ -1195,6 +1195,78 @@ fn clear_focus_reports_the_transition_once() {
     assert_eq!(tree.clear_focus(), None);
 }
 
+/// A screen reader follows the `focus` of each update (AccessKit tells it a node gained the focus
+/// when that field changes), so it must name the node Tab moved the focus to, the root when
+/// nothing has it, and name a node the same update carries.
+#[test]
+fn every_access_update_says_which_node_has_the_focus() {
+    use crate::access::{Action, Role};
+    let mut tree = Tree::new();
+    let (_, _, root_paint) = leaf(0.0, 0.0);
+    let root_style = Style {
+        display: taffy::Display::Flex,
+        size: Size {
+            width: length(100.0),
+            height: length(50.0),
+        },
+        ..Default::default()
+    };
+    let root = tree.insert(NodeKind::Container, root_style, root_paint);
+    let mut buttons = Vec::new();
+    for _ in 0..2 {
+        let (k, s, p) = leaf(40.0, 40.0);
+        let button = tree.insert(k, s, p);
+        tree.set_access(
+            button,
+            AccessNodeData::new(Role::Button).with_action(Action::Click),
+        );
+        tree.add_child(root, button);
+        buttons.push(button);
+    }
+    tree.compute_layout(
+        root,
+        Size {
+            width: AvailableSpace::Definite(100.0),
+            height: AvailableSpace::Definite(50.0),
+        },
+    );
+    let focus_of = |tree: &Tree| {
+        let update = tree.build_access_update(root);
+        assert!(
+            update.nodes.iter().any(|(id, _)| *id == update.focus),
+            "the focus is a node of the same update"
+        );
+        update.focus
+    };
+    assert_eq!(
+        focus_of(&tree),
+        to_access_id(root),
+        "nothing focused: the root"
+    );
+    let tab = |tree: &mut Tree| {
+        tree.dispatch(
+            root,
+            InputEvent::KeyPressed {
+                key: Key::Tab,
+                shift: false,
+            },
+            Instant::now(),
+        )
+    };
+    tab(&mut tree);
+    assert_eq!(focus_of(&tree), to_access_id(buttons[0]));
+    tab(&mut tree);
+    assert_eq!(focus_of(&tree), to_access_id(buttons[1]));
+    tree.set_focus_to(buttons[0]);
+    assert_eq!(focus_of(&tree), to_access_id(buttons[0]));
+    tree.clear_focus();
+    assert_eq!(
+        focus_of(&tree),
+        to_access_id(root),
+        "focus cleared: the root again"
+    );
+}
+
 #[test]
 fn a_real_press_outside_a_dismiss_on_outside_click_overlay_closes_it() {
     let (mut tree, root, _, menu) = overlay_scene(true, true);

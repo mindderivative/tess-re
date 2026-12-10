@@ -78,6 +78,7 @@
 //! build in this module already goes through `access_adapter::
 //! update_if_active`, which already gates on activation state.
 
+mod access_log;
 pub mod appearance;
 pub mod clipboard;
 #[cfg(target_os = "linux")]
@@ -1248,8 +1249,11 @@ where
                         ..
                     } = self;
                     if let Some(win) = windows.get_mut(&event.window_id) {
-                        win.access_adapter
-                            .update_if_active(|| build_access_update(event.window_id));
+                        win.access_adapter.update_if_active(|| {
+                            access_log::logged(event.window_id, || {
+                                build_access_update(event.window_id)
+                            })
+                        });
                     }
                 }
                 // M4 Phase 2 (§10): a real platform accessibility client
@@ -1454,8 +1458,9 @@ where
                 // a real interactive app) gets Phase 2's idle-CPU benefit.
                 let still_animating = real_still_animating || win.max_frames.is_some();
                 win.animating = still_animating;
-                win.access_adapter
-                    .update_if_active(|| build_access_update(window_id));
+                win.access_adapter.update_if_active(|| {
+                    access_log::logged(window_id, || build_access_update(window_id))
+                });
                 win.frame += 1;
                 if let Some(max) = win.max_frames
                     && win.frame >= max

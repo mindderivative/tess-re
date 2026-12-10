@@ -412,6 +412,14 @@ modifiers line is `{"mono": ..., "ev": "mods", "mods": {...}}`. The file holds w
 enable it only for a diagnosis. Layer surfaces read the keyboard through xkbcommon, not `winit`,
 and are not logged.
 
+## Accessibility update log
+
+When a screen reader does not follow the focus, set `TESS_RE_A11Y_LOG=1` before starting the app. Every accessibility
+update the engine hands to the platform (a `Window`, a `LayerWindow` or a `PopupWindow`) then prints one line on
+stderr: `A11Y_UPDATE mono=12.500 window=WindowId(..) nodes=9 focus=Button:Save moved=yes`. `focus` is the node the update
+names as focused (the root when nothing is), `moved` says it differs from that window's previous update. No line after
+a key means no update was pushed; a line without `moved=yes` means tre's focus did not move. Unset, nothing is formatted.
+
 ## Checking transparent windows on a new platform
 
 Transparency, blur-behind and click-through depend on the OS and compositor, and
