@@ -340,6 +340,88 @@ impl TerminalCell {
     }
 }
 
+/// The next revision of a terminal's cells: one counter for every `TerminalCells`, so a revision
+/// never names two different contents, whichever terminal (or copy of one) holds them.
+static NEXT_CELLS_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// The cells of a terminal's grid (`TerminalState::cells`), row-major, `cols * rows` long. Reads
+/// as a `Vec<TerminalCell>` (`Deref`). The one way to change them is `DerefMut` (or `set`), and
+/// that takes a fresh `revision`: a number no other contents of any terminal has ever had (one
+/// counter for all of them), so the damage tracker can ask "did the cells change?" by comparing
+/// two numbers rather than reading the whole grid, and no writer can leave it stale. Asking for
+/// `&mut` counts as a change even if nothing is written, which costs only a repaint. A copy
+/// (`Clone`) has the revision of what it copies, as it has the same cells.
+#[derive(Clone)]
+pub struct TerminalCells {
+    cells: Vec<TerminalCell>,
+    revision: u64,
+}
+
+impl TerminalCells {
+    pub fn new(cells: Vec<TerminalCell>) -> Self {
+        Self {
+            cells,
+            revision: Self::fresh(),
+        }
+    }
+
+    fn fresh() -> u64 {
+        NEXT_CELLS_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Replaces the cells.
+    pub fn set(&mut self, cells: Vec<TerminalCell>) {
+        self.cells = cells;
+        self.revision = Self::fresh();
+    }
+
+    /// A number that names these cells as they are: it differs from the revision of every other
+    /// contents of any terminal, and changes whenever the cells may have changed.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
+impl std::ops::Deref for TerminalCells {
+    type Target = Vec<TerminalCell>;
+
+    fn deref(&self) -> &Vec<TerminalCell> {
+        &self.cells
+    }
+}
+
+impl std::ops::DerefMut for TerminalCells {
+    fn deref_mut(&mut self) -> &mut Vec<TerminalCell> {
+        self.revision = Self::fresh();
+        &mut self.cells
+    }
+}
+
+impl From<Vec<TerminalCell>> for TerminalCells {
+    fn from(cells: Vec<TerminalCell>) -> Self {
+        Self::new(cells)
+    }
+}
+
+impl<'a> IntoIterator for &'a TerminalCells {
+    type Item = &'a TerminalCell;
+    type IntoIter = std::slice::Iter<'a, TerminalCell>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.cells.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut TerminalCells {
+    type Item = &'a mut TerminalCell;
+    type IntoIter = std::slice::IterMut<'a, TerminalCell>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.revision = TerminalCells::fresh();
+        self.cells.iter_mut()
+    }
+}
+
 /// M30 Phase 9 Step 4 (§5, §8, §10): a real, live terminal's own
 /// current cell-grid snapshot -- engine-core holds only this inert
 /// data (`cells`, row-major, `cols * rows` long, the real "already-
@@ -359,7 +441,7 @@ impl TerminalCell {
 pub struct TerminalState {
     pub cols: u16,
     pub rows: u16,
-    pub cells: Vec<TerminalCell>,
+    pub cells: TerminalCells,
     pub cursor_col: u16,
     pub cursor_row: u16,
     pub cursor_visible: bool,
@@ -505,7 +587,7 @@ impl TerminalState {
                     self.cells[usize::from(row) * usize::from(self.cols) + usize::from(col)];
             }
         }
-        self.cells = cells;
+        self.cells.set(cells);
         self.cols = cols;
         self.rows = rows;
         self.cursor_col = self.cursor_col.min(cols.saturating_sub(1));
@@ -523,7 +605,7 @@ impl TerminalState {
         Self {
             cols,
             rows,
-            cells: vec![TerminalCell::blank(); cell_count],
+            cells: TerminalCells::new(vec![TerminalCell::blank(); cell_count]),
             cursor_col: 0,
             cursor_row: 0,
             cursor_visible: true,
@@ -2829,5 +2911,78 @@ mod field_flow_tests {
             assert_eq!(value.name(), name);
         }
         assert_eq!(FieldOverflow::parse("fade"), None);
+    }
+}
+
+#[cfg(test)]
+mod terminal_cells_tests {
+    use super::*;
+
+    fn state() -> TerminalState {
+        TerminalState::new(4, 3, "Hack Nerd Font Mono", 12.0)
+    }
+
+    #[test]
+    fn terminal_cells_every_way_to_write_them_takes_a_fresh_revision() {
+        let mut state = state();
+        let mut seen = vec![state.cells.revision()];
+        let mut check = |what: &str, revision: u64| {
+            assert!(
+                !seen.contains(&revision),
+                "{what}: the revision {revision} was already used for other cells"
+            );
+            seen.push(revision);
+        };
+        state.cells[5].ch = 'x';
+        check("an index write", state.cells.revision());
+        state.cells.fill(TerminalCell::blank());
+        check("fill", state.cells.revision());
+        state.cells.iter_mut().for_each(|c| c.bold = true);
+        check("iter_mut", state.cells.revision());
+        for cell in &mut state.cells {
+            cell.dim = true;
+        }
+        check("a loop over &mut", state.cells.revision());
+        state.cells.copy_within(4.., 0);
+        check("copy_within", state.cells.revision());
+        state.cells.push(TerminalCell::blank());
+        check("push", state.cells.revision());
+        state.cells.set(vec![TerminalCell::blank(); 12]);
+        check("set", state.cells.revision());
+        state.resize_grid(5, 2);
+        check("resize_grid", state.cells.revision());
+        state.cells = TerminalCells::new(vec![TerminalCell::blank(); 10]);
+        check("a new TerminalCells", state.cells.revision());
+    }
+
+    #[test]
+    fn terminal_cells_reading_them_keeps_the_revision() {
+        let state = state();
+        let revision = state.cells.revision();
+        let _ = state.cell(1, 1);
+        let _ = state.cells.len();
+        let _ = state.cells.iter().count();
+        for _ in &state.cells {}
+        let _ = state.clone();
+        assert_eq!(state.cells.revision(), revision);
+    }
+
+    #[test]
+    fn terminal_cells_a_copy_has_the_revision_of_what_it_copies_until_either_is_written() {
+        let mut original = state();
+        let mut copy = original.clone();
+        assert_eq!(copy.cells.revision(), original.cells.revision());
+        copy.cells[0].ch = 'a';
+        assert_ne!(copy.cells.revision(), original.cells.revision());
+        let (a, b) = (copy.cells.revision(), original.cells.revision());
+        original.cells[0].ch = 'b';
+        assert_ne!(original.cells.revision(), a);
+        assert_ne!(original.cells.revision(), b);
+    }
+
+    #[test]
+    fn terminal_cells_two_terminals_never_share_a_revision() {
+        let (a, b) = (state(), state());
+        assert_ne!(a.cells.revision(), b.cells.revision());
     }
 }

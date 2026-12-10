@@ -677,14 +677,15 @@ pub struct TextCounters {
 }
 
 /// Plain event counts of what painting a terminal did, since its `TextRenderer` was made (read
-/// with [`TextRenderer::terminal_counters`]; counting costs one integer add per event). What
-/// fingerprinting a terminal hashes is the damage tracker's, in `DamageStats::terminal_cells_hashed`.
+/// with [`TextRenderer::terminal_counters`]; counting costs one integer add per event).
+/// Fingerprinting a terminal reads no cell: `TerminalCells::revision` stands for them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TerminalCounters {
-    /// Strings `draw_terminal_with` built for a run's text (one per run, blank runs included:
-    /// the string is built before the run cache or the blank test is asked).
+    /// Strings `draw_terminal_with` built for a run's text: one per run the run cache missed (a
+    /// run that is blank, or the cache holds, builds none).
     pub run_strings: u64,
-    /// Calls of `terminal_cell_effective_colors`, from the background loop and the glyph loop.
+    /// Calls of `terminal_cell_effective_colors`: one per cell whose colors differ from the
+    /// cell before it in the row, in each paint.
     pub color_lookups: u64,
 }
 
@@ -795,12 +796,13 @@ pub struct TextRenderer {
     /// about an input and again only when what shapes its text changed (`lines_stamp`); see
     /// `evict_stale_layouts`.
     line_cache: HashMap<NodeId, FieldLineBlocks>,
-    /// Perf (F4): what the damage tracker last recorded for each text input it walked, a hash of
-    /// everything but the caret's blink phase that decides the input's pixels
-    /// (`note_field_stamp`). `draw_field_clipped` copies it into `caret_paints`.
+    /// Perf (F4): what the damage tracker last recorded for each text input or terminal it
+    /// walked, a hash of everything but the caret's blink phase that decides the node's pixels
+    /// (`note_field_stamp`). `draw_field_clipped` and `draw_terminal_with` copy it into
+    /// `caret_paints`.
     field_stamps: HashMap<NodeId, u64>,
-    /// Perf (F4): where each focused input's caret was last painted, so a blink toggle can be
-    /// damaged as the caret's rect alone, without shaping (`caret_paint`).
+    /// Perf (F4): where each focused input's or terminal's caret was last painted, so a blink
+    /// toggle can be damaged as the caret's rect alone, without shaping (`caret_paint`).
     caret_paints: HashMap<NodeId, CaretPaint>,
     /// M86: the `fonts::generation()` this renderer last synced to, and
     /// how many registry blobs it has registered so far (the registry is
@@ -1276,10 +1278,11 @@ impl TextRenderer {
             .layout
     }
 
-    /// Perf (F4): the damage tracker's word on text input `id`: `stamp` hashes everything that
-    /// decides its pixels except the caret's blink phase (its content, cursor, scroll, size,
-    /// placement, focus). Called while the frame is walked, before it is painted; the paint
-    /// stores it with the caret's rect.
+    /// Perf (F4): the damage tracker's word on text input or terminal `id`: `stamp` hashes
+    /// everything that decides its pixels except the caret's blink phase (for an input its
+    /// content, cursor, scroll, size, placement, focus; for a terminal its cells' revision, its
+    /// cursor, appearance, size, focus). Called while the frame is walked, before it is painted;
+    /// the paint stores it with the caret's rect.
     pub(crate) fn note_field_stamp(&mut self, id: NodeId, stamp: u64) {
         self.field_stamps.insert(id, stamp);
     }
@@ -1349,19 +1352,16 @@ impl TextRenderer {
     /// `shaped_layout` establishes, applied to a compound `(NodeId,
     /// row, col)` key since one terminal `NodeId` covers many
     /// independently-cacheable runs rather than one `Layout` per node.
-    /// Compares the cached key's own fields against the *borrowed*
-    /// new inputs before ever allocating an owned `TerminalRunKey` --
-    /// deliberately not `shaped_layout`'s own pattern (M66, tracked
-    /// separately, is the real fix for that one), written this way
-    /// from the start since this is new code, not a change to
-    /// already-shipped behavior.
+    /// Perf: the run is passed as its cells and compared with the cached text character by
+    /// character, so asking costs nothing to allocate: the run's `String` is built, and counted
+    /// (`TerminalCounters::run_strings`), only for a run that has to be shaped.
     #[allow(clippy::too_many_arguments)]
     fn shaped_terminal_run(
         &mut self,
         node_id: NodeId,
         row: u16,
         col: u16,
-        content: &str,
+        run: &[TerminalCell],
         font_family: &str,
         font_weight: f32,
         font_size: f32,
@@ -1371,14 +1371,20 @@ impl TextRenderer {
             .terminal_run_cache
             .get(&cache_key)
             .is_none_or(|cached| {
-                cached.key.content != content
+                !cached
+                    .key
+                    .content
+                    .chars()
+                    .eq(run.iter().map(|cell| cell.ch))
                     || cached.key.font_family != font_family
                     || cached.key.font_weight != font_weight
                     || cached.key.font_size != font_size
             });
         if stale {
+            let content: String = run.iter().map(|cell| cell.ch).collect();
+            self.terminal_counters.run_strings += 1;
             let layout = self.build_field_layout(
-                content,
+                &content,
                 font_family,
                 font_weight,
                 font_size,
@@ -1391,7 +1397,7 @@ impl TextRenderer {
                 cache_key,
                 CachedTerminalRun {
                     key: TerminalRunKey {
-                        content: content.to_string(),
+                        content,
                         font_family: font_family.to_string(),
                         font_weight,
                         font_size,
@@ -3322,15 +3328,34 @@ impl TextRenderer {
             _ => None,
         };
 
-        // Counted here, added to the renderer's at the end (the loops below borrow it).
-        let color_lookups = std::cell::Cell::new(0u64);
-        let mut run_strings = 0u64;
-        let effective = |cell: &TerminalCell| {
-            color_lookups.set(color_lookups.get() + 1);
-            terminal_cell_effective_colors(cell, palette)
-        };
+        // Counted here, added to the renderer's at the end.
+        let mut color_lookups = 0u64;
+        // Each cell's effective (ink, background) colors for the row being painted, resolved
+        // once and read by the background loop and the glyph loop alike.
+        let mut resolved: Vec<(Color, Color)> = Vec::with_capacity(usize::from(state.cols));
 
         for row in 0..state.rows {
+            let row_start = usize::from(row) * usize::from(state.cols);
+            let cells = &state.cells[row_start..row_start + usize::from(state.cols)];
+            resolved.clear();
+            // The colors are a function of the cell's colors and `inverse` alone, so a cell
+            // alike a neighbor in those takes its colors (the common case: a row of one style).
+            let mut previous: Option<(&TerminalCell, (Color, Color))> = None;
+            for cell in cells {
+                let colors = match previous {
+                    Some((p, colors))
+                        if p.fg == cell.fg && p.bg == cell.bg && p.inverse == cell.inverse =>
+                    {
+                        colors
+                    }
+                    _ => {
+                        color_lookups += 1;
+                        terminal_cell_effective_colors(cell, palette)
+                    }
+                };
+                previous = Some((cell, colors));
+                resolved.push(colors);
+            }
             // Real background runs: a contiguous span of cells sharing
             // one real *effective* bg color, painted as one rect --
             // `TRANSPARENT` (`TerminalCell::blank`'s own real default)
@@ -3341,9 +3366,9 @@ impl TextRenderer {
             // colors`'s own doc comment.
             let mut col = 0u16;
             while col < state.cols {
-                let bg = effective(state.cell(row, col)).1;
+                let bg = resolved[usize::from(col)].1;
                 let mut end = col + 1;
-                while end < state.cols && effective(state.cell(row, end)).1 == bg {
+                while end < state.cols && resolved[usize::from(end)].1 == bg {
                     end += 1;
                 }
                 if bg != Color::TRANSPARENT {
@@ -3423,7 +3448,7 @@ impl TextRenderer {
                 {
                     return foreground;
                 }
-                let fg = effective(cell).0;
+                let fg = resolved[usize::from(col)].0;
                 if cell.dim {
                     crate::with_opacity(fg, f64::from(state.dim_opacity))
                 } else {
@@ -3447,15 +3472,16 @@ impl TextRenderer {
                     }
                     end += 1;
                 }
-                let run: String = (col..end).map(|c| state.cell(row, c).ch).collect();
-                run_strings += 1;
-                if fg != Color::TRANSPARENT && !run.trim().is_empty() {
+                // The run's cells, not a string: the run cache is asked with them, and builds
+                // the text only for a run it has to shape.
+                let run = &cells[usize::from(col)..usize::from(end)];
+                if fg != Color::TRANSPARENT && run.iter().any(|c| !c.ch.is_whitespace()) {
                     let font_weight = if bold { state.bold_weight } else { 400.0 };
                     let layout = self.shaped_terminal_run(
                         node_id,
                         row,
                         col,
-                        &run,
+                        run,
                         &state.font_family,
                         font_weight,
                         state.font_size,
@@ -3538,8 +3564,7 @@ impl TextRenderer {
                 col = end;
             }
         }
-        self.terminal_counters.run_strings += run_strings;
-        self.terminal_counters.color_lookups += color_lookups.get();
+        self.terminal_counters.color_lookups += color_lookups;
 
         // The real cursor, painted last (on top of every real cell) -- only while this terminal
         // is the `Tree`'s own real, live focused node, the identical real `show_caret` gate
@@ -3547,7 +3572,7 @@ impl TextRenderer {
         // terminal's (`caret_shape`, `caret_width`, `caret_blink`), and a terminal without focus
         // draws it as an outline when `caret_unfocused` says so.
         let outline = !show_caret && state.caret_unfocused == engine_core::UnfocusedCursor::Outline;
-        if ((show_caret && state.caret_on) || outline)
+        if (show_caret || outline)
             && state.cursor_visible
             && state.cursor_row < state.rows
             && state.cursor_col < state.cols
@@ -3569,21 +3594,30 @@ impl TextRenderer {
                     y0 + cell_height,
                 ),
             };
-            scene.set_paint(palette.cursor);
-            if outline && state.caret_shape == engine_core::CaretShape::Block {
-                // A one-pixel frame: four rectangles round the box's edge.
-                let t = 1.0_f64.min(rect.width() / 2.0).min(rect.height() / 2.0);
-                for edge in [
-                    Rect::new(rect.x0, rect.y0, rect.x1, rect.y0 + t),
-                    Rect::new(rect.x0, rect.y1 - t, rect.x1, rect.y1),
-                    Rect::new(rect.x0, rect.y0 + t, rect.x0 + t, rect.y1 - t),
-                    Rect::new(rect.x1 - t, rect.y0 + t, rect.x1, rect.y1 - t),
-                ] {
-                    scene.fill_path(&edge.to_path(0.1));
+            // Perf: kept in either phase of the blink (and for the outline), so a toggle can be
+            // damaged as this rect alone: see `caret_paint`.
+            let stamp = self.field_stamps.get(&node_id).copied();
+            self.caret_paints
+                .insert(node_id, CaretPaint { stamp, rect });
+            if (show_caret && state.caret_on) || outline {
+                scene.set_paint(palette.cursor);
+                if outline && state.caret_shape == engine_core::CaretShape::Block {
+                    // A one-pixel frame: four rectangles round the box's edge.
+                    let t = 1.0_f64.min(rect.width() / 2.0).min(rect.height() / 2.0);
+                    for edge in [
+                        Rect::new(rect.x0, rect.y0, rect.x1, rect.y0 + t),
+                        Rect::new(rect.x0, rect.y1 - t, rect.x1, rect.y1),
+                        Rect::new(rect.x0, rect.y0 + t, rect.x0 + t, rect.y1 - t),
+                        Rect::new(rect.x1 - t, rect.y0 + t, rect.x1, rect.y1 - t),
+                    ] {
+                        scene.fill_path(&edge.to_path(0.1));
+                    }
+                } else {
+                    scene.fill_path(&rect.to_path(0.1));
                 }
-            } else {
-                scene.fill_path(&rect.to_path(0.1));
             }
+        } else {
+            self.caret_paints.remove(&node_id);
         }
     }
 
@@ -5923,6 +5957,208 @@ mod tests {
                 "c",
                 "row 1's own cached run must reflect the real, changed content"
             );
+        });
+    }
+
+    // --- Perf (F10): the run cache is asked without a String, each cell's colors are resolved
+    // once, and the cursor's rect is kept in both phases of its blink. ----------------------
+
+    #[test]
+    fn terminal_run_strings_are_built_only_for_the_runs_the_cache_missed() {
+        pollster::block_on(async {
+            let frame_renderer = frame_renderer_for_test().await;
+            let mut renderer = TextRenderer::new();
+            let mut scene = Scene::new(100, 100);
+            let mut tree = Tree::new();
+            let white = Color::from_rgba8(255, 255, 255, 255);
+
+            let mut state = TerminalState::new(10, 3, MONOSPACE_FONT_FAMILY, 16.0);
+            set_cell(&mut state, 0, 0, 'h', white);
+            set_cell(&mut state, 0, 1, 'i', white);
+            set_cell(&mut state, 2, 4, 'x', white);
+            let id = terminal_node(&mut tree, state.clone());
+            let mut paint = |renderer: &mut TextRenderer, state: &TerminalState| {
+                renderer.draw_terminal(
+                    &mut scene,
+                    &mut frame_renderer.resources_mut(),
+                    state,
+                    placement(),
+                    false,
+                    id,
+                );
+                renderer.terminal_counters()
+            };
+
+            // Two runs to shape ("hi" and "x"); the blank ones build no string at all.
+            assert_eq!(paint(&mut renderer, &state).run_strings, 2);
+            // Repainted unchanged: every run is a cache hit, and nothing is built.
+            assert_eq!(paint(&mut renderer, &state).run_strings, 2);
+            assert_eq!(paint(&mut renderer, &state).run_strings, 2);
+            // One run's text changes: one string, for it alone.
+            set_cell(&mut state, 2, 4, 'y', white);
+            assert_eq!(paint(&mut renderer, &state).run_strings, 3);
+            assert_eq!(paint(&mut renderer, &state).run_strings, 3);
+            // A bold cell splits its run in two (the weight is part of what is shaped): two
+            // strings, and the run of the other row is still a hit.
+            state.cells[0].bold = true;
+            assert_eq!(paint(&mut renderer, &state).run_strings, 5);
+            assert_eq!(paint(&mut renderer, &state).run_strings, 5);
+        });
+    }
+
+    #[test]
+    fn terminal_a_cached_run_is_compared_with_the_cells_exactly() {
+        pollster::block_on(async {
+            let frame_renderer = frame_renderer_for_test().await;
+            let mut renderer = TextRenderer::new();
+            let mut scene = Scene::new(100, 100);
+            let mut tree = Tree::new();
+            let white = Color::from_rgba8(255, 255, 255, 255);
+
+            // The same prefix and length with a different last character, a different length
+            // with the same prefix, and the same text again.
+            let mut state = TerminalState::new(10, 1, MONOSPACE_FONT_FAMILY, 16.0);
+            for (col, ch) in "abc".chars().enumerate() {
+                set_cell(&mut state, 0, col as u16, ch, white);
+            }
+            let id = terminal_node(&mut tree, state.clone());
+            let mut shaped = |renderer: &mut TextRenderer, state: &TerminalState| {
+                renderer.draw_terminal(
+                    &mut scene,
+                    &mut frame_renderer.resources_mut(),
+                    state,
+                    placement(),
+                    false,
+                    id,
+                );
+                renderer.terminal_counters().run_strings
+            };
+            assert_eq!(shaped(&mut renderer, &state), 1);
+            set_cell(&mut state, 0, 2, 'd', white);
+            assert_eq!(shaped(&mut renderer, &state), 2, "abd is not abc");
+            set_cell(&mut state, 0, 2, ' ', white);
+            assert_eq!(shaped(&mut renderer, &state), 3, "'ab ' is not abd");
+            set_cell(&mut state, 0, 2, 'd', white);
+            set_cell(&mut state, 0, 3, 'e', white);
+            assert_eq!(shaped(&mut renderer, &state), 4, "abde is not 'ab '");
+            assert_eq!(shaped(&mut renderer, &state), 4);
+            assert_eq!(
+                renderer
+                    .terminal_run_cache
+                    .get(&(id, 0, 0))
+                    .map(|run| run.key.content.as_str()),
+                Some("abde")
+            );
+        });
+    }
+
+    #[test]
+    fn terminal_colors_are_resolved_once_per_change_of_style_along_a_row() {
+        pollster::block_on(async {
+            let frame_renderer = frame_renderer_for_test().await;
+            let mut renderer = TextRenderer::new();
+            let mut scene = Scene::new(100, 100);
+            let mut tree = Tree::new();
+            let white = Color::from_rgba8(255, 255, 255, 255);
+
+            let mut state = TerminalState::new(10, 3, MONOSPACE_FONT_FAMILY, 16.0);
+            // Row 0: two white cells, then default ones: two styles. Row 1: all default: one.
+            // Row 2: default, one white cell, default: three.
+            set_cell(&mut state, 0, 0, 'h', white);
+            set_cell(&mut state, 0, 1, 'i', white);
+            set_cell(&mut state, 2, 4, 'x', white);
+            let id = terminal_node(&mut tree, state.clone());
+            renderer.draw_terminal(
+                &mut scene,
+                &mut frame_renderer.resources_mut(),
+                &state,
+                placement(),
+                false,
+                id,
+            );
+            assert_eq!(renderer.terminal_counters().color_lookups, 2 + 1 + 3);
+
+            // Each paint resolves again (the palette may have changed): the same count.
+            renderer.draw_terminal(
+                &mut scene,
+                &mut frame_renderer.resources_mut(),
+                &state,
+                placement(),
+                false,
+                id,
+            );
+            assert_eq!(renderer.terminal_counters().color_lookups, 2 * (2 + 1 + 3));
+        });
+    }
+
+    #[test]
+    fn terminal_the_cursors_rect_is_kept_in_both_phases_for_every_shape_and_only_where_drawn() {
+        pollster::block_on(async {
+            let frame_renderer = frame_renderer_for_test().await;
+            let mut renderer = TextRenderer::new();
+            let mut scene = Scene::new(100, 100);
+            let mut tree = Tree::new();
+
+            let mut state = TerminalState::new(10, 3, MONOSPACE_FONT_FAMILY, 16.0);
+            state.cursor_row = 1;
+            state.cursor_col = 4;
+            state.caret_width = 3.0;
+            let id = terminal_node(&mut tree, state.clone());
+            let (cw, ch) = renderer.monospace_cell_size(MONOSPACE_FONT_FAMILY, 16.0);
+            let (cw, ch) = (f64::from(cw), f64::from(ch));
+            let (x0, y0) = (4.0 * cw, ch);
+            let cell = Rect::new(x0, y0, x0 + cw, y0 + ch);
+            let stamp = 11;
+            let mut kept = |renderer: &mut TextRenderer, state: &TerminalState, focused: bool| {
+                renderer.note_field_stamp(id, stamp);
+                renderer.draw_terminal(
+                    &mut scene,
+                    &mut frame_renderer.resources_mut(),
+                    state,
+                    placement(),
+                    focused,
+                    id,
+                );
+                let rect = renderer.caret_paint(id, stamp);
+                assert_eq!(renderer.caret_paint(id, stamp + 1), None, "another state");
+                rect
+            };
+
+            for (shape, expected) in [
+                (engine_core::CaretShape::Block, cell),
+                (
+                    engine_core::CaretShape::Bar,
+                    Rect::new(x0, y0, x0 + 3.0_f64.min(cw), y0 + ch),
+                ),
+                (
+                    engine_core::CaretShape::Underline,
+                    Rect::new(x0, y0 + ch - 3.0_f64.min(ch), x0 + cw, y0 + ch),
+                ),
+            ] {
+                state.caret_shape = shape;
+                for on in [true, false, true] {
+                    state.caret_on = on;
+                    assert_eq!(
+                        kept(&mut renderer, &state, true),
+                        Some(expected),
+                        "{shape:?}, caret_on {on}"
+                    );
+                }
+            }
+
+            // Without focus the cursor is hidden (nothing kept) or an outline of its box.
+            state.caret_shape = engine_core::CaretShape::Block;
+            state.caret_unfocused = engine_core::UnfocusedCursor::Hidden;
+            assert_eq!(kept(&mut renderer, &state, false), None);
+            state.caret_unfocused = engine_core::UnfocusedCursor::Outline;
+            assert_eq!(kept(&mut renderer, &state, false), Some(cell));
+
+            // Not drawn at all: hidden by the program, or outside the grid.
+            state.cursor_visible = false;
+            assert_eq!(kept(&mut renderer, &state, true), None);
+            state.cursor_visible = true;
+            state.cursor_col = 10;
+            assert_eq!(kept(&mut renderer, &state, true), None);
         });
     }
 

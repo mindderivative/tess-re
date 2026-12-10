@@ -1464,6 +1464,18 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- |
 | `fn blank() -> Self` | Returns an empty cell: a space with a transparent background. |
 
+### TerminalCells { #terminalcells }
+
+*struct.* The cells of a terminal's grid (`TerminalState::cells`), row-major, `cols * rows` long.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Deref`](https://doc.rust-lang.org/std/ops/trait.Deref.html) to `Vec<TerminalCell>`, [`DerefMut`](https://doc.rust-lang.org/std/ops/trait.DerefMut.html), [`From<Vec<TerminalCell>>`](https://doc.rust-lang.org/std/convert/trait.From.html), `IntoIterator`
+
+| Method | Description |
+| --- | --- |
+| `fn new(cells: Vec<TerminalCell>) -> Self` |  |
+| `fn revision(&self) -> u64` | A number that names these cells as they are: it differs from the revision of every other contents of any terminal, and changes whenever the cells… |
+| `fn set(&mut self, cells: Vec<TerminalCell>)` | Replaces the cells. |
+
 ### TerminalPalette { #terminalpalette }
 
 *struct.* Every color a terminal paints: ANSI colors, defaults, cursor and selection.
@@ -1492,7 +1504,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- | --- |
 | `cols` | `u16` | The grid width in columns. |
 | `rows` | `u16` | The grid height in rows. |
-| `cells` | `Vec<TerminalCell>` | The cells in row-major order, columns times rows long. |
+| `cells` | `TerminalCells` | The cells in row-major order, columns times rows long. |
 | `cursor_col` | `u16` | The cursor's column. |
 | `cursor_row` | `u16` | The cursor's row. |
 | `cursor_visible` | `bool` | Whether the cursor is drawn. |
@@ -3257,7 +3269,6 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `full_walks` | `u64` | Walks of the whole tree (the first frame, a changed layout epoch, any bail). |
 | `incremental_walks` | `u64` | Walks that finished by visiting only the changed nodes and what leads to them. |
 | `nodes_fingerprinted` | `u64` | Nodes whose pixels were hashed (`record_hasher`), in full walks and in incremental ones, a bailed incremental walk's work included. |
-| `terminal_cells_hashed` | `u64` | Cells of terminals hashed (`terminal_fingerprint` hashes every cell of a terminal each time the terminal is fingerprinted: its whole grid, whether… |
 
 ### DamageTracker { #damagetracker }
 
@@ -3550,8 +3561,8 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `run_strings` | `u64` | Strings `draw_terminal_with` built for a run's text (one per run, blank runs included: the string is built before the run cache or the blank test is… |
-| `color_lookups` | `u64` | Calls of `terminal_cell_effective_colors`, from the background loop and the glyph loop. |
+| `run_strings` | `u64` | Strings `draw_terminal_with` built for a run's text: one per run the run cache missed (a run that is blank, or the cache holds, builds none). |
+| `color_lookups` | `u64` | Calls of `terminal_cell_effective_colors`: one per cell whose colors differ from the cell before it in the row, in each paint. |
 
 ### TextCounters { #textcounters }
 

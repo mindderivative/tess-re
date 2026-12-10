@@ -362,7 +362,11 @@ impl TerminalSession {
         {
             state.cols = cols;
             state.rows = rows;
-            state.cells = cells;
+            // An unchanged screen keeps its revision (a cursor move or a blink alone is no
+            // change to the cells, and the damage tracker reads the revision).
+            if state.cells.as_slice() != cells.as_slice() {
+                state.cells.set(cells);
+            }
             state.cursor_col = cursor_col;
             state.cursor_row = cursor_row;
             state.cursor_visible = cursor_visible;
