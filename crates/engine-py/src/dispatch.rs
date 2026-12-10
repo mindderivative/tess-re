@@ -1460,10 +1460,21 @@ fn with_clipboard<R>(f: impl FnOnce(&mut arboard::Clipboard) -> R) -> Option<R> 
     })
 }
 
-/// M100: the OS clipboard's text, or `None` when it holds none or can't
-/// be reached (some headless environments have no clipboard service --
-/// logged, never raised). `Window.read_clipboard` and every paste use it.
+/// M100: the clipboard's text, or `None` when it holds none or can't be
+/// reached (some headless environments have no clipboard service -- logged,
+/// never raised). `Window.read_clipboard` and every paste use it: the
+/// data-control host when the app has one (`clipboard.rs`), else `arboard`.
 pub(crate) fn read_clipboard() -> Option<String> {
+    let host = crate::clipboard::text_host();
+    crate::clipboard::text_read(
+        host.as_deref()
+            .map(|h| h as &dyn crate::clipboard::Selection),
+        arboard_read,
+    )
+}
+
+/// `read_clipboard` through `arboard`, the fallback.
+fn arboard_read() -> Option<String> {
     match with_clipboard(|cb| cb.get_text())? {
         Ok(text) => Some(text),
         Err(arboard::Error::ContentNotAvailable) => None,

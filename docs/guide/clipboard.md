@@ -6,8 +6,15 @@ or an overlay can use it. It talks to the compositor's data-control protocol (`e
 KWin has, else `zwlr_data_control_v1`, which sway has) on a connection of its own. Only the first seat is
 used.
 
-`Window.read_clipboard()` and `write_clipboard(text)` are unchanged: text only, through the older path (see
-[Events and input](events-and-input.md#clipboard)). Use `app.clipboard` for anything else.
+`Window.read_clipboard()` and `write_clipboard(text)` keep their signatures and results: text only (see
+[Events and input](events-and-input.md#clipboard)). Where the app's `app.clipboard` connection works
+(`supported()` is not `None`), they and the copy, cut and paste of text inputs use it too, so one app has one
+clipboard connection and a text it wrote reads back at once; where it does not (X11, no data-control
+protocol), they use the older path (`arboard`) as before. A text write offers `text/plain;charset=utf-8` and
+`text/plain`, never the password hint, so it counts for 64 MiB in all (about 32 MiB of text). A read takes the
+first of `text/plain;charset=utf-8`, `text/plain`, `UTF8_STRING` on offer, and gives `None` for anything
+else, for text that is not UTF-8, and for more than 64 MiB. The connection is the newest live `App`'s. Use
+`app.clipboard` for anything else.
 
 ```python
 from tess_re import App
