@@ -1562,6 +1562,8 @@ impl TextRenderer {
             .options
             .selection_foreground
             .filter(|_| !selected_rects.is_empty());
+        let selection_index =
+            build_selection_index(&selected_rects, selection_foreground.is_some());
         // What a run with no color of its own is painted with: the gradient
         // across the text, or the node's color.
         let base = gradient.map(|gradient| {
@@ -1621,8 +1623,7 @@ impl TextRenderer {
                     // `selection_foreground`.
                     Some(foreground) => {
                         let (selected, rest): (Vec<_>, Vec<_>) = glyphs.partition(|g| {
-                            glyph_selected(
-                                &selected_rects,
+                            selection_index.glyph_selected(
                                 line_index,
                                 g.x,
                                 g.advance,
@@ -2474,6 +2475,8 @@ impl TextRenderer {
         let selection_foreground = state
             .selection_foreground
             .filter(|_| !selected_rects.is_empty());
+        let selection_index =
+            build_selection_index(&selected_rects, selection_foreground.is_some());
 
         for (line_index, line) in layout.lines().enumerate() {
             let metrics = line.metrics();
@@ -2520,8 +2523,7 @@ impl TextRenderer {
                     emitted += 1;
                     let color = match selection_foreground {
                         Some(foreground)
-                            if glyph_selected(
-                                &selected_rects,
+                            if selection_index.glyph_selected(
                                 line_index,
                                 g.x,
                                 g.advance,
@@ -4608,11 +4610,78 @@ fn selection_rects(layout: &parley::Layout<[u8; 4]>, selection: &Selection) -> V
         .collect()
 }
 
-/// 0.6.12 (P8): whether a glyph at `x` (layout coordinates, `advance` wide) on line `line` is
-/// inside one of `rects`: the glyph's middle is the test, so a ligature or a glyph the
-/// highlight's edge cuts goes with the side most of it is on.
-/// `tests` counts the rectangles looked at (`TextCounters::selection_rect_tests`).
-fn glyph_selected(
+/// 0.6.12 (P8): the selection's rectangles grouped by the layout line they lie on, built once a
+/// paint so that the per-glyph check looks at its own line's rectangles (one, or a few for
+/// bidirectional text) and not at all of them. The rectangles of a line keep their order;
+/// rectangles of lines with no glyphs, and any order of lines in the input, are fine.
+#[derive(Default)]
+struct SelectionIndex {
+    /// `starts[line]..starts[line + 1]` is the range of `rects` that lie on `line`. Empty for no
+    /// rectangles.
+    starts: Vec<usize>,
+    rects: Vec<Rect>,
+}
+
+impl SelectionIndex {
+    /// A counting sort of `rects` by line: two passes, no comparison.
+    fn new(rects: &[(usize, Rect)]) -> Self {
+        let Some(last) = rects.iter().map(|(line, _)| *line).max() else {
+            return Self::default();
+        };
+        let mut starts = vec![0usize; last + 2];
+        for (line, _) in rects {
+            starts[line + 1] += 1;
+        }
+        for line in 0..=last {
+            starts[line + 1] += starts[line];
+        }
+        let mut next = starts.clone();
+        let mut sorted = vec![Rect::ZERO; rects.len()];
+        for (line, rect) in rects {
+            sorted[next[*line]] = *rect;
+            next[*line] += 1;
+        }
+        Self {
+            starts,
+            rects: sorted,
+        }
+    }
+
+    /// The rectangles on `line`.
+    fn on_line(&self, line: usize) -> &[Rect] {
+        match (self.starts.get(line), self.starts.get(line + 1)) {
+            (Some(&from), Some(&to)) => &self.rects[from..to],
+            _ => &[],
+        }
+    }
+
+    /// Whether a glyph at `x` (layout coordinates, `advance` wide) on line `line` is inside one
+    /// of the selection's rectangles: the glyph's middle is the test, so a ligature or a glyph
+    /// the highlight's edge cuts goes with the side most of it is on.
+    /// `tests` counts the rectangles looked at (`TextCounters::selection_rect_tests`): only
+    /// those of the glyph's own line, up to the one that holds it.
+    fn glyph_selected(&self, line: usize, x: f32, advance: f32, tests: &mut u64) -> bool {
+        let middle = f64::from(x + advance / 2.0);
+        self.on_line(line).iter().any(|r| {
+            *tests += 1;
+            (r.x0..r.x1).contains(&middle)
+        })
+    }
+}
+
+/// The index `selection_foreground` needs: built only when the glyphs are going to be asked.
+fn build_selection_index(rects: &[(usize, Rect)], needed: bool) -> SelectionIndex {
+    if needed {
+        SelectionIndex::new(rects)
+    } else {
+        SelectionIndex::default()
+    }
+}
+
+/// What `SelectionIndex::glyph_selected` replaced: every rectangle scanned for every glyph.
+/// Kept as the reference the tests compare the index against.
+#[cfg(test)]
+fn glyph_selected_linear(
     rects: &[(usize, Rect)],
     line: usize,
     x: f32,
@@ -4656,6 +4725,88 @@ fn report_glyph_errors<E: std::fmt::Debug>(result: Result<(), E>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A small deterministic generator (xorshift), so the tests need no extra dependency.
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self, bound: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % bound
+        }
+    }
+
+    /// The indexed lookup answers exactly as the linear scan it replaced, on random rectangle
+    /// sets (several per line, split ones as bidirectional text makes, lines with no glyphs,
+    /// unsorted lines, empty and zero-width ones) and random glyph queries, edges included.
+    #[test]
+    fn selection_index_matches_the_linear_scan() {
+        let mut rng = Lcg(0x9E37_79B9_7F4A_7C15);
+        for _ in 0..300 {
+            let count = rng.next(31) as usize;
+            let rects: Vec<(usize, Rect)> = (0..count)
+                .map(|_| {
+                    let line = rng.next(20) as usize;
+                    let x0 = rng.next(400) as f64 / 2.0;
+                    let width = rng.next(120) as f64 / 2.0;
+                    (line, Rect::new(x0, 0.0, x0 + width, 10.0))
+                })
+                .collect();
+            let index = SelectionIndex::new(&rects);
+            for _ in 0..400 {
+                // Lines past the last rectangle's, too.
+                let line = rng.next(26) as usize;
+                let x = rng.next(560) as f32 / 2.0 - 10.0;
+                let advance = rng.next(40) as f32 / 2.0;
+                let (mut indexed_tests, mut linear_tests) = (0, 0);
+                let indexed = index.glyph_selected(line, x, advance, &mut indexed_tests);
+                let linear = glyph_selected_linear(&rects, line, x, advance, &mut linear_tests);
+                assert_eq!(indexed, linear, "line {line} x {x} advance {advance}");
+                let on_line = rects.iter().filter(|(l, _)| *l == line).count() as u64;
+                assert!(indexed_tests <= on_line, "looked at more than its line's");
+            }
+        }
+    }
+
+    /// The edges of the predicate are the old ones: a glyph whose middle is a rectangle's left
+    /// edge is in it, one whose middle is its right edge is not; no selection selects nothing.
+    #[test]
+    fn selection_index_edges_and_empty() {
+        let rects = vec![
+            (2, Rect::new(10.0, 0.0, 20.0, 10.0)),
+            (2, Rect::new(30.0, 0.0, 40.0, 10.0)),
+        ];
+        let index = SelectionIndex::new(&rects);
+        let mut tests = 0;
+        assert!(index.glyph_selected(2, 6.0, 8.0, &mut tests)); // middle 10: left edge
+        assert!(!index.glyph_selected(2, 16.0, 8.0, &mut tests)); // middle 20: right edge
+        assert!(index.glyph_selected(2, 31.0, 2.0, &mut tests)); // second rect of the line
+        assert!(!index.glyph_selected(1, 15.0, 0.0, &mut tests)); // a line with no rectangles
+        assert!(!index.glyph_selected(9, 15.0, 0.0, &mut tests)); // past the last line
+        let none = SelectionIndex::new(&[]);
+        assert!(!none.glyph_selected(0, 1.0, 1.0, &mut tests));
+        assert!(!SelectionIndex::default().glyph_selected(0, 1.0, 1.0, &mut tests));
+    }
+
+    /// With one rectangle a line (select all), a glyph costs one test, not one per line before
+    /// it: 200 lines of 5 glyphs each is 1,000 tests, where the scan made 100,500.
+    #[test]
+    fn selection_index_tests_one_rect_per_glyph() {
+        let rects: Vec<(usize, Rect)> = (0..200)
+            .map(|line| (line, Rect::new(0.0, 0.0, 100.0, 10.0)))
+            .collect();
+        let index = SelectionIndex::new(&rects);
+        let (mut indexed, mut linear) = (0u64, 0u64);
+        for line in 0..200 {
+            for glyph in 0..5 {
+                let x = glyph as f32 * 10.0;
+                assert!(index.glyph_selected(line, x, 10.0, &mut indexed));
+                assert!(glyph_selected_linear(&rects, line, x, 10.0, &mut linear));
+            }
+        }
+        assert_eq!(indexed, 1_000);
+        assert_eq!(linear, 100_500);
+    }
 
     const WHITESPACE: Glyphs = Glyphs {
         whitespace: true,
