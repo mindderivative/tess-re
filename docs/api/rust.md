@@ -3257,6 +3257,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `full_walks` | `u64` | Walks of the whole tree (the first frame, a changed layout epoch, any bail). |
 | `incremental_walks` | `u64` | Walks that finished by visiting only the changed nodes and what leads to them. |
 | `nodes_fingerprinted` | `u64` | Nodes whose pixels were hashed (`record_hasher`), in full walks and in incremental ones, a bailed incremental walk's work included. |
+| `terminal_cells_hashed` | `u64` | Cells of terminals hashed (`terminal_fingerprint` hashes every cell of a terminal each time the terminal is fingerprinted: its whole grid, whether… |
 
 ### DamageTracker { #damagetracker }
 
@@ -3541,6 +3542,17 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `height` | `u32` |  |
 | `rgba` | `Vec<u8>` |  |
 
+### TerminalCounters { #terminalcounters }
+
+*struct.* Plain event counts of what painting a terminal did, since its `TextRenderer` was made (read with `TextRenderer::terminal_counters`; counting costs…
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `run_strings` | `u64` | Strings `draw_terminal_with` built for a run's text (one per run, blank runs included: the string is built before the run cache or the blank test is… |
+| `color_lookups` | `u64` | Calls of `terminal_cell_effective_colors`, from the background loop and the glyph loop. |
+
 ### TextCounters { #textcounters }
 
 *struct.* Plain event counts of a `TextRenderer`, since it was made: how much text work it did.
@@ -3560,6 +3572,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `measure_calls` | `u64` | Calls of `TextRenderer::measure` (a fit-content text node's size). |
 | `measure_shapes` | `u64` | Layouts `measure` shaped: the calls its memo had no answer for. |
 | `measure_hits` | `u64` | Calls `measure` answered from its memo, without shaping: `measure_calls` is `measure_shapes` plus this. |
+| `selection_rect_tests` | `u64` | Rectangles the per-glyph selected check (`glyph_selected`) looked at, when a text or an input has `selection_foreground` set and some of it is… |
 
 ### TextPlacement { #textplacement }
 
@@ -3614,6 +3627,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn set_glyph_cache(&mut self, on: bool)` | Draws glyphs from a cache of rendered glyph images (the renderer's glyph atlas) instead of drawing every glyph's outline every frame. |
 | `fn share_field_memo(&mut self, memo: &SharedFieldMemo)` | Makes this renderer keep its field layouts (see `field_layout`) in `memo`, which other renderers may share: a layout one made (for a click, a caret… |
 | `fn sync_registered_fonts(&mut self) -> bool` | Registers any fonts added to the process-global registry (`fonts::register_font`) since this renderer last synced. |
+| `fn terminal_counters(&self) -> TerminalCounters` | What painting terminals did so far (see `TerminalCounters`). |
 | `fn terminal_hit_cell(&mut self, state: &TerminalState, point: Point) -> (u16, u16)` | Returns the terminal column and row that a local point falls on. |
 | `fn text_offset_under(&mut self, node_id: NodeId, state: &TextState, at: TextPlacement, point: Point) -> Option<usize>` | The byte offset of the character *under* `point` (a local point in the node), or `None` when the point is past the text. |
 | `fn text_range_at(&mut self, node_id: NodeId, state: &TextState, at: TextPlacement, point: Point, line: bool) -> (usize, usize)` | The bytes of the word (`lines == false`) or the visual line (`lines == true`) at `point`, for a double or triple click. |
