@@ -12,7 +12,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use engine_core::{
     NodeId, NodeKind, ResolvedPalette, TerminalCell, TerminalState, TextAlign, TextFieldState,
@@ -81,9 +81,11 @@ struct LayoutCacheKey {
     options: TextOptions,
 }
 
-/// How many layouts `TextRenderer::field_layout` keeps: a few text inputs on screen, one of them
-/// being dragged in, do not push each other out.
-const FIELD_LAYOUT_MEMO: usize = 8;
+/// How many layouts `TextRenderer::field_layout` keeps: the text inputs of a screen (the paint of
+/// each asks for its layout every frame, so a screen with more inputs than this would shape them
+/// all again each frame), one of them being dragged in, do not push each other out. The bytes
+/// (`FIELD_LAYOUT_MEMO_BYTES`) bound the memory.
+const FIELD_LAYOUT_MEMO: usize = 64;
 
 /// The most memory `TextRenderer::field_layout` keeps, by `field_layout_bytes`' estimate. A layout
 /// whose estimate alone is over it is not kept.
@@ -98,11 +100,15 @@ fn field_layout_bytes(content_len: usize, spans: usize) -> usize {
 
 /// One layout `TextRenderer::field_layout` shaped, with every input `build_field_layout` was given
 /// (the whole key: equal inputs give an equal layout, for the fonts the renderer has) and the
-/// font registry's generation it was shaped under (the families text falls back to are read from
-/// the registry); registering a font also clears the memo, in `sync_registered_fonts`, like every
-/// other shaping cache here.
+/// font set it was shaped under: the registry generation the renderer had synced to (the families
+/// text falls back to are read from the registry) and a tag of the renderer's own collection
+/// (its bundled faces and whether it reads the system's fonts). Registering a font also drops the
+/// memo's older entries, in `sync_registered_fonts`, like every other shaping cache here.
+/// Entries are shared (`Arc`) between the memo and the nodes that paint from them
+/// (`TextRenderer::field_pins`), and only read.
 struct FieldLayoutEntry {
     generation: u64,
+    fonts: u64,
     bytes: usize,
     content: String,
     font_family: String,
@@ -112,7 +118,104 @@ struct FieldLayoutEntry {
     line_height: Option<f32>,
     max_width: f32,
     spans: Vec<TextSpan>,
+    /// The colors the layout's glyph runs carry (the syntax coloring `draw_field` paints with).
+    /// They change no geometry (a brush is not a shaping input), so the interactive paths take
+    /// any layout of the same shaping (`Brushes::Any`), and painting only one with its own colors
+    /// (`Brushes::Exactly`).
+    brushes: Vec<(Range<usize>, Color)>,
     layout: Arc<parley::Layout<[u8; 4]>>,
+}
+
+/// The shaping inputs of a field layout, borrowed: what a `FieldLayoutEntry` is compared with.
+struct FieldKey<'a> {
+    generation: u64,
+    fonts: u64,
+    content: &'a str,
+    font_family: &'a str,
+    font_weight: f32,
+    font_size: f32,
+    letter_spacing: f32,
+    line_height: Option<f32>,
+    max_width: f32,
+    spans: &'a [TextSpan],
+}
+
+impl FieldLayoutEntry {
+    /// Whether this entry is the layout `key` asks for: every shaping input equal, and, with
+    /// `brushes`, exactly those colors (`None`: any, the geometry's choice). The cheap fields are
+    /// compared first and the text last.
+    fn matches(&self, key: &FieldKey<'_>, brushes: Option<&[(Range<usize>, Color)]>) -> bool {
+        self.generation == key.generation
+            && self.fonts == key.fonts
+            && self.max_width == key.max_width
+            && self.font_size == key.font_size
+            && self.font_weight == key.font_weight
+            && self.letter_spacing == key.letter_spacing
+            && self.line_height == key.line_height
+            && self.content.len() == key.content.len()
+            && self.font_family == key.font_family
+            && self.spans == key.spans
+            && self.content == key.content
+            && brushes.is_none_or(|colors| self.brushes == colors)
+    }
+}
+
+/// What a `TextRenderer::field_layout` caller needs of the colors the layout carries.
+enum Brushes<'a> {
+    /// The layout's geometry only (a caret, a click, a range, the rows): any layout shaped from
+    /// the same inputs will do. Given the colors to build with when there is none: the ones the
+    /// painting will ask for, so it finds the layout this made.
+    Any(&'a dyn Fn() -> Vec<(Range<usize>, Color)>),
+    /// A layout to paint: its glyph runs carry exactly these colors (display offsets).
+    Exactly(&'a [(Range<usize>, Color)]),
+}
+
+/// The layouts text inputs were shaped to, kept so that the interactive paths (a click, the caret,
+/// the rows) and the paint of the same unchanged text share one layout instead of each shaping it.
+/// Cloning it shares it: a process whose windows paint with one `TextRenderer` and measure with
+/// another (the Python extension's per-thread shaper) gives both the same memo
+/// (`TextRenderer::share_field_memo`). Every entry carries all of its key (see
+/// `FieldLayoutEntry`), including the font set of the renderer that shaped it, so a renderer only
+/// takes an entry its own fonts would have made.
+///
+/// It is a bounded cache of recent layouts (`FIELD_LAYOUT_MEMO` of them, `FIELD_LAYOUT_MEMO_BYTES`
+/// by estimate), not the owner of what is painted: a node keeps the entry it paints from.
+/// **It keeps the text:** the text of an input that was closed stays in it, in the process, until
+/// newer layouts push it out (an obscured input keeps only its bullets); it is never written
+/// anywhere.
+#[derive(Clone, Default)]
+pub struct SharedFieldMemo(Arc<Mutex<Vec<Arc<FieldLayoutEntry>>>>);
+
+impl SharedFieldMemo {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The entries, most recently used first. A panic while it was held leaves a list that is
+    /// still a list of whole entries, so a poisoned lock is taken as it is.
+    fn lock(&self) -> MutexGuard<'_, Vec<Arc<FieldLayoutEntry>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What a memoized layout of `content_len` bytes, `spans` styled ranges and `brushes` colored
+/// ranges is counted as (`field_layout_bytes`, and the colors' own copy).
+fn field_memo_bytes(content_len: usize, spans: usize, brushes: usize) -> usize {
+    field_layout_bytes(content_len, spans) + brushes * std::mem::size_of::<(Range<usize>, Color)>()
+}
+
+/// A tag of the font collection a renderer builds layouts with: which faces it was built with
+/// (their static data: the same file, by address and length, is the same face in every renderer)
+/// and whether it reads the system's fonts (the registered fonts are the registry's generation).
+fn font_set_tag(bundled: &[Blob<u8>], system_fonts: bool) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for blob in bundled {
+        let data = blob.data();
+        (data.as_ptr() as usize, data.len()).hash(&mut hasher);
+    }
+    system_fonts.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// A node's accessibility lines, with what they were made from: the layout's
@@ -548,10 +651,20 @@ pub struct TextRenderer {
     /// alone when only a color changes.
     shapes: u64,
     /// The layouts the interactive paths (a click's hit test, the caret and range geometry, the
-    /// rows) were last given, most recent first, at most `FIELD_LAYOUT_MEMO` of them: see
-    /// `field_layout`. A pointer drag asks for the same layout on every move.
-    field_layouts: Vec<FieldLayoutEntry>,
-    /// The most `field_layouts` may hold, in bytes (see `field_layout_bytes`).
+    /// rows) and `draw_field` were last given, most recent first, at most `FIELD_LAYOUT_MEMO` of
+    /// them: see `field_layout`. A pointer drag asks for the same layout on every move, and a
+    /// frame paints the layout a keystroke's geometry just made. Shared with other renderers on
+    /// request (`share_field_memo`).
+    field_memo: SharedFieldMemo,
+    /// A tag of this renderer's collection (its bundled faces and whether it reads system fonts),
+    /// part of every memo entry's key: renderers with another font set never share a layout.
+    font_tag: u64,
+    /// The entry each text input was last painted from, by node (`draw_field`): a frame of
+    /// unchanged text answers from here, by comparing the entry's own key, not by asking the
+    /// memo, so painting never depends on the bounded memo still holding the layout. Dropped with
+    /// the node (`evict_stale_layouts`) and when fonts are registered.
+    field_pins: HashMap<NodeId, Arc<FieldLayoutEntry>>,
+    /// The most the memo may hold, in bytes (see `field_layout_bytes`).
     field_layout_cap: usize,
     /// How many layouts `field_layout` really shaped (its memo missed).
     field_shapes: u64,
@@ -650,6 +763,7 @@ impl TextRenderer {
             .map(|bytes| Blob::new(Arc::new(*bytes)))
             .collect();
         let system_fonts = fonts::system_fonts();
+        let font_tag = font_set_tag(&bundled, system_fonts);
         let (font_generation, registered_font_count, registered) = fonts::registered_since(0);
         let collection = Self::collection(&bundled, &registered, system_fonts);
         Self {
@@ -661,7 +775,9 @@ impl TextRenderer {
             layout_cx: LayoutContext::new(),
             layout_cache: HashMap::new(),
             shapes: 0,
-            field_layouts: Vec::new(),
+            field_memo: SharedFieldMemo::new(),
+            font_tag,
+            field_pins: HashMap::new(),
             field_layout_cap: FIELD_LAYOUT_MEMO_BYTES,
             field_shapes: 0,
             field_memo_hits: 0,
@@ -703,6 +819,20 @@ impl TextRenderer {
     /// when the set (and so every measured text) does.
     pub(crate) fn font_generation(&self) -> u64 {
         self.font_generation
+    }
+
+    /// Makes this renderer keep its field layouts (see `field_layout`) in `memo`, which other
+    /// renderers may share: a layout one made (for a click, a caret, a frame) is then the one
+    /// another takes when its fonts are the same (the entries are keyed by the font set), so the
+    /// same text is not shaped once by each. Replaces the renderer's own memo, which is dropped.
+    pub fn share_field_memo(&mut self, memo: &SharedFieldMemo) {
+        self.field_memo = memo.clone();
+    }
+
+    /// A test's view of the layouts the memo holds, most recently used first.
+    #[cfg(test)]
+    fn field_layouts(&self) -> MutexGuard<'_, Vec<Arc<FieldLayoutEntry>>> {
+        self.field_memo.lock()
     }
 
     /// 0.5.4 (#127): draws glyphs from a cache of rendered glyph images (the
@@ -754,6 +884,7 @@ impl TextRenderer {
             let (font_generation, registered_font_count, all) = fonts::registered_since(0);
             self.font_cx.collection = Self::collection(&self.bundled, &all, system_fonts);
             self.system_fonts = system_fonts;
+            self.font_tag = font_set_tag(&self.bundled, system_fonts);
             self.font_generation = font_generation;
             self.registered_font_count = registered_font_count;
         } else {
@@ -766,7 +897,13 @@ impl TextRenderer {
             self.registered_font_count = registered_font_count;
         }
         self.layout_cache.clear();
-        self.field_layouts.clear();
+        self.field_pins.clear();
+        // What the older fonts shaped is not served again; what a renderer with the newer ones did
+        // (the memo may be shared) stays.
+        let (generation, tag) = (self.font_generation, self.font_tag);
+        self.field_memo
+            .lock()
+            .retain(|e| e.generation == generation && e.fonts == tag);
         self.line_cache.clear();
         self.monospace_cell_cache.clear();
         self.terminal_run_cache.clear();
@@ -839,6 +976,7 @@ impl TextRenderer {
             (0.0, None),
             f32::MAX,
             &[],
+            &[],
         );
         let size = (layout.width(), layout.height());
         self.monospace_cell_cache.insert(key, size);
@@ -892,7 +1030,9 @@ impl TextRenderer {
             layout_cx,
             layout_cache,
             shapes,
-            field_layouts: _,
+            field_memo: _,
+            font_tag: _,
+            field_pins: _,
             field_layout_cap: _,
             field_shapes: _,
             field_memo_hits: _,
@@ -998,6 +1138,7 @@ impl TextRenderer {
         self.line_cache.retain(|id, _| tree.get(*id).is_some());
         self.field_stamps.retain(|id, _| tree.get(*id).is_some());
         self.caret_paints.retain(|id, _| tree.get(*id).is_some());
+        self.field_pins.retain(|id, _| tree.get(*id).is_some());
         // M64 (§8, §11.3): the terminal run cache's own real eviction
         // -- drop every entry whose terminal node no longer exists at
         // all (the identical "NodeId removed" case `layout_cache`
@@ -1059,6 +1200,7 @@ impl TextRenderer {
                 font_size,
                 (0.0, None),
                 f32::MAX,
+                &[],
                 &[],
             );
             self.terminal_run_cache.insert(
@@ -1337,6 +1479,7 @@ impl TextRenderer {
         (letter_spacing, line_height): (f32, Option<f32>),
         max_width: f32,
         spans: &[TextSpan],
+        brushes: &[(Range<usize>, Color)],
     ) -> parley::Layout<[u8; 4]> {
         self.field_builds += 1;
         self.shaped_bytes += content.len() as u64;
@@ -1358,6 +1501,13 @@ impl TextRenderer {
         if letter_spacing != 0.0 {
             builder.push_default(StyleProperty::LetterSpacing(letter_spacing));
         }
+        // The colors the glyph runs carry (`draw_field` paints with them): no shaping input, as
+        // `shape_text` pushes them, so a text input shaped here can be the one it paints.
+        for (range, color) in brushes {
+            if let Some(range) = usable_range(content, range) {
+                builder.push(StyleProperty::Brush(brush_of(*color)), range);
+            }
+        }
         // 0.6.17: a text input's `style_spans` (display offsets), so a bold range is as wide here
         // as where it is painted.
         push_span_styles(&mut builder, content, spans, &fallback);
@@ -1373,15 +1523,52 @@ impl TextRenderer {
     /// `build_field_layout`: the shaped text (the callers have folded it, substituted the
     /// whitespace or bullets and spliced a composition into it, so each of those is in it, and a
     /// composition's place is where it sits in it), family, weight, size, letter spacing, line
-    /// height, the width it breaks at (a wrap, or none), and the styled spans (colors, weights,
-    /// italics, sizes, families, at their display offsets); and the font registry's generation. What
-    /// `build_field_layout` does not take is fixed in it: the scale (1.0), the alignment
-    /// (start), no tab width (`parley`'s own) and the font collection (cleared when fonts are
-    /// registered). A hit is the layout a fresh build would give; the comparison is `memcmp` of the
-    /// text, not a hash of it. The interactive paths use this (a drag in a long text asked for a
-    /// full shape on every pointer move); painting has its own per-node cache (`shaped_layout`).
+    /// height, the width it breaks at (a wrap, or none), the styled spans (colors, weights,
+    /// italics, sizes, families, at their display offsets) and, for a caller that paints it, the
+    /// colored ranges (`Brushes`); and the font set: the registry generation this renderer has
+    /// synced to and its collection's tag. What `build_field_layout` does not take is fixed in it:
+    /// the scale (1.0), the alignment (start), no tab width (`parley`'s own), no wrap switch (it
+    /// breaks at `max_width`, which a caller that does not wrap sets to `f32::MAX`) and no
+    /// ellipsis. A hit is the layout a fresh build would give; the comparison is `memcmp` of the
+    /// text, not a hash of it. A brush is no shaping input (`parley` never splits or selects a
+    /// font by it), so a caller that wants the geometry (`Brushes::Any`) takes whichever layout
+    /// of the rest of the key it finds; one that paints (`Brushes::Exactly`) only one with its own
+    /// colors.
+    ///
+    /// Used by the interactive paths (a drag in a long text asked for a full shape on every
+    /// pointer move) and by `draw_field`, so a keystroke's geometry (the caret, the follow) and
+    /// its paint are one shape, not two.
+    ///
+    /// The memo keeps the text of what it shaped, whether or not its input is still there, until
+    /// newer layouts push it out (see `SharedFieldMemo`).
     #[allow(clippy::too_many_arguments)]
     fn field_layout(
+        &mut self,
+        content: &str,
+        font_family: &str,
+        font_weight: f32,
+        font_size: f32,
+        spacing_and_line_height: (f32, Option<f32>),
+        max_width: f32,
+        spans: &[TextSpan],
+        brushes: Brushes<'_>,
+    ) -> Arc<parley::Layout<[u8; 4]>> {
+        let entry = self.field_entry(
+            content,
+            font_family,
+            font_weight,
+            font_size,
+            spacing_and_line_height,
+            max_width,
+            spans,
+            brushes,
+        );
+        Arc::clone(&entry.layout)
+    }
+
+    /// `field_layout`, as the entry (key and layout) so that a painting node can keep it.
+    #[allow(clippy::too_many_arguments)]
+    fn field_entry(
         &mut self,
         content: &str,
         font_family: &str,
@@ -1390,28 +1577,43 @@ impl TextRenderer {
         (letter_spacing, line_height): (f32, Option<f32>),
         max_width: f32,
         spans: &[TextSpan],
-    ) -> Arc<parley::Layout<[u8; 4]>> {
-        let generation = fonts::generation();
-        let hit = self.field_layouts.iter().position(|e| {
-            e.generation == generation
-                && e.max_width == max_width
-                && e.font_size == font_size
-                && e.font_weight == font_weight
-                && e.letter_spacing == letter_spacing
-                && e.line_height == line_height
-                && e.content.len() == content.len()
-                && e.font_family == font_family
-                && e.spans == spans
-                && e.content == content
-        });
-        if let Some(at) = hit {
+        brushes: Brushes<'_>,
+    ) -> Arc<FieldLayoutEntry> {
+        let key = FieldKey {
+            generation: self.font_generation,
+            fonts: self.font_tag,
+            content,
+            font_family,
+            font_weight,
+            font_size,
+            letter_spacing,
+            line_height,
+            max_width,
+            spans,
+        };
+        let wanted = match &brushes {
+            Brushes::Any(_) => None,
+            Brushes::Exactly(colors) => Some(*colors),
+        };
+        let hit = {
+            let mut memo = self.field_memo.lock();
+            memo.iter().position(|e| e.matches(&key, wanted)).map(|at| {
+                let entry = memo.remove(at);
+                memo.insert(0, Arc::clone(&entry));
+                entry
+            })
+        };
+        if let Some(entry) = hit {
             self.field_memo_hits += 1;
-            let entry = self.field_layouts.remove(at);
-            let layout = Arc::clone(&entry.layout);
-            self.field_layouts.insert(0, entry);
-            return layout;
+            return entry;
         }
         self.field_shapes += 1;
+        // Shaped, and its entry made (the copies of the key), with no lock held: the lock is the
+        // one every window and shaper takes each frame.
+        let colors = match brushes {
+            Brushes::Any(colors) => colors(),
+            Brushes::Exactly(colors) => colors.to_vec(),
+        };
         let layout = Arc::new(self.build_field_layout(
             content,
             font_family,
@@ -1420,40 +1622,51 @@ impl TextRenderer {
             (letter_spacing, line_height),
             max_width,
             spans,
+            &colors,
         ));
-        let bytes = field_layout_bytes(content.len(), spans.len());
-        if bytes > self.field_layout_cap {
-            // Too big to keep: the caller has it for as long as it needs it.
-            return layout;
+        let entry = Arc::new(FieldLayoutEntry {
+            generation: key.generation,
+            fonts: key.fonts,
+            bytes: field_memo_bytes(content.len(), spans.len(), colors.len()),
+            content: content.to_string(),
+            font_family: font_family.to_string(),
+            font_weight,
+            font_size,
+            letter_spacing,
+            line_height,
+            max_width,
+            spans: spans.to_vec(),
+            brushes: colors,
+            layout,
+        });
+        if entry.bytes > self.field_layout_cap {
+            // Too big to keep in the memo: the caller has it for as long as it needs it (a
+            // painting node pins it).
+            return entry;
         }
-        self.field_layouts.insert(
-            0,
-            FieldLayoutEntry {
-                generation,
-                bytes,
-                content: content.to_string(),
-                font_family: font_family.to_string(),
-                font_weight,
-                font_size,
-                letter_spacing,
-                line_height,
-                max_width,
-                spans: spans.to_vec(),
-                layout: Arc::clone(&layout),
-            },
-        );
+        let mut memo = self.field_memo.lock();
+        // Another renderer may have shaped the same meanwhile: one entry, the one already there.
+        if let Some(at) = memo
+            .iter()
+            .position(|e| e.matches(&key, Some(&entry.brushes)))
+        {
+            let existing = memo.remove(at);
+            memo.insert(0, Arc::clone(&existing));
+            return existing;
+        }
+        memo.insert(0, Arc::clone(&entry));
         // Over a limit: the least recently used go.
         let mut total = 0;
         let mut keep = 0;
-        for entry in &self.field_layouts {
-            total += entry.bytes;
+        for e in memo.iter() {
+            total += e.bytes;
             if keep == FIELD_LAYOUT_MEMO || total > self.field_layout_cap {
                 break;
             }
             keep += 1;
         }
-        self.field_layouts.truncate(keep);
-        layout
+        memo.truncate(keep);
+        entry
     }
 
     /// M18 Phase 1 (§8, §10, §11.9, §11.10): the real per-glyph-shaping
@@ -1511,6 +1724,21 @@ impl TextRenderer {
             );
             move |offset, _| map.map(offset)
         });
+        // Display offsets of the syntax colors, if there are any, for a layout that has to be
+        // built: the ones `draw_field` paints it with, so painting takes this layout.
+        let brushes = || {
+            if state.syntax_spans.is_empty() {
+                return Vec::new();
+            }
+            let map = DisplayMap::new(
+                state.content.len(),
+                &state.folded_ranges,
+                marker,
+                Cow::Borrowed(&*folded_content),
+                glyphs,
+            );
+            display_syntax_spans(state, |offset| map.map(offset))
+        };
         let layout = self.field_layout(
             &content,
             &state.font_family,
@@ -1519,6 +1747,7 @@ impl TextRenderer {
             (state.letter_spacing, state.line_height),
             field_max_width(state, at.max_width),
             &spans,
+            Brushes::Any(&brushes),
         );
         let at = aligned(at, state.effective_vertical_align(), layout.height());
         let display_offset =
@@ -1946,38 +2175,73 @@ impl TextRenderer {
                 }
             })
         };
-        let default_options = TextOptions {
-            letter_spacing: state.letter_spacing,
-            spans: field_spans,
-            ..TextOptions::default()
-        };
         let ellipsis_options = TextOptions {
             wrap: false,
             ellipsis: true,
             letter_spacing: state.letter_spacing,
             ..TextOptions::default()
         };
-        let layout = self.shaped_layout(
-            node_id,
-            &display_content,
-            &state.font_family,
-            state.font_weight,
-            state.font_size,
-            if ellipsize {
-                at.max_width
-            } else {
-                field_max_width(state, at.max_width)
-            },
-            TextAlign::Start,
-            // 0.6.11 (P3): the input's own `line_height` (`None`, the font's, by default).
-            state.line_height,
-            &display_spans,
-            if ellipsize {
-                &ellipsis_options
-            } else {
-                &default_options
-            },
-        );
+        // The layout the interactive paths (the caret, a click, the rows) ask for is this one
+        // when no line is cut for an ellipsis: the same text, style, width and colors give the
+        // same `Layout`, so a keystroke is shaped once for both and the frame after it finds it
+        // made. The node keeps (pins) the entry it painted from, so a frame of unchanged text
+        // answers from the node, as the per-node cache did, and never depends on the shared memo
+        // (a bounded LRU that a screen of many inputs would cycle through) still holding it; the
+        // memo is asked only when the node's own is stale, and may serve what the geometry made.
+        // (An ellipsis shapes the cut text again, in the per-node cache.)
+        let shared;
+        let layout: &parley::Layout<[u8; 4]> = if ellipsize {
+            self.shaped_layout(
+                node_id,
+                &display_content,
+                &state.font_family,
+                state.font_weight,
+                state.font_size,
+                at.max_width,
+                TextAlign::Start,
+                // 0.6.11 (P3): the input's own `line_height` (`None`, the font's, by default).
+                state.line_height,
+                &display_spans,
+                &ellipsis_options,
+            )
+        } else {
+            let max_width = field_max_width(state, at.max_width);
+            let key = FieldKey {
+                generation: self.font_generation,
+                fonts: self.font_tag,
+                content: &display_content,
+                font_family: &state.font_family,
+                font_weight: state.font_weight,
+                font_size: state.font_size,
+                letter_spacing: state.letter_spacing,
+                line_height: state.line_height,
+                max_width,
+                spans: &field_spans,
+            };
+            let pinned = self
+                .field_pins
+                .get(&node_id)
+                .filter(|entry| entry.matches(&key, Some(&display_spans)))
+                .map(Arc::clone);
+            shared = match pinned {
+                Some(entry) => entry,
+                None => {
+                    let entry = self.field_entry(
+                        &display_content,
+                        &state.font_family,
+                        state.font_weight,
+                        state.font_size,
+                        (state.letter_spacing, state.line_height),
+                        max_width,
+                        &field_spans,
+                        Brushes::Exactly(&display_spans),
+                    );
+                    self.field_pins.insert(node_id, Arc::clone(&entry));
+                    entry
+                }
+            };
+            &shared.layout
+        };
         let at = aligned(at, state.effective_vertical_align(), layout.height());
 
         // Selection highlight, painted first (behind the glyphs below).
@@ -2250,6 +2514,17 @@ impl TextRenderer {
                 }
             })
         };
+        // The colors the painting of this input would give the layout it builds.
+        let brushes = || -> Vec<(Range<usize>, Color)> {
+            if showing_placeholder || state.syntax_spans.is_empty() {
+                Vec::new()
+            } else if preedit.is_some() {
+                // `draw_field` does not move the colors for a composition.
+                state.syntax_spans.clone()
+            } else {
+                display_syntax_spans(state, &map)
+            }
+        };
         let layout = self.field_layout(
             &display,
             &state.font_family,
@@ -2258,6 +2533,7 @@ impl TextRenderer {
             (state.letter_spacing, state.line_height),
             field_max_width(state, at.max_width),
             &spans,
+            Brushes::Any(&brushes),
         );
         // While composing, the caret sits at the end of the composition.
         let caret_at = match preedit {
@@ -2428,6 +2704,19 @@ impl TextRenderer {
             );
             move |offset, _| map.map(offset)
         });
+        let brushes = || {
+            if state.syntax_spans.is_empty() {
+                return Vec::new();
+            }
+            let map = DisplayMap::new(
+                state.content.len(),
+                &state.folded_ranges,
+                marker,
+                Cow::Borrowed(folded.as_str()),
+                glyphs,
+            );
+            display_syntax_spans(state, |offset| map.map(offset))
+        };
         let layout = self.field_layout(
             &display,
             &state.font_family,
@@ -2436,6 +2725,7 @@ impl TextRenderer {
             (state.letter_spacing, state.line_height),
             max_width,
             &spans,
+            Brushes::Any(&brushes),
         );
         Some(RowsLayout {
             layout,
@@ -3252,6 +3542,19 @@ fn extent_stamp(state: &TextFieldState, width: f32) -> u64 {
 fn field_max_width(state: &TextFieldState, max_width: f32) -> f32 {
     // #285: broken at the width when the input wraps (`TextFieldState::wraps`), else laid out whole.
     if state.wraps() { max_width } else { f32::MAX }
+}
+
+/// `state`'s syntax colors with their ranges mapped to display offsets by `map`, as `draw_field`
+/// maps them for the layout it paints.
+fn display_syntax_spans(
+    state: &TextFieldState,
+    map: impl Fn(usize) -> usize,
+) -> Vec<(Range<usize>, Color)> {
+    state
+        .syntax_spans
+        .iter()
+        .map(|(range, color)| (map(range.start)..map(range.end), *color))
+        .collect()
 }
 
 /// M39 Phase 4 (§5, §7): `draw_terminal`'s own real `inverse`
@@ -5037,6 +5340,7 @@ mod tests {
                 (0.0, None),
                 f32::MAX,
                 &[],
+                &[],
             )
             .width();
         let i_width = renderer
@@ -5048,6 +5352,7 @@ mod tests {
                 (0.0, None),
                 f32::MAX,
                 &[],
+                &[],
             )
             .width();
         assert!(
@@ -5057,10 +5362,10 @@ mod tests {
         );
 
         let roboto_m_width = renderer
-            .build_field_layout("M", "Roboto", 400.0, 16.0, (0.0, None), f32::MAX, &[])
+            .build_field_layout("M", "Roboto", 400.0, 16.0, (0.0, None), f32::MAX, &[], &[])
             .width();
         let roboto_i_width = renderer
-            .build_field_layout("i", "Roboto", 400.0, 16.0, (0.0, None), f32::MAX, &[])
+            .build_field_layout("i", "Roboto", 400.0, 16.0, (0.0, None), f32::MAX, &[], &[])
             .width();
         assert!(
             (roboto_m_width - roboto_i_width).abs() > 1.0,
@@ -5575,6 +5880,7 @@ mod tests {
                 (self.letter_spacing, self.line_height),
                 self.max_width,
                 &self.spans,
+                Brushes::Any(&Vec::new),
             )
         }
     }
@@ -5664,7 +5970,11 @@ mod tests {
         k.shape(&mut renderer);
         assert_eq!(renderer.field_shapes, 1);
         // As if shaped under the generation before this one.
-        renderer.field_layouts[0].generation = renderer.field_layouts[0].generation.wrapping_sub(1);
+        {
+            let mut memo = renderer.field_layouts();
+            let entry = Arc::get_mut(&mut memo[0]).expect("only the memo holds it");
+            entry.generation = entry.generation.wrapping_sub(1);
+        }
         k.shape(&mut renderer);
         assert_eq!(renderer.field_shapes, 2);
         k.shape(&mut renderer);
@@ -5882,12 +6192,12 @@ mod tests {
             renderer.field_shapes, 2,
             "two inputs on screen shape once each"
         );
-        for i in 0..20 {
+        for i in 0..FIELD_LAYOUT_MEMO + 20 {
             let mut c = TextFieldState::new(format!("text {i}"), "Roboto", 400.0, 14.0);
             c.multiline = true;
             renderer.hit_test_position(&c, field_at(300.0), Point::new(1.0, 1.0));
         }
-        assert_eq!(renderer.field_layouts.len(), FIELD_LAYOUT_MEMO);
+        assert_eq!(renderer.field_layouts().len(), FIELD_LAYOUT_MEMO);
     }
 
     /// The memo is bounded by bytes too: the least recently used go to stay under the cap, and a
@@ -5901,14 +6211,23 @@ mod tests {
         // Room for two of these, not three.
         renderer.field_layout_cap = one * 2 + one / 2;
         let shape = |renderer: &mut TextRenderer, content: &str| {
-            renderer.field_layout(content, "Roboto", 400.0, 14.0, (0.0, None), 200.0, &[])
+            renderer.field_layout(
+                content,
+                "Roboto",
+                400.0,
+                14.0,
+                (0.0, None),
+                200.0,
+                &[],
+                Brushes::Any(&Vec::new),
+            )
         };
         let (a, b, c) = (text(100), text(100) + "b", text(100) + "c");
         shape(&mut renderer, &a);
         shape(&mut renderer, &b);
-        assert_eq!(renderer.field_layouts.len(), 2);
+        assert_eq!(renderer.field_layouts().len(), 2);
         shape(&mut renderer, &c);
-        assert_eq!(renderer.field_layouts.len(), 2, "the oldest went");
+        assert_eq!(renderer.field_layouts().len(), 2, "the oldest went");
         assert_eq!(renderer.field_shapes, 3);
         shape(&mut renderer, &c);
         shape(&mut renderer, &b);
@@ -5917,7 +6236,7 @@ mod tests {
         assert_eq!(renderer.field_shapes, 4, "the oldest was dropped");
         assert!(
             renderer
-                .field_layouts
+                .field_layouts()
                 .iter()
                 .map(|e| e.bytes)
                 .sum::<usize>()
@@ -5927,10 +6246,10 @@ mod tests {
         // One over the cap on its own is not stored, and does not push the others out.
         let big = text(2000);
         assert!(field_layout_bytes(big.len(), 0) > renderer.field_layout_cap);
-        let kept: Vec<usize> = renderer.field_layouts.iter().map(|e| e.bytes).collect();
+        let kept: Vec<usize> = renderer.field_layouts().iter().map(|e| e.bytes).collect();
         let layout = shape(&mut renderer, &big);
         assert!(layout.height() > 0.0);
-        let after: Vec<usize> = renderer.field_layouts.iter().map(|e| e.bytes).collect();
+        let after: Vec<usize> = renderer.field_layouts().iter().map(|e| e.bytes).collect();
         assert_eq!(kept, after);
         let shapes = renderer.field_shapes;
         shape(&mut renderer, &big);
@@ -6088,5 +6407,561 @@ mod tests {
             (v - (bottom - f64::from(viewport.1))).abs() < 0.5,
             "line 39 is the last row of the unwrapped text and ends the view: {v} vs {bottom}"
         );
+    }
+
+    /// Draws input `state` into a scratch scene, as a frame does.
+    fn paint_field(
+        renderer: &mut TextRenderer,
+        frame: &FrameRenderer,
+        state: &TextFieldState,
+        id: NodeId,
+    ) {
+        let mut scene = Scene::new(400, 400);
+        renderer.draw_field(
+            &mut scene,
+            &mut frame.resources_mut(),
+            state,
+            field_at(300.0),
+            false,
+            id,
+        );
+    }
+
+    /// Syntax colors on every few characters, in alternating colors.
+    fn colored(state: &mut TextFieldState) {
+        state.syntax_spans = (0..200)
+            .map(|i| {
+                let color = if i % 2 == 0 {
+                    Color::WHITE
+                } else {
+                    Color::from_rgba8(200, 40, 40, 255)
+                };
+                (i * 5..i * 5 + 4, color)
+            })
+            .collect();
+    }
+
+    /// What a keystroke asks of the text: the geometry (a click, the caret, a gutter's line) and
+    /// the frame's paint of it. The layout is shaped once for all of them, whichever comes first
+    /// -- also with syntax colors, folds, shown whitespace and wrapping, whose offsets the paint
+    /// and the geometry both map.
+    #[allow(clippy::single_range_in_vec_init)]
+    #[test]
+    fn a_paint_and_the_geometry_of_unchanged_text_shape_it_once() {
+        let _guard = registry_lock();
+        type Setup = Box<dyn Fn(&mut TextFieldState)>;
+        let variants: Vec<(&str, Setup)> = vec![
+            ("plain", Box::new(|_| {})),
+            ("colored", Box::new(colored)),
+            (
+                "folded and colored",
+                Box::new(|s| {
+                    colored(s);
+                    s.folded_ranges = vec![10..400];
+                }),
+            ),
+            (
+                "whitespace shown and colored",
+                Box::new(|s| {
+                    colored(s);
+                    s.show_whitespace = true;
+                }),
+            ),
+            (
+                "wrapped and colored",
+                Box::new(|s| {
+                    colored(s);
+                    s.wrap = Some(true);
+                }),
+            ),
+        ];
+        pollster::block_on(async {
+            let frame = frame_renderer_for_test().await;
+            for (name, setup) in variants {
+                let mut state = long_field();
+                setup(&mut state);
+                let id = a_node();
+                let at = field_at(300.0);
+                let geometry = |renderer: &mut TextRenderer, state: &TextFieldState| {
+                    probe(renderer, state, 300.0);
+                    assert!(renderer.field_line_rect(id, state, at, 0).is_some());
+                    renderer.field_range_rects(state, at, 10, 300);
+                };
+                // The geometry asked first (the key's dispatch), then the frame.
+                let mut renderer = TextRenderer::new();
+                geometry(&mut renderer, &state);
+                paint_field(&mut renderer, &frame, &state, id);
+                paint_field(&mut renderer, &frame, &state, id);
+                let c = renderer.counters();
+                assert_eq!(c.field_builds, 1, "{name}: geometry, then paint");
+                assert_eq!(
+                    c.paint_shapes, 0,
+                    "{name}: paint does not shape around the memo"
+                );
+                // The frame first, then the geometry.
+                let mut renderer = TextRenderer::new();
+                paint_field(&mut renderer, &frame, &state, id);
+                geometry(&mut renderer, &state);
+                let c = renderer.counters();
+                assert_eq!(c.field_builds, 1, "{name}: paint, then geometry");
+                assert_eq!(c.paint_shapes, 0, "{name}");
+                // A keystroke changes the text, and is one shape for both again.
+                let before = renderer.counters().field_builds;
+                state.content.insert(5, 'x');
+                state.cursor = 6;
+                geometry(&mut renderer, &state);
+                paint_field(&mut renderer, &frame, &state, id);
+                assert_eq!(
+                    renderer.counters().field_builds,
+                    before + 1,
+                    "{name}: one shape for the edit"
+                );
+            }
+        });
+    }
+
+    /// A composition spliced into the text is shaped once for the caret and the paint.
+    #[test]
+    fn a_paint_and_the_caret_of_a_composition_shape_it_once() {
+        let _guard = registry_lock();
+        pollster::block_on(async {
+            let frame = frame_renderer_for_test().await;
+            let mut state = long_field();
+            colored(&mut state);
+            state.cursor = 5;
+            state.preedit = Some("ab".into());
+            let id = a_node();
+            let mut renderer = TextRenderer::new();
+            renderer.field_caret_rect(&state, field_at(300.0));
+            paint_field(&mut renderer, &frame, &state, id);
+            let c = renderer.counters();
+            assert_eq!((c.field_builds, c.paint_shapes), (1, 0));
+        });
+    }
+
+    /// What painting needs from a memoized layout is its colors: one without them (or with
+    /// others) is shaped again; the geometry takes any.
+    #[test]
+    fn a_paint_takes_only_a_layout_with_its_own_colors() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let shape = |renderer: &mut TextRenderer, brushes: Brushes<'_>| {
+            renderer.field_layout(
+                "hello world",
+                "Roboto",
+                400.0,
+                14.0,
+                (0.0, None),
+                200.0,
+                &[],
+                brushes,
+            )
+        };
+        let red = vec![(0..5, Color::from_rgba8(200, 0, 0, 255))];
+        let blue = vec![(0..5, Color::from_rgba8(0, 0, 200, 255))];
+        shape(&mut renderer, Brushes::Any(&Vec::new));
+        assert_eq!(renderer.field_shapes, 1);
+        shape(&mut renderer, Brushes::Exactly(&red));
+        assert_eq!(
+            renderer.field_shapes, 2,
+            "none of those colors: shaped again"
+        );
+        shape(&mut renderer, Brushes::Exactly(&red));
+        shape(&mut renderer, Brushes::Any(&Vec::new));
+        shape(&mut renderer, Brushes::Any(&|| blue.clone()));
+        assert_eq!(renderer.field_shapes, 2, "the geometry takes any");
+        shape(&mut renderer, Brushes::Exactly(&blue));
+        assert_eq!(renderer.field_shapes, 3);
+        shape(&mut renderer, Brushes::Exactly(&Vec::new()));
+        assert_eq!(renderer.field_shapes, 3, "the first one had no colors");
+    }
+
+    /// Every glyph of every run as (id, x, y in hundredths, brush).
+    fn glyph_trace(layout: &parley::Layout<[u8; 4]>) -> Vec<(u64, i32, i32, [u8; 4])> {
+        let mut out = Vec::new();
+        for line in layout.lines() {
+            for item in line.items() {
+                let PositionedLayoutItem::GlyphRun(run) = item else {
+                    continue;
+                };
+                let brush = run.style().brush;
+                for glyph in run.positioned_glyphs() {
+                    out.push((
+                        u64::from(glyph.id),
+                        (glyph.x * 100.0) as i32,
+                        (glyph.y * 100.0) as i32,
+                        brush,
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    /// The layout the memo gives a paint is the one the paint's own shaping (`shaped_layout`'s
+    /// `build_text_layout`) makes of the same inputs: every glyph in the same place with the same
+    /// color, so painting from the memo changes nothing on screen.
+    #[test]
+    fn the_memoized_layout_is_the_one_painting_shapes() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let content = long_field().content;
+        let colors: Vec<(Range<usize>, Color)> = (0..60)
+            .map(|i| {
+                let color = Color::from_rgba8(30 + i as u8, 200, 90, 255);
+                (i * 7..i * 7 + 5, color)
+            })
+            .collect();
+        let spans = vec![TextSpan {
+            start: 30,
+            end: 60,
+            weight: Some(700.0),
+            ..TextSpan::default()
+        }];
+        for width in [150.0, 300.0, f32::MAX] {
+            let options = TextOptions {
+                spans: spans.clone(),
+                ..TextOptions::default()
+            };
+            let font = FontSpec {
+                family: "Roboto",
+                weight: 400.0,
+                size: 14.0,
+                line_height: Some(1.4),
+                options: &options,
+            };
+            let want = build_text_layout(
+                &mut renderer.font_cx,
+                &mut renderer.layout_cx,
+                &content,
+                &font,
+                width,
+                TextAlign::Start,
+                &colors,
+            );
+            let got = renderer.field_layout(
+                &content,
+                "Roboto",
+                400.0,
+                14.0,
+                (0.0, Some(1.4)),
+                width,
+                &spans,
+                Brushes::Exactly(&colors),
+            );
+            assert_eq!(got.len(), want.len(), "{width}: lines");
+            assert_eq!(got.height(), want.height(), "{width}: height");
+            assert_eq!(got.full_width(), want.full_width(), "{width}: width");
+            let trace = glyph_trace(&got);
+            assert!(trace.iter().any(|g| g.3 != NO_BRUSH), "{width}: colored");
+            assert_eq!(trace, glyph_trace(&want), "{width}: glyphs and colors");
+        }
+    }
+
+    /// Text too big for the memo is not kept in it, but the node that paints it keeps the entry:
+    /// shaped once, not again every frame.
+    #[test]
+    fn text_too_big_for_the_memo_is_painted_from_its_nodes_pin() {
+        let _guard = registry_lock();
+        pollster::block_on(async {
+            let frame = frame_renderer_for_test().await;
+            let state = long_field();
+            let id = a_node();
+            let mut renderer = TextRenderer::new();
+            renderer.field_layout_cap = 1000;
+            for _ in 0..3 {
+                paint_field(&mut renderer, &frame, &state, id);
+            }
+            let c = renderer.counters();
+            assert_eq!((c.paint_shapes, c.field_builds), (0, 1));
+            assert!(renderer.field_layouts().is_empty(), "not kept in the memo");
+        });
+    }
+
+    /// More inputs on screen than the memo holds, each painted every frame in the same order (the
+    /// worst case for a least-recently-used cache): after the first frame nothing is shaped, since
+    /// each node paints from the entry it pinned and not from the memo.
+    #[test]
+    fn more_inputs_than_the_memo_holds_are_shaped_once_not_every_frame() {
+        let _guard = registry_lock();
+        pollster::block_on(async {
+            let frame = frame_renderer_for_test().await;
+            // One tree: nodes of separate trees can share an id.
+            let mut tree = Tree::new();
+            let inputs: Vec<(NodeId, TextFieldState)> = (0..=FIELD_LAYOUT_MEMO)
+                .map(|i| {
+                    let text = format!("input {i} with a little text");
+                    let state = TextFieldState::new(text, "Roboto", 400.0, 14.0);
+                    let id = tree.insert(
+                        NodeKind::TextField(Box::new(long_field())),
+                        Style::default(),
+                        PaintProperties::new(Color::from_rgba8(0, 0, 0, 0), 0.0, 1.0),
+                    );
+                    (id, state)
+                })
+                .collect();
+            let mut renderer = TextRenderer::new();
+            for frame_number in 0..3 {
+                for (id, state) in &inputs {
+                    paint_field(&mut renderer, &frame, state, *id);
+                }
+                let c = renderer.counters();
+                assert_eq!(
+                    c.field_builds,
+                    inputs.len() as u64,
+                    "frame {frame_number}: shaped once each, on the first"
+                );
+                assert_eq!(c.paint_shapes, 0);
+            }
+            assert_eq!(renderer.field_layouts().len(), FIELD_LAYOUT_MEMO);
+        });
+    }
+
+    /// A frame that changes only a syntax color paints the new color: the pinned entry is not the
+    /// layout for the new colors, so another is made (the geometry would have taken either).
+    #[test]
+    fn a_frame_that_changes_only_a_syntax_color_paints_the_new_color() {
+        let _guard = registry_lock();
+        pollster::block_on(async {
+            let frame = frame_renderer_for_test().await;
+            let mut state = long_field();
+            colored(&mut state);
+            let id = a_node();
+            let mut renderer = TextRenderer::new();
+            paint_field(&mut renderer, &frame, &state, id);
+            paint_field(&mut renderer, &frame, &state, id);
+            assert_eq!(renderer.counters().field_builds, 1);
+            let new_color = Color::from_rgba8(1, 2, 3, 255);
+            state.syntax_spans[0].1 = new_color;
+            paint_field(&mut renderer, &frame, &state, id);
+            assert_eq!(
+                renderer.counters().field_builds,
+                2,
+                "the colors are in the key"
+            );
+            let trace = glyph_trace(&renderer.field_pins[&id].layout);
+            assert!(trace.iter().any(|g| g.3 == [1, 2, 3, 255]), "the new color");
+            paint_field(&mut renderer, &frame, &state, id);
+            assert_eq!(
+                renderer.counters().field_builds,
+                2,
+                "and then the pin answers"
+            );
+            // The geometry takes either layout without shaping.
+            renderer.field_caret_rect(&state, field_at(300.0));
+            assert_eq!(renderer.counters().field_builds, 2);
+        });
+    }
+
+    /// What a node pinned is, glyph by glyph and color by color, what the paint's own shaping
+    /// (`build_text_layout`) makes of the same text, style, width and colors.
+    fn assert_pinned_layout_is_what_painting_shapes(
+        renderer: &mut TextRenderer,
+        id: NodeId,
+        name: &str,
+    ) {
+        let entry = Arc::clone(&renderer.field_pins[&id]);
+        let options = TextOptions {
+            letter_spacing: entry.letter_spacing,
+            spans: entry.spans.clone(),
+            ..TextOptions::default()
+        };
+        let font = FontSpec {
+            family: &entry.font_family,
+            weight: entry.font_weight,
+            size: entry.font_size,
+            line_height: entry.line_height,
+            options: &options,
+        };
+        let want = build_text_layout(
+            &mut renderer.font_cx,
+            &mut renderer.layout_cx,
+            &entry.content,
+            &font,
+            entry.max_width,
+            TextAlign::Start,
+            &entry.brushes,
+        );
+        assert_eq!(entry.layout.len(), want.len(), "{name}: lines");
+        assert_eq!(entry.layout.height(), want.height(), "{name}: height");
+        assert_eq!(
+            entry.layout.full_width(),
+            want.full_width(),
+            "{name}: width"
+        );
+        assert_eq!(
+            glyph_trace(&entry.layout),
+            glyph_trace(&want),
+            "{name}: glyphs and colors"
+        );
+    }
+
+    /// The layouts the paint takes from the memo equal its own shaping for the cases that change
+    /// what is shaped: the placeholder, obscured text, no wrapping, a composition with colors,
+    /// folds and shown whitespace.
+    #[allow(clippy::single_range_in_vec_init)]
+    #[test]
+    fn painted_layouts_equal_the_paints_own_shaping_in_each_display_mode() {
+        let _guard = registry_lock();
+        type Setup = Box<dyn Fn(&mut TextFieldState)>;
+        let modes: Vec<(&str, Setup)> = vec![
+            ("plain", Box::new(|_| {})),
+            (
+                "placeholder",
+                Box::new(|s| {
+                    s.content.clear();
+                    s.cursor = 0;
+                    s.placeholder = "Search the whole documentation".into();
+                }),
+            ),
+            (
+                "obscured",
+                Box::new(|s| {
+                    s.content = "a secret password".into();
+                    s.cursor = 3;
+                    s.obscured = true;
+                }),
+            ),
+            (
+                "no wrapping",
+                Box::new(|s| {
+                    colored(s);
+                    s.wrap = Some(false);
+                }),
+            ),
+            (
+                "composition with colors",
+                Box::new(|s| {
+                    colored(s);
+                    s.cursor = 5;
+                    s.preedit = Some("ab".into());
+                }),
+            ),
+            (
+                "folded, whitespace shown, colors",
+                Box::new(|s| {
+                    colored(s);
+                    s.folded_ranges = vec![10..400];
+                    s.show_whitespace = true;
+                }),
+            ),
+        ];
+        pollster::block_on(async {
+            let frame = frame_renderer_for_test().await;
+            for (name, setup) in modes {
+                let mut state = long_field();
+                setup(&mut state);
+                let id = a_node();
+                let mut renderer = TextRenderer::new();
+                paint_field(&mut renderer, &frame, &state, id);
+                assert_pinned_layout_is_what_painting_shapes(&mut renderer, id, name);
+            }
+        });
+    }
+
+    /// Renderers that share a memo but not a font generation (one has not synced a registration
+    /// yet) never take each other's layouts, and syncing drops only the older generation's.
+    #[test]
+    fn renderers_at_different_font_generations_do_not_share_layouts() {
+        let _guard = registry_lock();
+        let memo = SharedFieldMemo::new();
+        let state = long_field();
+        let mut a = TextRenderer::new();
+        a.share_field_memo(&memo);
+        let mut b = TextRenderer::new();
+        b.share_field_memo(&memo);
+        let current = a.font_generation;
+        // As if a font had been registered since b last synced.
+        b.font_generation = current.wrapping_sub(1);
+        a.field_caret_rect(&state, field_at(300.0));
+        b.field_caret_rect(&state, field_at(300.0));
+        assert_eq!(a.counters().field_builds, 1);
+        assert_eq!(b.counters().field_builds, 1, "b did not take a's layout");
+        assert_eq!(a.field_layouts().len(), 2);
+        assert!(b.sync_registered_fonts());
+        assert!(
+            a.field_layouts().iter().all(|e| e.generation == current),
+            "the older generation's entry is gone, a's stays"
+        );
+        assert_eq!(a.field_layouts().len(), 1);
+        b.field_caret_rect(&state, field_at(300.0));
+        assert_eq!(b.counters().field_builds, 1, "synced, b takes a's");
+    }
+
+    /// The memo's bounds are the memo's, whichever renderer fills it: one renderer's insertions
+    /// push another's entries out.
+    #[test]
+    fn renderers_sharing_a_memo_evict_each_others_layouts() {
+        let _guard = registry_lock();
+        let memo = SharedFieldMemo::new();
+        let mut a = TextRenderer::new();
+        a.share_field_memo(&memo);
+        let mut b = TextRenderer::new();
+        b.share_field_memo(&memo);
+        let text = |n: usize| "abcdefgh ".repeat(n);
+        let one = field_layout_bytes(text(100).len(), 0);
+        a.field_layout_cap = one * 2 + one / 2;
+        let shape = |renderer: &mut TextRenderer, content: &str| {
+            renderer.field_layout(
+                content,
+                "Roboto",
+                400.0,
+                14.0,
+                (0.0, None),
+                200.0,
+                &[],
+                Brushes::Any(&Vec::new),
+            )
+        };
+        let (x, y, z) = (text(100), text(100) + "y", text(100) + "z");
+        shape(&mut b, &x);
+        shape(&mut a, &y);
+        shape(&mut a, &z);
+        assert_eq!(a.field_layouts().len(), 2, "a's cap pushed b's entry out");
+        shape(&mut b, &x);
+        assert_eq!(b.field_shapes, 2, "b shapes its own again");
+    }
+
+    /// Renderers given one memo (the extension's per-thread shaper and a window's renderer) shape
+    /// a text once between them, also across threads; one with another set of fonts does not take
+    /// their layouts.
+    #[test]
+    fn renderers_sharing_a_memo_shape_a_text_once() {
+        fn send_sync<T: Send + Sync>() {}
+        send_sync::<SharedFieldMemo>();
+        let _guard = registry_lock();
+        let memo = SharedFieldMemo::new();
+        let state = long_field();
+        let mut a = TextRenderer::new();
+        a.share_field_memo(&memo);
+        let mut b = TextRenderer::new();
+        b.share_field_memo(&memo);
+        a.field_caret_rect(&state, field_at(300.0));
+        assert_eq!(a.counters().field_builds, 1);
+        b.field_caret_rect(&state, field_at(300.0));
+        b.hit_test_position(&state, field_at(300.0), Point::new(5.0, 5.0));
+        assert_eq!(b.counters().field_builds, 0, "b took what a shaped");
+        assert!(b.counters().field_memo_hits >= 2);
+
+        // Other bundled faces: another collection, another layout.
+        let mut other = TextRenderer::with_bundled_fonts(&[ROBOTO_REGULAR]);
+        other.share_field_memo(&memo);
+        other.field_caret_rect(&state, field_at(300.0));
+        assert_eq!(other.counters().field_builds, 1, "not a's layout");
+        a.field_caret_rect(&state, field_at(300.0));
+        assert_eq!(a.counters().field_builds, 1, "a's is still there");
+
+        let from_thread = std::thread::spawn({
+            let memo = memo.clone();
+            move || {
+                let mut t = TextRenderer::new();
+                t.share_field_memo(&memo);
+                t.field_caret_rect(&long_field(), field_at(300.0));
+                t.counters().field_builds
+            }
+        })
+        .join()
+        .unwrap();
+        assert_eq!(from_thread, 0, "another thread took it too");
     }
 }

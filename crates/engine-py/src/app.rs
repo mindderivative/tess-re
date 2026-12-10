@@ -448,7 +448,7 @@ impl GpuState {
         surface.configure(&device, &config);
         // 0.5.8 (#221): the kept frame is only made for a window that redraws partially.
         let copy_target = copyable && partial_redraw;
-        let renderer = match shared
+        let mut renderer = match shared
             .as_ref()
             .filter(|_| crate::gpu_share::renderer_sharing_enabled())
         {
@@ -459,6 +459,11 @@ impl GpuState {
             }
             None => WindowRenderer::new(&device, &queue, config.format, width, height, copy_target),
         };
+        // The text a window paints is the text the geometry asked of the shaper (a caret, a
+        // click) was just made of: one memo, so each is shaped once.
+        renderer
+            .text()
+            .share_field_memo(crate::shaper::field_memo());
         let timer = engine_render::GpuTimer::new(&device, &queue);
 
         Ok(Self {

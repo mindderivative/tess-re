@@ -3481,6 +3481,16 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn is_empty(&self) -> bool` | Whether any shader texture is ready. |
 | `fn none() -> Self` | No shader textures: nothing to draw. |
 
+### SharedFieldMemo { #sharedfieldmemo }
+
+*struct.* The layouts text inputs were shaped to, kept so that the interactive paths (a click, the caret, the rows) and the paint of the same unchanged text…
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html)
+
+| Method | Description |
+| --- | --- |
+| `fn new() -> Self` |  |
+
 ### SharedRenderer { #sharedrenderer }
 
 *struct.* A `vello_gpu` renderer that several windows draw with (0.5.9, #235).
@@ -3588,6 +3598,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn move_focus_lines(&mut self, node_id: NodeId, state: &TextState, at: TextPlacement, anchor: usize, focus: usize, delta: isize) -> usize` | Where the selection's moving end goes when moved `delta` lines (negative up) in a static text node, keeping the horizontal place it was at: the new… |
 | `fn new() -> Self` | Creates a text renderer with the bundled fonts loaded. |
 | `fn set_glyph_cache(&mut self, on: bool)` | Draws glyphs from a cache of rendered glyph images (the renderer's glyph atlas) instead of drawing every glyph's outline every frame. |
+| `fn share_field_memo(&mut self, memo: &SharedFieldMemo)` | Makes this renderer keep its field layouts (see `field_layout`) in `memo`, which other renderers may share: a layout one made (for a click, a caret… |
 | `fn sync_registered_fonts(&mut self) -> bool` | Registers any fonts added to the process-global registry (`fonts::register_font`) since this renderer last synced. |
 | `fn terminal_hit_cell(&mut self, state: &TerminalState, point: Point) -> (u16, u16)` | Returns the terminal column and row that a local point falls on. |
 | `fn text_offset_under(&mut self, node_id: NodeId, state: &TextState, at: TextPlacement, point: Point) -> Option<usize>` | The byte offset of the character *under* `point` (a local point in the node), or `None` when the point is past the text. |

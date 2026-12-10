@@ -307,6 +307,11 @@ field.on("change", lambda e: validate(e.new_value))
 | `folded_ranges` | `[(start, end), ...]` byte ranges drawn as "…" |
 | `show_whitespace` | draw spaces and tabs as marks |
 
+A shaped input is kept in memory so that measuring and painting it share one layout. The layout
+cache keeps the text of up to 64 recent inputs (at most about 8 MiB), in the process only, until
+newer text pushes it out; the text of an input that was closed stays there for that time. An
+`obscured` input keeps only its bullets.
+
 ### Long lines in a text input (0.6.6)
 
 A text input chooses what a line longer than its box does with `wrap` (a multiline input)
