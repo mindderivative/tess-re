@@ -1,0 +1,8 @@
+# Headless KWin and Klipper for CI
+
+`kwin-session.sh` and `smoke.sh` are the helper kit for the Arch image `localhost/tess-ci-kwin:arch` (KWin and Klipper on a
+private D-Bus session, `kwin_wayland --virtual`), copied unchanged from the server's kit. The image is built from
+`/mnt/appdata/runner-images/tess-ci-kwin/Containerfile` on the runner host and rebuilt only by homelab-architect; it has no GPU
+(no screenshots, no window rendering), only Wayland protocols and D-Bus services.
+`.forgejo/workflows/kwin-clipboard.yml` uses the session to run `tests/kwin_clipboard_ci.py`. Do not edit the two scripts here:
+change the kit and copy it again.
