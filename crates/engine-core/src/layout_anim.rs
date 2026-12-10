@@ -145,6 +145,22 @@ impl LayoutProp {
         }
     }
 
+    /// The physical sides of padding, margin and inset this property writes: a write takes
+    /// those sides over from a logical (`start`/`end`) edge set earlier.
+    pub fn physical_edges(self) -> crate::direction::PhysicalEdges {
+        use LayoutProp::*;
+        let mut written = crate::direction::PhysicalEdges::default();
+        match self {
+            X => written.inset[0] = true,
+            PaddingLeft => written.padding[0] = true,
+            PaddingRight => written.padding[1] = true,
+            MarginLeft => written.margin[0] = true,
+            MarginRight => written.margin[1] = true,
+            _ => {}
+        }
+        written
+    }
+
     /// Writes `pixels` into the style as the property's value.
     pub fn write(self, style: &mut Style, pixels: f64) {
         use LayoutProp::*;

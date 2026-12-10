@@ -2558,17 +2558,6 @@ impl Node {
             NodeKind::VirtualList(_) | NodeKind::ScrollView(_)
         ) || self.paint.clip_children
     }
-
-    /// The style the node is laid out with, as far as layout properties go: `layout_style`
-    /// with the logical (`start`/`end`) padding, margin and inset laid over it on the sides
-    /// the node's direction gives them. What `get` reads back.
-    pub fn effective_layout_style(&self) -> std::borrow::Cow<'_, Style> {
-        crate::direction::with_logical(
-            &self.layout_style,
-            self.logical_edges.as_deref(),
-            self.resolved_direction,
-        )
-    }
 }
 
 /// 0.5.7 (#179): a node placed against another node, wherever that is in the

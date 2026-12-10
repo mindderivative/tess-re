@@ -2050,7 +2050,7 @@ impl Node {
             }
             if let Some(value) = read_layout(
                 name,
-                &node.effective_layout_style(),
+                &tree.effective_layout_style(self.id),
                 node.resolved_direction,
                 py,
             ) {

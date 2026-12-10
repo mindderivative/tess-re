@@ -101,7 +101,9 @@ impl LogicalEdges {
     }
 
     /// Lays every set slot over `style`, on the physical side it names in `direction`.
-    pub fn apply(&self, style: &mut Style, direction: Direction) {
+    /// `inset_owned` leaves the insets alone: the tree writes them itself for that node
+    /// (anchored, a scroll view's content, a list's row, a layer), and its own value wins.
+    pub fn apply(&self, style: &mut Style, direction: Direction, inset_owned: bool) {
         for slot in 0..2 {
             let left = direction.swap(slot) == 0;
             if let Some(value) = self.padding[slot] {
@@ -110,7 +112,7 @@ impl LogicalEdges {
             if let Some(value) = self.margin[slot] {
                 put(&mut style.margin, left, value);
             }
-            if let Some(value) = self.inset[slot] {
+            if let Some(value) = self.inset[slot].filter(|_| !inset_owned) {
                 put(&mut style.inset, left, value);
             }
         }
@@ -134,16 +136,18 @@ impl LogicalEdges {
 }
 
 /// The style taffy lays a node out with, less the whole-pixel rounding of a text width
-/// (`laid_out_style`): `style` with `logical` laid over it in `direction`.
+/// (`laid_out_style`): `style` with `logical` laid over it in `direction` (see
+/// `LogicalEdges::apply` for `inset_owned`).
 pub(crate) fn with_logical<'a>(
     style: &'a Style,
     logical: Option<&LogicalEdges>,
     direction: Direction,
+    inset_owned: bool,
 ) -> Cow<'a, Style> {
     match logical {
         Some(logical) => {
             let mut out = style.clone();
-            logical.apply(&mut out, direction);
+            logical.apply(&mut out, direction, inset_owned);
             Cow::Owned(out)
         }
         None => Cow::Borrowed(style),
@@ -167,15 +171,28 @@ mod tests {
             ..Default::default()
         };
         let mut ltr = Style::default();
-        logical.apply(&mut ltr, Direction::LeftToRight);
+        logical.apply(&mut ltr, Direction::LeftToRight, false);
         assert_eq!(ltr.padding.left, LengthPercentage::length(7.0));
         assert_eq!(ltr.padding.right, plain().padding.right);
         assert_eq!(ltr.inset.right, length(3.0));
         let mut rtl = Style::default();
-        logical.apply(&mut rtl, Direction::RightToLeft);
+        logical.apply(&mut rtl, Direction::RightToLeft, false);
         assert_eq!(rtl.padding.right, LengthPercentage::length(7.0));
         assert_eq!(rtl.padding.left, plain().padding.left);
         assert_eq!(rtl.inset.left, length(3.0));
+    }
+
+    #[test]
+    fn an_owned_inset_is_left_to_the_tree_and_the_rest_still_applies() {
+        let logical = LogicalEdges {
+            padding: [Some(LengthPercentage::length(7.0)), None],
+            inset: [Some(length(3.0)), None],
+            ..Default::default()
+        };
+        let mut style = Style::default();
+        logical.apply(&mut style, Direction::LeftToRight, true);
+        assert_eq!(style.padding.left, LengthPercentage::length(7.0));
+        assert_eq!(style.inset.left, plain().inset.left);
     }
 
     #[test]
