@@ -33,7 +33,9 @@ somewhere in what was spoken since the key was sent):
   Tab      "Subscribe" + "check box"/"checkbox" + "not checked"/"unchecked"
   space    "checked"
   Tab      "Name" + "text"/"edit"/"entry"
-  Tab      "Item 1" + "1 of 3"
+  Tab      "Item 1" + "List with 3 items" (Orca says the list size on entering the list;
+           it does not speak "n of m" for list items by default: the position is on the AT-SPI
+           bus, guarded by the sway live tests)
   Tab      "Fruit" + "collapsed"
   Return   "expanded"
   Return   "collapsed"
@@ -61,9 +63,9 @@ STEPS = [
     (["key", "Tab"], [["Subscribe"], ["check box", "checkbox"], ["not checked", "unchecked", "not selected"]]),
     (["key", "space"], [["checked"]]),
     (["key", "Tab"], [["Name"], ["text", "edit", "entry"]]),
-    (["key", "Tab"], [["Item 1"], ["1 of 3"]]),
-    (["key", "Tab"], [["Item 2"], ["2 of 3"]]),
-    (["key", "Tab"], [["Item 3"], ["3 of 3"]]),
+    (["key", "Tab"], [["Item 1"], ["List with 3 items", "3 items"]]),
+    (["key", "Tab"], [["Item 2"]]),
+    (["key", "Tab"], [["Item 3"]]),
     (["key", "Tab"], [["Fruit"], ["collapsed", "expandable"]]),
     (["key", "Return"], [["expanded"]]),
     (["key", "Return"], [["collapsed"]]),
