@@ -4,12 +4,17 @@
 //! many glyphs go in the scene and how much of the window is damaged are the same on every run,
 //! so a change's effect shows exactly when two runs are compared (before and after, in a PR body).
 //!
-//! Four scenarios; the first three each frame going through the app's own `WindowRenderer` (damage walk, scene,
+//! Five scenarios; the first three and `editor_bar_fade` each frame going through the app's own `WindowRenderer` (damage walk, scene,
 //! GPU) after the input and the follow step the window runs after an event:
 //!
 //! - `editor_keystroke`: the input is focused, 50 characters are typed through `Tree::dispatch`;
 //! - `editor_blink`: nothing but the caret's blink phase flips, 200 times;
 //! - `editor_scroll`: 100 wheel steps, and every tenth a caret move (arrow down);
+//! - `editor_bar_fade`: the scrollbar auto-hides (`scrollbar_show` `auto_hide`, hide delay 600
+//!   ms, fade 300 ms): one wheel step shows it, 15 frames settle the scroll, then 60 frames with
+//!   no input while it waits and fades out. Prints `frames`, `fade_frames` (frames that damaged
+//!   anything), `damage_area_fraction_per_frame` (mean over all the frames) and
+//!   `damage_area_fraction_per_damaged_frame` (mean over the fade frames);
 //! - `editor_pointer`: 100 pointer moves over the input (undo history on) in a window that also
 //!   holds a background tree of about 2000 nodes (see below). It draws no frames, it counts hit testing.
 //!
@@ -447,6 +452,23 @@ impl<'a> Rig<'a> {
         self.tree.dispatch(self.root, event, now);
     }
 
+    /// Makes the bar auto-hide: it hides `hide_ms` after the last scroll and fades out over
+    /// `fade_ms`. Two frames past the change.
+    fn auto_hide(&mut self, hide_ms: f64, fade_ms: f64) {
+        if let NodeKind::TextField(state) = &mut self.tree.get_mut(self.field).unwrap().kind {
+            let settings = &mut state.bar.settings;
+            settings.set(
+                ScrollProp::Show,
+                Some(PropValue::Choice(Show::AutoHide.index())),
+            );
+            settings.set_number(ScrollProp::HideDelay, Some(hide_ms));
+            settings.set_number(ScrollProp::FadeOut, Some(fade_ms));
+        }
+        self.follow();
+        self.frame();
+        self.frame();
+    }
+
     /// Runs `steps` frames, each after `step(rig, i)` (the input), and the follow step; returns
     /// what the text renderer counted and the damage, over those frames only.
     fn measure(&mut self, steps: usize, mut step: impl FnMut(&mut Self, usize)) -> Measured {
@@ -617,4 +639,34 @@ fn editor_bench() {
     let mut rig = Rig::with_background(&device, &queue, lines);
     let m = rig.pointer(100);
     report_pointer(&m);
+
+    // editor_bar_fade: one wheel step shows the auto-hiding bar; it waits, then fades out.
+    let mut rig = Rig::new(&device, &queue, lines);
+    rig.auto_hide(600.0, 300.0);
+    rig.dispatch(InputEvent::Scroll {
+        delta: ScrollDelta::Pixels(0.0, -40.0),
+        position: over,
+    });
+    // The wheel's own frames (the scroll settles).
+    for _ in 0..15 {
+        rig.follow();
+        rig.frame();
+    }
+    let (mut sum, mut damaged) = (0.0, 0u32);
+    for _ in 0..60 {
+        rig.follow();
+        let fraction = rig.frame();
+        sum += fraction;
+        damaged += u32::from(fraction > 0.0);
+    }
+    println!("BENCH editor_bar_fade frames 60");
+    println!("BENCH editor_bar_fade fade_frames {damaged}");
+    println!(
+        "BENCH editor_bar_fade damage_area_fraction_per_frame {:.5}",
+        sum / 60.0
+    );
+    println!(
+        "BENCH editor_bar_fade damage_area_fraction_per_damaged_frame {:.5}",
+        sum / f64::from(damaged.max(1))
+    );
 }

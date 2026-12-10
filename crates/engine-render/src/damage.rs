@@ -152,24 +152,29 @@ struct Change {
     id: NodeId,
     before: Option<Snap>,
     after: Option<Snap>,
-    /// Perf (F4): when the node's only change is its caret's blink phase and where the caret is
-    /// painted is known, the window rect that change damages (the caret's, with margins), in
-    /// place of the node's whole painted rect. `None` for every other change.
-    overlay: Option<Rect>,
+    /// Perf (F4): when the node's only change is its overlay (its caret's blink phase, its
+    /// scrollbar's fade) and where that is painted is known, the window rects that change
+    /// damages (with margins), in place of the node's whole painted rect. Empty for every other
+    /// change.
+    overlay: Vec<Rect>,
 }
 
 /// What the walk knows about one node as of the last frame.
 #[derive(Clone)]
 struct Record {
     painted: Rect,
-    /// Everything that decides the node's pixels: `base` and `overlay` together.
+    /// Everything that decides the node's pixels: `base` and the overlay parts together.
     fingerprint: u64,
-    /// Perf (F4): `fingerprint` without `overlay`. Two records with the same `base` and a
+    /// Perf (F4): `fingerprint` without the overlay. Two records with the same `base` and a
     /// different `fingerprint` differ only in their overlay.
     base: u64,
-    /// Perf (F4): the part of the node's pixels that can change without anything else
-    /// changing: the blink phase of a text input's caret (0 for every other node).
+    /// Perf (F4): the blink phase of a text input's caret (0 for every other node), one of the
+    /// parts of the node's pixels that can change without anything else changing.
     overlay: u64,
+    /// Perf (F4): how visible and how emphasized the node's scrollbar thumbs are (0 for a node
+    /// without a bar): the other part. A change of only this is damaged as the bar's rects
+    /// (`bar_rects`).
+    bar: u64,
     /// Perf (F4): whether a change of only `overlay` is the caret appearing or going, and so is
     /// damaged as the caret's rect (`caret_eligible`).
     caret: bool,
@@ -230,17 +235,38 @@ impl Record {
     }
 }
 
+/// Perf (F4): the parts of a node's pixels that are kept out of its `base`, because they change
+/// without anything else changing: the blink phase of a text input's caret and the fades of a
+/// scrollbar (how visible the bars are and how emphasized each thumb is). 0 is "none".
+#[derive(Clone, Copy, Default)]
+struct Overlay {
+    caret: u64,
+    bar: u64,
+}
+
+impl Overlay {
+    fn is_none(self) -> bool {
+        self.caret == 0 && self.bar == 0
+    }
+
+    /// `base` with the overlay added (`base` itself for a node without one).
+    fn with(self, base: u64) -> u64 {
+        if self.is_none() {
+            return base;
+        }
+        let mut whole = FINGERPRINT.build_hasher();
+        base.hash(&mut whole);
+        self.caret.hash(&mut whole);
+        self.bar.hash(&mut whole);
+        whole.finish()
+    }
+}
+
 /// Perf (F4): a record's `base` and `fingerprint`: `hasher` so far (everything but the overlay),
 /// and that with `overlay` added (the same as `base` for a node without one).
-fn seal(hasher: &impl Hasher, overlay: u64) -> (u64, u64) {
+fn seal(hasher: &impl Hasher, overlay: Overlay) -> (u64, u64) {
     let base = hasher.finish();
-    if overlay == 0 {
-        return (base, base);
-    }
-    let mut whole = FINGERPRINT.build_hasher();
-    base.hash(&mut whole);
-    overlay.hash(&mut whole);
-    (base, whole.finish())
+    (base, overlay.with(base))
 }
 
 /// Perf (F4): whether a change of only the blink phase of `node`'s caret may be damaged as the
@@ -260,30 +286,68 @@ fn caret_eligible(tree: &Tree, id: NodeId, node: &Node) -> bool {
 }
 
 /// Perf (F4): the change from `before` (if the node had a record) to `now`.
-fn change_of(id: NodeId, before: Option<&Record>, now: &Record, text: &TextRenderer) -> Change {
+fn change_of(
+    tree: &Tree,
+    id: NodeId,
+    before: Option<&Record>,
+    now: &Record,
+    text: &TextRenderer,
+) -> Change {
     Change {
         id,
         before: before.map(Record::snap),
         after: Some(now.snap()),
-        overlay: before.and_then(|before| overlay_rect(id, before, now, text)),
+        overlay: before.map_or_else(Vec::new, |before| {
+            overlay_rects(tree, id, before, now, text)
+        }),
     }
 }
 
-/// Perf (F4): the window rect that a blink of `id`'s caret damages, if that is all that
-/// changed between `before` and `now` and the caret's rect is known. The caret is where the last
-/// paint of this very state (the same `base`) put it, in either phase of the blink, so the
-/// frame that shows the caret and the frame that hides it damage the same rect. Whatever is not
-/// certain (another change, a caret that was not painted or not painted in this state, one
-/// that reaches outside what the node is recorded as painting) returns `None`, and the whole
-/// node is damaged, as before.
-fn overlay_rect(id: NodeId, before: &Record, now: &Record, text: &TextRenderer) -> Option<Rect> {
-    if !(before.caret
-        && now.caret
+/// Perf (F4): the window rects that a change of `id`'s overlay damages, if that is all that
+/// changed between `before` and `now` and where each part is painted is known: the caret's rect
+/// for a blink, the bar's rects for a fade, both when both changed. Whatever is not certain
+/// (another change, a part that was not painted or not painted in this state, one that reaches
+/// outside what the node is recorded as painting) returns no rects, and the whole node is
+/// damaged, as before.
+fn overlay_rects(
+    tree: &Tree,
+    id: NodeId,
+    before: &Record,
+    now: &Record,
+    text: &TextRenderer,
+) -> Vec<Rect> {
+    let caret = before.overlay != now.overlay;
+    let bar = before.bar != now.bar;
+    if !((caret || bar)
         && before.base == now.base
-        && before.overlay != now.overlay
         && before.painted == now.painted
         && before.z_index == now.z_index)
     {
+        return Vec::new();
+    }
+    let mut rects = Vec::new();
+    if caret {
+        let Some(rect) = caret_rect(id, before, now, text) else {
+            return Vec::new();
+        };
+        rects.push(rect);
+    }
+    if bar {
+        let Some(found) = bar_rects(tree, id, now) else {
+            return Vec::new();
+        };
+        rects.extend(found);
+    }
+    rects
+}
+
+/// Perf (F4): the window rect that a blink of `id`'s caret damages. The caret is where the last
+/// paint of this very state (the same `base`) put it, in either phase of the blink, so the
+/// frame that shows the caret and the frame that hides it damage the same rect. `None` for a
+/// caret that was not painted or not painted in this state, or one that reaches outside what the
+/// node is recorded as painting.
+fn caret_rect(id: NodeId, before: &Record, now: &Record, text: &TextRenderer) -> Option<Rect> {
+    if !(before.caret && now.caret) {
         return None;
     }
     let local = text.caret_paint(id, now.base)?;
@@ -294,6 +358,45 @@ fn overlay_rect(id: NodeId, before: &Record, now: &Record, text: &TextRenderer) 
             .inflate(MARGIN, MARGIN),
     );
     now.painted.contains_rect(rect).then_some(rect)
+}
+
+/// Perf (F4): the window rects that a fade of `id`'s scrollbar damages: for each axis whose bar
+/// shows, the box of everything the bar paints (track, thumb, arrows) with a margin. The
+/// geometry is the paint's own (`Tree::scroll_thumbs`, as `paint_scrollbars` reads it) of the
+/// state `now` records; the fade is not in `base`, and everything the geometry depends on (the
+/// scroll offsets, the box, the content's extent, the bar's settings) is, so a state that
+/// differs in them is not judged here. `None` (the whole node is damaged) for a node that is not
+/// drawn plainly (a blur, a blend mode, a mask or a shader here or above it: the pixels in a
+/// rect would then depend on pixels outside it), no bar showing, or a bar reaching outside what
+/// the node is recorded as painting.
+fn bar_rects(tree: &Tree, id: NodeId, now: &Record) -> Option<Vec<Rect>> {
+    let node = tree.get(id)?;
+    let plain = |n: &Node| {
+        n.shader.is_none()
+            && n.paint.blur.current <= 0.0
+            && n.paint.backdrop_blur.current <= 0.0
+            && n.paint.blend == engine_core::Blend::Normal
+            && n.paint.mask.is_none()
+    };
+    if !plain(node)
+        || !tree
+            .ancestors(id)
+            .skip(1)
+            .all(|a| tree.get(a).is_some_and(plain))
+    {
+        return None;
+    }
+    let thumbs = tree.scroll_thumbs(id)?;
+    let mut rects = Vec::new();
+    for thumb in thumbs.iter().flatten() {
+        let local = thumb.painted(true).reduce(|a, b| a.union(b))?;
+        let bar = now.composed.transform_rect_bbox(local);
+        if !now.painted.contains_rect(round_out(bar)) {
+            return None;
+        }
+        rects.push(round_out(bar.inflate(MARGIN, MARGIN)));
+    }
+    (!rects.is_empty()).then_some(rects)
 }
 
 /// What a node is placed under, for `Record::context`.
@@ -654,7 +757,7 @@ impl DamageTracker {
         for (id, now) in &self.records {
             match previous.get(id) {
                 Some(before) if before.same_pixels(now) => {}
-                before => changes.push(change_of(id, before, now, text)),
+                before => changes.push(change_of(tree, id, before, now, text)),
             }
         }
         for (id, before) in previous {
@@ -663,7 +766,7 @@ impl DamageTracker {
                     id,
                     before: Some(before.snap()),
                     after: None,
-                    overlay: None,
+                    overlay: Vec::new(),
                 });
             }
         }
@@ -1089,7 +1192,8 @@ impl Pass<'_> {
             painted,
             fingerprint,
             base,
-            overlay,
+            overlay: overlay.caret,
+            bar: overlay.bar,
             caret: caret_eligible(self.tree, v.id, v.node),
             extent: painted,
             z_index: v.node.z_index,
@@ -1108,7 +1212,9 @@ impl Pass<'_> {
         };
         match old {
             Some(before) if before.same_pixels(&record) => {}
-            _ => self.changes.push(change_of(id, old, &record, self.text)),
+            _ => self
+                .changes
+                .push(change_of(self.tree, id, old, &record, self.text)),
         }
         // A scroller's children are placed by its offset, which a child
         // cannot see (a scroll is a paint-time shift, not a layout change, since
@@ -1259,7 +1365,7 @@ impl Pass<'_> {
             id,
             before: Some(record.snap()),
             after: None,
-            overlay: None,
+            overlay: Vec::new(),
         });
         self.removed.push(id);
         for &child in &record.children {
@@ -1297,9 +1403,9 @@ fn change_rects(change: &Change, rects: &mut Vec<Rect>) {
         (Some(before), Some(after)) => {
             // A change in place (a color, a glyph) needs its rect once, not
             // twice toward the `MAX_TRACKED` cap.
-            if let Some(overlay) = change.overlay {
-                // Only the caret's blink phase changed (`overlay_rect`).
-                rects.push(overlay);
+            if !change.overlay.is_empty() {
+                // Only the overlay changed (`overlay_rects`).
+                rects.extend_from_slice(&change.overlay);
                 return;
             }
             if before.painted != after.painted {
@@ -1421,7 +1527,7 @@ fn record_hasher(
     tree: &Tree,
     time: f32,
     v: &walk::Visit<'_>,
-) -> (impl Hasher, u64, Option<ScrollInfo>, (f64, f64), u64) {
+) -> (impl Hasher, u64, Option<ScrollInfo>, (f64, f64), Overlay) {
     // Fast and fixed-seed: a frame's fingerprints compare with the last
     // frame's, and nothing adversarial picks what's hashed.
     let mut content = FINGERPRINT.build_hasher();
@@ -1429,9 +1535,10 @@ fn record_hasher(
     rect(&mut content, v.visible);
     num(&mut content, v.w);
     num(&mut content, v.h);
-    // Perf (F4): the overlay (a text input's blink phase) stays out of `content_base`, and so out
-    // of `base`, but is in `content`, which stands for every pixel of the node.
-    let mut overlay = 0u64;
+    // Perf (F4): the overlay (a text input's blink phase, a scrollbar's fades) stays out of
+    // `content_base`, and so out of `base`, but is in `content`, which stands for every pixel of
+    // the node.
+    let mut overlay = Overlay::default();
     node_fingerprint_with(
         &mut content,
         tree,
@@ -1442,14 +1549,7 @@ fn record_hasher(
         Some(&mut overlay),
     );
     let content_base = content.finish();
-    let content = if overlay == 0 {
-        content_base
-    } else {
-        let mut whole = FINGERPRINT.build_hasher();
-        content_base.hash(&mut whole);
-        overlay.hash(&mut whole);
-        whole.finish()
-    };
+    let content = overlay.with(content_base);
     let (offset, scroll) = match &v.node.kind {
         NodeKind::ScrollView(state) => (
             (state.scroll.current, state.scroll_x.current),
@@ -1538,7 +1638,8 @@ impl<'t> walk::Visitor<'t> for Recorder<'_> {
                 painted,
                 fingerprint,
                 base,
-                overlay,
+                overlay: overlay.caret,
+                bar: overlay.bar,
                 caret: caret_eligible(self.tree, v.id, v.node),
                 extent: painted,
                 z_index: v.node.z_index,
@@ -1784,7 +1885,7 @@ fn node_fingerprint_with(
     id: NodeId,
     node: &Node,
     with_offset: bool,
-    overlay: Option<&mut u64>,
+    overlay: Option<&mut Overlay>,
 ) {
     let Node {
         id: _,
@@ -1904,9 +2005,13 @@ fn node_fingerprint_with(
             field_fingerprint(h, state);
             // Perf (F4): the blink phase, apart when the caller keeps the overlay apart (the
             // damage records), so that a blink can be told from every other change.
-            match overlay {
-                Some(overlay) => *overlay = 1 + u64::from(state.caret_on),
+            let mut overlay = overlay;
+            match overlay.as_deref_mut() {
+                Some(overlay) => overlay.caret = 1 + u64::from(state.caret_on),
                 None => state.caret_on.hash(h),
+            }
+            if state.bar_on() {
+                bar_fade(h, overlay, &**state);
             }
         }
         NodeKind::Image(state) => image_fingerprint(h, state),
@@ -1922,11 +2027,16 @@ fn node_fingerprint_with(
                 size.width.to_bits().hash(h);
                 size.height.to_bits().hash(h);
             }
+            bar_fade(h, overlay, state);
         }
-        NodeKind::VirtualList(state) => list_fingerprint(h, state, with_offset),
+        NodeKind::VirtualList(state) => {
+            list_fingerprint(h, state, with_offset);
+            bar_fade(h, overlay, state);
+        }
         NodeKind::Terminal(state) => {
             focused.hash(h); // the cursor
             terminal_fingerprint(h, state);
+            bar_fade(h, overlay, &**state);
         }
     }
 }
@@ -2462,11 +2572,28 @@ fn bar_fingerprint(h: &mut impl Hasher, scroller: &dyn Scroller) {
     }
     m.edges.map(|edge| edge == Edge::Far).hash(h);
     (m.show.index(), m.arrows.index()).hash(h);
-    // The thumbs' opacity, by how emphasized each is, and how visible the bars are.
-    for emphasis in &bar.level {
-        num(h, emphasis.current);
+    // (How emphasized each thumb is and how visible the bars are: `bar_fade`.)
+}
+
+/// Perf (F4): how emphasized each thumb is (by its opacity) and how visible the bars are: kept
+/// in `overlay` when the caller keeps one apart (the damage records), else hashed into `h`.
+fn bar_fade(h: &mut impl Hasher, overlay: Option<&mut Overlay>, scroller: &dyn Scroller) {
+    fn fades(h: &mut impl Hasher, bar: &engine_core::ScrollbarState) {
+        for emphasis in &bar.level {
+            num(h, emphasis.current);
+        }
+        num(h, bar.shown.current);
     }
-    num(h, bar.shown.current);
+    let bar = scroller.bar();
+    match overlay {
+        Some(overlay) => {
+            let mut own = FINGERPRINT.build_hasher();
+            fades(&mut own, bar);
+            // Never 0, which stands for no bar.
+            overlay.bar = own.finish() | 1;
+        }
+        None => fades(h, bar),
+    }
 }
 
 fn list_fingerprint(h: &mut impl Hasher, state: &VirtualListState, with_offset: bool) {
@@ -2927,5 +3054,211 @@ mod tests {
         rig.paint();
         rig.state().caret_on = false;
         whole_input(&rig.frame());
+    }
+
+    // Perf (F4): a scrollbar's fade damages the bar, not the input.
+
+    impl Rig {
+        /// The input with its bar always on and, with `extent`, its text taller than its box (so
+        /// the bar has a thumb); two frames past that change.
+        fn with_bar(extent: bool) -> Self {
+            let mut rig = Rig::new();
+            // Wrapped: one (vertical) bar. (Two bars meet at the corner, and their rects, merged
+            // where they overlap, make up most of the box.)
+            rig.state().wrap = Some(true);
+            rig.state().bar.settings.set(
+                ScrollProp::Show,
+                Some(engine_core::PropValue::Choice(
+                    engine_core::Show::Always.index(),
+                )),
+            );
+            if extent {
+                rig.tree.set_text_field_extent(rig.field, (180.0, 400.0), 1);
+            }
+            whole_input(&rig.frame());
+            rig.paint();
+            assert_eq!(rig.frame(), Damage::None);
+            rig
+        }
+
+        /// How visible the bar is and how emphasized its vertical thumb is (the hover, the drag).
+        fn fade(&mut self, shown: f64, level: f64) {
+            let state = self.state();
+            state.bar.shown.current = shown;
+            state.bar.level[0].current = level;
+        }
+
+        /// Everything the bar paints, in the window.
+        fn bar_box(&self) -> Rect {
+            let thumbs = self.tree.scroll_thumbs(self.field).expect("a bar");
+            let local = thumbs
+                .iter()
+                .flatten()
+                .flat_map(|thumb| thumb.painted(true))
+                .reduce(|a, b| a.union(b))
+                .expect("a thumb");
+            Affine::translate((BOX.x0, BOX.y0)).transform_rect_bbox(local)
+        }
+    }
+
+    /// The damage is the input's whole box, or the whole window.
+    fn whole_input_or_window(damage: &Damage) {
+        assert!(
+            matches!(damage, Damage::Full) || rects(damage).iter().any(|r| r.contains_rect(BOX)),
+            "expected the input's box in {damage:?}"
+        );
+    }
+
+    #[test]
+    fn a_bar_fade_damages_the_bar_and_every_step_the_same_rect() {
+        let mut rig = Rig::with_bar(true);
+        let bar = rig.bar_box();
+        assert!(bar.area() < BOX.area() / 4.0, "{bar:?}");
+        rig.fade(0.5, 0.0);
+        let first = rig.frame();
+        let [rect] = rects(&first) else {
+            panic!("one rect, got {first:?}");
+        };
+        assert!(rect.contains_rect(bar), "{rect:?} must hold {bar:?}");
+        assert!(rect.area() <= bar.inflate(3.0, 3.0).area(), "{rect:?}");
+        rig.paint();
+        rig.fade(0.0, 0.0);
+        assert_eq!(rig.frame(), first);
+        rig.paint();
+        rig.fade(1.0, 0.0);
+        assert_eq!(rig.frame(), first);
+    }
+
+    #[test]
+    fn a_hover_or_a_drag_of_the_thumb_damages_the_bar() {
+        let mut rig = Rig::with_bar(true);
+        let bar = rig.bar_box();
+        for level in [1.0, 2.0, 0.5, 0.0] {
+            rig.fade(1.0, level);
+            let damage = rig.frame();
+            let [rect] = rects(&damage) else {
+                panic!("level {level}: one rect, got {damage:?}");
+            };
+            assert!(rect.contains_rect(bar), "{rect:?} must hold {bar:?}");
+            assert!(rect.area() <= bar.inflate(3.0, 3.0).area(), "{rect:?}");
+            rig.paint();
+        }
+    }
+
+    #[test]
+    fn a_bar_fade_of_an_unfocused_input_damages_the_bar() {
+        let mut rig = Rig::new();
+        rig.tree.clear_focus();
+        rig.frame();
+        rig.paint();
+        rig.state().wrap = Some(true);
+        rig.state().bar.settings.set(
+            ScrollProp::Show,
+            Some(engine_core::PropValue::Choice(
+                engine_core::Show::Always.index(),
+            )),
+        );
+        rig.tree.set_text_field_extent(rig.field, (180.0, 400.0), 1);
+        rig.frame();
+        rig.paint();
+        let bar = rig.bar_box();
+        rig.fade(0.3, 0.0);
+        let damage = rig.frame();
+        let [rect] = rects(&damage) else {
+            panic!("one rect, got {damage:?}");
+        };
+        assert!(rect.contains_rect(bar) && rect.area() <= bar.inflate(3.0, 3.0).area());
+    }
+
+    #[test]
+    fn a_change_of_the_scroll_offset_still_damages_the_whole_input() {
+        let mut rig = Rig::with_bar(true);
+        // The thumb moves with the offset: that is content, not a fade.
+        rig.state().scroll_offset.current = 40.0;
+        whole_input(&rig.frame());
+        rig.paint();
+        // A fade along with it is no excuse to damage less.
+        rig.state().scroll_offset.current = 80.0;
+        rig.fade(0.5, 1.0);
+        whole_input(&rig.frame());
+    }
+
+    #[test]
+    fn a_fade_and_a_blink_in_one_frame_damage_both() {
+        let mut rig = Rig::with_bar(true);
+        let bar = rig.bar_box();
+        rig.state().caret_on = false;
+        rig.fade(0.5, 1.0);
+        let damage = rig.frame();
+        let found = rects(&damage);
+        assert!(
+            found.iter().any(|r| r.contains_rect(CARET_IN_WINDOW)),
+            "the caret is in {damage:?}"
+        );
+        assert!(
+            found.iter().any(|r| r.contains_rect(bar)),
+            "the bar is in {damage:?}"
+        );
+        let area: f64 = found.iter().map(Rect::area).sum();
+        assert!(area < BOX.area() / 4.0, "{damage:?}");
+    }
+
+    #[test]
+    fn a_fade_with_a_blink_that_cannot_be_a_rect_damages_the_whole_input() {
+        // The caret is drawn around a selection: its blink is the whole input's.
+        let mut rig = Rig::with_bar(true);
+        rig.state().selection_anchor = Some(0);
+        whole_input(&rig.frame());
+        rig.paint();
+        rig.state().caret_on = false;
+        rig.fade(0.5, 1.0);
+        whole_input(&rig.frame());
+
+        // A caret not known to be painted where the state puts it.
+        let mut rig = Rig::with_bar(true);
+        rig.text = TextRenderer::new();
+        rig.state().caret_on = false;
+        rig.fade(0.5, 1.0);
+        whole_input(&rig.frame());
+    }
+
+    #[test]
+    fn a_fade_with_another_change_damages_the_whole_input() {
+        let mut rig = Rig::with_bar(true);
+        rig.fade(0.5, 1.0);
+        let blue = Color::from_rgba8(0, 0, 0xFF, 0xFF);
+        rig.tree
+            .get_mut(rig.field)
+            .unwrap()
+            .paint
+            .background
+            .current = blue;
+        whole_input(&rig.frame());
+    }
+
+    #[test]
+    fn a_fade_with_no_bar_showing_damages_the_whole_input() {
+        // The text fits the box and the bar shows only on overflow: no thumb to damage.
+        let mut rig = Rig::with_bar(false);
+        rig.state().bar.settings.set(
+            ScrollProp::Show,
+            Some(engine_core::PropValue::Choice(
+                engine_core::Show::Overflow.index(),
+            )),
+        );
+        whole_input(&rig.frame());
+        rig.paint();
+        rig.fade(0.5, 1.0);
+        whole_input(&rig.frame());
+    }
+
+    #[test]
+    fn a_fade_under_a_blur_damages_the_whole_input() {
+        let mut rig = Rig::with_bar(true);
+        rig.tree.get_mut(rig.root).unwrap().paint.blur.current = 1.0;
+        rig.frame();
+        rig.paint();
+        rig.fade(0.5, 1.0);
+        whole_input_or_window(&rig.frame());
     }
 }
