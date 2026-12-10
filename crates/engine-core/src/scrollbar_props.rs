@@ -9,6 +9,7 @@
 
 use peniko::Color;
 
+use crate::direction::Direction;
 use crate::easing::Easing;
 use crate::scrollbar::ScrollAxis;
 
@@ -66,7 +67,7 @@ impl Kind {
 }
 
 /// Where the bar of an axis sits, as a user names it. `Start` and `End` follow
-/// the layout direction (`LAYOUT_DIRECTION`); the others are physical.
+/// the layout direction (`Direction`, resolved per node); the others are physical.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarSide {
     End,
@@ -84,18 +85,6 @@ pub enum Edge {
     Near,
     Far,
 }
-
-/// The direction text and inline content run. There is no right-to-left layout
-/// in tre today, so `LAYOUT_DIRECTION` is a constant; when a direction property
-/// exists it replaces it and `BarSide::edge` is the only place that changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Direction {
-    LeftToRight,
-    RightToLeft,
-}
-
-/// The layout direction every view has until a direction property exists.
-pub const LAYOUT_DIRECTION: Direction = Direction::LeftToRight;
 
 /// The names `scrollbar_side_v` takes, in `BarSide` order of `VERTICAL_SIDES`.
 pub const VERTICAL_SIDE_NAMES: [&str; 4] = ["end", "start", "left", "right"];

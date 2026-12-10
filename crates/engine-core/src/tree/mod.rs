@@ -47,6 +47,7 @@ mod field_bar;
 mod focus;
 mod layers;
 mod layout;
+mod layout_direction;
 mod list_selection;
 pub use layout::{FIT_CONTENT_SLACK, LayoutChange, TextMeasure};
 pub use list_selection::{ListKey, SelectionChange};
@@ -530,7 +531,7 @@ impl Tree {
             NodeKind::Svg(_) => self.svg_count += 1,
             _ => {}
         }
-        let style = layout::laid_out_style(&kind, &layout_style);
+        let style = layout::laid_out_style(&kind, &layout_style, None, Default::default());
         // A text leaf carries its own id, for the measure function. The key is
         // minted below, so the context is set once it exists.
         let taffy_node = self
@@ -569,6 +570,9 @@ impl Tree {
             anchored: None,
             item_selectable: true,
             selection: None,
+            direction: None,
+            resolved_direction: crate::direction::Direction::default(),
+            logical_edges: None,
         });
         self.taffy_nodes.insert(id, taffy_node);
         if matches!(self.nodes[id].kind, NodeKind::Text(_)) {
@@ -649,6 +653,7 @@ impl Tree {
         self.nodes[parent].children.insert(index, child);
         self.nodes[child].parent = Some(parent);
         self.collectible.remove(&child);
+        self.refresh_direction(child);
     }
 
     /// M96: how many of `parent`'s children come before its open
@@ -785,6 +790,7 @@ impl Tree {
             .expect("detach: taffy rejected removing this parent/child pair");
         self.nodes[parent].children.retain(|&c| c != child);
         self.nodes[child].parent = None;
+        self.refresh_direction(child);
     }
 
     /// 0.6.11 (P13): `child` is about to leave `parent` (or the tree): the hover or press it

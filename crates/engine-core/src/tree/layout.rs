@@ -14,10 +14,16 @@ use crate::scrollbar::Scroller;
 /// reads it back exactly); only the laid-out size is the whole pixel above.
 /// Percentages, `auto` and every other kind are untouched, and so are
 /// heights (a text node's height doesn't wrap anything).
-pub(super) fn laid_out_style(kind: &NodeKind, style: &Style) -> Style {
-    if !matches!(kind, NodeKind::Text(_)) {
-        return style.clone();
-    }
+///
+/// The node's logical (`start`/`end`) padding, margin and inset are laid over `style` on the
+/// sides `direction` gives them, and `direction` goes to taffy, which mirrors flex rows, the
+/// cross axis of flex columns and grid columns with it.
+pub(super) fn laid_out_style(
+    kind: &NodeKind,
+    style: &Style,
+    logical: Option<&crate::direction::LogicalEdges>,
+    direction: crate::direction::Direction,
+) -> Style {
     fn up(dimension: taffy::style::Dimension) -> taffy::style::Dimension {
         match dimension.expand() {
             taffy::style::ExpandedDimension::Length(v) if v.is_finite() && v > 0.0 => {
@@ -35,10 +41,13 @@ pub(super) fn laid_out_style(kind: &NodeKind, style: &Style) -> Style {
             _ => limit,
         }
     }
-    let mut out = style.clone();
-    out.size.width = up(out.size.width);
-    out.min_size.width = up_limit(out.min_size.width);
-    out.max_size.width = up_limit(out.max_size.width);
+    let mut out = crate::direction::with_logical(style, logical, direction).into_owned();
+    out.direction = direction.taffy();
+    if matches!(kind, NodeKind::Text(_)) {
+        out.size.width = up(out.size.width);
+        out.min_size.width = up_limit(out.min_size.width);
+        out.max_size.width = up_limit(out.max_size.width);
+    }
     out
 }
 
@@ -1009,7 +1018,15 @@ impl Tree {
             .get_mut(id)
             .expect("set_layout_style: NodeId not found in this Tree");
         self.taffy
-            .set_style(taffy_node, laid_out_style(&node.kind, &style))
+            .set_style(
+                taffy_node,
+                laid_out_style(
+                    &node.kind,
+                    &style,
+                    node.logical_edges.as_deref(),
+                    node.resolved_direction,
+                ),
+            )
             .expect("set_layout_style: taffy rejected the style update");
         node.layout_style = style;
     }

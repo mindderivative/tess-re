@@ -122,6 +122,7 @@ Every node.
 | `x`, `y` | The left and top offset: a number, a percentage, or `"auto"`/`None`. The same as `left` and `top` |
 | `left`, `top`, `right`, `bottom` | (0.5.7) An inset from that edge of the parent: a number, a percentage, or `"auto"`/`None`. On an absolute node with both edges of an axis set and that side's size `auto`, the node is stretched between them. See [Absolute positioning](../guide/nodes-and-layout.md#absolute-positioning) |
 | `inset` | (0.5.7) All four insets at once; reads back as one value, or `(top, right, bottom, left)` when they differ |
+| `inset_start`, `inset_end` | New: the inset from the start or end edge of the node's `direction`: `left` and `right` in `"ltr"`, `right` and `left` in `"rtl"` |
 | `anchor` | (0.5.7) A node of the same window to place this node against, or `None` (the default). While set the node is absolute and the tree places it after each layout. See [Anchored layout](../guide/nodes-and-layout.md#anchored-layout) |
 | `placement` | (0.5.7) With an `anchor`: `"below"` (default), `"above"`, `"start"`, `"end"`, or a point of the anchor to center on: `"top_start"`, `"top_end"`, `"bottom_start"`, `"bottom_end"`, `"center"`. Reads back `None` with no anchor |
 | `offset` | (0.5.7) With an `anchor`: `(dx, dy)` moves the point the node attaches to, in the anchor's own coordinates |
@@ -138,6 +139,8 @@ On a node with children:
 | `justify_content` | `"start"`, `"end"`, `"flex_start"`, `"flex_end"`, `"center"`, `"stretch"`, `"space_between"`, `"space_around"`, `"space_evenly"` |
 | `gap` | Between children: a number or a percentage |
 | `padding`, `padding_top`, `padding_right`, `padding_bottom`, `padding_left` | A number or a percentage |
+| `padding_start`, `padding_end` | New: the padding on the start or end side of the node's `direction`: the left and the right in `"ltr"`, the right and the left in `"rtl"` |
+| `direction` | New: `"ltr"` (the default) or `"rtl"`, or `None` to inherit the parent's. Inherited by every descendant that does not set its own; the root is `"ltr"`. In `"rtl"` a `horizontal` flex row starts at the right and runs left, the cross axis of a `vertical` column and grid columns mirror too, and the scrollbar's `"end"` side is the left. Reads back as set (`None` when inherited): read `resolved_direction` for what applies. See [Right-to-left layout](../guide/nodes-and-layout.md#right-to-left-layout) |
 
 As a flex child, any node:
 
@@ -147,9 +150,12 @@ As a flex child, any node:
 | `flex_basis` | Like `width` |
 | `align_self` | One of `align_items`' values, or `None` to follow the parent |
 | `margin`, `margin_top`, `margin_right`, `margin_bottom`, `margin_left` | A number, a percentage, or `"auto"` |
+| `margin_start`, `margin_end` | New: the margin on the start or end side of the node's `direction`: the left and the right in `"ltr"`, the right and the left in `"rtl"` |
 
 `padding` and `margin` read back as one value while all four sides agree, and as
-`(top, right, bottom, left)` once they don't.
+`(top, right, bottom, left)` once they don't. `padding_start`, `margin_start` and
+`inset_start` (and the `_end` ones) read the side they stand for, whichever way
+they were set.
 
 ## Grid layout
 
@@ -490,7 +496,7 @@ changes for them unless you set a property. A durations column is milliseconds; 
 
 | Property | Type | Default | Meaning, example |
 | --- | --- | --- | --- |
-| `scrollbar_side_v` | `"end"`, `"start"`, `"left"`, `"right"` | `"end"` | The edge of the vertical bar. `"end"` and `"start"` follow the layout direction: today every layout is left-to-right, so they are the right and the left edge until a direction property exists (one place resolves them, `BarSide::edge`). `scrollbar_side_v="start"` |
+| `scrollbar_side_v` | `"end"`, `"start"`, `"left"`, `"right"` | `"end"` | The edge of the vertical bar. `"end"` and `"start"` follow the node's resolved `direction` (New): `"end"` is the right edge and `"start"` the left in `"ltr"`, and the other way round in `"rtl"`; `"left"` and `"right"` never flip. `scrollbar_side_v="start"` |
 | `scrollbar_side_h` | `"end"`, `"start"`, `"bottom"`, `"top"` | `"end"` | The edge of the horizontal bar: `"end"` and `"bottom"` are the bottom, `"start"` and `"top"` the top. `scrollbar_side_h="top"` |
 | `scrollbar_show` | `"overflow"`, `"always"`, `"auto_hide"`, `"never"` | `"overflow"` | `"overflow"`: whenever the axis overflows (today's behavior). `"always"`: also without overflow, then a thumb as long as the lane (nothing to drag; no gutter is reserved). `"auto_hide"`: when it overflows, fading out `scrollbar_hide_delay_ms` after the last scroll, hover or drag, and back in on the next; the faded bar still takes the pointer, so hovering its edge shows it. `"never"`: no bar and no gutter; the view still scrolls. `scrollbar_show="auto_hide"` |
 | `scrollbar_hide_delay_ms` | ms, 0 to an hour | 1000 | How long `"auto_hide"` waits. `scrollbar_hide_delay_ms=1500` |
@@ -682,6 +688,7 @@ accessibility properties (`role`, `label`, `checked`, ...) is on [Node](node.md#
 | `layer_viewport_margin`, `layer_flip_threshold`, `layer_align`, `layer_flip`, `layer_shift` | (0.6.12) A shown layer's placement policy as in force (also settable on the layer: [Layer placement policy](#layer-placement-policy-0612)); `None` on a node that is not a layer |
 | `layout_x`, `layout_y` | The node's position in the window, as drawn — its own and its ancestors' transforms included |
 | `layout_width`, `layout_height` | Its computed size, before any `scale` |
+| `resolved_direction` | New: the direction the node is laid out in, `"ltr"` or `"rtl"`: its own `direction`, else its parent's, else `"ltr"` |
 
 Reading a `layout_*` value runs any pending layout first, so it always matches
 the tree as it is now. A detached subtree is laid out on its own, at its content

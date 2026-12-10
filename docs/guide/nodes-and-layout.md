@@ -152,6 +152,40 @@ and `justify_items`/`justify_self` place a child across its cell's width the
 way `align_items`/`align_self` do across its height. The full list is in
 [Node properties](../reference/properties.md#grid-layout).
 
+## Right-to-left layout
+
+New: `direction` says which way a node's content runs: `"ltr"` (the default) or `"rtl"`. It is inherited, so
+setting it on the root (`window.root.set(direction="rtl")`) mirrors the window, and a subtree can set its own
+(a left-to-right code sample inside a right-to-left page). `None` goes back to inheriting, and `resolved_direction`
+reads the direction that applies. A tree that never sets it is laid out exactly as before.
+
+```python
+bar = window.create("box", direction="rtl", width=400, height=40, padding_start=20)
+for _ in range(3):
+    bar.add_child(window.create("box", width=100, height=40))
+window.root.add_child(bar)
+# In "ltr" the boxes sit at x = 20, 120, 220. In "rtl" the row starts at the right:
+# x = 280, 180, 80 (the 20 px of padding_start is on the right).
+```
+
+What follows the direction:
+
+- **Flex rows and columns.** A `horizontal` row starts at its right edge and runs left, so `justify_content="flex_start"`
+  means the right. In a `vertical` column the cross axis mirrors: `align_items="flex_start"` is the right edge.
+  Grid columns run from the right too.
+- **The `start` and `end` names.** `padding_start`, `padding_end`, `margin_start`, `margin_end`, `inset_start` and
+  `inset_end` are the left and right sides in `"ltr"` and the right and left in `"rtl"`. `left`, `right`,
+  `padding_left` and the other physical names never change meaning. When a node is given both a logical name and
+  the physical one for the same side, the later `set` wins, as `padding` against `padding_left` does; a logical value
+  is kept, so changing the direction later moves it to the other side. Reading `padding_left` or `padding_start`
+  gives what the layout uses.
+- **Scrollbars.** `scrollbar_side_v="end"` (the default) is the left edge in `"rtl"` and `"start"` the right; `"left"`
+  and `"right"` stay where they say.
+
+What does not (yet): the text inside a node already lays out by its own script (see [Text](text.md)), and
+`direction` does not force a base direction on text with no strong characters; a horizontal scroll view starts at
+its left edge in both directions; the arrow keys, the accessibility text direction and `text_align` do not read it.
+
 ## Absolute positioning
 
 `position="absolute"` takes a node out of the flow and places it at `x`/`y`
@@ -374,7 +408,7 @@ for node in (view, rows):                      # a scroll view and a virtual lis
     node.set(scrollbar_width=6, scrollbar_radius=3,
              scrollbar_fill=(202, 196, 208, 255), scrollbar_fill_hover=(255, 255, 255, 255),
              scrollbar_show="auto_hide", scrollbar_hide_delay_ms=800, scrollbar_fade_out_ms=250,
-             scrollbar_side_v="start",           # the left edge in today's left-to-right layouts
+             scrollbar_side_v="start",           # the left edge in a left-to-right layout
              scrollbar_arrows="both", scrollbar_lane_click="jump",
              wheel_notch=60, key_line=24, scroll_smooth_ms=120)
 window.set(reduced_motion=None)                # None follows the OS; True/False overrides it
