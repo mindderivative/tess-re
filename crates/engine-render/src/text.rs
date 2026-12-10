@@ -503,6 +503,13 @@ pub struct TextCounters {
     pub glyphs_emitted: u64,
     /// Offsets `draw_field` mapped to display offsets for syntax spans (two per span per paint).
     pub display_span_maps: u64,
+    /// Bytes of an input's text hashed to make its follow, extent and line-block stamps (the
+    /// text is hashed whole on every check of a stamp, whether or not anything changed).
+    pub stamp_hash_bytes: u64,
+    /// Calls of `TextRenderer::measure` (a fit-content text node's size).
+    pub measure_calls: u64,
+    /// Layouts `measure` shaped. Equal to `measure_calls` while `measure` is not cached.
+    pub measure_shapes: u64,
 }
 
 /// Owns `parley`'s font/layout state across frames -- font discovery and
@@ -558,6 +565,10 @@ pub struct TextRenderer {
     glyphs_emitted: u64,
     /// The offsets `draw_field_with` mapped to display offsets for syntax spans (two per span).
     display_span_maps: u64,
+    /// Bytes hashed for follow, extent and line-block stamps (`note_stamp`).
+    stamp_hash_bytes: u64,
+    measure_calls: u64,
+    measure_shapes: u64,
     /// The accessibility lines last made for a node, with what they were made
     /// from (the layout's `built` and the placement), so an unchanged node is
     /// not walked again on every accessibility refresh.
@@ -658,6 +669,9 @@ impl TextRenderer {
             shaped_bytes: 0,
             glyphs_emitted: 0,
             display_span_maps: 0,
+            stamp_hash_bytes: 0,
+            measure_calls: 0,
+            measure_shapes: 0,
             access_cache: HashMap::new(),
             access_builds: 0,
             monospace_cell_cache: HashMap::new(),
@@ -717,6 +731,9 @@ impl TextRenderer {
             shaped_bytes: self.shaped_bytes,
             glyphs_emitted: self.glyphs_emitted,
             display_span_maps: self.display_span_maps,
+            stamp_hash_bytes: self.stamp_hash_bytes,
+            measure_calls: self.measure_calls,
+            measure_shapes: self.measure_shapes,
         }
     }
 
@@ -756,6 +773,11 @@ impl TextRenderer {
         true
     }
 
+    /// Counts the text an input's stamp is about to hash (`TextCounters::stamp_hash_bytes`).
+    fn note_stamp(&mut self, state: &TextFieldState) {
+        self.stamp_hash_bytes += state.content.len() as u64;
+    }
+
     /// M96: the size `content` takes laid out with `font` -- wrapped within
     /// `max_width` when given (and when `font.options.wrap`), cut to its
     /// line limit -- as `(width, height)`, exactly as a text node with
@@ -766,6 +788,8 @@ impl TextRenderer {
         font: &FontSpec<'_>,
         max_width: Option<f32>,
     ) -> (f32, f32) {
+        self.measure_calls += 1;
+        self.measure_shapes += 1;
         let width = max_width.unwrap_or(f32::MAX);
         let layout = build_text_layout(
             &mut self.font_cx,
@@ -887,6 +911,9 @@ impl TextRenderer {
             system_fonts: _,
             field_stamps: _,
             caret_paints: _,
+            stamp_hash_bytes: _,
+            measure_calls: _,
+            measure_shapes: _,
         } = self;
         if stale {
             *shapes += 1;
@@ -2249,6 +2276,7 @@ impl TextRenderer {
         state: &TextFieldState,
         at: TextPlacement,
     ) -> &FieldLineBlocks {
+        self.note_stamp(state);
         let stamp = lines_stamp(state, field_max_width(state, at.max_width));
         if self
             .line_cache
@@ -2531,6 +2559,7 @@ impl TextRenderer {
         state: &TextFieldState,
         viewport: (f32, f32),
     ) -> Option<(f64, f64, u64)> {
+        self.note_stamp(state);
         let stamp = follow_stamp(
             state,
             viewport,
@@ -2564,6 +2593,7 @@ impl TextRenderer {
             ),
         );
         // What the stamp must say next time is the stamp of the *new* offsets.
+        self.note_stamp(state);
         Some((
             horizontal,
             vertical,
@@ -2686,6 +2716,7 @@ impl TextRenderer {
         state: &TextFieldState,
         viewport: (f32, f32),
     ) -> Option<((f64, f64), u64)> {
+        self.note_stamp(state);
         let stamp = extent_stamp(state, viewport.0);
         if state.extent_stamp == stamp {
             return None;

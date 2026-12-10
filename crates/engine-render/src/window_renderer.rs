@@ -150,6 +150,11 @@ impl WindowRenderer {
         &mut self.text
     }
 
+    /// What the window's damage tracker has done so far (`DamageStats`), for benchmarks.
+    pub fn damage_stats(&self) -> crate::DamageStats {
+        self.tracker.stats()
+    }
+
     /// Whether frames go through a kept target, so partial redraw can
     /// apply.
     pub fn has_persistent_target(&self) -> bool {

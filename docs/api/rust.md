@@ -1419,6 +1419,17 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `paint` | `SvgPaint` |  |
 | `stroke` | `Stroke` |  |
 
+### SweepStats { #sweepstats }
+
+*struct.* How much work the tree's whole-tree sweeps have done, in total (`Tree::sweep_stats`): plain counts, deterministic, for a benchmark to subtract two…
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `shaped_fields_calls` | `u64` | Calls of `Tree::shaped_fields`. |
+| `shaped_fields_nodes_visited` | `u64` | Nodes `Tree::shaped_fields` looked at (every node of the tree, per call, when the tree holds any text input). |
+
 ### TerminalCell { #terminalcell }
 
 *struct.* One character cell of a terminal grid, with its colors and style.
@@ -1873,6 +1884,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn stop_layout_anims(&mut self, id: NodeId, props: &[LayoutProp])` | Stops `id`'s animations of `props` where they are (each ends as cancelled). |
 | `fn stop_scroll_animation(&mut self, from: NodeId)` | Stops a fling (or any scroll animation) in the scrollers around `from`, leaving them where they are: a finger landing on moving content catches it. |
 | `fn svg_bitmaps(&self) -> Vec<Arc<SvgBitmap>>` | Every raster image the tree's SVG nodes were given, for the renderer to upload as textures. |
+| `fn sweep_stats(&self) -> SweepStats` | How much work the whole-tree sweeps have done, in total (`SweepStats`). |
 | `fn take_anchor_conflicts(&mut self) -> Vec<NodeId>` | The anchored nodes `compute_layout` gave up on since this was last called: their anchors depend on each other with no solution (A is placed against… |
 | `fn take_calc_conflicts(&mut self) -> Vec<(NodeId, bool)>` | The calc sizes `compute_layout` gave up on since this was last called, as `(node, is_height)`. |
 | `fn take_caret_changes(&mut self) -> Vec<(NodeId, Option<Range<usize>>)>` |  |
@@ -3221,6 +3233,18 @@ Types re-exported from other crates:
 
 Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, damage tracking, text, images, shaders and GPU health.
 
+### DamageStats { #damagestats }
+
+*struct.* What a `DamageTracker` has done since it was made: plain counts, deterministic, for the benchmark (`tests/editor_bench.rs`) to subtract two readings…
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `full_walks` | `u64` | Walks of the whole tree (the first frame, a changed layout epoch, any bail). |
+| `incremental_walks` | `u64` | Walks that finished by visiting only the changed nodes and what leads to them. |
+| `nodes_fingerprinted` | `u64` | Nodes whose pixels were hashed (`record_hasher`), in full walks and in incremental ones, a bailed incremental walk's work included. |
+
 ### DamageTracker { #damagetracker }
 
 *struct.* Remembers each node's painted rect and fingerprint from the last frame.
@@ -3238,6 +3262,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn set_scale(&mut self, scale: f64)` | Sets the display scale (default 1). |
 | `fn set_scroll_blit_min_nodes(&mut self, nodes: usize)` | Sets how many nodes must move with a scroll for it to be carried by a copy (default `SCROLL_BLIT_MIN_NODES`); `0` always carries it. |
 | `fn set_time(&mut self, seconds: f32)` | Sets the time, in seconds, the next `damage` call sees: an animated shader's node is damaged whenever it changes. |
+| `fn stats(&self) -> DamageStats` | What the tracker has done since it was made (`DamageStats`), for benchmarks. |
 | `fn take_shift(&mut self) -> Option<Shift>` | The scroll shift the last `damage` call found, if any: apply it to the kept frame before redrawing that call's damage (which is `Rects` whenever… |
 | `fn visited(&self) -> usize` | How many nodes the last `damage` call walked. |
 | `fn with_verification() -> Self` | A tracker that also walks the whole tree on every call, and panics when what the incremental walk reports misses a change the full walk finds. |
@@ -3508,6 +3533,9 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `shaped_bytes` | `u64` | Bytes of text given to `shaped_layout` and `build_field_layout` to shape. |
 | `glyphs_emitted` | `u64` | Glyphs `draw_field` put in the scene (every glyph of every line: no culling counts). |
 | `display_span_maps` | `u64` | Offsets `draw_field` mapped to display offsets for syntax spans (two per span per paint). |
+| `stamp_hash_bytes` | `u64` | Bytes of an input's text hashed to make its follow, extent and line-block stamps (the text is hashed whole on every check of a stamp, whether or not… |
+| `measure_calls` | `u64` | Calls of `TextRenderer::measure` (a fit-content text node's size). |
+| `measure_shapes` | `u64` | Layouts `measure` shaped. |
 
 ### TextPlacement { #textplacement }
 
@@ -3583,6 +3611,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 
 | Method | Description |
 | --- | --- |
+| `fn damage_stats(&self) -> DamageStats` | What the window's damage tracker has done so far (`DamageStats`), for benchmarks. |
 | `fn draw(&mut self, tree: &Tree, root: NodeId, width: u16, height: u16, damage: &Damage, device: &Device, queue: &Queue, encoder: &mut CommandEncoder, surface: &Texture, surface_view: &TextureView)` | Draws the frame that the damage report calls for and presents it to the surface. |
 | `fn draw_damage_overlay(&mut self, damage: &Damage, width: u16, height: u16, device: &Device, queue: &Queue, surface_view: &TextureView)` | Tints the areas that were just redrawn so damage can be seen while debugging. |
 | `fn has_animated_shader(&self) -> bool` | Whether the last frame drew an animated shader, which keeps the window drawing frames. |

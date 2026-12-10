@@ -84,6 +84,17 @@ pub enum LayoutAnimError {
     NoStart,
 }
 
+/// How much work the tree's whole-tree sweeps have done, in total (`Tree::sweep_stats`): plain
+/// counts, deterministic, for a benchmark to subtract two readings of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SweepStats {
+    /// Calls of `Tree::shaped_fields`.
+    pub shaped_fields_calls: u64,
+    /// Nodes `Tree::shaped_fields` looked at (every node of the tree, per call, when the tree
+    /// holds any text input).
+    pub shaped_fields_nodes_visited: u64,
+}
+
 pub struct Tree {
     nodes: Nodes,
     /// TRE-REQ-021: announcements waiting to be raised by the next accessibility update.
@@ -277,6 +288,8 @@ pub struct Tree {
     scheme_revision: u64,
     /// Hit-test counters and the answers of the last walks (`focus.rs`).
     hit: focus::HitTesting,
+    /// Per-event sweeps over every node (`Tree::sweep_stats`).
+    sweeps: std::cell::Cell<SweepStats>,
 }
 
 impl Default for Tree {
@@ -408,6 +421,7 @@ impl Tree {
             scheme: crate::SchemeColors::default(),
             scheme_revision: 0,
             hit: focus::HitTesting::default(),
+            sweeps: std::cell::Cell::default(),
         }
     }
 

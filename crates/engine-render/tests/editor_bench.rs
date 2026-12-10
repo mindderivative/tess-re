@@ -51,16 +51,19 @@
 //! `#[ignore]`d, run explicitly with `--release`:
 //! `cargo test -p engine-render --test editor_bench --release -- --ignored --nocapture`.
 
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use engine_core::{
-    InputEvent, Key, NodeId, NodeKind, PaintProperties, PropValue, ScrollDelta, ScrollProp, Show,
-    TextFieldState, Tree,
+    FitContent, InputEvent, Key, NodeId, NodeKind, PaintProperties, PropValue, ScrollDelta,
+    ScrollProp, Show, TextAlign, TextFieldState, TextState, Tree,
 };
-use engine_render::{Damage, TextCounters, TextPlacement, WindowRenderer};
+use engine_render::{
+    Damage, DamageStats, FontSpec, TextCounters, TextPlacement, TextRenderer, WindowRenderer,
+};
 use peniko::Color;
 use peniko::kurbo::Point;
-use taffy::prelude::{AvailableSpace, Size, Style, length};
+use taffy::prelude::{AvailableSpace, FlexWrap, Size, Style, length};
 
 mod support;
 
@@ -201,6 +204,8 @@ struct Rig<'a> {
     field: NodeId,
     start: Instant,
     frames: u32,
+    /// What layout is asked for: the window's size, which `editor_resize` changes.
+    available: (f32, f32),
 }
 
 /// What a scenario measured.
@@ -312,6 +317,7 @@ impl<'a> Rig<'a> {
             field,
             start: Instant::now(),
             frames: 0,
+            available: (f32::from(WIDTH), f32::from(HEIGHT)),
         };
         // Layout, the follow step (the caret into view, the bar's extent) and two frames: the
         // first is a full draw, and nothing of the setup is in a scenario's numbers.
@@ -330,8 +336,8 @@ impl<'a> Rig<'a> {
         self.tree.compute_layout(
             self.root,
             Size {
-                width: AvailableSpace::Definite(f32::from(WIDTH)),
-                height: AvailableSpace::Definite(f32::from(HEIGHT)),
+                width: AvailableSpace::Definite(self.available.0),
+                height: AvailableSpace::Definite(self.available.1),
             },
         );
     }
@@ -339,7 +345,13 @@ impl<'a> Rig<'a> {
     /// What the window does after an event and before a frame (`follow_fields`, then the IME's
     /// caret rect): the caret into view, the scrollbar's extent, the caret's box.
     fn follow(&mut self) {
-        let id = self.field;
+        // The window asks the tree which inputs need following, and follows those.
+        for id in self.tree.shaped_fields() {
+            self.follow_field(id);
+        }
+    }
+
+    fn follow_field(&mut self, id: NodeId) {
         let layout = self.tree.layout(id);
         let viewport = (layout.size.width, layout.size.height);
         let at = TextPlacement {
@@ -490,6 +502,9 @@ impl<'a> Rig<'a> {
                 shaped_bytes: after.shaped_bytes - before.shaped_bytes,
                 glyphs_emitted: after.glyphs_emitted - before.glyphs_emitted,
                 display_span_maps: after.display_span_maps - before.display_span_maps,
+                stamp_hash_bytes: after.stamp_hash_bytes - before.stamp_hash_bytes,
+                measure_calls: after.measure_calls - before.measure_calls,
+                measure_shapes: after.measure_shapes - before.measure_shapes,
             },
             damage,
         }
@@ -640,6 +655,44 @@ fn editor_bench() {
     let m = rig.pointer(100);
     report_pointer(&m);
 
+    // editor_resize: 20 window size changes of a few pixels, a frame after each, in the window
+    // with 2000 more nodes. The window's size is what layout is asked for; each change bumps
+    // the layout epoch though no node moves (the root's own size is fixed).
+    let mut rig = Rig::with_background(&device, &queue, lines);
+    let nodes = rig.tree.node_count();
+    let before = rig.renderer.damage_stats();
+    let m = rig.measure(20, |rig, i| {
+        let step = (i % 2) as f32 * 3.0 + 3.0;
+        rig.available = (f32::from(WIDTH) - step, f32::from(HEIGHT) - step);
+    });
+    let after = rig.renderer.damage_stats();
+    report_resize(nodes, &m, before, after);
+
+    // editor_events: 200 events over the input, half pointer moves and half arrow keys (which
+    // move the caret and edit nothing), each followed by the window's follow step and a frame,
+    // in the window with 2000 more nodes.
+    let mut rig = Rig::with_background(&device, &queue, lines);
+    let nodes = rig.tree.node_count();
+    let before = rig.tree.sweep_stats();
+    let m = rig.measure(200, |rig, i| {
+        if i % 2 == 0 {
+            let position = Point::new(
+                30.0 + ((i * 7) % 680) as f64,
+                30.0 + ((i * 13) % 640) as f64,
+            );
+            rig.dispatch(InputEvent::PointerMoved { position });
+        } else {
+            let key = if i % 4 == 1 {
+                Key::ArrowRight
+            } else {
+                Key::ArrowLeft
+            };
+            rig.dispatch(InputEvent::KeyPressed { key, shift: false });
+        }
+    });
+    let after = rig.tree.sweep_stats();
+    report_events(nodes, &m, before, after);
+
     // editor_bar_fade: one wheel step shows the auto-hiding bar; it waits, then fades out.
     let mut rig = Rig::new(&device, &queue, lines);
     rig.auto_hide(600.0, 300.0);
@@ -668,5 +721,149 @@ fn editor_bench() {
     println!(
         "BENCH editor_bar_fade damage_area_fraction_per_damaged_frame {:.5}",
         sum / f64::from(damaged.max(1))
+    );
+
+    editor_labels();
+}
+
+fn report_resize(nodes: usize, m: &Measured, before: DamageStats, after: DamageStats) {
+    let frames = f64::from(m.frames);
+    let per = |n: u64| n as f64 / frames;
+    println!("BENCH editor_resize frames {}", m.frames);
+    println!("BENCH editor_resize nodes {nodes}");
+    println!(
+        "BENCH editor_resize nodes_fingerprinted_per_frame {:.1}",
+        per(after.nodes_fingerprinted - before.nodes_fingerprinted)
+    );
+    println!(
+        "BENCH editor_resize full_walks_per_frame {:.3}",
+        per(after.full_walks - before.full_walks)
+    );
+    println!(
+        "BENCH editor_resize incremental_walks_per_frame {:.3}",
+        per(after.incremental_walks - before.incremental_walks)
+    );
+}
+
+fn report_events(
+    nodes: usize,
+    m: &Measured,
+    before: engine_core::SweepStats,
+    after: engine_core::SweepStats,
+) {
+    let events = f64::from(m.frames);
+    let per = |n: u64| n as f64 / events;
+    println!("BENCH editor_events events {}", m.frames);
+    println!("BENCH editor_events nodes {nodes}");
+    println!(
+        "BENCH editor_events shaped_fields_calls_per_event {:.3}",
+        per(after.shaped_fields_calls - before.shaped_fields_calls)
+    );
+    println!(
+        "BENCH editor_events shaped_fields_nodes_visited_per_event {:.1}",
+        per(after.shaped_fields_nodes_visited - before.shaped_fields_nodes_visited)
+    );
+    println!(
+        "BENCH editor_events stamp_hash_bytes_per_event {:.1}",
+        per(m.counters.stamp_hash_bytes)
+    );
+}
+
+/// editor_labels: 300 fit-content text labels in a wrapping flex container, whose width changes
+/// 10 times, a layout pass after each. Every pass that finds a label's size unknown asks the
+/// text shaper to measure it; no GPU and no frames are needed.
+fn editor_labels() {
+    const LABELS: usize = 300;
+    const PASSES: usize = 10;
+    let shaper = Arc::new(Mutex::new(TextRenderer::new()));
+    let mut tree = Tree::new();
+    let measuring = Arc::clone(&shaper);
+    tree.set_text_measure(Box::new(move |state, max_width| {
+        let font = FontSpec {
+            family: &state.font_family,
+            weight: state.font_weight,
+            size: state.font_size,
+            line_height: state.line_height,
+            options: &state.options,
+        };
+        measuring
+            .lock()
+            .unwrap()
+            .measure(&state.content, &font, max_width)
+    }));
+    let root = tree.insert(
+        NodeKind::Container,
+        Style {
+            display: taffy::Display::Flex,
+            flex_wrap: FlexWrap::Wrap,
+            gap: Size {
+                width: length(6.0),
+                height: length(6.0),
+            },
+            ..Default::default()
+        },
+        PaintProperties::new(Color::from_rgba8(0x1C, 0x1B, 0x1F, 0xFF), 0.0, 1.0),
+    );
+    let mut rng = Lcg(0x1ABE1);
+    for _ in 0..LABELS {
+        let mut content = String::new();
+        for word in 0..1 + rng.next() % 4 {
+            if word > 0 {
+                content.push(' ');
+            }
+            for _ in 0..2 + rng.next() % 7 {
+                content.push((b'a' + (rng.next() % 26) as u8) as char);
+            }
+        }
+        let mut state = TextState {
+            content,
+            font_family: "Roboto".to_string(),
+            font_weight: 400.0,
+            font_size: 14.0,
+            align: TextAlign::Start,
+            line_height: None,
+            options: Default::default(),
+        };
+        state.options.wrap = true;
+        let label = tree.insert(
+            NodeKind::Text(state),
+            Style::default(),
+            PaintProperties::new(Color::from_rgba8(0xEE, 0xEE, 0xEE, 0xFF), 0.0, 1.0),
+        );
+        tree.add_child(root, label);
+        tree.set_fit_content(
+            label,
+            FitContent {
+                width: true,
+                height: true,
+            },
+        );
+    }
+    let layout = |tree: &mut Tree, width: f32| {
+        tree.compute_layout(
+            root,
+            Size {
+                width: AvailableSpace::Definite(width),
+                height: AvailableSpace::Definite(f32::from(HEIGHT)),
+            },
+        );
+    };
+    // The first layout is setup: nothing of it is in the numbers.
+    layout(&mut tree, f32::from(WIDTH));
+    let before = shaper.lock().unwrap().counters();
+    for pass in 0..PASSES {
+        layout(&mut tree, f32::from(WIDTH) - 40.0 * (pass + 1) as f32);
+    }
+    let after = shaper.lock().unwrap().counters();
+    let per = |n: u64| n as f64 / PASSES as f64;
+    println!("BENCH editor_labels layouts {PASSES}");
+    println!("BENCH editor_labels labels {LABELS}");
+    println!(
+        "BENCH editor_labels measure_calls_per_layout {:.1}",
+        per(after.measure_calls - before.measure_calls)
+    );
+    println!(
+        "BENCH editor_labels measure_shapes_per_layout {:.1}",
+        per(after.measure_shapes - before.measure_shapes)
     );
 }

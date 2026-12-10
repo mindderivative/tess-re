@@ -136,15 +136,26 @@ impl Tree {
         state.horizontal_scroll_offset.current = h_scroll;
     }
 
+    /// How much work the whole-tree sweeps have done, in total (`SweepStats`). For benchmarks,
+    /// which subtract two readings around an event.
+    pub fn sweep_stats(&self) -> super::SweepStats {
+        self.sweeps.get()
+    }
+
     /// #285: the text inputs the window's text renderer must shape to work something out for,
     /// which `engine-core` cannot do (no font): those whose scroll follows the caret by the
     /// shaped layout (see `TextFieldState::follows_caret`), and (0.6.13) those whose scrollbar is
     /// on, whose thumb is sized from the shaped text (`set_text_field_extent`). Empty without any
     /// text input in the tree.
     pub fn shaped_fields(&self) -> Vec<NodeId> {
+        let mut sweeps = self.sweeps.get();
+        sweeps.shaped_fields_calls += 1;
         if self.text_field_count == 0 {
+            self.sweeps.set(sweeps);
             return Vec::new();
         }
+        sweeps.shaped_fields_nodes_visited += self.nodes.len() as u64;
+        self.sweeps.set(sweeps);
         let focused = self.focused();
         self.nodes
             .iter()

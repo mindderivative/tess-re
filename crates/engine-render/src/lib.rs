@@ -46,7 +46,9 @@ use std::rc::Rc;
 
 use vello_gpu::{RenderOptions, RenderTarget, RenderTargetConfig, Renderer, Resources, Scene};
 
-pub use damage::{Damage, DamageTracker, Extents, MAX_RECTS, SCROLL_BLIT_MIN_NODES, Shift};
+pub use damage::{
+    Damage, DamageStats, DamageTracker, Extents, MAX_RECTS, SCROLL_BLIT_MIN_NODES, Shift,
+};
 pub use fonts::{
     NoFontFacesFound, all_fonts, generation as font_generation, register_font, set_system_fonts,
     system_fonts,

@@ -422,6 +422,19 @@ fn is_special(node: &Node) -> bool {
     node.shader.is_some() || node.paint.backdrop_blur.current > 0.0
 }
 
+/// What a `DamageTracker` has done since it was made: plain counts, deterministic, for the
+/// benchmark (`tests/editor_bench.rs`) to subtract two readings of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DamageStats {
+    /// Walks of the whole tree (the first frame, a changed layout epoch, any bail).
+    pub full_walks: u64,
+    /// Walks that finished by visiting only the changed nodes and what leads to them.
+    pub incremental_walks: u64,
+    /// Nodes whose pixels were hashed (`record_hasher`), in full walks and in incremental
+    /// ones, a bailed incremental walk's work included.
+    pub nodes_fingerprinted: u64,
+}
+
 /// Remembers each node's painted rect and fingerprint from the last frame.
 pub struct DamageTracker {
     records: SecondaryMap<NodeId, Record>,
@@ -458,6 +471,7 @@ pub struct DamageTracker {
     /// with it: below that, redrawing them costs less than the copies.
     scroll_blit_min_nodes: usize,
     shift: Option<Shift>,
+    stats: DamageStats,
 }
 
 /// One frame's walk (`walk::Visitor`): the records it builds and what it
@@ -471,6 +485,7 @@ struct Recorder<'a> {
     root_context: u64,
     special: bool,
     visited: usize,
+    fingerprinted: &'a mut u64,
 }
 
 impl Default for DamageTracker {
@@ -528,6 +543,7 @@ impl DamageTracker {
             scroll_blit: true,
             scroll_blit_min_nodes: SCROLL_BLIT_MIN_NODES,
             shift: None,
+            stats: DamageStats::default(),
         }
     }
 
@@ -576,6 +592,11 @@ impl DamageTracker {
     /// whenever this is `Some`).
     pub fn take_shift(&mut self) -> Option<Shift> {
         self.shift.take()
+    }
+
+    /// What the tracker has done since it was made (`DamageStats`), for benchmarks.
+    pub fn stats(&self) -> DamageStats {
+        self.stats
     }
 
     /// How many nodes the last `damage` call walked.
@@ -738,10 +759,12 @@ impl DamageTracker {
             root_context: context_hash(Affine::scale(self.scale), window, 1.0, None, 0),
             special: false,
             visited: 0,
+            fingerprinted: &mut self.stats.nodes_fingerprinted,
         };
         walk::walk(tree, root, Affine::scale(self.scale), window, &mut recorder);
         self.special = recorder.special;
         self.visited = recorder.visited;
+        self.stats.full_walks += 1;
 
         let first = self.size != Some((width, height));
         // `spare` is now this frame; `records` (the last) becomes the next
@@ -1058,6 +1081,7 @@ impl DamageTracker {
             removed: Vec::new(),
             changes: Vec::new(),
             visited: 0,
+            fingerprinted: &mut self.stats.nodes_fingerprinted,
             scale: self.scale,
         };
         pass.register();
@@ -1077,6 +1101,7 @@ impl DamageTracker {
             self.records.insert(id, record);
         }
         self.visited = visited;
+        self.stats.incremental_walks += 1;
         Ok(changes)
     }
 }
@@ -1110,6 +1135,7 @@ struct Pass<'a> {
     removed: Vec<NodeId>,
     changes: Vec<Change>,
     visited: usize,
+    fingerprinted: &'a mut u64,
     /// The window's scale: what layout offsets snap to.
     scale: f64,
 }
@@ -1180,6 +1206,7 @@ impl Pass<'_> {
         if is_special(v.node) {
             return Err(Bail);
         }
+        *self.fingerprinted += 1;
         let (hasher, content, scroll, offset, overlay) = record_hasher(self.tree, self.time, &v);
         let (base, fingerprint) = seal(&hasher, overlay);
         if matches!(v.node.kind, NodeKind::TextField(_)) {
@@ -1599,6 +1626,7 @@ impl<'t> walk::Visitor<'t> for Recorder<'_> {
         ));
         // Fast and fixed-seed: a frame's fingerprints compare with the
         // last frame's, and nothing adversarial picks what's hashed.
+        *self.fingerprinted += 1;
         let (mut hasher, content, scroll, offset, overlay) = record_hasher(self.tree, self.time, v);
         // 0.5.4 (#110): a backdrop blur shows what is behind it, so anything
         // painted before it that reaches its box or the blur's reach is part
