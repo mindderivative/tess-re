@@ -11,13 +11,13 @@ Exit 0 = window up and every utterance heard; 1 = a check failed; 2 = the window
 Iteration 2 (run 1646: the window opened and is on AT-SPI with the right roles, but Orca spoke nothing for it). The driver now
 shows WHERE the chain breaks, stage by stage, for each key:
   1. KWin activation: a one-shot KWin script (org.kde.kwin.Scripting, output in kwin.log) lists the windows (caption, class, active,
-     geometry) and makes the app's window the active one; listed again afterward.
+     geometry) and makes the app's window the active one; listed again afterward. The script prints `js: TRE_OUT <id> <json>` into
+     $KWIN_CI_DIR/kwin.log, which the session script must export (it did not, so the driver read /tmp/kwin.log and found nothing).
   2. key delivery: the app prints `KEY <key>` for every key that reaches its tree, `WINDOW_FOCUS true|false` when the OS gives or takes focus.
   3. tre focus: the app prints `FOCUS <name>` when a node gains keyboard focus.
   4. AT-SPI focus / Orca: Orca's debug log is filtered for the app and focus lines; the speech file is compared.
-Before any key it also moves AT-SPI focus to the Save button (atspi-focus.py) and clicks it with the pointer. The app is run first
-with its root role `dialog` (the engine has no window/frame role: the root is a plain container, AT-SPI role `unknown`, which
-Orca may not accept as the active window), and again with the default root role if that run fails; exit 0 when either passes.
+Before any key it also moves AT-SPI focus to the Save button (atspi-focus.py) and clicks it with the pointer. One attempt: the app's
+root is a top-level window (AT-SPI `frame`, named after the title) by default, which Orca needs to treat the window as the active one.
 
 Expected speech per step (Orca's wording varies by version: every group needs ONE of its alternatives, case-insensitive,
 somewhere in what was spoken since the key was sent):
@@ -43,7 +43,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 SPEECH = os.environ["SR_SPEECH"]
-KWIN_DIR = os.environ.get("KWIN_CI_DIR", "/tmp")
+# The session script exports KWIN_CI_DIR; SR_SPEECH (exported by the screen reader script) lives in the same directory.
+KWIN_DIR = os.environ.get("KWIN_CI_DIR") or os.path.dirname(SPEECH)
 ATSPI = os.path.join(ROOT, "tools", "ci", "kwin", "atspi-focus.py")
 APP_OUT = os.path.join(KWIN_DIR, "kwin-orca-app.log")
 CAPTION = "kwin-orca-app"
@@ -146,7 +147,7 @@ emit(workspace.windowList().map(function (w) {
 """
 ACTIVATE = """
 var n = 0;
-workspace.windowList().forEach(function (w) { if (String(w.caption) == "%s") { workspace.activeWindow = w; n++; } });
+workspace.windowList().forEach(function (w) { if (String(w.caption).indexOf("%s") >= 0) { workspace.activeWindow = w; n++; } });
 emit(n);
 """ % CAPTION
 
@@ -187,12 +188,11 @@ def orca_log() -> None:
     say("\n".join(pick[-80:]))
 
 
-def attempt(root_role: str, env: dict) -> int:
-    """One run of the app with the given root role: 0 pass, 1 a check failed, 2 the window never appeared."""
+def attempt(env: dict) -> int:
+    """One run of the app: 0 pass, 1 a check failed, 2 the window never appeared."""
     failed = 0
-    say("=====", f"attempt: root role {root_role}")
     log = open(APP_OUT, "w")
-    proc = subprocess.Popen([sys.executable, "-u", os.path.join(HERE, "kwin_orca_app.py"), root_role], env=env, stdout=log,
+    proc = subprocess.Popen([sys.executable, "-u", os.path.join(HERE, "kwin_orca_app.py")], env=env, stdout=log,
                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     mapped = False
     dump = ""
@@ -219,6 +219,7 @@ def attempt(root_role: str, env: dict) -> int:
         proc.terminate()
         return 2
     say("INFO", "MAPPED: the tre window is on the AT-SPI bus")
+    say("INFO", "top-level node is a frame named after the window: " + str(f"frame: '{CAPTION}'" in dump))
     time.sleep(2)
 
     # 1. KWin: who is active, then activate the app's window
@@ -291,13 +292,9 @@ def main() -> int:
         say("INFO", f"{name}={env.get(name)}")
     say("INFO", "vulkaninfo: " + (subprocess.run("vulkaninfo --summary 2>&1 | grep -iE 'deviceName|driverName|ERROR' | head",
                                                   shell=True, capture_output=True, text=True, env=env).stdout.strip() or "(none)"))
-    results = {}
-    for role in ("dialog", "none"):
-        results[role] = attempt(role, env)
-        if results[role] == 0 or results[role] == 2:
-            break
-    say("SUMMARY", "attempt results (0 pass, 1 a check failed, 2 window never appeared): " + json.dumps(results))
-    return 0 if 0 in results.values() else max(results.values())
+    code = attempt(env)
+    say("SUMMARY", "result (0 pass, 1 a check failed, 2 window never appeared): " + str(code))
+    return code
 
 
 if __name__ == "__main__":

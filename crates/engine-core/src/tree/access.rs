@@ -118,23 +118,33 @@ impl Tree {
         nodes.extend(made);
     }
 
-    /// 0.6.11: `build_access_update_scaled`, with the root named after the window's `title` (a
-    /// `LayerWindow`'s namespace) when the app gave it no label. A surface whose root is
-    /// `a11y_hidden` (a click catcher) is still a window node on the AT-SPI bus; an unnamed one
-    /// is something a screen reader may announce or navigate to. A root the app labeled keeps
-    /// its label; an empty `title` changes nothing.
+    /// `build_access_update_scaled`, with the root made what a screen reader needs of a surface.
+    ///
+    /// `title` names the root when the app gave it no label (an app that set one keeps it; an
+    /// empty `title` changes nothing). A surface whose root is `a11y_hidden` (a click catcher) is
+    /// still a window node on the AT-SPI bus, and an unnamed one is something a reader may
+    /// announce or navigate to.
+    ///
+    /// `top_level` is true for a normal window (not a layer surface or a popup). Its root then
+    /// has the role [`accesskit::Role::Window`] (AT-SPI `frame`, UIA window) unless the app chose
+    /// one for it. AT-SPI announces a window to a screen reader (`window:create`, then
+    /// `window:activate` and the `active` state when it gains the OS focus) only for such a root;
+    /// a root of `Unknown` is a node no reader treats as the active window, so a reader never
+    /// followed the focus inside. Layer surfaces and popups keep the role the app gave their root.
     pub fn build_access_update_titled(
         &self,
         root: NodeId,
         scale: f64,
         title: &str,
+        top_level: bool,
     ) -> accesskit::TreeUpdate {
         let mut update = self.build_access_update_scaled(root, scale);
-        if !title.is_empty() {
-            let root_id = to_access_id(root);
-            if let Some((_, node)) = update.nodes.iter_mut().find(|(id, _)| *id == root_id)
-                && node.label().is_none()
-            {
+        let root_id = to_access_id(root);
+        if let Some((_, node)) = update.nodes.iter_mut().find(|(id, _)| *id == root_id) {
+            if top_level && node.role() == accesskit::Role::Unknown {
+                node.set_role(accesskit::Role::Window);
+            }
+            if !title.is_empty() && node.label().is_none() {
                 node.set_label(title);
             }
         }

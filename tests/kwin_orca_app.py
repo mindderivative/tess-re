@@ -7,23 +7,18 @@ reads them to tell which stage of key -> focus -> speech broke): `STARTED`, `SIZ
 or took the window's focus), `FOCUS <name>` (a node gained keyboard focus), `KEY <key>` (a key reached the tree), `CLICK <name>`.
 Runs until it is killed or 300 s pass.
 
-argv[1] is the accessible role of the root node (default `dialog`; `none` leaves the engine's default). The engine has no window or
-frame role property: the root is a plain container (AT-SPI role `unknown`) named after the window title, and `dialog` is the
-closest top-level role, so the first run asks Orca's active-window tracking to accept the window as a dialog.
+The root has no role or label of its own: the engine makes it a top-level window (AT-SPI `frame`) named after the window title,
+which is what lets Orca treat the window as the active one and follow the focus inside it.
 """
 import os
-import sys
 import threading
 import time
 
 from tess_re import App, Window
 
 app = App()
-ROOT_ROLE = sys.argv[1] if len(sys.argv) > 1 else "dialog"
 w = Window(width=420, height=520, title="kwin-orca-app")
-w.root.set(flex_direction="vertical", fill=(0xFF, 0xFF, 0xFF, 0xFF), label="kwin-orca-app")
-if ROOT_ROLE != "none":
-    w.root.set(role=ROOT_ROLE)
+w.root.set(flex_direction="vertical", fill=(0xFF, 0xFF, 0xFF, 0xFF))
 
 
 def log(*parts):
@@ -87,6 +82,6 @@ for _node in [save, subscribe, name_input, *items, fruit, apple]:
 
 threading.Thread(target=lambda: (time.sleep(300), os._exit(0)), daemon=True).start()
 app.add_window(w)
-log("STARTED root_role=" + ROOT_ROLE)
+log("STARTED")
 log("SIZE 420 520")
 app.run()

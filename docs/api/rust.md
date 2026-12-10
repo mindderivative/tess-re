@@ -1747,7 +1747,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn bar_fields(&self) -> Vec<NodeId>` | The text inputs whose scrollbar is on: the ones the window's text renderer measures (`set_text_field_extent`). |
 | `fn build_access_update(&self, root: NodeId) -> TreeUpdate` | Builds a fresh accessibility tree update from the current nodes. |
 | `fn build_access_update_scaled(&self, root: NodeId, scale: f64) -> TreeUpdate` | `build_access_update` with every node's bounds multiplied by `scale`: layout is in logical pixels, and assistive technology wants the window's… |
-| `fn build_access_update_titled(&self, root: NodeId, scale: f64, title: &str) -> TreeUpdate` | `build_access_update_scaled`, with the root named after the window's `title` (a `LayerWindow`'s namespace) when the app gave it no label. |
+| `fn build_access_update_titled(&self, root: NodeId, scale: f64, title: &str, top_level: bool) -> TreeUpdate` | `build_access_update_scaled`, with the root made what a screen reader needs of a surface. |
 | `fn can_scroll(&self, id: NodeId, delta: f64) -> bool` | Returns whether a scroll view or list can move by the given amount along its axis. |
 | `fn can_scroll_axis(&self, id: NodeId, axis: ScrollAxis, delta: f64) -> bool` | `can_scroll` for scroller `id` along `axis`. |
 | `fn cancel_gesture(&mut self, now: Instant) -> CancelledGesture` | Ends the gesture in progress without its release: the pointer capture and the press go, a held lane press stops, and a dragged scrollbar thumb puts… |

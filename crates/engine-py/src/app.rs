@@ -1177,7 +1177,7 @@ impl App {
             return_to_real_time(&borrowed.handles);
             WindowSetup {
                 handles: borrowed.handles.clone(),
-                title: borrowed.title.borrow().clone(),
+                title: borrowed.handles.title.borrow().clone(),
             }
         };
         {
@@ -1246,7 +1246,7 @@ impl App {
                 let window = window.borrow(py);
                 WindowSetup {
                     handles: window.handles.clone(),
-                    title: window.title.borrow().clone(),
+                    title: window.handles.title.borrow().clone(),
                 }
             })
             .collect();
@@ -2464,20 +2464,22 @@ impl App {
                         .set_text_access_lines(Default::default());
                 }
                 // 0.5.4 (#102): bounds in physical pixels, like the window.
-                // A layer surface has no title for the adapter to name its window by.
-                #[cfg(target_os = "linux")]
-                let title = runtime
-                    .handles
-                    .layer
-                    .as_ref()
-                    .map(|layer| layer.config.borrow().namespace.clone())
-                    .unwrap_or_default();
-                #[cfg(not(target_os = "linux"))]
-                let title = String::new();
-                runtime.handles.tree.borrow().build_access_update_titled(
-                    runtime.handles.root,
-                    runtime.handles.scale.get(),
+                // A window names its root after its title (a screen reader reads the window's
+                // name); a layer surface or popup has none, so its namespace stands in. Only a
+                // window's root is made a top-level window (`Tree::build_access_update_titled`).
+                let handles = &runtime.handles;
+                let title = match handles.layer.as_ref() {
+                    None => handles.title.borrow().clone(),
+                    #[cfg(target_os = "linux")]
+                    Some(layer) => layer.config.borrow().namespace.clone(),
+                    #[cfg(not(target_os = "linux"))]
+                    Some(_) => String::new(),
+                };
+                handles.tree.borrow().build_access_update_titled(
+                    handles.root,
+                    handles.scale.get(),
                     &title,
+                    handles.layer.is_none(),
                 )
             },
             // M4 Phase 1 step 3: the real "meaning-dependent" half

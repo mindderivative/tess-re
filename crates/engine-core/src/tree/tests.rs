@@ -9320,15 +9320,39 @@ fn an_unlabeled_root_is_named_after_the_surface_and_a_labeled_one_keeps_its_labe
             .find(|(n, _)| *n == id)
             .and_then(|(_, node)| node.label().map(str::to_string))
     };
-    let update = tree.build_access_update_titled(root, 1.0, "click-away");
+    let update = tree.build_access_update_titled(root, 1.0, "click-away", false);
     assert_eq!(label_of(&update).as_deref(), Some("click-away"));
     assert_eq!(
-        label_of(&tree.build_access_update_titled(root, 1.0, "")),
+        label_of(&tree.build_access_update_titled(root, 1.0, "", false)),
         None
     );
     tree.get_mut(root).unwrap().access.label = Some("Launcher".into());
-    let update = tree.build_access_update_titled(root, 1.0, "click-away");
+    let update = tree.build_access_update_titled(root, 1.0, "click-away", false);
     assert_eq!(label_of(&update).as_deref(), Some("Launcher"));
+}
+
+#[test]
+fn the_root_of_a_normal_window_is_a_window_and_a_surface_or_chosen_role_is_kept() {
+    let (mut tree, root) = announce_scene();
+    let root_of = |tree: &Tree, top_level: bool| {
+        let id = to_access_id(root);
+        tree.build_access_update_titled(root, 1.0, "Editor", top_level)
+            .nodes
+            .into_iter()
+            .find(|(n, _)| *n == id)
+            .map(|(_, node)| (node.role(), node.label().map(str::to_string)))
+            .expect("the root is in the update")
+    };
+    // A normal window: a window, named after its title.
+    assert_eq!(
+        root_of(&tree, true),
+        (accesskit::Role::Window, Some("Editor".to_string()))
+    );
+    // A layer surface or popup keeps the default (unknown) role.
+    assert_eq!(root_of(&tree, false).0, accesskit::Role::Unknown);
+    // A role the app chose for the root wins on a window too.
+    tree.get_mut(root).unwrap().access.role = accesskit::Role::Dialog;
+    assert_eq!(root_of(&tree, true).0, accesskit::Role::Dialog);
 }
 
 /// 0.6.11 (UXREQ-001): a scroll view of `orientation="both"` with the scrollbar of the
