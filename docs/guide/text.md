@@ -153,6 +153,54 @@ taken from any registered font that has it, so one call per script is enough and
 no node needs to name them. Subset a font to the glyphs you need
 (`pyftsubset`) to keep an app small; a full CJK font is many megabytes.
 
+## Font features and variations
+
+Two properties reach into the font itself, on a `text` and a `text_input`, and as keys of
+their `spans` (and a text input's `style_spans`) dicts.
+
+`font_features` turns OpenType features on and off: a dict of four-character tags to an
+integer or a bool, or a CSS-like string. `font_variations` sets the axes of a variable font:
+a dict of tags to numbers, or a string.
+
+```python
+price = window.create("text", text="1,111.00", font_features={"tnum": 1})      # tabular figures
+title = window.create("text", text="Contents", font_features="smcp, liga 0")   # small caps, no ligatures
+axis = window.create("text", text="Variable", font_variations={"wght": 650, "wdth": 90.5})
+axis.set(font_variations="'wght' 700, 'wdth' 85")                                # a CSS-like string
+
+# A range of a text, and of a text input, can have its own.
+label = window.create("text", text="Costs 1,111 total", spans=[
+    (0, 5, {"font_features": "smcp"}),
+    (10, 15, {"font_features": "pnum"}),
+])
+editor = window.create("text_input", style_spans=[(0, 4, {"font_features": {"ss01": 1}})])
+```
+
+- A feature value is `0` (off), `1` (on, `True`) or a larger number for an alternate
+  (`"ss01 2"`), up to 65535. A string entry is a tag (quotes optional) and an optional
+  value: `on`, `off` or an integer, `1` when it is left out. An axis value is any finite
+  number. A tag is exactly four printable ASCII characters. Anything else raises
+  `ValueError` that names the tag or the problem, and changes nothing.
+- Settings are stored sorted by tag, one entry per tag, the last one given winning, so
+  `"tnum, liga 0"` and `{"liga": 0, "tnum": 1}` are the same setting and read back the same:
+  a dict sorted by tag. `None`, `{}` and `""` are the default, no settings, and read back as
+  `None`. The default shapes exactly as text did before these properties existed.
+- A span's `font_features` replaces the node's whole list of features for its range, and its
+  `font_variations` the node's list of axes; a kind a span leaves out keeps the node's. To
+  keep the node's features in a range and add one, repeat them in the span.
+- A feature does something only if the font has it: Roboto, bundled, has `tnum` and `pnum`
+  (tabular and proportional figures; its default figures are tabular), `onum`, `lnum`,
+  `smcp`, `c2sc`, `frac`, `liga`, `dlig` and `ss01` to `ss07`. An unknown tag is accepted and
+  does nothing. No bundled font is variable, so `font_variations` needs a variable font you
+  register (see [Fonts](#fonts)); on a static font it changes nothing.
+- `font_variations` and `font_weight`: `font_weight` selects among a family's faces and, in a
+  variable font, sets its `wght` axis. An explicit `wght` in `font_variations` beats that, for a
+  variable font only; nothing else interprets the two together.
+- They change the shaped text, so they change its size: `window.measure_text(..., font_features=...,
+  font_variations=...)` measures with them, a text node's box follows them, and a change
+  repaints the node. The caret, selection and clicks of a text input follow them like any
+  other style.
+
 ## Rich text and selectable text
 
 One text node can mix styles. `spans` styles ranges of its content (0.5.4),

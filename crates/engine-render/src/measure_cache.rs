@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hash, Hasher};
 
+use engine_core::FontSettings;
 use engine_core::TextSpan;
 
 /// The most entries kept (one per text and styling).
@@ -38,6 +39,7 @@ pub(crate) struct MeasureKey<'a> {
     pub line_height: Option<f32>,
     pub italic: bool,
     pub letter_spacing: f32,
+    pub font_settings: &'a FontSettings,
     pub wrap: bool,
     pub max_lines: Option<usize>,
     pub ellipsis: bool,
@@ -55,6 +57,7 @@ impl MeasureKey<'_> {
         self.line_height.map(f32::to_bits).hash(&mut state);
         self.italic.hash(&mut state);
         self.letter_spacing.to_bits().hash(&mut state);
+        self.font_settings.hash(&mut state);
         self.wrap.hash(&mut state);
         self.max_lines.hash(&mut state);
         self.ellipsis.hash(&mut state);
@@ -70,6 +73,7 @@ impl MeasureKey<'_> {
             .map(|span| {
                 std::mem::size_of::<TextSpan>()
                     + span.font_family.as_ref().map_or(0, String::len)
+                    + settings_bytes(&span.font_settings)
                     + span.link.as_ref().map_or(0, String::len)
             })
             .sum();
@@ -77,6 +81,7 @@ impl MeasureKey<'_> {
             + WIDTHS_PER_ENTRY * std::mem::size_of::<(u32, (f32, f32))>()
             + self.content.len()
             + self.family.len()
+            + settings_bytes(self.font_settings)
             + spans
     }
 
@@ -88,6 +93,12 @@ impl MeasureKey<'_> {
     }
 }
 
+/// The heap an entry keeps for `settings`, about.
+fn settings_bytes(settings: &FontSettings) -> usize {
+    settings.features.len() * std::mem::size_of::<(engine_core::FontTag, u16)>()
+        + settings.variations.len() * std::mem::size_of::<(engine_core::FontTag, f32)>()
+}
+
 struct Entry {
     content: Box<str>,
     family: Box<str>,
@@ -96,6 +107,7 @@ struct Entry {
     line_height: Option<u32>,
     italic: bool,
     letter_spacing: u32,
+    font_settings: FontSettings,
     wrap: bool,
     max_lines: Option<usize>,
     ellipsis: bool,
@@ -119,6 +131,7 @@ impl Entry {
             line_height: key.line_height.map(f32::to_bits),
             italic: key.italic,
             letter_spacing: key.letter_spacing.to_bits(),
+            font_settings: key.font_settings.clone(),
             wrap: key.wrap,
             max_lines: key.max_lines,
             ellipsis: key.ellipsis,
@@ -136,6 +149,7 @@ impl Entry {
             && self.weight == key.weight.to_bits()
             && self.line_height == key.line_height.map(f32::to_bits)
             && self.letter_spacing == key.letter_spacing.to_bits()
+            && self.font_settings == *key.font_settings
             && self.italic == key.italic
             && self.wrap == key.wrap
             && self.max_lines == key.max_lines
@@ -319,6 +333,11 @@ impl MeasureCache {
 mod tests {
     use super::*;
 
+    static NONE: FontSettings = FontSettings {
+        features: Vec::new(),
+        variations: Vec::new(),
+    };
+
     fn key<'a>(content: &'a str, spans: &'a [TextSpan]) -> MeasureKey<'a> {
         MeasureKey {
             content,
@@ -328,6 +347,7 @@ mod tests {
             line_height: None,
             italic: false,
             letter_spacing: 0.0,
+            font_settings: &NONE,
             wrap: true,
             max_lines: None,
             ellipsis: false,
@@ -373,6 +393,20 @@ mod tests {
             weight: Some(700.0),
             ..Default::default()
         }];
+        let tnum = FontSettings {
+            features: vec![(*b"tnum", 1)],
+            variations: Vec::new(),
+        };
+        let wght = FontSettings {
+            features: Vec::new(),
+            variations: vec![(*b"wght", 650.0)],
+        };
+        let settings_spans = [TextSpan {
+            start: 0,
+            end: 2,
+            font_settings: tnum.clone(),
+            ..Default::default()
+        }];
         let variants = [
             key("hellp", &[]),
             key("hello!", &[]),
@@ -410,6 +444,15 @@ mod tests {
                 ..base
             },
             key("hello", &spans),
+            MeasureKey {
+                font_settings: &tnum,
+                ..base
+            },
+            MeasureKey {
+                font_settings: &wght,
+                ..base
+            },
+            key("hello", &settings_spans),
         ];
         for variant in &variants {
             assert_eq!(get(&mut cache, variant, 100.0), None);

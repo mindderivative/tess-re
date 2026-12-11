@@ -25,6 +25,7 @@ mod direction;
 mod dock;
 mod easing;
 mod edit;
+mod font_settings;
 mod gesture;
 mod gradient;
 mod history;
@@ -59,6 +60,10 @@ pub use direction::{Direction, LogicalEdges, PhysicalEdges};
 pub use dock::{DockLayout, DockSide, DockZone};
 pub use easing::{Easing, PRESETS as EASINGS};
 pub use edit::{EditError, EditRefused, Splice, apply_to, map_offset, normalize};
+pub use font_settings::{
+    FontSettings, FontTag, check_feature_value, check_tag, check_variation_value,
+    normalize_features, normalize_variations, parse_features, parse_variations,
+};
 pub use gesture::{
     Gesture, GestureConfig, GestureKind, GesturePhase, GestureRecognizer, SwipeDirection,
     TouchPhase,

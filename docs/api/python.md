@@ -170,7 +170,7 @@ Owns a node tree and its size and title; creates nodes, shows layers, docks pane
 | `get_defaults(kind: str \| None=None) -> dict[str, Any]` | This window's own defaults (not its app's): `{property: value}` for `kind` (empty when none), or `{kind: {property: value}}` for… |
 | `hide_layer(node: Node) -> None` | Hides a layer, detaching it, and returns focus to where it was. |
 | `maximize() -> None` | Maximizes the window — or opens it maximized. |
-| `measure_text(text, font_family, font_size, font_weight, font_style, letter_spacing, line_height, max_width, wrap, max_lines, overflow) -> tuple[float, float]` | Returns the `(width, height)` a text node with these properties would take. |
+| `measure_text(text, font_family, font_size, font_weight, font_style, letter_spacing, line_height, max_width, wrap, max_lines, overflow, font_features, font_variations) -> tuple[float, float]` | Returns the `(width, height)` a text node with these properties would take. |
 | `minimize() -> None` | Minimizes the window — or, before `App.run()`, opens it minimized. |
 | `off(event: str) -> None` | Removes the window's listener for `event`, if any. |
 | `on(event: str, handler: Callable[..., object]) -> None` | Registers `handler` for a window event. |
@@ -403,6 +403,7 @@ A handle to one node in a window's tree: properties, animation, events, structur
 | --- | --- | --- |
 | `text` | `str` | The content (read-only on a terminal). |
 | `font_family`, `font_weight`, `font_size` | name / 1–1000 / pixels | Font. |
+| `font_features`, `font_variations` (`text`, `text_input`) | dict of 4-character tags to numbers, a CSS-like `str`, or `None` | OpenType features (`{"tnum": 1, "smcp": True}`, `"tnum, liga 0"`) and variable-font axes (`{"wght": 650}`, `"'wght' 650"`); also keys of `spans` and `style_spans` dicts. Read back as a dict sorted by tag, or `None`. See the text guide. |
 | `line_height`, `text_align`, `font_style`, `letter_spacing`, `wrap`, `max_lines`, `overflow` | see the text guide | Text layout (`text` nodes; `line_height` and `letter_spacing` on `text_input` too, 0.6.11). |
 | `vertical_align` | `"start"`, `"center"`, `"end"` | Where the lines sit in the content box (`text`, `text_input`; 0.6.11). |
 | `multiline`, `selection`, `show_whitespace`, `syntax_spans`, `folded_ranges` | — | Text input editing and decoration. |

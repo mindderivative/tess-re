@@ -342,6 +342,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `italic` | `Option<bool>` | `Some(true)` italic, `Some(false)` upright. |
 | `underline` | `bool` |  |
 | `strikethrough` | `bool` |  |
+| `font_settings` | `FontSettings` | OpenType features and variation-axis values for this range; a kind left empty keeps the input's own, one given replaces it for the range (see… |
 
 ### FieldText { #fieldtext }
 
@@ -371,6 +372,23 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Method | Description |
 | --- | --- |
 | `fn any(self) -> bool` | Whether either side fits the text. |
+
+### FontSettings { #fontsettings }
+
+*struct.* The OpenType features and variation-axis values of a run of text.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html), [`Hash`](https://doc.rust-lang.org/std/hash/trait.Hash.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `features` | `Vec<(FontTag, u16)>` | Feature tag and value (`0` off, `1` on, more for alternates), sorted by tag, unique. |
+| `variations` | `Vec<(FontTag, f32)>` | Axis tag and value, sorted by tag, unique, every value finite. |
+
+| Method | Description |
+| --- | --- |
+| `fn is_empty(&self) -> bool` | Whether this is the default: no feature and no variation. |
+| `fn set_features(&mut self, features: Vec<(FontTag, u16)>)` | `features` normalized (see `normalize_features`) as the settings' features. |
+| `fn set_variations(&mut self, variations: Vec<(FontTag, f32)>)` | `variations` normalized (see `normalize_variations`) as the settings' variations. |
 
 ### Gesture { #gesture }
 
@@ -1640,6 +1658,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `goal_x` | `Option<f32>` | The x (in pixels along the text) Up, Down, Page Up and Page Down hold across a run of vertical moves, so passing a short row does not lose the column. |
 | `vertical_align` | `Option<VerticalAlign>` | Where the lines sit in the content box when it is taller than they are. |
 | `letter_spacing` | `f32` | Extra space after each character, in pixels (as on a `text` node). |
+| `font_settings` | `FontSettings` | OpenType features and variation-axis values of the input's text (see `FontSettings`). |
 | `line_height` | `Option<f32>` | A line height as a multiple of the font size (as on a `text` node); `None` is the font's own. |
 | `bar` | `Box<ScrollbarState>` | The input's own scrollbar, the same state as a scroll view's. |
 | `content_extent` | `(f64, f64)` | How big the shaped text is, `(width, height)` in pixels, which the bar's thumb is sized from: measured by the window's text renderer, as only it has… |
@@ -1694,6 +1713,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- | --- |
 | `italic` | `bool` | Italic. |
 | `letter_spacing` | `f32` | Extra space after each character, in pixels. |
+| `font_settings` | `FontSettings` | OpenType features and variation-axis values for the whole text (see `FontSettings`). |
 | `wrap` | `bool` | `true` wraps lines at word boundaries within the node's width; `false` keeps each paragraph on one line. |
 | `max_lines` | `Option<usize>` | The most lines shown; the rest are cut. |
 | `ellipsis` | `bool` | Ends a cut last line with an ellipsis. |
@@ -1727,6 +1747,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `font_size` | `Option<f32>` | The font size in pixels, for this range. |
 | `font_family` | `Option<String>` | The font family for this range. |
 | `link` | `Option<String>` | Makes the range a link: a click on it fires a `link` event carrying this string. |
+| `font_settings` | `FontSettings` | OpenType features and variation-axis values for this range (see `FontSettings`). |
 
 ### TextState { #textstate }
 
@@ -3260,6 +3281,9 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn animations_started() -> u64` | The number of animations started so far (see `STARTED`). |
 | `fn apply_to(content: &str, splices: &[Splice]) -> String` | The text `splices` make of `content`. |
 | `fn box_outline(w: f64, h: f64, radii: [f64; 4], concave: [bool; 4], inset: f64) -> BezPath` | The outline of a `w` by `h` box, drawn `inset` inside its edges (a border's path is inset by half its width), with corner `radii` in the order… |
+| `fn check_feature_value(tag: &str, value: i64) -> Result<u16, String>` | A feature value as an `u16`. |
+| `fn check_tag(tag: &str) -> Result<FontTag, String>` | `tag` as an OpenType tag: exactly four printable ASCII characters. |
+| `fn check_variation_value(tag: &str, value: f64) -> Result<f32, String>` | `value` as a variation-axis value: finite. |
 | `fn ctrl_shortcut(letter: char, shift: bool) -> Option<InputEvent>` | Maps Ctrl plus a letter to the input event it means, if any. |
 | `fn fit_transform(view_box: Option<Rect>, width: f64, height: f64) -> Affine` | Returns the transform that scales and centers a view box into a width and height. |
 | `fn frame_block(size: (f32, f32), time: f32, scale: f32) -> [u8; 16]` | Returns the bytes of the per-frame shader uniform block for a size and time. |
@@ -3267,6 +3291,10 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn map_offset(splices: &[Splice], at: usize) -> usize` | Where byte `at` of the old text is after `splices` (from `normalize`) were applied: an offset at or before an edit's start stays before its text… |
 | `fn node_id_as_u64(id: NodeId) -> u64` | Returns a stable u64 for a node id. |
 | `fn normalize(content: &str, edits: &[(usize, usize, String)]) -> Result<Vec<Splice>, EditError>` | Checks `edits` (each `(start, end, text)`, offsets in `content`) and returns them as non-overlapping splices in ascending order, ready to be applied… |
+| `fn normalize_features(features: Vec<(FontTag, u16)>) -> Vec<(FontTag, u16)>` | Sorts by tag and keeps one entry per tag, the last given. |
+| `fn normalize_variations(variations: Vec<(FontTag, f32)>) -> Vec<(FontTag, f32)>` | Sorts by tag and keeps one entry per tag, the last given. |
+| `fn parse_features(source: &str) -> Result<Vec<(FontTag, u16)>, String>` | Parses a CSS-like feature list, `tnum, smcp, liga 0, "ss01" 2, calt off`: each entry a tag (quotes optional) and an optional value (an integer, `on`… |
+| `fn parse_variations(source: &str) -> Result<Vec<(FontTag, f32)>, String>` | Parses a CSS-like variation list, `'wght' 650, "wdth" 90.5`: each entry a tag (quotes optional) and a finite number. |
 | `fn place(input: &PlaceInput) -> (f64, f64, Placement)` | Where a layer goes, as its top-left corner in window space, and the side it ended on. |
 | `fn shader_animations_pending() -> bool` | Whether any shader has a uniform animation running or waiting to start. |
 | `fn take_cancelled(owned: impl Fn(CompletionHandle) -> bool) -> Vec<CompletionHandle>` | Takes the cancelled-animation handles `owned` claims; the rest stay for their own window. |

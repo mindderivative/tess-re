@@ -2265,6 +2265,7 @@ fn options_fingerprint(h: &mut impl Hasher, options: &TextOptions) {
     let TextOptions {
         italic,
         letter_spacing,
+        font_settings,
         wrap,
         max_lines,
         ellipsis,
@@ -2277,6 +2278,7 @@ fn options_fingerprint(h: &mut impl Hasher, options: &TextOptions) {
         selection_radius,
     } = options;
     italic.hash(h);
+    font_settings.hash(h);
     letter_spacing.to_bits().hash(h);
     wrap.hash(h);
     max_lines.hash(h);
@@ -2306,6 +2308,7 @@ fn options_fingerprint(h: &mut impl Hasher, options: &TextOptions) {
             strikethrough,
             font_size,
             font_family,
+            font_settings,
             link,
         } = span;
         start.hash(h);
@@ -2323,6 +2326,7 @@ fn options_fingerprint(h: &mut impl Hasher, options: &TextOptions) {
         strikethrough.hash(h);
         font_size.map(f32::to_bits).hash(h);
         font_family.hash(h);
+        font_settings.hash(h);
         // A link changes how the text answers a press, not how it looks.
         let _ = link;
     }
@@ -2402,6 +2406,7 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
         vertical_align: _, // hashed below, resolved against `multiline`
         letter_spacing,
         line_height,
+        font_settings,
         // 0.6.13: the bar's settings and fades are hashed below (while it is on), and how big
         // the text is, which sizes its thumb; the stamp is bookkeeping.
         bar: _,
@@ -2446,6 +2451,7 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
         }
         span.weight.map(f32::to_bits).hash(h);
         (span.italic, span.underline, span.strikethrough).hash(h);
+        span.font_settings.hash(h);
     }
     for fill in [state.current_line_fill(), state.fold_marker_color()] {
         fill.is_some().hash(h);
@@ -2481,6 +2487,7 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
     state.effective_vertical_align().hash(h);
     letter_spacing.to_bits().hash(h);
     line_height.map(f32::to_bits).hash(h);
+    font_settings.hash(h);
 }
 
 fn image_fingerprint(h: &mut impl Hasher, state: &ImageState) {
@@ -3011,6 +3018,49 @@ mod tests {
             rects(damage).iter().any(|r| r.contains_rect(BOX)),
             "expected the input's box in {damage:?}"
         );
+    }
+
+    /// OpenType features and variations are shaping inputs: changing them, on the input or on a
+    /// styled range of it, damages the whole input (and an unchanged setting damages nothing).
+    #[test]
+    fn a_change_of_font_settings_damages_the_whole_input() {
+        let mut rig = Rig::new();
+        rig.state().font_settings.set_features(vec![(*b"tnum", 1)]);
+        whole_input(&rig.frame());
+        rig.paint();
+        assert_eq!(rig.frame(), Damage::None, "settled");
+
+        rig.state()
+            .font_settings
+            .set_variations(vec![(*b"wght", 650.0)]);
+        whole_input(&rig.frame());
+        rig.paint();
+
+        // The same settings again, spelled another way: nothing changed.
+        rig.state().font_settings.set_features(vec![(*b"tnum", 1)]);
+        assert_eq!(rig.frame(), Damage::None);
+
+        rig.state().edit_hooks(|hooks| {
+            hooks.style_spans = vec![engine_core::FieldSpan {
+                range: 0..4,
+                ..Default::default()
+            }];
+        });
+        whole_input(&rig.frame());
+        rig.paint();
+        rig.state().edit_hooks(|hooks| {
+            let mut span = hooks.style_spans[0].clone();
+            span.font_settings.set_features(vec![(*b"smcp", 1)]);
+            hooks.style_spans = vec![span];
+        });
+        whole_input(&rig.frame());
+        rig.paint();
+        rig.state().edit_hooks(|hooks| {
+            let mut span = hooks.style_spans[0].clone();
+            span.font_settings.set_variations(vec![(*b"wdth", 90.0)]);
+            hooks.style_spans = vec![span];
+        });
+        whole_input(&rig.frame());
     }
 
     #[test]
@@ -3682,6 +3732,57 @@ mod tests {
             if let NodeKind::ScrollView(state) = &mut scene.tree.get_mut(view).unwrap().kind {
                 state.scroll.current = 120.0;
             }
+            let (_, damage) = scene.frame();
+            assert_ne!(damage, Damage::None);
+        }
+
+        #[test]
+        fn a_change_of_font_settings_on_a_text_damages_it() {
+            let mut scene = Scene::new(fixed(f32::from(SW), f32::from(SH)));
+            let a = scene.add(scene.root, text("1111"), Style::default());
+            scene.frame();
+            scene.frame();
+            let set = |scene: &mut Scene, f: &dyn Fn(&mut engine_core::TextOptions)| {
+                if let NodeKind::Text(state) = &mut scene.tree.get_mut(a).unwrap().kind {
+                    f(&mut state.options);
+                }
+                scene.tree.relayout(a);
+            };
+
+            // A setting that changes nothing the font has: redrawn (the fingerprint moved), the
+            // box where it was.
+            set(&mut scene, &|o| {
+                o.font_settings.set_features(vec![(*b"zzzz", 1)]);
+            });
+            let (moved, damage) = scene.frame();
+            assert!(!moved, "same measure");
+            assert!(matches!(damage, Damage::Rects(_)), "{damage:?}");
+
+            // A second setting on the node: redrawn again. (This scene measures text by a fixed
+            // 7 px a character, so the box never moves; the shaped measure follows the settings
+            // in `text.rs`'s measure tests.)
+            set(&mut scene, &|o| {
+                o.font_settings.set_features(vec![(*b"pnum", 1)]);
+            });
+            let (moved, damage) = scene.frame();
+            assert!(!moved);
+            assert!(matches!(damage, Damage::Rects(_)), "{damage:?}");
+
+            // A range's own settings count too.
+            let (_, damage) = scene.frame();
+            assert_eq!(damage, Damage::None, "settled");
+            set(&mut scene, &|o| {
+                o.spans.push(engine_core::TextSpan {
+                    start: 0,
+                    end: 2,
+                    font_settings: {
+                        let mut s = engine_core::FontSettings::default();
+                        s.set_variations(vec![(*b"wght", 700.0)]);
+                        s
+                    },
+                    ..Default::default()
+                });
+            });
             let (_, damage) = scene.frame();
             assert_ne!(damage, Damage::None);
         }

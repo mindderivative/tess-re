@@ -15,8 +15,8 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use engine_core::{
-    NodeId, NodeKind, ResolvedPalette, TerminalCell, TerminalState, TextAlign, TextFieldState,
-    TextOptions, TextSpan, TextState, Tree,
+    FontSettings, NodeId, NodeKind, ResolvedPalette, TerminalCell, TerminalState, TextAlign,
+    TextFieldState, TextOptions, TextSpan, TextState, Tree,
 };
 use parley::fontique::{Collection, CollectionOptions};
 use parley::{
@@ -116,6 +116,7 @@ struct FieldLayoutEntry {
     font_weight: f32,
     font_size: f32,
     letter_spacing: f32,
+    font_settings: FontSettings,
     line_height: Option<f32>,
     max_width: f32,
     spans: Vec<TextSpan>,
@@ -136,6 +137,7 @@ struct FieldKey<'a> {
     font_weight: f32,
     font_size: f32,
     letter_spacing: f32,
+    font_settings: &'a FontSettings,
     line_height: Option<f32>,
     max_width: f32,
     spans: &'a [TextSpan],
@@ -152,6 +154,7 @@ impl FieldLayoutEntry {
             && self.font_size == key.font_size
             && self.font_weight == key.font_weight
             && self.letter_spacing == key.letter_spacing
+            && self.font_settings == *key.font_settings
             && self.line_height == key.line_height
             && self.content.len() == key.content.len()
             && self.font_family == key.font_family
@@ -400,6 +403,7 @@ fn shape_text(
     if font.options.letter_spacing != 0.0 {
         builder.push_default(StyleProperty::LetterSpacing(font.options.letter_spacing));
     }
+    push_default_font_settings(&mut builder, &font.options.font_settings);
     // M31 Phase 4 (§5, §8): a default brush over the whole content, then a
     // per-range override for each syntax span -- every glyph needs a real
     // brush, since painting reads each glyph's own back.
@@ -416,6 +420,71 @@ fn shape_text(
     // 0.5.4 (#112): a text node's own spans, over the node's style.
     push_span_styles(&mut builder, content, &font.options.spans, &fallback);
     builder.build(content)
+}
+
+/// `settings`' features as `parley` takes them; empty (and unallocated) for none.
+fn parley_features(settings: &FontSettings) -> Vec<parley::FontFeature> {
+    settings
+        .features
+        .iter()
+        .map(|(tag, value)| {
+            parley::FontFeature::new(parley::setting::Tag::from_bytes(*tag), *value)
+        })
+        .collect()
+}
+
+/// `settings`' variation-axis values as `parley` takes them; empty (and unallocated) for none.
+fn parley_variations(settings: &FontSettings) -> Vec<parley::FontVariation> {
+    settings
+        .variations
+        .iter()
+        .map(|(tag, value)| {
+            parley::FontVariation::new(parley::setting::Tag::from_bytes(*tag), *value)
+        })
+        .collect()
+}
+
+/// Pushes `settings` as the builder's defaults. Pushes nothing for a kind with no settings, so
+/// the default path shapes, and allocates, exactly as before the settings existed.
+fn push_default_font_settings(
+    builder: &mut parley::RangedBuilder<'_, [u8; 4]>,
+    settings: &FontSettings,
+) {
+    if !settings.features.is_empty() {
+        builder.push_default(StyleProperty::FontFeatures(parley::FontFeatures::List(
+            Cow::Owned(parley_features(settings)),
+        )));
+    }
+    if !settings.variations.is_empty() {
+        builder.push_default(StyleProperty::FontVariations(parley::FontVariations::List(
+            Cow::Owned(parley_variations(settings)),
+        )));
+    }
+}
+
+/// Pushes `settings` over `range`: each kind it has replaces the builder's whole list of that
+/// kind there, and a kind it lacks leaves the node's.
+fn push_range_font_settings(
+    builder: &mut parley::RangedBuilder<'_, [u8; 4]>,
+    settings: &FontSettings,
+    range: Range<usize>,
+) {
+    if !settings.features.is_empty() {
+        builder.push(
+            StyleProperty::FontFeatures(parley::FontFeatures::List(Cow::Owned(parley_features(
+                settings,
+            )))),
+            range.clone(),
+        );
+    }
+    if !settings.variations.is_empty() {
+        builder.push(
+            StyleProperty::FontVariations(parley::FontVariations::List(Cow::Owned(
+                parley_variations(settings),
+            ))),
+            range,
+        );
+    }
 }
 
 /// 0.5.4 (#112): pushes each of `spans`' styles over its range of `content` (offsets clamped to
@@ -467,6 +536,7 @@ fn push_span_styles(
                 range.clone(),
             );
         }
+        push_range_font_settings(builder, &span.font_settings, range.clone());
         if span.underline {
             builder.push(StyleProperty::Underline(true), range.clone());
         }
@@ -1054,6 +1124,7 @@ impl TextRenderer {
         let TextOptions {
             italic,
             letter_spacing,
+            font_settings,
             wrap,
             max_lines,
             ellipsis,
@@ -1073,6 +1144,7 @@ impl TextRenderer {
             line_height: *line_height,
             italic: *italic,
             letter_spacing: *letter_spacing,
+            font_settings,
             wrap: *wrap,
             max_lines: *max_lines,
             ellipsis: *ellipsis,
@@ -1155,7 +1227,7 @@ impl TextRenderer {
             font_family,
             400.0,
             font_size,
-            (0.0, None),
+            (0.0, None, &FontSettings::default()),
             f32::MAX,
             &[],
             &[],
@@ -1388,7 +1460,7 @@ impl TextRenderer {
                 font_family,
                 font_weight,
                 font_size,
-                (0.0, None),
+                (0.0, None, &FontSettings::default()),
                 f32::MAX,
                 &[],
                 &[],
@@ -1675,7 +1747,7 @@ impl TextRenderer {
         font_family: &str,
         font_weight: f32,
         font_size: f32,
-        (letter_spacing, line_height): (f32, Option<f32>),
+        (letter_spacing, line_height, font_settings): (f32, Option<f32>, &FontSettings),
         max_width: f32,
         spans: &[TextSpan],
         brushes: &[(Range<usize>, Color)],
@@ -1700,6 +1772,7 @@ impl TextRenderer {
         if letter_spacing != 0.0 {
             builder.push_default(StyleProperty::LetterSpacing(letter_spacing));
         }
+        push_default_font_settings(&mut builder, font_settings);
         // The colors the glyph runs carry (`draw_field` paints with them): no shaping input, as
         // `shape_text` pushes them, so a text input shaped here can be the one it paints.
         for (range, color) in brushes {
@@ -1747,7 +1820,7 @@ impl TextRenderer {
         font_family: &str,
         font_weight: f32,
         font_size: f32,
-        spacing_and_line_height: (f32, Option<f32>),
+        spacing_and_line_height: (f32, Option<f32>, &FontSettings),
         max_width: f32,
         spans: &[TextSpan],
         brushes: Brushes<'_>,
@@ -1773,7 +1846,7 @@ impl TextRenderer {
         font_family: &str,
         font_weight: f32,
         font_size: f32,
-        (letter_spacing, line_height): (f32, Option<f32>),
+        (letter_spacing, line_height, font_settings): (f32, Option<f32>, &FontSettings),
         max_width: f32,
         spans: &[TextSpan],
         brushes: Brushes<'_>,
@@ -1787,6 +1860,7 @@ impl TextRenderer {
             font_size,
             letter_spacing,
             line_height,
+            font_settings,
             max_width,
             spans,
         };
@@ -1818,7 +1892,7 @@ impl TextRenderer {
             font_family,
             font_weight,
             font_size,
-            (letter_spacing, line_height),
+            (letter_spacing, line_height, font_settings),
             max_width,
             spans,
             &colors,
@@ -1832,6 +1906,7 @@ impl TextRenderer {
             font_weight,
             font_size,
             letter_spacing,
+            font_settings: font_settings.clone(),
             line_height,
             max_width,
             spans: spans.to_vec(),
@@ -1943,7 +2018,11 @@ impl TextRenderer {
             &state.font_family,
             state.font_weight,
             state.font_size,
-            (state.letter_spacing, state.line_height),
+            (
+                state.letter_spacing,
+                state.line_height,
+                &state.font_settings,
+            ),
             field_max_width(state, at.max_width),
             &spans,
             Brushes::Any(&brushes),
@@ -2402,6 +2481,7 @@ impl TextRenderer {
             wrap: false,
             ellipsis: true,
             letter_spacing: state.letter_spacing,
+            font_settings: state.font_settings.clone(),
             ..TextOptions::default()
         };
         // The layout the interactive paths (the caret, a click, the rows) ask for is this one
@@ -2438,6 +2518,7 @@ impl TextRenderer {
                 font_size: state.font_size,
                 letter_spacing: state.letter_spacing,
                 line_height: state.line_height,
+                font_settings: &state.font_settings,
                 max_width,
                 spans: &field_spans,
             };
@@ -2454,7 +2535,11 @@ impl TextRenderer {
                         &state.font_family,
                         state.font_weight,
                         state.font_size,
-                        (state.letter_spacing, state.line_height),
+                        (
+                            state.letter_spacing,
+                            state.line_height,
+                            &state.font_settings,
+                        ),
                         max_width,
                         &field_spans,
                         Brushes::Exactly(&display_spans),
@@ -2762,7 +2847,11 @@ impl TextRenderer {
             &state.font_family,
             state.font_weight,
             state.font_size,
-            (state.letter_spacing, state.line_height),
+            (
+                state.letter_spacing,
+                state.line_height,
+                &state.font_settings,
+            ),
             field_max_width(state, at.max_width),
             &spans,
             Brushes::Any(&brushes),
@@ -2954,7 +3043,11 @@ impl TextRenderer {
             &state.font_family,
             state.font_weight,
             state.font_size,
-            (state.letter_spacing, state.line_height),
+            (
+                state.letter_spacing,
+                state.line_height,
+                &state.font_settings,
+            ),
             max_width,
             &spans,
             Brushes::Any(&brushes),
@@ -3835,6 +3928,7 @@ fn follow_stamp(
         state.line_height.map(f32::to_bits),
     )
         .hash(&mut h);
+    state.font_settings.hash(&mut h);
     state
         .overflow
         .map(engine_core::FieldOverflow::name)
@@ -3871,6 +3965,7 @@ fn extent_stamp(state: &TextFieldState, width: f32) -> u64 {
         state.line_height.map(f32::to_bits),
     )
         .hash(&mut h);
+    state.font_settings.hash(&mut h);
     // The cursor matters only while a composition is spliced in at it.
     state
         .preedit
@@ -4425,6 +4520,7 @@ fn field_text_spans<M: Fn(usize, bool) -> usize>(
             italic: span.italic,
             underline: span.underline,
             strikethrough: span.strikethrough,
+            font_settings: span.font_settings.clone(),
             ..TextSpan::default()
         });
     }
@@ -4576,6 +4672,7 @@ fn lines_stamp(state: &TextFieldState, width: f32) -> u64 {
         state.line_height.map(f32::to_bits),
     )
         .hash(&mut h);
+    state.font_settings.hash(&mut h);
     hash_style_shapes(state, &mut h);
     let preedit = state.preedit.as_deref().filter(|p| !p.is_empty());
     preedit.hash(&mut h);
@@ -4590,6 +4687,7 @@ fn hash_style_shapes(state: &TextFieldState, h: &mut impl std::hash::Hasher) {
         (span.range.start, span.range.end).hash(h);
         span.weight.map(f32::to_bits).hash(h);
         span.italic.hash(h);
+        span.font_settings.hash(h);
     }
 }
 
@@ -5855,7 +5953,7 @@ mod tests {
                 MONOSPACE_FONT_FAMILY,
                 400.0,
                 16.0,
-                (0.0, None),
+                (0.0, None, &FontSettings::default()),
                 f32::MAX,
                 &[],
                 &[],
@@ -5867,7 +5965,7 @@ mod tests {
                 MONOSPACE_FONT_FAMILY,
                 400.0,
                 16.0,
-                (0.0, None),
+                (0.0, None, &FontSettings::default()),
                 f32::MAX,
                 &[],
                 &[],
@@ -5880,10 +5978,28 @@ mod tests {
         );
 
         let roboto_m_width = renderer
-            .build_field_layout("M", "Roboto", 400.0, 16.0, (0.0, None), f32::MAX, &[], &[])
+            .build_field_layout(
+                "M",
+                "Roboto",
+                400.0,
+                16.0,
+                (0.0, None, &FontSettings::default()),
+                f32::MAX,
+                &[],
+                &[],
+            )
             .width();
         let roboto_i_width = renderer
-            .build_field_layout("i", "Roboto", 400.0, 16.0, (0.0, None), f32::MAX, &[], &[])
+            .build_field_layout(
+                "i",
+                "Roboto",
+                400.0,
+                16.0,
+                (0.0, None, &FontSettings::default()),
+                f32::MAX,
+                &[],
+                &[],
+            )
             .width();
         assert!(
             (roboto_m_width - roboto_i_width).abs() > 1.0,
@@ -6568,6 +6684,7 @@ mod tests {
         weight: f32,
         size: f32,
         letter_spacing: f32,
+        font_settings: FontSettings,
         line_height: Option<f32>,
         max_width: f32,
         spans: Vec<TextSpan>,
@@ -6581,6 +6698,7 @@ mod tests {
                 weight: 400.0,
                 size: 14.0,
                 letter_spacing: 0.0,
+                font_settings: FontSettings::default(),
                 line_height: None,
                 max_width: 200.0,
                 spans: vec![TextSpan {
@@ -6597,7 +6715,7 @@ mod tests {
                 &self.family,
                 self.weight,
                 self.size,
-                (self.letter_spacing, self.line_height),
+                (self.letter_spacing, self.line_height, &self.font_settings),
                 self.max_width,
                 &self.spans,
                 Brushes::Any(&Vec::new),
@@ -6644,6 +6762,26 @@ mod tests {
                 Box::new(|k| k.spans.push(TextSpan::default())),
             ),
             ("no spans", Box::new(|k| k.spans.clear())),
+            (
+                "features",
+                Box::new(|k| k.font_settings.set_features(vec![(*b"tnum", 1)])),
+            ),
+            (
+                "variations",
+                Box::new(|k| k.font_settings.set_variations(vec![(*b"wght", 650.0)])),
+            ),
+            (
+                "span features",
+                Box::new(|k| k.spans[0].font_settings.set_features(vec![(*b"smcp", 1)])),
+            ),
+            (
+                "span variations",
+                Box::new(|k| {
+                    k.spans[0]
+                        .font_settings
+                        .set_variations(vec![(*b"wdth", 90.0)]);
+                }),
+            ),
         ];
         for (name, change) in changes {
             let mut renderer = TextRenderer::new();
@@ -6936,7 +7074,7 @@ mod tests {
                 "Roboto",
                 400.0,
                 14.0,
-                (0.0, None),
+                (0.0, None, &FontSettings::default()),
                 200.0,
                 &[],
                 Brushes::Any(&Vec::new),
@@ -7377,7 +7515,7 @@ mod tests {
                 "Roboto",
                 400.0,
                 14.0,
-                (0.0, None),
+                (0.0, None, &FontSettings::default()),
                 200.0,
                 &[],
                 brushes,
@@ -7470,7 +7608,7 @@ mod tests {
                 "Roboto",
                 400.0,
                 14.0,
-                (0.0, Some(1.4)),
+                (0.0, Some(1.4), &FontSettings::default()),
                 width,
                 &spans,
                 Brushes::Exactly(&colors),
@@ -7589,6 +7727,7 @@ mod tests {
         let entry = Arc::clone(&renderer.field_pins[&id]);
         let options = TextOptions {
             letter_spacing: entry.letter_spacing,
+            font_settings: entry.font_settings.clone(),
             spans: entry.spans.clone(),
             ..TextOptions::default()
         };
@@ -7733,7 +7872,7 @@ mod tests {
                 "Roboto",
                 400.0,
                 14.0,
-                (0.0, None),
+                (0.0, None, &FontSettings::default()),
                 200.0,
                 &[],
                 Brushes::Any(&Vec::new),
@@ -7789,6 +7928,40 @@ mod tests {
         .join()
         .unwrap();
         assert_eq!(from_thread, 0, "another thread took it too");
+    }
+    /// A text input's layouts take the settings too: on the input and on a styled range.
+    #[test]
+    fn font_features_change_a_field_layout() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let mut k = Shaped::new();
+        k.content = "1111".to_string();
+        k.max_width = f32::MAX;
+        k.spans.clear();
+        let plain = k.shape(&mut renderer).full_width();
+        k.font_settings = settings(&[(b"pnum", 1)], &[]);
+        let pnum = k.shape(&mut renderer).full_width();
+        assert!(pnum < plain, "{pnum} vs {plain}");
+        assert_eq!(renderer.field_shapes, 2);
+        // A styled range of the input.
+        k.font_settings = FontSettings::default();
+        k.spans.push(TextSpan {
+            start: 0,
+            end: 2,
+            font_settings: settings(&[(b"pnum", 1)], &[]),
+            ..TextSpan::default()
+        });
+        let half = k.shape(&mut renderer).full_width();
+        assert!(pnum < half && half < plain, "{pnum} {half} {plain}");
+        assert_eq!(renderer.field_shapes, 3);
+    }
+
+    /// `font_settings` with these features and variations.
+    fn settings(features: &[(&[u8; 4], u16)], variations: &[(&[u8; 4], f32)]) -> FontSettings {
+        let mut s = FontSettings::default();
+        s.set_features(features.iter().map(|(t, v)| (**t, *v)).collect());
+        s.set_variations(variations.iter().map(|(t, v)| (**t, *v)).collect());
+        s
     }
 }
 
@@ -8464,6 +8637,115 @@ mod measure_tests {
             shapes, 0,
             "every size a later layout asks for was asked for by the first"
         );
+    }
+    /// The settings reach `parley` as sorted lists of tags and values, and a default
+    /// `FontSettings` makes none.
+    #[test]
+    fn font_settings_become_parley_lists() {
+        assert!(parley_features(&FontSettings::default()).is_empty());
+        assert!(parley_variations(&FontSettings::default()).is_empty());
+        let s = settings(
+            &[(b"tnum", 1), (b"liga", 0)],
+            &[(b"wght", 650.0), (b"wdth", 90.5)],
+        );
+        let features = parley_features(&s);
+        let tags: Vec<_> = features
+            .iter()
+            .map(|f| (f.tag.to_bytes(), f.value))
+            .collect();
+        assert_eq!(tags, vec![(*b"liga", 0), (*b"tnum", 1)]);
+        let variations = parley_variations(&s);
+        let axes: Vec<_> = variations
+            .iter()
+            .map(|v| (v.tag.to_bytes(), v.value))
+            .collect();
+        assert_eq!(axes, vec![(*b"wdth", 90.5), (*b"wght", 650.0)]);
+    }
+    /// Roboto's figures are tabular by default; `pnum` makes them proportional (a `1` is
+    /// narrower), `smcp` sets lowercase in small capitals. The measure follows, and the memo
+    /// keeps the settings apart: each is shaped once, then answered from the memo, and every
+    /// answer is what an uncached shaping gives.
+    #[test]
+    fn font_features_change_the_measure_and_the_measure_memo_keeps_them_apart() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let figures = Case::new("1111 1111");
+        let mut proportional = Case::new("1111 1111");
+        proportional.options.font_settings = settings(&[(b"pnum", 1)], &[]);
+        let mut tabular = Case::new("1111 1111");
+        tabular.options.font_settings = settings(&[(b"tnum", 1)], &[]);
+        let words = Case::new("Hello World");
+        let mut small_caps = Case::new("Hello World");
+        small_caps.options.font_settings = settings(&[(b"smcp", 1)], &[]);
+
+        let plain = figures.measure(&mut renderer, None);
+        let pnum = proportional.measure(&mut renderer, None);
+        let tnum = tabular.measure(&mut renderer, None);
+        assert!(
+            pnum.0 < plain.0,
+            "pnum narrows the ones: {pnum:?} vs {plain:?}"
+        );
+        assert_eq!(tnum, plain, "Roboto's default figures are tabular");
+        let plain_words = words.measure(&mut renderer, None);
+        let caps = small_caps.measure(&mut renderer, None);
+        assert_ne!(caps.0, plain_words.0, "smcp changes the glyphs: {caps:?}");
+        assert_eq!(renderer.counters().measure_shapes, 5);
+        for case in [&figures, &proportional, &tabular, &words, &small_caps] {
+            let again = case.measure(&mut renderer, None);
+            assert_eq!(again, case.uncached(&mut renderer, None));
+        }
+        assert_eq!(renderer.counters().measure_shapes, 5, "all five were hits");
+        // The settings' value is part of the key, not just their tags.
+        let mut off = Case::new("1111 1111");
+        off.options.font_settings = settings(&[(b"pnum", 0)], &[]);
+        assert_eq!(off.measure(&mut renderer, None), plain);
+        assert_eq!(renderer.counters().measure_shapes, 6);
+    }
+
+    /// A range's settings shape just that range, over the node's.
+    #[test]
+    fn a_spans_font_features_shape_its_range_over_the_nodes() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let plain = Case::new("1111 1111").measure(&mut renderer, None);
+        let mut whole = Case::new("1111 1111");
+        whole.options.font_settings = settings(&[(b"pnum", 1)], &[]);
+        let whole = whole.measure(&mut renderer, None);
+        let mut first_half = Case::new("1111 1111");
+        first_half.options.spans.push(TextSpan {
+            start: 0,
+            end: 4,
+            font_settings: settings(&[(b"pnum", 1)], &[]),
+            ..TextSpan::default()
+        });
+        let half = first_half.measure(&mut renderer, None);
+        assert!(
+            whole.0 < half.0 && half.0 < plain.0,
+            "{whole:?} {half:?} {plain:?}"
+        );
+        assert_eq!(half, first_half.uncached(&mut renderer, None));
+        // A span replaces the node's list of that kind for its range.
+        let mut replaced = Case::new("1111 1111");
+        replaced.options.font_settings = settings(&[(b"pnum", 1)], &[]);
+        replaced.options.spans.push(TextSpan {
+            start: 0,
+            end: 4,
+            font_settings: settings(&[(b"pnum", 0)], &[]),
+            ..TextSpan::default()
+        });
+        let replaced = replaced.measure(&mut renderer, None);
+        assert!(
+            (replaced.0 - half.0).abs() < 0.01,
+            "pnum on the other half only"
+        );
+    }
+
+    /// `font_settings` with these features and variations.
+    fn settings(features: &[(&[u8; 4], u16)], variations: &[(&[u8; 4], f32)]) -> FontSettings {
+        let mut s = FontSettings::default();
+        s.set_features(features.iter().map(|(t, v)| (**t, *v)).collect());
+        s.set_variations(variations.iter().map(|(t, v)| (**t, *v)).collect());
+        s
     }
 }
 

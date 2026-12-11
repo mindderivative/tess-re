@@ -451,6 +451,19 @@ class Node:
         multiline. `letter_spacing` and `line_height` work on a `text_input`
         too.
 
+        OpenType features and variable-font axes shape text, on a `text` and
+        a `text_input` and as keys of their span dicts (`spans`,
+        `style_spans`): `font_features` takes a dict of 4-character tags to
+        an int (0 to 65535) or bool (`{"tnum": 1, "smcp": True}`) or a
+        CSS-like string (`"tnum, smcp, liga 0, ss01 2"`); `font_variations`
+        takes a dict of tags to finite numbers (`{"wght": 650}`) or a string
+        (`"'wght' 650, 'wdth' 90"`). Both are stored sorted by tag and read
+        back as a dict, or `None` for none (the default, which shapes as
+        before). A bad tag or value raises `ValueError` naming it. A span's
+        setting replaces the node's list of that kind for its range. Axes
+        change a variable font only, and an explicit `wght` beats
+        `font_weight` there.
+
         (0.6.12) A path node takes `stroke_cap` (`"round"` by default, `"butt"`,
         `"square"`), `stroke_join` (`"round"` by default, `"miter"`, `"bevel"`),
         `stroke_miter_limit` (at least 1, default `4`), `stroke_dash` (a list of
@@ -1171,11 +1184,15 @@ class Window:
         wrap: str = "word",
         max_lines: int | None = None,
         overflow: str = "clip",
+        font_features: dict[str, int | bool] | str | None = None,
+        font_variations: dict[str, float] | str | None = None,
     ) -> tuple[float, float]:
         """M96: the `(width, height)` `text` takes, laid out exactly as a
         text node with these properties paints it -- wrapped within
         `max_width` when given, cut to `max_lines`, ended with "…" for
-        `overflow="ellipsis"`. For sizing a widget to its content."""
+        `overflow="ellipsis"`. `font_features` and `font_variations` are as
+        on a text node (a dict or a CSS-like string; `None` is none). For
+        sizing a widget to its content."""
         ...
     def advance(self, ms: float) -> None:
         """M96: moves this window's time forward by exactly `ms`

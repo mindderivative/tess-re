@@ -179,7 +179,7 @@ def test_bad_size_family_and_link_values_are_refused():
         with pytest.raises(ValueError):
             node.set(spans=[(0, 5, style)])
     assert node.get("spans") == []
-    with pytest.raises(ValueError, match="font_size, font_family or link"):
+    with pytest.raises(ValueError, match="font_size, font_family, link, font_features or font_variations"):
         node.set(spans=[(0, 5, {"sparkle": True})])
 
 

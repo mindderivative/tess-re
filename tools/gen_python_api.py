@@ -148,6 +148,7 @@ NODE_PROPERTIES = [
     ("Text and text input", [
         ("`text`", "`str`", "The content (read-only on a terminal)."),
         ("`font_family`, `font_weight`, `font_size`", "name / 1–1000 / pixels", "Font."),
+        ("`font_features`, `font_variations` (`text`, `text_input`)", "dict of 4-character tags to numbers, a CSS-like `str`, or `None`", "OpenType features (`{\"tnum\": 1, \"smcp\": True}`, `\"tnum, liga 0\"`) and variable-font axes (`{\"wght\": 650}`, `\"'wght' 650\"`); also keys of `spans` and `style_spans` dicts. Read back as a dict sorted by tag, or `None`. See the text guide."),
         ("`line_height`, `text_align`, `font_style`, `letter_spacing`, `wrap`, `max_lines`, `overflow`", "see the text guide", "Text layout (`text` nodes; `line_height` and `letter_spacing` on `text_input` too, 0.6.11)."),
         ("`vertical_align`", "`\"start\"`, `\"center\"`, `\"end\"`", "Where the lines sit in the content box (`text`, `text_input`; 0.6.11)."),
         ("`multiline`, `selection`, `show_whitespace`, `syntax_spans`, `folded_ranges`", "—", "Text input editing and decoration."),

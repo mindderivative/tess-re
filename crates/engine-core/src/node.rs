@@ -15,6 +15,7 @@ use peniko::Color;
 use taffy::Style;
 
 use crate::animation::{Animated, Interpolate};
+use crate::font_settings::FontSettings;
 
 slotmap::new_key_type! {
     /// A generational index (slot index + reuse generation), matching
@@ -1268,6 +1269,8 @@ pub struct TextFieldState {
     pub vertical_align: Option<VerticalAlign>,
     /// 0.6.11 (P3): extra space after each character, in pixels (as on a `text` node).
     pub letter_spacing: f32,
+    /// OpenType features and variation-axis values of the input's text (see `FontSettings`).
+    pub font_settings: FontSettings,
     /// 0.6.11 (P3): a line height as a multiple of the font size (as on a `text` node); `None`
     /// is the font's own.
     pub line_height: Option<f32>,
@@ -1442,6 +1445,9 @@ pub struct FieldSpan {
     pub italic: Option<bool>,
     pub underline: bool,
     pub strikethrough: bool,
+    /// OpenType features and variation-axis values for this range; a kind left empty keeps the
+    /// input's own, one given replaces it for the range (see `FontSettings`).
+    pub font_settings: FontSettings,
 }
 
 /// 0.6.17: a text input's code-editor hooks, all off by default (see `TextFieldState::editor`).
@@ -1755,6 +1761,7 @@ impl TextFieldState {
             obscured: false,
             vertical_align: None,
             letter_spacing: 0.0,
+            font_settings: FontSettings::default(),
             line_height: None,
             bar: Box::default(),
             content_extent: (0.0, 0.0),
@@ -2045,6 +2052,8 @@ pub struct TextOptions {
     pub italic: bool,
     /// Extra space after each character, in pixels.
     pub letter_spacing: f32,
+    /// OpenType features and variation-axis values for the whole text (see `FontSettings`).
+    pub font_settings: FontSettings,
     /// `true` wraps lines at word boundaries within the node's width;
     /// `false` keeps each paragraph on one line.
     pub wrap: bool,
@@ -2124,6 +2133,7 @@ impl TextOptions {
         let Self {
             italic,
             letter_spacing,
+            font_settings,
             wrap,
             max_lines,
             ellipsis,
@@ -2137,6 +2147,7 @@ impl TextOptions {
         } = self;
         *italic == other.italic
             && *letter_spacing == other.letter_spacing
+            && *font_settings == other.font_settings
             && *wrap == other.wrap
             && *max_lines == other.max_lines
             && *ellipsis == other.ellipsis
@@ -2169,6 +2180,10 @@ pub struct TextSpan {
     /// event carrying this string. It adds no styling of its own: color and
     /// underline it with the other fields.
     pub link: Option<String>,
+    /// OpenType features and variation-axis values for this range (see `FontSettings`). A kind
+    /// left empty keeps the node's own; one given here replaces the node's whole list of that
+    /// kind for the range.
+    pub font_settings: FontSettings,
 }
 
 impl Default for TextOptions {
@@ -2176,6 +2191,7 @@ impl Default for TextOptions {
         Self {
             italic: false,
             letter_spacing: 0.0,
+            font_settings: FontSettings::default(),
             wrap: true,
             max_lines: None,
             ellipsis: false,

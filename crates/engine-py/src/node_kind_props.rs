@@ -16,7 +16,7 @@ use crate::node_layout::lookup;
 use crate::node_props::{color_to_py, parse_color, parse_non_negative};
 
 /// Every kind-specific property this module handles, in error order.
-pub(crate) const KIND_PROPS: [&str; 60] = [
+pub(crate) const KIND_PROPS: [&str; 62] = [
     // New: undo and redo of a text input's edits, opt in.
     "history",
     "text",
@@ -27,6 +27,8 @@ pub(crate) const KIND_PROPS: [&str; 60] = [
     "text_align",
     "font_style",
     "letter_spacing",
+    "font_features",
+    "font_variations",
     "vertical_align",
     "wrap",
     "max_lines",
@@ -327,6 +329,149 @@ fn boolean(value: &Bound<'_, PyAny>, name: &str) -> PyResult<bool> {
     value.extract()
 }
 
+/// The line of a property error for a bad font setting: what the property takes, then what was
+/// wrong with the value.
+fn bad_font_setting(name: &str, expected: &str, detail: &str) -> PyErr {
+    invalid(name, &format!("{expected} ({detail})"))
+}
+
+/// `font_features` (or a span's): `None`, a dict of 4-character tags to ints (`0..=65535`) or
+/// bools, or a CSS-like str (`"tnum, liga 0"`); normalized (sorted, one entry per tag).
+pub(crate) fn parse_font_features(
+    value: &Bound<'_, PyAny>,
+    name: &str,
+) -> PyResult<Vec<(engine_core::FontTag, u16)>> {
+    let expected = "None, a dict of 4-character tags to ints (0 to 65535) or bools, or a \
+                    CSS-like str such as \"tnum, liga 0\"";
+    if value.is_none() {
+        return Ok(Vec::new());
+    }
+    if let Ok(text) = value.extract::<String>() {
+        return engine_core::parse_features(&text)
+            .map_err(|detail| bad_font_setting(name, expected, &detail));
+    }
+    let dict = value
+        .cast::<PyDict>()
+        .map_err(|_| invalid(name, expected))?;
+    let mut out = Vec::with_capacity(dict.len());
+    for (key, item) in dict.iter() {
+        let tag: String = key
+            .extract()
+            .map_err(|_| bad_font_setting(name, expected, "a tag is not a str"))?;
+        let bytes = engine_core::check_tag(&tag)
+            .map_err(|detail| bad_font_setting(name, expected, &detail))?;
+        let number = if item.is_instance_of::<pyo3::types::PyBool>() {
+            i64::from(item.extract::<bool>()?)
+        } else {
+            item.extract::<i64>().map_err(|_| {
+                bad_font_setting(
+                    name,
+                    expected,
+                    &format!("feature {tag:?} needs an int or a bool"),
+                )
+            })?
+        };
+        let number = engine_core::check_feature_value(&tag, number)
+            .map_err(|detail| bad_font_setting(name, expected, &detail))?;
+        out.push((bytes, number));
+    }
+    Ok(engine_core::normalize_features(out))
+}
+
+/// `font_variations` (or a span's): `None`, a dict of 4-character tags to finite numbers, or a
+/// CSS-like str (`"'wght' 650, 'wdth' 90"`); normalized (sorted, one entry per tag).
+pub(crate) fn parse_font_variations(
+    value: &Bound<'_, PyAny>,
+    name: &str,
+) -> PyResult<Vec<(engine_core::FontTag, f32)>> {
+    let expected = "None, a dict of 4-character tags to finite numbers, or a CSS-like str \
+                    such as \"'wght' 650, 'wdth' 90\"";
+    if value.is_none() {
+        return Ok(Vec::new());
+    }
+    if let Ok(text) = value.extract::<String>() {
+        return engine_core::parse_variations(&text)
+            .map_err(|detail| bad_font_setting(name, expected, &detail));
+    }
+    let dict = value
+        .cast::<PyDict>()
+        .map_err(|_| invalid(name, expected))?;
+    let mut out = Vec::with_capacity(dict.len());
+    for (key, item) in dict.iter() {
+        let tag: String = key
+            .extract()
+            .map_err(|_| bad_font_setting(name, expected, "a tag is not a str"))?;
+        let bytes = engine_core::check_tag(&tag)
+            .map_err(|detail| bad_font_setting(name, expected, &detail))?;
+        if item.is_instance_of::<pyo3::types::PyBool>() {
+            return Err(bad_font_setting(
+                name,
+                expected,
+                &format!("axis {tag:?} needs a number, not a bool"),
+            ));
+        }
+        let number: f64 = item.extract().map_err(|_| {
+            bad_font_setting(name, expected, &format!("axis {tag:?} needs a number"))
+        })?;
+        let number = engine_core::check_variation_value(&tag, number)
+            .map_err(|detail| bad_font_setting(name, expected, &detail))?;
+        out.push((bytes, number));
+    }
+    Ok(engine_core::normalize_variations(out))
+}
+
+/// A tag as the str it is (a tag is printable ASCII, checked when it was made).
+fn tag_str(tag: &engine_core::FontTag) -> String {
+    tag.iter().map(|b| char::from(*b)).collect()
+}
+
+/// The features as the dict `font_features` reads back; `None` for none.
+fn features_to_py(settings: &engine_core::FontSettings, py: Python<'_>) -> PyResult<Py<PyAny>> {
+    if settings.features.is_empty() {
+        return Ok(py.None());
+    }
+    let dict = PyDict::new(py);
+    for (tag, value) in &settings.features {
+        dict.set_item(tag_str(tag), *value)?;
+    }
+    to_py(dict, py)
+}
+
+/// The variations as the dict `font_variations` reads back; `None` for none.
+fn variations_to_py(settings: &engine_core::FontSettings, py: Python<'_>) -> PyResult<Py<PyAny>> {
+    if settings.variations.is_empty() {
+        return Ok(py.None());
+    }
+    let dict = PyDict::new(py);
+    for (tag, value) in &settings.variations {
+        dict.set_item(tag_str(tag), f64::from(*value))?;
+    }
+    to_py(dict, py)
+}
+
+/// Adds a span's `font_features` and `font_variations` to the dict it reads back as, for each
+/// kind it sets.
+fn put_font_settings(
+    style: &Bound<'_, PyDict>,
+    settings: &engine_core::FontSettings,
+) -> PyResult<()> {
+    if !settings.features.is_empty() {
+        let dict = PyDict::new(style.py());
+        for (tag, value) in &settings.features {
+            dict.set_item(tag_str(tag), *value)?;
+        }
+        style.set_item("font_features", dict)?;
+    }
+    if !settings.variations.is_empty() {
+        let dict = PyDict::new(style.py());
+        for (tag, value) in &settings.variations {
+            dict.set_item(tag_str(tag), f64::from(*value))?;
+        }
+        style.set_item("font_variations", dict)?;
+    }
+    Ok(())
+}
+
 fn keyword<T: Copy>(table: &[(&str, T)], value: &Bound<'_, PyAny>, name: &str) -> PyResult<T> {
     let text = value.extract::<String>().unwrap_or_default();
     lookup(table, &text).map_err(|expected| invalid(name, &expected))
@@ -409,7 +554,9 @@ fn applies(name: &str) -> (&'static str, fn(&NodeKind) -> bool) {
         }
         "text_align" | "font_style" | "max_lines" | "spans" | "selectable" => ("a text", text),
         // 0.6.11 (P3): a text input takes these too.
-        "letter_spacing" | "vertical_align" => ("a text or text_input", text_like),
+        "letter_spacing" | "vertical_align" | "font_features" | "font_variations" => {
+            ("a text or text_input", text_like)
+        }
         // #285: a text input takes `wrap` and `overflow` too.
         "wrap" | "overflow" => ("a text or text_input", text_like),
         "multiline" | "overwrite" | "tab_navigates" | "show_whitespace" | "syntax_spans"
@@ -749,6 +896,28 @@ fn parse_known(
                 }
             })
         }
+        "font_features" => {
+            let parsed = parse_font_features(value, name)?;
+            change(move |node| match &mut node.kind {
+                NodeKind::Text(state) => state.options.font_settings.set_features(parsed),
+                NodeKind::TextField(state) => {
+                    state.font_settings.set_features(parsed);
+                    state.follow_stamp = 0;
+                }
+                _ => {}
+            })
+        }
+        "font_variations" => {
+            let parsed = parse_font_variations(value, name)?;
+            change(move |node| match &mut node.kind {
+                NodeKind::Text(state) => state.options.font_settings.set_variations(parsed),
+                NodeKind::TextField(state) => {
+                    state.font_settings.set_variations(parsed);
+                    state.follow_stamp = 0;
+                }
+                _ => {}
+            })
+        }
         "letter_spacing" => {
             not_bool(value, name, "a number")?;
             let spacing: f32 = value
@@ -941,7 +1110,7 @@ fn parse_known(
         "spans" => {
             let expected = "a list of (start, end, style) tuples, each style a dict with any of \
                             color, weight, italic, underline, strikethrough, font_size, \
-                            font_family, link";
+                            font_family, link, font_features, font_variations";
             let items: Vec<Bound<'_, PyAny>> =
                 value.extract().map_err(|_| invalid(name, expected))?;
             let mut spans = Vec::with_capacity(items.len());
@@ -987,6 +1156,14 @@ fn parse_known(
                                     .map_err(|_| invalid(name, "a font family name (a str)"))?,
                             );
                         }
+                        "font_features" => {
+                            span.font_settings
+                                .set_features(parse_font_features(&v, name)?);
+                        }
+                        "font_variations" => {
+                            span.font_settings
+                                .set_variations(parse_font_variations(&v, name)?);
+                        }
                         "link" => {
                             span.link = Some(
                                 v.extract::<String>()
@@ -998,7 +1175,8 @@ fn parse_known(
                                 name,
                                 &format!(
                                     "spans styled with color, weight, italic, underline, \
-                                     strikethrough, font_size, font_family or link, not {other:?}"
+                                     strikethrough, font_size, font_family, link, \
+                                     font_features or font_variations, not {other:?}"
                                 ),
                             ));
                         }
@@ -1046,7 +1224,8 @@ fn parse_known(
         }
         "style_spans" => {
             let expected = "a list of (start, end, style) tuples, each style a dict with any of \
-                            color, weight (100 to 900), italic, underline, strikethrough";
+                            color, weight (100 to 900), italic, underline, strikethrough, \
+                            font_features, font_variations";
             let items: Vec<Bound<'_, PyAny>> =
                 value.extract().map_err(|_| invalid(name, expected))?;
             let mut spans = Vec::with_capacity(items.len());
@@ -1076,12 +1255,21 @@ fn parse_known(
                         "italic" => span.italic = Some(boolean(&v, name)?),
                         "underline" => span.underline = boolean(&v, name)?,
                         "strikethrough" => span.strikethrough = boolean(&v, name)?,
+                        "font_features" => {
+                            span.font_settings
+                                .set_features(parse_font_features(&v, name)?);
+                        }
+                        "font_variations" => {
+                            span.font_settings
+                                .set_variations(parse_font_variations(&v, name)?);
+                        }
                         other => {
                             return Err(invalid(
                                 name,
                                 &format!(
-                                    "spans styled with color, weight, italic, underline or \
-                                     strikethrough, not {other:?}"
+                                    "spans styled with color, weight, italic, underline, \
+                                     strikethrough, font_features or font_variations, \
+                                     not {other:?}"
                                 ),
                             ));
                         }
@@ -1515,6 +1703,10 @@ fn read_known(name: &str, kind: &NodeKind, py: Python<'_>) -> PyResult<Py<PyAny>
         ("text_align", NodeKind::Text(s)) => to_py(name_of(&TEXT_ALIGN, &s.align), py),
         ("font_style", NodeKind::Text(s)) => to_py(name_of(&FONT_STYLE, &s.options.italic), py),
         ("letter_spacing", NodeKind::Text(s)) => to_py(f64::from(s.options.letter_spacing), py),
+        ("font_features", NodeKind::Text(s)) => features_to_py(&s.options.font_settings, py),
+        ("font_features", NodeKind::TextField(s)) => features_to_py(&s.font_settings, py),
+        ("font_variations", NodeKind::Text(s)) => variations_to_py(&s.options.font_settings, py),
+        ("font_variations", NodeKind::TextField(s)) => variations_to_py(&s.font_settings, py),
         ("wrap", NodeKind::Text(s)) => to_py(name_of(&WRAP, &s.options.wrap), py),
         ("wrap", NodeKind::TextField(s)) => to_py(s.wrap.map(|w| name_of(&WRAP, &w)), py),
         ("overflow", NodeKind::TextField(s)) => to_py(s.overflow.map(|o| o.name()), py),
@@ -1546,6 +1738,7 @@ fn read_known(name: &str, kind: &NodeKind, py: Python<'_>) -> PyResult<Py<PyAny>
                 if let Some(family) = &span.font_family {
                     style.set_item("font_family", family)?;
                 }
+                put_font_settings(&style, &span.font_settings)?;
                 if let Some(link) = &span.link {
                     style.set_item("link", link)?;
                 }
@@ -1602,6 +1795,7 @@ fn read_known(name: &str, kind: &NodeKind, py: Python<'_>) -> PyResult<Py<PyAny>
                 if span.strikethrough {
                     style.set_item("strikethrough", true)?;
                 }
+                put_font_settings(&style, &span.font_settings)?;
                 out.push((span.range.start, span.range.end, style));
             }
             to_py(out, py)

@@ -1851,10 +1851,11 @@ impl PyWindow {
     /// as a text node with these properties paints it -- wrapped within
     /// `max_width` when given, cut to `max_lines`. For sizing a widget by hand: the numbers
     /// are exact, and an unsized text node is this width plus 2 px (`FIT_CONTENT_SLACK`).
+    /// `font_features` and `font_variations` are as on a text node.
     #[pyo3(signature = (
         text, font_family="Roboto", font_size=16.0, font_weight=400.0, font_style="normal",
         letter_spacing=0.0, line_height=None, max_width=None, wrap="word", max_lines=None,
-        overflow="clip",
+        overflow="clip", font_features=None, font_variations=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn measure_text(
@@ -1870,18 +1871,34 @@ impl PyWindow {
         wrap: &str,
         max_lines: Option<usize>,
         overflow: &str,
+        font_features: Option<&Bound<'_, PyAny>>,
+        font_variations: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<(f64, f64)> {
         let word = |table: &[(&str, bool)], name: &str, value: &str| {
             crate::node_layout::lookup(table, value).map_err(|expected| {
                 PyValueError::new_err(format!("measure_text: `{name}` must be {expected}"))
             })
         };
+        let mut font_settings = engine_core::FontSettings::default();
+        if let Some(features) = font_features {
+            font_settings.set_features(crate::node_kind_props::parse_font_features(
+                features,
+                "font_features",
+            )?);
+        }
+        if let Some(variations) = font_variations {
+            font_settings.set_variations(crate::node_kind_props::parse_font_variations(
+                variations,
+                "font_variations",
+            )?);
+        }
         let options = TextOptions {
             italic: word(&FONT_STYLE, "font_style", font_style)?,
             letter_spacing,
             wrap: word(&WRAP, "wrap", wrap)?,
             max_lines: max_lines.filter(|n| *n > 0),
             ellipsis: word(&OVERFLOW, "overflow", overflow)?,
+            font_settings,
             ..Default::default()
         };
         if !(font_size > 0.0 && font_size.is_finite()) {
