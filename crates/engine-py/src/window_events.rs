@@ -36,7 +36,7 @@ use crate::terminal::TerminalSession;
 use crate::window::PyWindow;
 
 /// Every event `simulate` accepts, for its own error message.
-const SIMULATED_EVENTS: [&str; 39] = [
+const SIMULATED_EVENTS: [&str; 43] = [
     "pointer_down",
     "pointer_up",
     "pointer_move",
@@ -50,6 +50,10 @@ const SIMULATED_EVENTS: [&str; 39] = [
     "file_hover",
     "file_hover_cancel",
     "file_drop",
+    "drag_enter",
+    "drag_over",
+    "drag_leave",
+    "drop",
     "link",
     "click",
     "secondary_click",
@@ -2061,6 +2065,16 @@ impl PyWindow {
         Ok(crate::frame_stats::lock(&self.handles.frame_stats).stop_trace()?)
     }
 
+    /// The type and action the app last accepted for the typed drag over this window, as
+    /// `(mime, action)`, or `None`: nothing accepted yet, or no drag. Set by `event.accept(...)`
+    /// in a `drag_over` handler and cleared by every new `drag_over`, a `drag_leave` and a new
+    /// `drag_enter`; it survives a `drop`. This is the answer a platform layer sends to the
+    /// compositor; nothing sends it yet.
+    #[getter]
+    fn drag_accepted(&self) -> Option<(String, &'static str)> {
+        self.handles.drag.borrow().accepted()
+    }
+
     /// Delivers a synthetic `event` exactly as real input would -- for
     /// headless tests. Pointer events aim at `node`'s center, at `x`/`y`
     /// local to `node`, or at window-space `x`/`y`; `shift`/`ctrl`/`alt`/
@@ -2245,6 +2259,82 @@ impl PyWindow {
                     process_input(&ctx, &io, root, &input, py);
                 }
                 crate::files::flush(&ctx, &io, root, py);
+            }
+            // New: a typed drag from another app: `mimes`, `data` ({mime: bytes}), `actions`,
+            // and `position` (window coordinates; or `node`/`x`/`y` like a pointer event).
+            "drag_enter" | "drag_over" | "drag_leave" | "drop" => {
+                let bad = |e: engine_core::DndError| {
+                    PyValueError::new_err(format!("simulate({event:?}): {e}"))
+                };
+                let mimes: Option<Vec<String>> = f.typed("mimes", "a list of str MIME types")?;
+                let actions: Option<Vec<String>> =
+                    f.typed("actions", "a list of \"copy\", \"move\" or \"link\"")?;
+                let mut data: Vec<(String, Vec<u8>)> = Vec::new();
+                if let Some(raw) = f.take("data") {
+                    let wrong = || {
+                        PyValueError::new_err(format!(
+                            "simulate({event:?}): `data` must be a dict of MIME str -> bytes"
+                        ))
+                    };
+                    let dict = raw.cast::<PyDict>().map_err(|_| wrong())?;
+                    for (key, value) in dict.iter() {
+                        let key: String = key.extract().map_err(|_| wrong())?;
+                        let bytes = value.cast::<pyo3::types::PyBytes>().map_err(|_| wrong())?;
+                        data.push((key, bytes.as_bytes().to_vec()));
+                    }
+                }
+                let position: Option<(f64, f64)> =
+                    f.typed("position", "an (x, y) tuple of numbers")?;
+                let (x, y) = (f.f64("x")?, f.f64("y")?);
+                let at = match position {
+                    Some((px, py_)) if x.is_none() && y.is_none() && node_id.is_none() => {
+                        Point::new(px, py_)
+                    }
+                    Some(_) => {
+                        return Err(PyValueError::new_err(format!(
+                            "simulate({event:?}): give `position` alone, or `node`/`x`/`y`"
+                        )));
+                    }
+                    None if event == "drag_leave" && x.is_none() && node_id.is_none() => {
+                        Point::ZERO
+                    }
+                    None => pointer_point(&tree.borrow(), node_id, x, y, event)?,
+                };
+                f.done()?;
+                let phase = match event {
+                    "drag_enter" => crate::dnd::Phase::Enter,
+                    "drag_over" => crate::dnd::Phase::Over,
+                    "drag_leave" => crate::dnd::Phase::Leave,
+                    _ => crate::dnd::Phase::Drop,
+                };
+                let in_progress = self.handles.drag.borrow().in_progress();
+                let describes = mimes.is_some() || !data.is_empty() || actions.is_some();
+                let offer = if describes {
+                    if in_progress || phase == crate::dnd::Phase::Leave {
+                        return Err(PyValueError::new_err(format!(
+                            "simulate({event:?}): `mimes`, `data` and `actions` start a drag, and one is already in progress (or this ends one) -- send them with `drag_enter` only"
+                        )));
+                    }
+                    let actions = match actions {
+                        None => vec![engine_core::DropAction::Copy],
+                        Some(names) => names
+                            .iter()
+                            .map(|n| engine_core::DropAction::parse(n))
+                            .collect::<Result<_, _>>()
+                            .map_err(bad)?,
+                    };
+                    let offer =
+                        engine_core::DragOffer::new(mimes.unwrap_or_default(), actions, data)
+                            .map_err(bad)?;
+                    Some(std::sync::Arc::new(offer))
+                } else if in_progress || phase == crate::dnd::Phase::Leave {
+                    None
+                } else {
+                    return Err(PyValueError::new_err(format!(
+                        "simulate({event:?}) needs `mimes` or `data` to start a drag (or a `drag_enter` before it)"
+                    )));
+                };
+                crate::dnd::run(&ctx, &io, root, py, phase, offer, at);
             }
             "file_hover_cancel" => {
                 f.done()?;

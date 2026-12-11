@@ -184,6 +184,73 @@ listen on the window. On X11 this was measured (0.5.8): the pointer does not mov
 on Wayland (`winit` 0.30 doesn't implement it there), so a Wayland session never
 fires these events; `simulate` does.
 
+> **On Wayland, winit has no data-device support, so `file_drop`/`file_hover` NEVER fire in a
+> Wayland session today (only X11 and `simulate`): the change that connects the compositor
+> fixes it. This change adds the typed events below and `simulate` only. Nothing reaches the OS
+> yet.**
+
+### Typed drag and drop
+
+Four node events carry any drag from another app, not only files: `drag_enter`, `drag_over`,
+`drag_leave` and `drop`. They are aimed like a pointer event: by a hit test at the pointer, so
+`drag_over` goes to the node under it. When the pointer moves to another node the old one hears
+`drag_leave` and the new one `drag_enter` first, and `drag_over` follows on the new one.
+`drag_enter` and `drag_leave` stay on their node; `drag_over` and `drop` bubble.
+
+```python
+def over(e):
+    if "text/plain;charset=utf-8" in e.mimes:       # names only: the data comes with the drop
+        e.accept("text/plain;charset=utf-8", "copy")  # recorded: window.drag_accepted
+
+def dropped(e):
+    data = e.read("text/plain;charset=utf-8", timeout=0.5)   # bytes, or None if not offered
+    if data is not None:
+        label.set(text=data.decode("utf-8", "replace"))
+
+zone.on("drag_over", over)
+zone.on("drop", dropped)
+```
+
+* `e.mimes`: the offered types, at most 64, each at most 255 bytes, lowercase. A name must be
+  plain ASCII `type/subtype`, optionally `;parameters`: names with spaces, control, format or
+  separator characters (bidi overrides, zero-width marks, U+2028) are dropped from what a
+  compositor offers and refused by `simulate`. Names compare ignoring case everywhere
+  (`accept`, `read`, `data`): `"Text/URI-List"` is `"text/uri-list"`. `e.actions`: what the source allows (`"copy"`, `"move"`, `"link"`).
+  `e.window_x`, `e.window_y`: the pointer in window coordinates (`None` on a `drag_leave` that is not caused by moving to another node).
+* `e.accept(mime, action="copy")` works in a `drag_over` handler, on that event only (a stored
+  older `drag_over` event cannot answer a later one); the last call stands, and each
+  `drag_over` starts unanswered. The window keeps the answer (`window.drag_accepted`, a
+  `(mime, action)` or `None`) for the platform layer to send to the compositor. `ValueError` for a
+  type or action the drag does not offer.
+* `e.read(mime, timeout=0.5)` works on `drop`: the bytes, or `None` for a type the drag did not
+  offer. `timeout` is 0 to 30 seconds; all reads of one drop together return at most 64 MiB.
+  Treat the bytes as untrusted input. Read inside the handler: the payload is dropped when the
+  drop's handlers have returned (and on `drag_leave` or when another drag starts), and a later
+  `read` on a stored event raises `ValueError("the drop has ended")`. Only what `accept` answered
+  stays (`window.drag_accepted`).
+* A drop of `text/uri-list` **also** fires the older events, so an app written for `file_drop`
+  changes nothing: `file_hover` once when the drag enters (with the `file:` paths of the list),
+  `file_hover_cancel` when it leaves, and `file_drop` after `drop`, the paths parsed from the
+  list (`file:` URIs on this machine only: no host, `localhost`, or `file:/path`; `%XX` decoded;
+  a raw `?` or `#` ends the path; entries with a NUL or invalid UTF-8 are skipped; comment and
+  blank lines are ignored; at most 4096 entries are read, parsed once per drag). They are queued and merged as before.
+
+Testing: `simulate` starts a drag with the first event that names `mimes` and/or `data`; later
+events of the same drag need none.
+
+```python
+w.simulate("drag_enter", mimes=["text/plain;charset=utf-8"],
+           data={"text/plain;charset=utf-8": b"hello"}, position=(40, 40), actions=("copy",))
+w.simulate("drag_over", position=(41, 40))
+assert w.drag_accepted == ("text/plain;charset=utf-8", "copy")   # if a handler accepted
+w.simulate("drop", position=(41, 40))      # or w.simulate("drag_leave") to cancel
+```
+
+`data` values are `bytes` (not `str`, not `bytearray`), at most 64 MiB in all, and each key must be
+one of `mimes` (when `mimes` is left out, they are the keys). A bad name, more than 64 types or a
+bad action raises `ValueError`. `simulate("drop")` delivers whether or not a handler accepted;
+the compositor will decide that once it is connected.
+
 ## Focus and the keyboard
 
 A node takes keyboard focus once it's `focusable=True`; text inputs and

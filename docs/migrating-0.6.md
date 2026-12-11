@@ -959,6 +959,8 @@ New: in a `text_input` whose text has a right-to-left character, Left and Right 
 
 New: a text node's accessibility runs are cut where the text direction changes and each says `LeftToRight` or `RightToLeft`; a right-to-left run's character positions are measured from its right edge and every character is where it is drawn. It was `LeftToRight` for every run, with positions in logical order from the run's start. Nothing to change in an app.
 
+New: typed drag-and-drop events on nodes, `drag_enter`, `drag_over`, `drag_leave` and `drop` (`mimes`, `actions`, `window_x`/`window_y`; `event.accept(mime, action)` and `Window.drag_accepted`; `event.read(mime, timeout=0.5)`), fed by `Window.simulate(...)`, with a `text/uri-list` drop also firing `file_hover`/`file_drop` as before. On Wayland, winit has no data-device support, so `file_drop`/`file_hover` never fire in a Wayland session today (only X11 and `simulate`): a later change connects the compositor. For now nothing reaches the OS; see the [guide](guide/events-and-input.md#typed-drag-and-drop).
+
 ### Internal (Rust)
 
 `Direction` moved from `scrollbar_props` to `direction` (still exported from `engine_core`); `LAYOUT_DIRECTION` is gone and `ScrollbarMetrics::resolve` takes the direction (`ScrollbarState::direction` holds it). `Node` has `direction`, `resolved_direction` and `logical_edges`; `Tree::set_direction`, `resolved_direction` and `set_logical_edges` are the setters and the reader. A `Node { .. }` pattern that names every field needs the three new ones.

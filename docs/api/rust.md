@@ -277,6 +277,26 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- |
 | `fn new(size: f64) -> Self` | Creates an empty zone with the given size. |
 
+### DragOffer { #dragoffer }
+
+*struct.* What one drag offers, and what the app answered.
+
+**Implements:** [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html)
+
+| Method | Description |
+| --- | --- |
+| `fn accept(&self, generation: u64, mime: &str, action: DropAction) -> Result<(), DndError>` | Records that the app will take `mime` with `action`. |
+| `fn accepted(&self) -> Option<(String, DropAction)>` | The last answer, for the platform layer to send to the compositor. |
+| `fn actions(&self) -> &[DropAction]` |  |
+| `fn begin_over(&self) -> u64` | Opens `accept` for a new `drag_over` and returns its generation, which the event carries. |
+| `fn clear_accepted(&self)` | Forgets the answer (a leave, a new enter). |
+| `fn close(&self)` | Ends the drop: the payload and parsed paths are dropped, `read` is refused from now on. |
+| `fn end_over(&self)` | Closes `accept` once the `drag_over` handlers have returned. |
+| `fn file_paths(&self) -> Vec<PathBuf>` | The local paths the offer's `text/uri-list` payload names (parsed once; empty after `close`). |
+| `fn mimes(&self) -> &[String]` |  |
+| `fn new(mimes: Vec<String>, actions: Vec<DropAction>, data: Vec<(String, Vec<u8>)>) -> Result<Self, DndError>` | An offer, checked. |
+| `fn read(&self, mime: &str, timeout_secs: f64) -> Result<Option<Vec<u8>>, DndError>` | The payload of `mime` (compared ignoring case): `None` for a type not offered or with no payload in hand; `Closed` once the drop ended. |
+
 ### Edges { #edges }
 
 *struct.* A distance for each side of a window, in layout pixels (`viewport_margin`).
@@ -2272,6 +2292,25 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `Submitted` | `(NodeId)` | Enter in a single-line text field. |
 | `Composed` | `{ node: NodeId, phase: ComposePhase, text: String, cursor: Option<(usize, usize)> }` | An IME composition began, changed or ended in a text field. |
 
+### DndError { #dnderror }
+
+*enum.* Why an offer, an accept or a read was refused.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Display`](https://doc.rust-lang.org/std/fmt/trait.Display.html), [`Error`](https://doc.rust-lang.org/std/error/trait.Error.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `BadMime` |  | A MIME name that is empty, longer than `MAX_MIME_LEN` or holds a control character. |
+| `NoMimes` |  |  |
+| `TooManyMimes` |  |  |
+| `TooManyBytes` |  | More than `MAX_BYTES` of payload, or of reads. |
+| `Closed` |  | A `read` after the drop ended. |
+| `BadAction` | `(String)` |  |
+| `NoActions` |  |  |
+| `NotOffered` | `(String)` | A type the offer does not list, or (for data) a payload for one it does not list. |
+| `BadTimeout` |  |  |
+| `NotAccepting` |  | `accept` outside a `drag_over` handler. |
+
 ### DockSide { #dockside }
 
 *enum.* A zone of the fixed dock layout.
@@ -2297,6 +2336,23 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `FillRect` | `{ x: f64, y: f64, width: f64, height: f64, color: Color, gradient: Option<Gradient> }` | Fills a rectangle with a color. |
 | `FillCircle` | `{ cx: f64, cy: f64, radius: f64, color: Color, gradient: Option<Gradient> }` | Fills a circle with a color. |
 | `StrokePath` | `{ path: BezPath, color: Color, width: f64, gradient: Option<Gradient> }` | Strokes a path with a color and line width. |
+
+### DropAction { #dropaction }
+
+*enum.* What a drop does with its data, as the source offers it and the target accepts it.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html), [`Hash`](https://doc.rust-lang.org/std/hash/trait.Hash.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `Copy` |  |  |
+| `Move` |  |  |
+| `Link` |  |  |
+
+| Method | Description |
+| --- | --- |
+| `fn name(self) -> &'static str` |  |
+| `fn parse(name: &str) -> Result<Self, DndError>` |  |
 
 ### Easing { #easing }
 

@@ -199,6 +199,8 @@ pub(crate) struct WindowHandles {
     pub(crate) sim_text: Rc<RefCell<Option<engine_render::TextRenderer>>>,
     /// 0.5.4 (#114): files being dragged over, or just dropped on, this window.
     pub(crate) files: Rc<RefCell<crate::files::FileDrops>>,
+    /// New: the typed drag in progress over this window, and what the app accepted of it.
+    pub(crate) drag: Rc<RefCell<crate::dnd::DragState>>,
     /// 0.5.4 (#116): this window's recent frames' costs.
     pub(crate) frame_stats: crate::frame_stats::SharedStats,
     /// New: when the oldest input event since the last drawn frame reached the engine (a frame
@@ -429,6 +431,7 @@ impl PyWindow {
                 text_interaction: Rc::new(RefCell::new(Default::default())),
                 sim_text: Rc::new(RefCell::new(None)),
                 files: Rc::new(RefCell::new(crate::files::FileDrops::default())),
+                drag: Rc::new(RefCell::new(crate::dnd::DragState::default())),
                 frame_stats: Default::default(),
                 input_at: Cell::new(None),
                 resize_border: Rc::new(Cell::new(0.0)),

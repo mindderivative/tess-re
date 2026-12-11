@@ -211,6 +211,7 @@ NODE_EVENTS = [
     ("`tap`, `long_press`", "yes", "A quick touch and release in place (`count`), or one held half a second (0.5.4)."),
     ("`pan`, `pinch`", "yes", "A dragging or pinching gesture (0.5.4); `phase`, deltas, `scale`."),
     ("`file_hover`, `file_hover_cancel`, `file_drop`", "yes", "Files dragged from the OS over, away from, or dropped on the node (0.5.4); `paths`."),
+    ("`drag_enter`, `drag_over`, `drag_leave`, `drop`", "`drag_over`, `drop`: yes", "A typed drag from another app over the node under the pointer (new); `mimes`, `actions`, `window_x`, `window_y`, `accept`, `read`. Only `simulate` fires them so far."),
     ("`link`", "yes", "A click on a text span that has a `link` (0.5.4); `href`."),
 ]
 WINDOW_PROPERTIES = [
@@ -319,6 +320,9 @@ OVERRIDES: dict[str, str] = {
     "ShaderError.line": "The 1-based line in your WGSL, or `None` when the problem has no position.",
     "ShaderError.column": "The 1-based column in that line, or `None`.",
     "ShaderError.source_line": "The text of that line, or `None`.",
+    "Event.accept": "`drag_over`: takes the drag for a MIME type and action; recorded on the window.",
+    "Event.read": "`drop`: the bytes of a MIME type, or `None` if not offered; capped.",
+    "Window.drag_accepted": "The `(mime, action)` last accepted in a `drag_over` handler, or `None`.",
     "Event.cancel": "The same as `prevent_default()`.",
     "Event.prevent_default": "Cancels a cancelable event: keeps a window open on `close_requested`, stops the engine handling a `key_down` in a focused text input, cancels a `before_input` edit.",
 }

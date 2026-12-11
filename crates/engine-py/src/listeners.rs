@@ -165,10 +165,17 @@ pub(crate) enum EventType {
     /// 0.6.17: a text input's scroll offsets changed; carries `x`, `y` (the new offsets) and
     /// `old_value`/`new_value` (`(x, y)` before and after).
     TextScroll,
+    /// New: a typed drag from another app is over the node (see `drag_*` in the events
+    /// reference); carries `mimes`, `actions`, `position`; `drag_over` has `accept`, `drop` `read`.
+    /// `drag_enter` and `drag_leave` do not bubble.
+    DragEnter,
+    DragOver,
+    DragLeave,
+    Drop,
 }
 
 impl EventType {
-    const ALL: [EventType; 44] = [
+    const ALL: [EventType; 48] = [
         Self::PointerEnter,
         Self::PointerLeave,
         Self::PointerDown,
@@ -213,6 +220,10 @@ impl EventType {
         Self::TerminalEscape,
         Self::SelectionChange,
         Self::TextScroll,
+        Self::DragEnter,
+        Self::DragOver,
+        Self::DragLeave,
+        Self::Drop,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -261,6 +272,10 @@ impl EventType {
             Self::TerminalEscape => "terminal_escape",
             Self::SelectionChange => "selection_change",
             Self::TextScroll => "text_scroll",
+            Self::DragEnter => "drag_enter",
+            Self::DragOver => "drag_over",
+            Self::DragLeave => "drag_leave",
+            Self::Drop => "drop",
         }
     }
 
@@ -286,6 +301,8 @@ impl EventType {
                 | Self::Layout
                 | Self::SelectionChange
                 | Self::TextScroll
+                | Self::DragEnter
+                | Self::DragLeave
         )
     }
 

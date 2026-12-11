@@ -228,6 +228,16 @@ pub struct Event {
     pub(crate) path: Option<String>,
     #[pyo3(get)]
     pub(crate) paths: Option<Vec<String>>,
+    /// New: `drag_enter`/`drag_over`/`drag_leave`/`drop`: the offered MIME types, the offered
+    /// actions (`"copy"`, `"move"`, `"link"`); the pointer is `window_x`/`window_y`.
+    #[pyo3(get)]
+    pub(crate) mimes: Option<Vec<String>>,
+    #[pyo3(get)]
+    pub(crate) actions: Option<Vec<String>>,
+    /// The drag's offer: what `accept` records into and `read` reads from.
+    pub(crate) offer: Option<std::sync::Arc<engine_core::DragOffer>>,
+    /// `drag_over`: which of the offer's `drag_over`s this event is; `accept` only answers it.
+    pub(crate) over_generation: u64,
     /// 0.5.4 (#131): `link`: the clicked span's `link` string.
     #[pyo3(get)]
     pub(crate) href: Option<String>,
@@ -295,6 +305,45 @@ impl Event {
         }
         self.cancelled = true;
         Ok(())
+    }
+
+    /// `drag_over`: takes the drag, for `mime` with `action` (`"copy"` by default). The last
+    /// call in a `drag_over` handler stands; the window keeps it for the platform to answer the
+    /// compositor with (`Window.drag_accepted`). `ValueError` for a type or action the drag does
+    /// not offer, or outside a `drag_over` handler.
+    #[pyo3(signature = (mime, action="copy"))]
+    fn accept(&self, mime: &str, action: &str) -> PyResult<()> {
+        let value =
+            |e: engine_core::DndError| pyo3::exceptions::PyValueError::new_err(e.to_string());
+        let action = engine_core::DropAction::parse(action).map_err(value)?;
+        match (&self.offer, self.event_type.as_str()) {
+            (Some(offer), "drag_over") => offer
+                .accept(self.over_generation, mime, action)
+                .map_err(value),
+            _ => Err(value(engine_core::DndError::NotAccepting)),
+        }
+    }
+
+    /// `drop`: the bytes of `mime`, or `None` if the drag did not offer it (or offered it
+    /// without data). `timeout` is seconds to wait for a slow source, 0 to 30 (default 0.5).
+    /// All reads of one drop together are capped at 64 MiB. `ValueError` for a bad name,
+    /// timeout or an over-budget read, and on any event but `drop`.
+    #[pyo3(signature = (mime, timeout=0.5))]
+    fn read<'py>(
+        &self,
+        py: Python<'py>,
+        mime: &str,
+        timeout: f64,
+    ) -> PyResult<Option<Bound<'py, pyo3::types::PyBytes>>> {
+        let (Some(offer), "drop") = (&self.offer, self.event_type.as_str()) else {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "`read` only works on a `drop` event",
+            ));
+        };
+        let bytes = offer
+            .read(mime, timeout)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+        Ok(bytes.map(|b| pyo3::types::PyBytes::new(py, &b)))
     }
 
     /// The same as `prevent_default()`.
@@ -392,6 +441,10 @@ impl Event {
             velocity_y: None,
             path: None,
             paths: None,
+            mimes: None,
+            actions: None,
+            offer: None,
+            over_generation: 0,
             href: None,
             property: None,
             finished: None,

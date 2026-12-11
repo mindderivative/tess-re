@@ -25,6 +25,7 @@ listing the valid ones.
 | `secondary_click` | Secondary press and release on the same node | yes |
 | `wheel` | A wheel or trackpad scroll | yes |
 | `file_hover`, `file_hover_cancel`, `file_drop` | Files dragged from the OS over, away from, or dropped on the node under the pointer; `paths` (0.5.4) | yes |
+| `drag_enter`, `drag_over`, `drag_leave`, `drop` | A typed drag (MIME types, not only files) from another app over the node under the pointer (new): `drag_enter`/`drag_leave` when the pointer moves onto or off the node (neither bubbles), `drag_over` for each move, `drop` on release; `mimes`, `actions`, `position`; `event.accept(mime, action)` in `drag_over`, `event.read(mime)` in `drop`. **Only `simulate` fires them so far; nothing reaches the OS yet.** See [Typed drag and drop](../guide/events-and-input.md#typed-drag-and-drop) | `drag_over`, `drop`: yes |
 | `link` | A click (press and release) on a text span that has a `link`; `href` is the span's link string. Not fired when the press became a selection (0.5.4) | yes |
 | `touch_start`, `touch_move`, `touch_end`, `touch_cancel` | A finger touches the screen, moves, lifts, or is taken away by the system; each carries `pointer_id`, and a finger's events all go to the node it landed on (0.5.4) | yes |
 | `tap` | A quick touch and release in place; `count` is 2 for a second tap close to the first (0.5.4) | yes |
@@ -243,6 +244,7 @@ hardware; the Windows and macOS code is compiled for those targets and untested.
 | `stats` | `frame` — the frame's costs, the same dict as `window.frame_stats()["last"]`, with (new) `start`, `end` and `input` in seconds on `time.monotonic()`'s clock (see [`frame_stats`](window.md#frame_stats)) |
 | `maximized` / `active` | `maximized` / `active` — the window's new state |
 | `path`, `paths` | `file_hover`, `file_drop` — the dragged files' paths as `str`s; `path` is the first |
+| `mimes`, `actions` | `drag_enter`, `drag_over`, `drag_leave`, `drop` — the offered MIME types (at most 64, names at most 255 bytes, control characters dropped), the offered actions (`"copy"`, `"move"`, `"link"`) (the pointer is `window_x`, `window_y`, `None` on an explicit `drag_leave`) |
 | `href` | `link` — the clicked span's `link` string |
 | `preedit_cursor` | `compose_start`, `compose_update` — the IME's `(start, end)` cursor range in the preedit text, or `None` |
 | `caret`, `inserted` | `caret_move` — the caret's `(x, y, width, height)` in the node's coordinates, and the `(start, end)` bytes an edit inserted or `None` |
@@ -284,6 +286,7 @@ window.simulate("resize", width=800, height=600)
 | `file_hover`, `file_drop` | `paths` (a list of str) or `path`; `node` and/or `x`, `y` for where they are over |
 | `link` | `node` and `href` (a `str`); delivers the event as a click on a link would |
 | `file_hover_cancel` | — |
+| `drag_enter`, `drag_over`, `drag_leave`, `drop` | `mimes` (list of MIME `str`) and/or `data` (`{mime: bytes}`) to start a drag; `actions` (default `("copy",)`); `position=(x, y)` in window coordinates, or `node` and/or `x`, `y` |
 | `touch_start`, `touch_move`, `touch_end`, `touch_cancel` | `node` and/or `x`, `y`; `id` (default 0) tells fingers apart |
 | `trackpad_pinch` | `node` and/or `x`, `y`; `delta` (a magnification step, `1 + delta` the scale to apply), `phase` (`"started"`, `"moved"` — the default — `"ended"`, `"cancelled"`) |
 | `key_down`, `key_up` | `key`; `repeat` |

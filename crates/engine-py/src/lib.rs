@@ -16,6 +16,7 @@ mod container_selection;
 mod cursor_image;
 mod defaults;
 mod dispatch;
+mod dnd;
 mod dock;
 mod easing;
 mod error;

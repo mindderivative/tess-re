@@ -170,6 +170,12 @@ class Event:
     """`file_hover`/`file_drop`: the first dragged file's path."""
     paths: list[str] | None
     """`file_hover`/`file_drop`: every dragged file's path."""
+    mimes: list[str] | None
+    """`drag_enter`/`drag_over`/`drag_leave`/`drop` (new): the MIME types the drag offers: at most 64, each
+    at most 255 bytes, lowercase; names that are not ASCII `type/subtype` are dropped."""
+    actions: list[str] | None
+    """`drag_*`/`drop` (new): what the source allows: `"copy"`, `"move"`, `"link"`. The pointer is
+    `window_x`/`window_y`."""
     href: str | None
     """`link`: the `link` string of the clicked text span."""
     preedit_cursor: tuple[int, int] | None
@@ -252,6 +258,18 @@ class Event:
         ...
     def cancel(self) -> None:
         """The same as `prevent_default()`."""
+        ...
+    def accept(self, mime: str, action: str = "copy") -> None:
+        """`drag_over` (new): takes the drag for `mime` with `action`; the last call in the
+        handlers stands, and each new `drag_over` starts unanswered. Recorded on the window
+        (`Window.drag_accepted`); nothing reaches the OS yet. `ValueError` for a type or action the
+        drag does not offer, and outside a `drag_over` handler."""
+        ...
+    def read(self, mime: str, timeout: float = 0.5) -> bytes | None:
+        """`drop` (new): the bytes of `mime`, or `None` if the drag did not offer it. `timeout` is
+        seconds to wait, 0 to 30. All reads of one drop together return at most 64 MiB. `ValueError`
+        for a bad name or timeout, an over-budget read, on any event but `drop`, and after the drop has
+        ended (the payload is dropped once its handlers return)."""
         ...
     default_prevented: bool
     """Whether a listener has called `prevent_default()` on this event. (new)"""
@@ -587,6 +605,10 @@ class Node:
         `touch_end`, `touch_cancel`, `tap`, `long_press`, `pan`, `pinch`,
         `file_hover`, `file_hover_cancel`, `file_drop` and `link` (a click on
         a text span's link); see the events reference for each one's fields.
+        (new) Also the typed drag events `drag_enter`, `drag_over`, `drag_leave` and `drop` (`event.mimes`,
+        `event.actions`, `event.window_x`/`event.window_y`; `event.accept(mime, action)` in `drag_over`,
+        `event.read(mime)` in `drop`). Only `simulate` fires them so far: nothing reaches the OS yet.
+        `drag_enter` and `drag_leave` do not bubble.
         (0.5.6) Also `animation_end` (an animation on the node ended, with
         `event.property` and `event.finished`), `submit` (Enter in a single-line
         text input), `compose_start`/`compose_update`/`compose_end` (an IME
@@ -1282,8 +1304,20 @@ class Window:
         `titlebar_inset` (`height`, `width`), likewise -- and (0.5.1)
         `gpu_lost` (`reason`, `message`), `gpu_error` (`message`) and
         `gpu_stalled` (`seconds`), which deliver the event to its listener
-        with no GPU involved. Unknown events or fields raise `ValueError`.
+        with no GPU involved. (new) The typed drag events `drag_enter`, `drag_over`, `drag_leave`
+        and `drop` take `mimes` (list of MIME `str`), `data` (`{mime: bytes}`, bytes only, 64 MiB in
+        all), `actions` (default `("copy",)`) and `position=(x, y)` in window coordinates (or `node`/`x`/`y`
+        as for a pointer): a drag starts with the first event that names `mimes` or `data`, and the
+        rest of it needs none. A drop whose payload holds a `text/uri-list` also fires `file_hover`
+        / `file_drop` with its `file:` paths. A bad name, count (64), size or action raises
+        `ValueError`. Unknown events or fields raise `ValueError`.
         """
+        ...
+    @property
+    def drag_accepted(self) -> tuple[str, str] | None:
+        """(new) The `(mime, action)` the app last accepted with `event.accept(...)` in a `drag_over`
+        handler, or `None`: nothing accepted since the last `drag_over`, or no drag. It survives a
+        `drop`. This is what a platform layer will answer the compositor with; nothing does yet."""
         ...
     # -- size and clipboard ----------------------------------------------
     def resize(self, width: int, height: int) -> None:

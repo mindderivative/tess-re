@@ -122,6 +122,7 @@ Owns a node tree and its size and title; creates nodes, shows layers, docks pane
 | Property | Type | Description |
 | --- | --- | --- |
 | `root` | `Node` | The window's root node — a flex row with 16px padding and gaps, sized to the window. |
+| `drag_accepted` | `tuple[str, str] \| None` | The `(mime, action)` last accepted in a `drag_over` handler, or `None`. |
 
 **Settable and readable properties** (`window.set(...)`, `window.get(name)`):
 
@@ -501,6 +502,7 @@ A handle to one node in a window's tree: properties, animation, events, structur
 | `tap`, `long_press` | yes | A quick touch and release in place (`count`), or one held half a second (0.5.4). |
 | `pan`, `pinch` | yes | A dragging or pinching gesture (0.5.4); `phase`, deltas, `scale`. |
 | `file_hover`, `file_hover_cancel`, `file_drop` | yes | Files dragged from the OS over, away from, or dropped on the node (0.5.4); `paths`. |
+| `drag_enter`, `drag_over`, `drag_leave`, `drop` | `drag_over`, `drop`: yes | A typed drag from another app over the node under the pointer (new); `mimes`, `actions`, `window_x`, `window_y`, `accept`, `read`. Only `simulate` fires them so far. |
 | `link` | yes | A click on a text span that has a `link` (0.5.4); `href`. |
 
 ## Event { #event }
@@ -553,6 +555,8 @@ What a listener receives when it takes one argument; never constructed directly.
 | `side` | `str \| None` | The dock zone under the pointer, or `None`. |
 | `path` | `str \| None` |  |
 | `paths` | `list[str] \| None` |  |
+| `mimes` | `list[str] \| None` |  |
+| `actions` | `list[str] \| None` |  |
 | `href` | `str \| None` |  |
 | `preedit_cursor` | `tuple[int, int] \| None` |  |
 | `caret` | `tuple[float, float, float, float] \| None` |  |
@@ -587,8 +591,10 @@ What a listener receives when it takes one argument; never constructed directly.
 
 | Method | Description |
 | --- | --- |
+| `accept(mime: str, action: str='copy') -> None` | `drag_over`: takes the drag for a MIME type and action; recorded on the window. |
 | `cancel() -> None` | The same as `prevent_default()`. |
 | `prevent_default() -> None` | Cancels a cancelable event: keeps a window open on `close_requested`, stops the engine handling a `key_down` in a focused text input, cancels a `before_input` edit. |
+| `read(mime: str, timeout: float=0.5) -> bytes \| None` | `drop`: the bytes of a MIME type, or `None` if not offered; capped. |
 | `stop() -> None` | Ends propagation: no listener on a further ancestor runs. |
 
 **Events:** this is what the events above deliver. `stop()` ends propagation; `prevent_default()` cancels `close_requested`, a `key_down` in a focused text input, or a `before_input` edit.
