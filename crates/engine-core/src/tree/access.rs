@@ -426,6 +426,10 @@ pub struct AccessLine {
     /// For each character of `content[start..end]`: its left edge, measured
     /// from the line's `x0`, and its advance.
     pub chars: Vec<(f32, f32)>,
+    /// New: the stretches of `start..end` (byte ranges, in order, not touching) that run right to
+    /// left; the rest of the line runs left to right. Empty for a line with none, which is what
+    /// text with no right-to-left character always gives.
+    pub rtl: Vec<std::ops::Range<usize>>,
 }
 
 /// Bit 63 marks the ids of the accessibility nodes a text node makes for
@@ -492,6 +496,8 @@ struct Piece<'a> {
     link: Option<&'a str>,
     /// The shaped line it is on, with the lines' own indices.
     line: Option<&'a AccessLine>,
+    /// New: whether it runs right to left (a piece is cut at every change of direction).
+    rtl: bool,
 }
 
 /// Cuts a text node into runs: each link-boundary segment further cut at the
@@ -516,24 +522,53 @@ fn text_pieces<'a>(state: &'a crate::TextState, lines: Option<&'a [AccessLine]>)
                 segment,
                 link,
                 line: None,
+                rtl: false,
             }),
             Some(lines) => {
                 for line in lines {
                     let (a, b) = (start.max(line.start), end.min(line.end));
                     if a < b {
-                        out.push(Piece {
-                            start: a,
-                            end: b,
-                            segment,
-                            link,
-                            line: Some(line),
-                        });
+                        push_by_direction(&mut out, a, b, segment, link, line);
                     }
                 }
             }
         }
     }
     out
+}
+
+/// Pushes bytes `start..end` of `line` as pieces, cut where the line's direction changes: an
+/// accessibility run has one text direction.
+fn push_by_direction<'a>(
+    out: &mut Vec<Piece<'a>>,
+    start: usize,
+    end: usize,
+    segment: usize,
+    link: Option<&'a str>,
+    line: &'a AccessLine,
+) {
+    let mut at = start;
+    let mut push = |from: usize, to: usize, rtl: bool| {
+        if from < to {
+            out.push(Piece {
+                start: from,
+                end: to,
+                segment,
+                link,
+                line: Some(line),
+                rtl,
+            });
+        }
+    };
+    for run in &line.rtl {
+        let (a, b) = (run.start.max(start), run.end.min(end));
+        if a < b {
+            push(at, a, false);
+            push(a, b, true);
+            at = b;
+        }
+    }
+    push(at, end, false);
 }
 
 /// What a synthetic accessibility id of a text node stands for.
@@ -590,16 +625,40 @@ impl Tree {
                     .map(|c| c.len_utf8() as u8)
                     .collect::<Vec<u8>>(),
             );
-            run.set_text_direction(accesskit::TextDirection::LeftToRight);
+            run.set_text_direction(if piece.rtl {
+                accesskit::TextDirection::RightToLeft
+            } else {
+                accesskit::TextDirection::LeftToRight
+            });
             let run_bounds = match piece.line {
                 Some(line) => {
                     let skip = state.content[line.start..piece.start].chars().count();
                     let chars = &line.chars[skip..skip + text.chars().count()];
-                    let base = chars.first().map_or(0.0, |c| c.0);
-                    let width = chars.last().map_or(0.0, |c| c.0 + c.1 - base);
-                    run.set_character_positions(
-                        chars.iter().map(|c| c.0 - base).collect::<Vec<f32>>(),
-                    );
+                    // A run's positions are measured from its start edge, in its own direction:
+                    // the left edge for left-to-right text, the right edge for right-to-left.
+                    let (base, width, positions): (f32, f32, Vec<f32>) = if piece.rtl
+                        && let Some(first) = chars.first()
+                    {
+                        // A character with no width is one no cluster placed (a line break, put
+                        // at the line's end): it does not stretch the run.
+                        let placed = || chars.iter().filter(|c| c.1 > 0.0);
+                        let seed = placed().next().unwrap_or(first);
+                        let left = placed().map(|c| c.0).fold(seed.0, f32::min);
+                        let right = placed().map(|c| c.0 + c.1).fold(seed.0 + seed.1, f32::max);
+                        (
+                            left,
+                            right - left,
+                            chars
+                                .iter()
+                                .map(|c| (right - (c.0 + c.1)).clamp(0.0, right - left))
+                                .collect(),
+                        )
+                    } else {
+                        let base = chars.first().map_or(0.0, |c| c.0);
+                        let width = chars.last().map_or(0.0, |c| c.0 + c.1 - base);
+                        (base, width, chars.iter().map(|c| c.0 - base).collect())
+                    };
+                    run.set_character_positions(positions);
                     run.set_character_widths(chars.iter().map(|c| c.1).collect::<Vec<f32>>());
                     accesskit::Rect {
                         x0: x + line.x0 + f64::from(base),

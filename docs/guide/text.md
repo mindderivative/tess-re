@@ -401,6 +401,22 @@ padding, so ten screens of text is a thumb of a tenth of the lane (32 px if that
 | Shift with any of these | extends the selection from its fixed end: it shrinks when the direction reverses and, past the end, selects on the other side | the same, by row |
 | Insert | toggles overwrite mode (below) | the same |
 
+**Left and Right in right-to-left text.** In text that has a right-to-left character (Hebrew, Arabic and the
+other right-to-left scripts, or a bidirectional control), Left and Right go by what is on **screen**, as in other
+desktop editors: Left moves the caret one step to the left, which in a right-to-left run is the next character in
+the text. The same holds with Shift (the selection's moving end goes the same way), with Ctrl (by word), and for a
+plain press over a selection, which goes to the selection's left (or right) edge on screen (on one row; on
+several rows, to the end of the earlier or later row). The caret stops between characters as the shaped text
+has them, never inside a grapheme (a letter and its combining mark). Where a left-to-right and a right-to-left run
+meet, one offset is two places on screen (after the space before a Hebrew word, and at the Hebrew's right end):
+the caret keeps the one the key took it to, so the next press goes on from there. Home, End, Ctrl+Home and
+Ctrl+End stay the logical start and end of the line or text, and Up and Down are unchanged. The node's
+`direction` does not change any of this: visual is visual. Text with no right-to-left character moves by
+characters exactly as above, without asking the shaped text, so a left-to-right input costs what it did.
+`selection` is still a range of the text order, so a selection extended across a run boundary can cover more than
+its two caret places show on screen. A static text selection (Shift+Arrow in a `text` node) and a terminal
+are not covered yet and still move through the text order.
+
 Backspace and Delete remove one character before and after the caret, or the selection; at the
 start of a row they remove the last character of the row above (the space a wrap fell on, or the line
 break, which joins two lines), and nothing at the very start or end of the text.

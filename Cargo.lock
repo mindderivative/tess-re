@@ -977,6 +977,7 @@ dependencies = [
  "slotmap",
  "taffy",
  "tracing",
+ "unicode-segmentation",
  "vello_common",
  "vello_gpu",
  "wgpu",

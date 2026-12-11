@@ -21,6 +21,15 @@ pub enum RowQuery {
         page: bool,
         goal_x: Option<f32>,
     },
+    /// New: the caret one step left or right *on screen* (`right`), by character (cluster) or,
+    /// `word`, by word; `extend` (Shift) keeps the selection's anchor, so without it a selection
+    /// collapses to its visual left or right edge instead. In right-to-left text a step to the
+    /// right goes to the previous character in the text.
+    Visual {
+        right: bool,
+        word: bool,
+        extend: bool,
+    },
 }
 
 /// #288: the answer to a [`RowQuery`]: a byte offset in `content`, the x the caret was held at
@@ -31,6 +40,9 @@ pub struct RowAnswer {
     pub offset: usize,
     pub goal_x: f32,
     pub moved: bool,
+    /// Which of the two places on screen `offset` is, where a left-to-right and a right-to-left
+    /// run meet (`TextFieldState::caret_upstream`); `false` for every query but `Visual`.
+    pub upstream: bool,
 }
 
 /// #288: answers a [`RowQuery`] for a text input whose content box is `viewport` (width, height);
@@ -331,6 +343,22 @@ impl Tree {
             self.overwrite_changes.push((field, now));
             self.dirty = true;
             return Some(DispatchOutcome::None);
+        }
+        // New: Left and Right (with Shift: extend; with Ctrl: by word) go by what is on screen in
+        // text that has a right-to-left character, asked of the shaped layout. Text with none keeps
+        // the byte moves below, and so does a layout that cannot answer (a composition is shown).
+        // The caret's side of its offset (`caret_upstream`) is the visual keys' alone: every
+        // other key, and an arrow that goes by the byte moves, puts the caret where it lands.
+        if matches!(key, Key::ArrowLeft | Key::ArrowRight) {
+            if state.content.has_rtl()
+                && let Some(rows) = self.field_rows.as_mut()
+                && let Some(outcome) = Self::visual_key(state, rows, viewport, key, ctrl, shift)
+            {
+                return Some(outcome);
+            }
+            state.caret_upstream = None;
+        } else {
+            state.caret_upstream = None;
         }
         // #288: Ctrl with a caret key goes by word or to the ends of the text, and Ctrl+Backspace
         // and Ctrl+Delete delete a word.
@@ -873,6 +901,33 @@ impl Tree {
         Some(DispatchOutcome::None)
     }
 
+    /// New: Left or Right by what is on screen, asked of the shaped layout (`RowQuery::Visual`).
+    /// `None`, having changed nothing, when the layout cannot answer.
+    fn visual_key(
+        state: &mut TextFieldState,
+        rows: &mut FieldRows,
+        viewport: (f32, f32),
+        key: Key,
+        word: bool,
+        shift: bool,
+    ) -> Option<DispatchOutcome> {
+        let query = RowQuery::Visual {
+            right: key == Key::ArrowRight,
+            word,
+            extend: shift,
+        };
+        let answer = rows(state, viewport, query)?;
+        if shift {
+            state.selection_anchor.get_or_insert(state.cursor);
+        } else {
+            state.selection_anchor = None;
+        }
+        let cursor = Self::char_boundary(&state.content, answer.offset);
+        state.cursor = Self::snap_out_of_fold(cursor, &state.content, &state.folded_ranges);
+        state.caret_upstream = (answer.upstream && state.cursor == cursor).then_some(cursor);
+        Some(DispatchOutcome::None)
+    }
+
     /// #288: a double or triple click in a text input selects around the character the pointer is
     /// on, inside the visual row `row_start..row_end` (the row's text, without trailing
     /// spaces and its line break): a double click a *word* (letters, digits and underscore), or the
@@ -1194,6 +1249,7 @@ impl Tree {
             return false;
         };
         state.cursor = Self::char_boundary(&state.content, offset);
+        state.caret_upstream = None;
         state.selection_anchor = None;
         state.goal_column = None;
         state.goal_x = None;
@@ -1261,6 +1317,7 @@ impl Tree {
             state.selection_anchor = Some(state.cursor);
         }
         state.cursor = Self::char_boundary(&state.content, offset);
+        state.caret_upstream = None;
         state.goal_column = None;
         state.goal_x = None;
         self.scroll_text_field_caret_into_view(field);

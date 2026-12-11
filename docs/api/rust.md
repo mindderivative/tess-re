@@ -45,6 +45,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `x1` | `f64` |  |
 | `y1` | `f64` |  |
 | `chars` | `Vec<(f32, f32)>` | For each character of `content[start..end]`: its left edge, measured from the line's `x0`, and its advance. |
+| `rtl` | `Vec<Range<usize>>` | New: the stretches of `start..end` (byte ranges, in order, not touching) that run right to left; the rest of the line runs left to right. |
 
 ### AccessNodeData { #accessnodedata }
 
@@ -350,6 +351,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 | Method | Description |
 | --- | --- |
+| `fn has_rtl(&self) -> bool` | Whether the text has a character that can run right to left (`may_be_rtl`). |
 | `fn hash64(&self) -> u64` | A 64-bit hash of the text: the same for the same text, taken (reading every byte) once after each change and kept until the next. |
 | `fn hash_pending(&self) -> bool` | Whether `hash64` has to read the text: it changed since the hash was last taken. |
 | `fn new(text: impl Into<String>) -> Self` |  |
@@ -909,6 +911,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `offset` | `usize` |  |
 | `goal_x` | `f32` |  |
 | `moved` | `bool` |  |
+| `upstream` | `bool` | Which of the two places on screen `offset` is, where a left-to-right and a right-to-left run meet (`TextFieldState::caret_upstream`); `false` for… |
 
 ### SchemeColors { #schemecolors }
 
@@ -1595,6 +1598,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `font_size` | `f32` | The font size in pixels. |
 | `cursor` | `usize` | The caret position as a byte offset into the content. |
 | `selection_anchor` | `Option<usize>` | The fixed end of the selection as a byte offset; None when nothing is selected. |
+| `caret_upstream` | `Option<usize>` | New: the caret sits at its upstream side (after the character before `cursor`) when this is `Some(cursor)`. |
 | `preedit` | `Option<String>` | The uncommitted text of an input-method composition, if any. |
 | `text_tint` | `Animated<Color>` | The color of the text, caret and selection, animatable. |
 | `tint_scheme` | `bool` | `true` while the field has no color of its own: the window's scheme then decides it at paint time, and `text_tint` is not read. |
@@ -2765,6 +2769,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `Start` |  | The start of the row the caret is in. |
 | `End` |  | The end of that row: after its last character that is not a space or a line break. |
 | `Vertical` | `{ down: bool, page: bool, goal_x: Option<f32> }` | The caret one row up or down (`page`: as many rows as the box shows), at the x `goal_x` (`None`: where the caret is now). |
+| `Visual` | `{ right: bool, word: bool, extend: bool }` | New: the caret one step left or right *on screen* (`right`), by character (cluster) or, `word`, by word; `extend` (Shift) keeps the selection's… |
 
 ### Scheme { #scheme }
 

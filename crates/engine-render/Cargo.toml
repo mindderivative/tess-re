@@ -33,6 +33,10 @@ kurbo = "0.13.1"
 # for real with wgpu in step 1) hasn't bitten here, at least not yet;
 # re-check the same way before ever bumping parley independently.
 parley = "0.11.1"
+# Caret moves by what is on screen (`TextRenderer::field_rows`) stop only at grapheme boundaries,
+# which parley's shaping clusters are not always (a base letter and a combining mark may be two).
+# Already in the lock through parley's own dependencies.
+unicode-segmentation = "1.13.3"
 # Reports a glyph `vello_gpu` couldn't draw (the rest of the run still
 # draws); the same `tracing` version `engine-py` installs a subscriber for.
 tracing = "0.1.44"

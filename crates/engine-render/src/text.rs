@@ -2032,8 +2032,8 @@ impl TextRenderer {
 
     /// 0.5.4 (#153): the shown lines of a static text node, with where each
     /// character sits, for its accessibility runs. Coordinates are in the node
-    /// (`at` included). Assumes left-to-right text: a right-to-left run's
-    /// characters are placed in logical order from the run's start.
+    /// (`at` included). Each character's place is where it is drawn; the stretches that run
+    /// right to left are listed in `AccessLine::rtl`.
     pub fn access_lines(
         &mut self,
         node_id: NodeId,
@@ -2075,11 +2075,22 @@ impl TextRenderer {
             let metrics = line.metrics();
             // (byte offset, left edge, advance) per character, from the clusters.
             let mut placed: Vec<(usize, f32, f32)> = Vec::new();
+            // The right-to-left runs of the line, as the line shows them (left to right); cut
+            // into text order and joined below.
+            let mut rtl_runs: Vec<Range<usize>> = Vec::new();
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
                     continue;
                 };
                 let mut x = glyph_run.offset();
+                let rtl = glyph_run.run().is_rtl();
+                if rtl {
+                    let range = glyph_run.run().text_range();
+                    let (a, b) = (range.start.max(start), range.end.min(end));
+                    if a < b {
+                        rtl_runs.push(a..b);
+                    }
+                }
                 for cluster in glyph_run.run().visual_clusters() {
                     let cluster_range = cluster.text_range();
                     if cluster_range.start < start || cluster_range.end > end {
@@ -2091,13 +2102,25 @@ impl TextRenderer {
                         .map(|(i, _)| cluster_range.start + i)
                         .collect();
                     let each = advance / chars.len().max(1) as f32;
+                    let count = chars.len();
                     for (k, byte) in chars.into_iter().enumerate() {
-                        placed.push((byte, x + each * k as f32, each));
+                        // The characters of a right-to-left cluster follow each other leftward.
+                        let slot = if rtl { count - 1 - k } else { k };
+                        placed.push((byte, x + each * slot as f32, each));
                     }
                     x += advance;
                 }
             }
             placed.sort_by_key(|p| p.0);
+            rtl_runs.sort_by_key(|r| r.start);
+            let mut joined: Vec<Range<usize>> = Vec::with_capacity(rtl_runs.len());
+            for run in rtl_runs {
+                match joined.last_mut() {
+                    Some(last) if last.end >= run.start => last.end = last.end.max(run.end),
+                    _ => joined.push(run),
+                }
+            }
+            let rtl_runs = joined;
             // One entry per character of the line; a character no cluster
             // placed (a trailing newline) sits at the line's end, no wide.
             let line_end = metrics.offset + metrics.advance;
@@ -2117,6 +2140,7 @@ impl TextRenderer {
                 x1: at.x + f64::from(line_end),
                 y1: at.y + f64::from(metrics.block_max_coord),
                 chars,
+                rtl: rtl_runs,
             });
         }
         out
@@ -2594,7 +2618,7 @@ impl TextRenderer {
         // own, `caret_on` is the blink's phase, and the shape is a bar, a box
         // over the next character, or a line under it.
         if show_caret && state.caret_visible {
-            let cursor = Cursor::from_byte_index(layout, caret_at, Affinity::Downstream);
+            let cursor = Cursor::from_byte_index(layout, caret_at, caret_affinity(state));
             let width = state.caret_width.max(0.0);
             let bar = cursor.geometry(layout, width);
             let width = f64::from(width);
@@ -2876,7 +2900,7 @@ impl TextRenderer {
         } else {
             map(caret_at)
         };
-        let bounds = Cursor::from_byte_index(&layout, at_offset, Affinity::Downstream)
+        let bounds = Cursor::from_byte_index(&layout, at_offset, caret_affinity(state))
             .geometry(&layout, state.caret_width.max(0.0));
         let at = aligned(at, state.effective_vertical_align(), layout.height());
         Rect::new(
@@ -2961,6 +2985,7 @@ impl TextRenderer {
                 offset: 0,
                 goal_x: 0.0,
                 moved: false,
+                upstream: false,
             });
         }
         let d = rows.display_offset(state.cursor);
@@ -2974,13 +2999,83 @@ impl TextRenderer {
                     offset: rows.content_offset(range.start),
                     goal_x: caret_x,
                     moved: false,
+                    upstream: false,
                 })
             }
             engine_core::RowQuery::End => Some(engine_core::RowAnswer {
                 offset: rows.content_offset(rows.ink_end(current)),
                 goal_x: caret_x,
                 moved: false,
+                upstream: false,
             }),
+            engine_core::RowQuery::Visual {
+                right,
+                word,
+                extend,
+            } => {
+                let focus = Cursor::from_byte_index(layout, d, caret_affinity(state));
+                let collapse = state.selection_anchor.filter(|_| !extend && !word);
+                let to = if let Some(anchor) = collapse {
+                    // A plain press over a selection collapses it to the edge that is further left
+                    // (or right) on screen, on one row; across rows, to the earlier (or later)
+                    // row's end. With Ctrl it steps by word from the moving end instead, as in
+                    // left-to-right text.
+                    let anchor = Cursor::from_byte_index(
+                        layout,
+                        rows.display_offset(anchor),
+                        Affinity::Downstream,
+                    );
+                    let place = |c: &Cursor| {
+                        let g = c.geometry(layout, 0.0);
+                        (g.y0, g.x0)
+                    };
+                    let (fy, fx) = place(&focus);
+                    let (ay, ax) = place(&anchor);
+                    let anchor_first = if (fy - ay).abs() < 1.0 {
+                        ax < fx
+                    } else {
+                        ay < fy
+                    };
+                    let chosen = if anchor_first != right { anchor } else { focus };
+                    // An edge inside a grapheme (a letter and its combining mark are two
+                    // clusters) goes back to the start of the grapheme.
+                    let mut at = chosen.index();
+                    while at > 0 && !is_grapheme_boundary(&rows.display, at) {
+                        at -= 1;
+                        while !rows.display.is_char_boundary(at) {
+                            at -= 1;
+                        }
+                    }
+                    if at == chosen.index() {
+                        chosen
+                    } else {
+                        Cursor::from_byte_index(layout, at, chosen.affinity())
+                    }
+                } else {
+                    // A shaping cluster is not always a whole grapheme (a base letter and its
+                    // combining mark can be two): keep going until the caret is on a boundary.
+                    let step = |from: Cursor| match (right, word) {
+                        (true, false) => from.next_visual(layout),
+                        (false, false) => from.previous_visual(layout),
+                        (true, true) => from.next_visual_word(layout),
+                        (false, true) => from.previous_visual_word(layout),
+                    };
+                    let mut to = step(focus);
+                    while to != focus
+                        && !is_grapheme_boundary(&rows.display, to.index())
+                        && step(to) != to
+                    {
+                        to = step(to);
+                    }
+                    to
+                };
+                Some(engine_core::RowAnswer {
+                    offset: rows.content_offset(to.index()),
+                    goal_x: caret_x,
+                    moved: to != focus,
+                    upstream: to.affinity() == Affinity::Upstream,
+                })
+            }
             engine_core::RowQuery::Vertical { down, page, goal_x } => {
                 let x = goal_x.unwrap_or(caret_x);
                 let step = if page {
@@ -3003,6 +3098,7 @@ impl TextRenderer {
                         offset: edge,
                         goal_x: x,
                         moved: false,
+                        upstream: false,
                     });
                 }
                 let line = layout.get(target)?;
@@ -3015,6 +3111,7 @@ impl TextRenderer {
                     offset: rows.content_offset(at),
                     goal_x: x,
                     moved: true,
+                    upstream: false,
                 })
             }
         }
@@ -3674,7 +3771,7 @@ fn follow_in(
     at_offset: usize,
     from: (f64, f64),
 ) -> (f64, f64) {
-    let caret = Cursor::from_byte_index(layout, at_offset, Affinity::Downstream)
+    let caret = Cursor::from_byte_index(layout, at_offset, caret_affinity(state))
         .geometry(layout, state.caret_width.max(0.0));
     let (vw, vh) = (f64::from(viewport.0), f64::from(viewport.1));
     let follow = |scroll: f64, lo: f64, hi: f64, extent: f64, view: f64| {
@@ -3919,6 +4016,25 @@ impl RowsLayout {
             text.trim_end_matches(char::is_whitespace)
         };
         range.start + trimmed.len()
+    }
+}
+
+/// Whether byte `offset` of `text` is between two grapheme clusters (or at an end).
+fn is_grapheme_boundary(text: &str, offset: usize) -> bool {
+    unicode_segmentation::GraphemeCursor::new(offset, text.len(), true)
+        .is_boundary(text, 0)
+        .unwrap_or(true)
+}
+
+/// The side of its offset the caret of `state` sits on (`TextFieldState::caret_upstream`):
+/// downstream unless a visual arrow key put it upstream at this very offset, and while a
+/// composition is shown (its end is the caret then).
+fn caret_affinity(state: &TextFieldState) -> Affinity {
+    let composing = state.preedit.as_deref().is_some_and(|p| !p.is_empty());
+    if !composing && state.caret_upstream == Some(state.cursor) {
+        Affinity::Upstream
+    } else {
+        Affinity::Downstream
     }
 }
 
@@ -8347,6 +8463,542 @@ mod measure_tests {
         assert_eq!(
             shapes, 0,
             "every size a later layout asks for was asked for by the first"
+        );
+    }
+}
+
+/// Direction PR 2: the arrow keys of a text input go by what is on screen in text with a
+/// right-to-left character, through the same `Tree` key path and shaper the window installs, and
+/// the accessibility runs carry the shaped direction. CPU only: no GPU, no window.
+#[cfg(test)]
+mod bidi_caret_tests {
+    use super::*;
+    use engine_core::{AccessLine, InputEvent, Key, Modifiers, PaintProperties};
+    use std::cell::{Cell, RefCell};
+    use std::time::Instant;
+    use taffy::prelude::{AvailableSpace, Size, Style, length};
+
+    thread_local! {
+        static SHAPER: RefCell<TextRenderer> = RefCell::new(TextRenderer::new());
+        static ASKED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn registry_lock() -> std::sync::MutexGuard<'static, ()> {
+        crate::fonts::REGISTRY_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// `abc `, Hebrew שלום (bytes 4..12), ` def`: drawn `abc ` then the Hebrew letters from the
+    /// right (ם ו ל ש) then ` def`.
+    const MIXED: &str = "abc \u{5E9}\u{5DC}\u{5D5}\u{5DD} def";
+    const ARABIC: &str = "abc \u{645}\u{631}\u{62D}\u{628}\u{627} def";
+
+    struct Rig {
+        tree: Tree,
+        root: NodeId,
+        field: NodeId,
+    }
+
+    impl Rig {
+        fn new(content: &str) -> Self {
+            let mut tree = Tree::new();
+            let root = tree.insert(
+                NodeKind::Container,
+                Style::default(),
+                PaintProperties::new(Color::from_rgba8(0, 0, 0, 0), 0.0, 1.0),
+            );
+            let mut state = TextFieldState::new(content, "Roboto", 400.0, 16.0);
+            state.cursor = 0;
+            let field = tree.insert(
+                NodeKind::TextField(Box::new(state)),
+                Style {
+                    size: Size {
+                        width: length(400.0),
+                        height: length(30.0),
+                    },
+                    ..Default::default()
+                },
+                PaintProperties::new(Color::from_rgba8(0, 0, 0, 0), 0.0, 1.0),
+            );
+            tree.add_child(root, field);
+            tree.compute_layout(
+                root,
+                Size {
+                    width: AvailableSpace::Definite(400.0),
+                    height: AvailableSpace::Definite(30.0),
+                },
+            );
+            tree.set_field_rows(Box::new(|state, viewport, query| {
+                ASKED.with(|n| n.set(n.get() + 1));
+                SHAPER.with(|s| s.borrow_mut().field_rows(state, viewport, query))
+            }));
+            tree.set_focus_to(field);
+            ASKED.with(|n| n.set(0));
+            Self { tree, root, field }
+        }
+
+        fn state(&self) -> &TextFieldState {
+            let NodeKind::TextField(state) = &self.tree.get(self.field).unwrap().kind else {
+                unreachable!()
+            };
+            state
+        }
+
+        fn place(&mut self, anchor: Option<usize>, cursor: usize) {
+            let NodeKind::TextField(state) = &mut self.tree.get_mut(self.field).unwrap().kind
+            else {
+                unreachable!()
+            };
+            state.selection_anchor = anchor;
+            state.cursor = cursor;
+            state.caret_upstream = None;
+        }
+
+        fn press(&mut self, key: Key, shift: bool, ctrl: bool) {
+            self.tree.set_held_modifiers(Modifiers {
+                ctrl,
+                shift,
+                ..Modifiers::default()
+            });
+            self.tree.dispatch(
+                self.root,
+                InputEvent::KeyPressed { key, shift },
+                Instant::now(),
+            );
+            self.tree.set_held_modifiers(Modifiers::default());
+        }
+
+        /// The x of the caret as painted.
+        fn caret_x(&self) -> f64 {
+            let at = TextPlacement {
+                x: 0.0,
+                y: 0.0,
+                max_width: 400.0,
+                color: Color::TRANSPARENT,
+                box_height: None,
+            };
+            SHAPER.with(|s| s.borrow_mut().field_caret_rect(self.state(), at).x0)
+        }
+
+        /// Presses `key` until the caret stops, giving each stop as (offset, upstream, x).
+        fn walk(&mut self, key: Key, ctrl: bool) -> Vec<(usize, bool, f64)> {
+            let mut stops = Vec::new();
+            for _ in 0..60 {
+                let before = (self.state().cursor, self.state().caret_upstream);
+                self.press(key, false, ctrl);
+                let state = self.state();
+                if (state.cursor, state.caret_upstream) == before {
+                    return stops;
+                }
+                stops.push((
+                    state.cursor,
+                    state.caret_upstream == Some(state.cursor),
+                    self.caret_x(),
+                ));
+            }
+            panic!("the caret did not stop: {stops:?}");
+        }
+    }
+
+    fn offsets(stops: &[(usize, bool, f64)]) -> Vec<usize> {
+        stops.iter().map(|s| s.0).collect()
+    }
+
+    #[test]
+    fn bidi_caret_right_walks_the_screen_left_to_right_through_a_hebrew_run() {
+        let _guard = registry_lock();
+        let mut rig = Rig::new(MIXED);
+        let stops = rig.walk(Key::ArrowRight, false);
+        assert_eq!(
+            offsets(&stops),
+            [1, 2, 3, 4, 10, 8, 6, 4, 13, 14, 15, 16],
+            "{stops:?}"
+        );
+        // The two stops at offset 4 are two places: after the space, and (the text going on
+        // right to left) at the right end of the Hebrew.
+        assert!(stops[3].1, "after the space it is the upstream side");
+        assert!(!stops[7].1, "at the Hebrew's right end the downstream side");
+        assert!(
+            stops.windows(2).all(|w| w[1].2 > w[0].2),
+            "every step is to the right on screen: {stops:?}"
+        );
+    }
+
+    #[test]
+    fn bidi_caret_left_walks_the_screen_right_to_left_through_a_hebrew_run() {
+        let _guard = registry_lock();
+        let mut rig = Rig::new(MIXED);
+        let end = MIXED.len();
+        rig.place(None, end);
+        let stops = rig.walk(Key::ArrowLeft, false);
+        assert_eq!(
+            offsets(&stops),
+            [15, 14, 13, 12, 6, 8, 10, 12, 3, 2, 1, 0],
+            "{stops:?}"
+        );
+        assert!(
+            stops.windows(2).all(|w| w[1].2 < w[0].2),
+            "every step is to the left on screen: {stops:?}"
+        );
+    }
+
+    #[test]
+    fn bidi_caret_arabic_walks_in_both_directions_and_the_caret_follows() {
+        let _guard = registry_lock();
+        for content in [ARABIC, "\u{645}\u{631}\u{62D}\u{628}\u{627}", "a\u{5D0}"] {
+            let mut rig = Rig::new(content);
+            // From the start of the text to the left edge on screen (nothing to do when the
+            // text starts on the left), then all the way right and all the way back.
+            let to_left = rig.walk(Key::ArrowLeft, false);
+            assert!(to_left.windows(2).all(|w| w[1].2 < w[0].2), "{to_left:?}");
+            let right = rig.walk(Key::ArrowRight, false);
+            assert!(!right.is_empty(), "{content:?}");
+            assert!(
+                right.windows(2).all(|w| w[1].2 > w[0].2),
+                "{content:?} {right:?}"
+            );
+            let at_right_end = rig.caret_x();
+            let left = rig.walk(Key::ArrowLeft, false);
+            assert!(
+                left.windows(2).all(|w| w[1].2 < w[0].2),
+                "{content:?} {left:?}"
+            );
+            assert!(left.last().unwrap().2 < at_right_end);
+            assert_eq!(left.len(), right.len(), "the same places both ways");
+            for (offset, ..) in to_left.iter().chain(&right).chain(&left) {
+                assert!(content.is_char_boundary(*offset));
+            }
+        }
+    }
+
+    #[test]
+    fn bidi_caret_stays_on_cluster_boundaries() {
+        let _guard = registry_lock();
+        // A combining acute after a Latin letter and after a Hebrew one.
+        let content = "e\u{301}x \u{5D0}\u{5B8}\u{5D1} e\u{301}";
+        let mut rig = Rig::new(content);
+        for key in [Key::ArrowRight, Key::ArrowLeft] {
+            if key == Key::ArrowLeft {
+                rig.place(None, content.len());
+            }
+            let stops = rig.walk(key, false);
+            for (offset, ..) in &stops {
+                assert!(
+                    !content[*offset..].starts_with(['\u{301}', '\u{5B8}']),
+                    "stopped inside a cluster at {offset}: {stops:?}"
+                );
+            }
+            assert!(stops.len() >= 6, "{stops:?}");
+        }
+    }
+
+    #[test]
+    fn bidi_caret_ctrl_moves_by_words_on_the_screen() {
+        let _guard = registry_lock();
+        let mut rig = Rig::new(MIXED);
+        let by_char = rig.walk(Key::ArrowRight, false).len();
+        rig.place(None, 0);
+        let words = rig.walk(Key::ArrowRight, true);
+        assert!(
+            words.len() < by_char && words.len() >= 2,
+            "{} words, {by_char} characters: {words:?}",
+            words.len()
+        );
+        assert!(words.windows(2).all(|w| w[1].2 > w[0].2), "{words:?}");
+        let back = rig.walk(Key::ArrowLeft, true);
+        assert!(back.windows(2).all(|w| w[1].2 < w[0].2), "{back:?}");
+        assert_eq!(back.last().unwrap().0, 0);
+    }
+
+    #[test]
+    fn bidi_caret_shift_keeps_the_anchor_and_extends_by_the_screen() {
+        let _guard = registry_lock();
+        let mut rig = Rig::new(MIXED);
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            rig.press(Key::ArrowRight, true, false);
+            seen.push(rig.state().cursor);
+            assert_eq!(rig.state().selection_anchor, Some(0));
+        }
+        assert_eq!(seen, [1, 2, 3, 4, 10]);
+        // Back over the same letter: the left end of the Hebrew is offset 12 (after its last
+        // letter), where the walk to the right had it as 4 (before its first).
+        rig.press(Key::ArrowLeft, true, false);
+        assert_eq!(rig.state().cursor, 12);
+        assert_eq!(rig.state().selection_anchor, Some(0));
+    }
+
+    #[test]
+    fn bidi_caret_a_selection_collapses_to_its_visual_edge() {
+        let _guard = registry_lock();
+        let mut rig = Rig::new(MIXED);
+        // Inside the Hebrew (right to left): ל and ו, bytes 6..10. The end of the text order is
+        // on the left of the screen.
+        rig.place(Some(6), 10);
+        rig.press(Key::ArrowLeft, false, false);
+        assert_eq!(
+            (rig.state().selection_anchor, rig.state().cursor),
+            (None, 10)
+        );
+        rig.place(Some(6), 10);
+        rig.press(Key::ArrowRight, false, false);
+        assert_eq!(
+            (rig.state().selection_anchor, rig.state().cursor),
+            (None, 6)
+        );
+        rig.place(Some(10), 6);
+        rig.press(Key::ArrowLeft, false, false);
+        assert_eq!(rig.state().cursor, 10);
+        // In the left-to-right part it is the first and the last of the text, as before.
+        rig.place(Some(1), 3);
+        rig.press(Key::ArrowLeft, false, false);
+        assert_eq!(
+            (rig.state().selection_anchor, rig.state().cursor),
+            (None, 1)
+        );
+        rig.place(Some(3), 1);
+        rig.press(Key::ArrowRight, false, false);
+        assert_eq!(rig.state().cursor, 3);
+    }
+
+    #[test]
+    fn bidi_caret_ctrl_over_a_selection_steps_by_word_from_the_moving_end() {
+        let _guard = registry_lock();
+        for (key, from) in [
+            (Key::ArrowRight, 10),
+            (Key::ArrowLeft, 10),
+            (Key::ArrowRight, 3),
+        ] {
+            let mut plain = Rig::new(MIXED);
+            plain.place(None, from);
+            plain.press(key, false, true);
+            let mut selected = Rig::new(MIXED);
+            selected.place(Some(1), from);
+            selected.press(key, false, true);
+            assert_eq!(
+                (selected.state().selection_anchor, selected.state().cursor),
+                (None, plain.state().cursor),
+                "{key:?} from {from}: the selection goes and the word step is the plain one"
+            );
+            // With Shift the anchor stays and the end takes the same step.
+            let mut extended = Rig::new(MIXED);
+            extended.place(Some(1), from);
+            extended.press(key, true, true);
+            assert_eq!(
+                (extended.state().selection_anchor, extended.state().cursor),
+                (Some(1), plain.state().cursor)
+            );
+        }
+    }
+
+    #[test]
+    fn bidi_caret_a_collapse_never_lands_inside_a_grapheme() {
+        let _guard = registry_lock();
+        // An edge between a letter and its combining mark (bytes 0..3), and one inside a lam-alef.
+        let content = "e\u{301}x \u{5D0} \u{644}\u{627}\u{628} y";
+        let mut rig = Rig::new(content);
+        rig.place(Some(1), 3);
+        rig.press(Key::ArrowLeft, false, false);
+        assert_eq!(
+            (rig.state().selection_anchor, rig.state().cursor),
+            (None, 0)
+        );
+        rig.place(Some(3), 1);
+        rig.press(Key::ArrowRight, false, false);
+        assert_eq!(
+            rig.state().cursor,
+            3,
+            "the right edge was on a boundary already"
+        );
+        let lam = content.find('\u{644}').unwrap();
+        for (anchor, cursor) in [(lam + 2, content.len()), (content.len(), lam + 2)] {
+            for key in [Key::ArrowLeft, Key::ArrowRight] {
+                rig.place(Some(anchor), cursor);
+                rig.press(key, false, false);
+                let at = rig.state().cursor;
+                assert!(
+                    content.is_char_boundary(at),
+                    "{key:?} {anchor} {cursor}: {at}"
+                );
+                assert!(
+                    !content[at..].starts_with(['\u{301}']),
+                    "{key:?} {anchor} {cursor}: {at}"
+                );
+            }
+        }
+    }
+
+    /// The old byte math, written out: the model pure left-to-right text must still follow.
+    fn old_move(
+        content: &str,
+        cursor: &mut usize,
+        anchor: &mut Option<usize>,
+        right: bool,
+        shift: bool,
+    ) {
+        if !shift && let Some(a) = anchor.take() {
+            *cursor = if right {
+                (*cursor).max(a)
+            } else {
+                (*cursor).min(a)
+            };
+            return;
+        }
+        if shift {
+            anchor.get_or_insert(*cursor);
+        }
+        *cursor = if right {
+            content[*cursor..]
+                .char_indices()
+                .nth(1)
+                .map_or(content.len(), |(i, _)| *cursor + i)
+        } else {
+            content[..*cursor]
+                .char_indices()
+                .next_back()
+                .map_or(0, |(i, _)| i)
+        };
+    }
+
+    #[test]
+    fn bidi_caret_text_without_rtl_moves_exactly_as_before_and_asks_nothing() {
+        let _guard = registry_lock();
+        let content = "ab\u{1F600}e\u{301}c \u{65E5}\u{672C} x\u{1F468}\u{200D}\u{1F469}yz\n  w";
+        let mut rig = Rig::new(content);
+        let (mut cursor, mut anchor) = (0usize, None::<usize>);
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        for step in 0..400 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let (right, shift) = (seed & 1 == 0, seed & 6 == 0);
+            rig.press(
+                if right {
+                    Key::ArrowRight
+                } else {
+                    Key::ArrowLeft
+                },
+                shift,
+                false,
+            );
+            old_move(content, &mut cursor, &mut anchor, right, shift);
+            let state = rig.state();
+            assert_eq!(
+                (state.cursor, state.selection_anchor),
+                (cursor, anchor),
+                "step {step}"
+            );
+        }
+        assert_eq!(ASKED.with(Cell::get), 0, "the shaper was never asked");
+    }
+
+    fn text_node(content: &str, width: f32) -> (Tree, NodeId) {
+        let mut tree = Tree::new();
+        let id = tree.insert(
+            NodeKind::Text(TextState {
+                content: content.to_string(),
+                font_family: "Roboto".to_string(),
+                font_weight: 400.0,
+                font_size: 20.0,
+                align: TextAlign::Start,
+                line_height: None,
+                options: TextOptions {
+                    selectable: true,
+                    ..Default::default()
+                },
+            }),
+            Style {
+                size: Size {
+                    width: length(width),
+                    height: length(200.0),
+                },
+                ..Default::default()
+            },
+            PaintProperties::new(Color::from_rgba8(255, 255, 255, 255), 0.0, 1.0),
+        );
+        tree.compute_layout(
+            id,
+            Size {
+                width: AvailableSpace::Definite(width),
+                height: AvailableSpace::Definite(200.0),
+            },
+        );
+        (tree, id)
+    }
+
+    fn lines_of(tree: &Tree, id: NodeId, width: f32) -> Vec<AccessLine> {
+        let NodeKind::Text(state) = &tree.get(id).unwrap().kind else {
+            unreachable!()
+        };
+        let at = TextPlacement {
+            x: 0.0,
+            y: 0.0,
+            max_width: width,
+            color: Color::TRANSPARENT,
+            box_height: None,
+        };
+        TextRenderer::new().access_lines(id, state, at)
+    }
+
+    fn run_directions(tree: &Tree, id: NodeId) -> Vec<(String, accesskit::TextDirection)> {
+        tree.build_access_update(id)
+            .nodes
+            .into_iter()
+            .filter(|(_, n)| n.role() == accesskit::Role::TextRun)
+            .map(|(_, n)| (n.value().unwrap().to_string(), n.text_direction().unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn bidi_caret_access_runs_carry_the_shaped_direction() {
+        let _guard = registry_lock();
+        use accesskit::TextDirection::{LeftToRight, RightToLeft};
+        let hebrew = "\u{5E9}\u{5DC}\u{5D5}\u{5DD}";
+        // Left to right only: one run, `rtl` empty, the direction it always had.
+        let (mut tree, id) = text_node("plain latin text", 400.0);
+        let lines = lines_of(&tree, id, 400.0);
+        assert!(lines.iter().all(|l| l.rtl.is_empty()));
+        tree.set_text_access_lines(HashMap::from([(id, lines)]));
+        assert_eq!(
+            run_directions(&tree, id),
+            [("plain latin text".to_string(), LeftToRight)]
+        );
+
+        // Mixed: three runs, the middle one right to left, which is where the line says so.
+        let (mut tree, id) = text_node(MIXED, 400.0);
+        let lines = lines_of(&tree, id, 400.0);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(
+            lines[0].rtl.as_slice(),
+            std::slice::from_ref(&(4..12)),
+            "{:?}",
+            lines[0].rtl
+        );
+        tree.set_text_access_lines(HashMap::from([(id, lines.clone())]));
+        assert_eq!(
+            run_directions(&tree, id),
+            [
+                ("abc ".to_string(), LeftToRight),
+                (hebrew.to_string(), RightToLeft),
+                (" def".to_string(), LeftToRight),
+            ]
+        );
+        // Each character is where it is drawn: the Hebrew letters run right to left.
+        let heb = &lines[0].chars[4..8];
+        assert!(heb.windows(2).all(|w| w[1].0 < w[0].0), "{heb:?}");
+
+        // All right to left: one run.
+        let (mut tree, id) = text_node(hebrew, 400.0);
+        let lines = lines_of(&tree, id, 400.0);
+        assert_eq!(
+            lines[0].rtl.as_slice(),
+            std::slice::from_ref(&(0..hebrew.len()))
+        );
+        tree.set_text_access_lines(HashMap::from([(id, lines)]));
+        assert_eq!(
+            run_directions(&tree, id),
+            [(hebrew.to_string(), RightToLeft)]
         );
     }
 }

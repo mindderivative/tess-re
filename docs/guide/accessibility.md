@@ -203,8 +203,11 @@ every character, and the start of each word, so a screen reader can place its
 cursor, move by line or word, and a magnifier can follow it. A link that wraps is
 one link node holding a run per line. The lines come from the window's text
 renderer when the accessibility tree is built, so a tree built with no renderer
-(a headless test) has one run per link segment over the node's box. Positions
-assume left-to-right text. Plain text with none of these is unchanged: no
+(a headless test) has one run per link segment over the node's box. A line with
+a right-to-left stretch (Hebrew, Arabic) is cut into runs at each change of
+direction, and each run says its `text_direction`; the positions of a
+right-to-left run are measured from its right edge, as AccessKit asks, and
+every character is where it is drawn. Plain text with none of these is unchanged: no
 children, and the role you set. This is built and checked against AccessKit's
 own consumer; it has not been tried with NVDA, VoiceOver or Orca.
 

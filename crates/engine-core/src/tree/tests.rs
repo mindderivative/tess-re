@@ -12982,3 +12982,339 @@ mod event_sweeps {
         still(&tree, "the sweeps");
     }
 }
+
+/// Direction PR 2: visual caret keys in text with a right-to-left character, and the
+/// accessibility runs' text direction.
+mod bidi_caret {
+    use super::*;
+    use crate::input::Modifiers;
+    use std::sync::{Arc, Mutex};
+
+    const HEBREW: &str = "\u{5E9}\u{5DC}\u{5D5}\u{5DD}";
+
+    #[test]
+    fn bidi_caret_field_text_knows_whether_it_has_a_right_to_left_character() {
+        let mut text = crate::FieldText::new("abc");
+        assert!(!text.has_rtl());
+        text.push('\u{5D0}');
+        assert!(text.has_rtl(), "a change through DerefMut is seen");
+        text.set("plain");
+        assert!(!text.has_rtl(), "so is a set");
+        for c in [
+            '\u{627}',
+            '\u{200F}',
+            '\u{202E}',
+            '\u{2067}',
+            '\u{FB1D}',
+            '\u{10800}',
+        ] {
+            text.set(c.to_string());
+            assert!(text.has_rtl(), "{c:?}");
+        }
+        text.set("日本語 émoji 😀 e\u{301} \u{200D}");
+        assert!(!text.has_rtl());
+    }
+
+    type Log = Arc<Mutex<Vec<RowQuery>>>;
+
+    /// A focused field with `content`, caret at `cursor`, and a `FieldRows` that records each
+    /// query and answers `answer`.
+    fn rig(content: &str, cursor: usize, answer: Option<RowAnswer>) -> (Tree, NodeId, NodeId, Log) {
+        let (mut tree, root, field) = text_field_scene(content);
+        let log: Log = Arc::default();
+        let seen = log.clone();
+        tree.set_field_rows(Box::new(move |_, _, query| {
+            seen.lock().unwrap().push(query);
+            answer
+        }));
+        let NodeKind::TextField(state) = &mut tree.get_mut(field).unwrap().kind else {
+            unreachable!()
+        };
+        state.cursor = cursor;
+        (tree, root, field, log)
+    }
+
+    fn answer(offset: usize, upstream: bool) -> Option<RowAnswer> {
+        Some(RowAnswer {
+            offset,
+            goal_x: 0.0,
+            moved: true,
+            upstream,
+        })
+    }
+
+    #[test]
+    fn bidi_caret_left_to_right_text_never_asks_the_layout() {
+        let (mut tree, root, field, log) = rig("abc \u{1F600} e\u{301}", 0, answer(9, false));
+        for _ in 0..3 {
+            dispatch_key(&mut tree, root, Key::ArrowRight);
+        }
+        dispatch_shift_key(&mut tree, root, Key::ArrowRight);
+        dispatch_key(&mut tree, root, Key::ArrowLeft);
+        assert!(log.lock().unwrap().is_empty());
+        assert_eq!(field_state(&tree, field).cursor, 3);
+    }
+
+    #[test]
+    fn bidi_caret_arrows_in_text_with_rtl_ask_the_layout_and_keep_its_affinity() {
+        let content = format!("ab{HEBREW}");
+        let (mut tree, root, field, log) = rig(&content, 0, answer(4, true));
+        dispatch_key(&mut tree, root, Key::ArrowRight);
+        let state = field_state(&tree, field);
+        assert_eq!((state.cursor, state.selection_anchor), (4, None));
+        assert_eq!(state.caret_upstream, Some(4));
+
+        dispatch_shift_key(&mut tree, root, Key::ArrowLeft);
+        let state = field_state(&tree, field);
+        assert_eq!(state.selection_anchor, Some(4), "Shift keeps the anchor");
+
+        tree.set_held_modifiers(Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        });
+        dispatch_key(&mut tree, root, Key::ArrowRight);
+        tree.set_held_modifiers(Modifiers::default());
+        let state = field_state(&tree, field);
+        assert_eq!(
+            state.selection_anchor, None,
+            "no Shift: the selection is gone"
+        );
+        assert_eq!(
+            *log.lock().unwrap(),
+            [
+                RowQuery::Visual {
+                    right: true,
+                    word: false,
+                    extend: false
+                },
+                RowQuery::Visual {
+                    right: false,
+                    word: false,
+                    extend: true
+                },
+                RowQuery::Visual {
+                    right: true,
+                    word: true,
+                    extend: false
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn bidi_caret_a_caret_put_elsewhere_forgets_its_affinity() {
+        let content = format!("ab{HEBREW}");
+        let (mut tree, root, field, _) = rig(&content, 0, answer(4, true));
+        dispatch_key(&mut tree, root, Key::ArrowRight);
+        assert!(tree.set_text_field_cursor(field, 2));
+        let state = field_state(&tree, field);
+        assert_ne!(state.caret_upstream, Some(state.cursor));
+        assert!(tree.set_text_field_cursor(field, 4));
+        assert_eq!(field_state(&tree, field).caret_upstream, None, "a click");
+        let NodeKind::TextField(state) = &mut tree.get_mut(field).unwrap().kind else {
+            unreachable!()
+        };
+        state.caret_upstream = Some(state.cursor);
+        state.splice(0..1, "x");
+        assert_eq!(state.caret_upstream, None, "an edit forgets it");
+    }
+
+    #[test]
+    fn bidi_caret_a_layout_that_cannot_answer_leaves_the_byte_move() {
+        let content = format!("a{HEBREW}b");
+        let (mut tree, root, field, log) = rig(&content, 1, None);
+        dispatch_key(&mut tree, root, Key::ArrowRight);
+        assert_eq!(field_state(&tree, field).cursor, 3, "one character on");
+        dispatch_key(&mut tree, root, Key::ArrowLeft);
+        assert_eq!(field_state(&tree, field).cursor, 1);
+        assert_eq!(log.lock().unwrap().len(), 2, "it was asked both times");
+    }
+
+    /// A line of 12 characters, 10 wide each: `abc ` left to right, the four Hebrew letters
+    /// (logical order ש ל ו ם) drawn right to left over x 40..80, then ` def`.
+    fn mixed_line() -> AccessLine {
+        let mut chars = vec![(0.0, 10.0), (10.0, 10.0), (20.0, 10.0), (30.0, 10.0)];
+        chars.extend([(70.0, 10.0), (60.0, 10.0), (50.0, 10.0), (40.0, 10.0)]);
+        chars.extend([(80.0, 10.0), (90.0, 10.0), (100.0, 10.0), (110.0, 10.0)]);
+        AccessLine {
+            start: 0,
+            end: 16,
+            x0: 0.0,
+            y0: 0.0,
+            x1: 120.0,
+            y1: 20.0,
+            chars,
+            rtl: vec![4..12],
+        }
+    }
+
+    fn text_node(content: &str) -> (Tree, NodeId) {
+        let mut tree = Tree::new();
+        let id = tree.insert(
+            NodeKind::Text(crate::TextState {
+                content: content.to_string(),
+                font_family: "Roboto".to_string(),
+                font_weight: 400.0,
+                font_size: 20.0,
+                align: crate::TextAlign::Start,
+                line_height: None,
+                options: crate::TextOptions {
+                    selectable: true,
+                    ..Default::default()
+                },
+            }),
+            Style {
+                size: Size {
+                    width: length(200.0),
+                    height: length(40.0),
+                },
+                ..Default::default()
+            },
+            PaintProperties::new(Color::from_rgba8(255, 255, 255, 255), 0.0, 1.0),
+        );
+        tree.compute_layout(
+            id,
+            Size {
+                width: taffy::prelude::AvailableSpace::Definite(200.0),
+                height: taffy::prelude::AvailableSpace::Definite(40.0),
+            },
+        );
+        (tree, id)
+    }
+
+    fn runs(tree: &Tree, id: NodeId) -> Vec<accesskit::Node> {
+        tree.build_access_update(id)
+            .nodes
+            .into_iter()
+            .filter(|(_, n)| n.role() == accesskit::Role::TextRun)
+            .map(|(_, n)| n)
+            .collect()
+    }
+
+    #[test]
+    fn bidi_caret_a_line_with_a_right_to_left_stretch_is_three_runs_with_their_own_direction() {
+        let content = format!("abc {HEBREW} def");
+        let (mut tree, id) = text_node(&content);
+        tree.set_text_access_lines(std::collections::HashMap::from([(id, vec![mixed_line()])]));
+        let runs = runs(&tree, id);
+        let shown: Vec<_> = runs
+            .iter()
+            .map(|r| (r.value().unwrap().to_string(), r.text_direction().unwrap()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("abc ".to_string(), accesskit::TextDirection::LeftToRight),
+                (HEBREW.to_string(), accesskit::TextDirection::RightToLeft),
+                (" def".to_string(), accesskit::TextDirection::LeftToRight),
+            ]
+        );
+        // Left to right: positions from the left edge. Right to left: from the right edge, so
+        // the first letter in the text (the rightmost) is at 0 and the next 10 further left.
+        assert_eq!(
+            runs[0].character_positions().unwrap(),
+            [0.0, 10.0, 20.0, 30.0]
+        );
+        assert_eq!(
+            runs[1].character_positions().unwrap(),
+            [0.0, 10.0, 20.0, 30.0]
+        );
+        assert_eq!(runs[1].character_widths().unwrap(), [10.0; 4]);
+        assert_eq!(
+            runs[2].character_positions().unwrap(),
+            [0.0, 10.0, 20.0, 30.0]
+        );
+        let (a, b, c) = (
+            runs[0].bounds().unwrap(),
+            runs[1].bounds().unwrap(),
+            runs[2].bounds().unwrap(),
+        );
+        assert_eq!((a.x0, a.x1), (0.0, 40.0));
+        assert_eq!((b.x0, b.x1), (40.0, 80.0), "the Hebrew run's own box");
+        assert_eq!((c.x0, c.x1), (80.0, 120.0));
+    }
+
+    #[test]
+    fn bidi_caret_only_a_visual_key_leaves_the_caret_side_set() {
+        let content = format!("ab{HEBREW}cd");
+        for key in [
+            Key::Home,
+            Key::End,
+            Key::ArrowUp,
+            Key::ArrowDown,
+            Key::PageUp,
+            Key::PageDown,
+        ] {
+            let (mut tree, root, field, _) = rig(&content, 0, answer(4, true));
+            dispatch_key(&mut tree, root, Key::ArrowRight);
+            assert_eq!(field_state(&tree, field).caret_upstream, Some(4));
+            dispatch_key(&mut tree, root, key);
+            assert_eq!(field_state(&tree, field).caret_upstream, None, "{key:?}");
+        }
+        // A byte move (a layout that cannot answer, or text with no right-to-left character
+        // left) and a Ctrl+Home are not visual either.
+        let (mut tree, root, field, _) = rig(&content, 0, answer(4, true));
+        dispatch_key(&mut tree, root, Key::ArrowRight);
+        let NodeKind::TextField(state) = &mut tree.get_mut(field).unwrap().kind else {
+            unreachable!()
+        };
+        state.content.set("abcd");
+        state.cursor = 2;
+        state.caret_upstream = Some(2);
+        dispatch_key(&mut tree, root, Key::ArrowLeft);
+        let state = field_state(&tree, field);
+        assert_eq!((state.cursor, state.caret_upstream), (1, None));
+    }
+
+    #[test]
+    fn bidi_caret_a_zero_width_character_does_not_stretch_a_right_to_left_run() {
+        let content = format!("{HEBREW}\n");
+        let (mut tree, id) = text_node(&content);
+        let mut chars = vec![(70.0, 10.0), (60.0, 10.0), (50.0, 10.0), (40.0, 10.0)];
+        // The line break no cluster placed: at the line's end, no width.
+        chars.push((120.0, 0.0));
+        let line = AccessLine {
+            start: 0,
+            end: 9,
+            x0: 0.0,
+            y0: 0.0,
+            x1: 120.0,
+            y1: 20.0,
+            chars,
+            rtl: vec![0..9],
+        };
+        tree.set_text_access_lines(std::collections::HashMap::from([(id, vec![line])]));
+        let runs = runs(&tree, id);
+        assert_eq!(runs.len(), 1);
+        let bounds = runs[0].bounds().unwrap();
+        assert_eq!((bounds.x0, bounds.x1), (40.0, 80.0));
+        let positions = runs[0].character_positions().unwrap();
+        assert_eq!(&positions[..4], [0.0, 10.0, 20.0, 30.0]);
+        assert!(
+            positions.iter().all(|p| (0.0..=40.0).contains(p)),
+            "{positions:?}"
+        );
+    }
+
+    #[test]
+    fn bidi_caret_a_line_with_no_right_to_left_stretch_is_one_left_to_right_run() {
+        let (mut tree, id) = text_node("abcd");
+        let line = AccessLine {
+            start: 0,
+            end: 4,
+            x0: 0.0,
+            y0: 0.0,
+            x1: 40.0,
+            y1: 20.0,
+            chars: vec![(0.0, 10.0), (10.0, 10.0), (20.0, 10.0), (30.0, 10.0)],
+            rtl: Vec::new(),
+        };
+        tree.set_text_access_lines(std::collections::HashMap::from([(id, vec![line])]));
+        let runs = runs(&tree, id);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(
+            runs[0].text_direction(),
+            Some(accesskit::TextDirection::LeftToRight)
+        );
+    }
+}

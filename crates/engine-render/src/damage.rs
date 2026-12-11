@@ -2348,6 +2348,7 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
         font_size,
         cursor,
         selection_anchor,
+        caret_upstream,
         preedit,
         text_tint,
         tint_scheme,
@@ -2415,6 +2416,8 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
     font_weight.to_bits().hash(h);
     font_size.to_bits().hash(h);
     cursor.hash(h);
+    // Which side of its offset the caret is drawn on (bidirectional text).
+    (*caret_upstream == Some(*cursor)).hash(h);
     selection_anchor.hash(h);
     preedit.hash(h);
     color(h, text_tint.current);

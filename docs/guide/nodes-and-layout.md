@@ -184,7 +184,9 @@ What follows the direction:
 
 What does not (yet): the text inside a node already lays out by its own script (see [Text](text.md)), and
 `direction` does not force a base direction on text with no strong characters; a horizontal scroll view starts at
-its left edge in both directions; the arrow keys, the accessibility text direction and `text_align` do not read it.
+its left edge in both directions; and `text_align` does not read it. The arrow keys of a text input go by what is on
+screen in right-to-left text whatever `direction` says (see [Text](text.md#keys-rows-and-clicks-in-a-text-input-067)),
+and a text node's accessibility runs take their direction from the shaped text, not from `direction`.
 
 ## Absolute positioning
 

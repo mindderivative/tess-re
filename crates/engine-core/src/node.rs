@@ -847,6 +847,32 @@ pub struct FieldText {
     text: String,
     /// The hash of `text` (never 0), or 0 when it was not taken since the text last changed.
     hash: std::sync::atomic::AtomicU64,
+    /// Whether `text` has a character that can run right to left (`RTL_UNKNOWN`, `RTL_NONE` or
+    /// `RTL_SOME`), kept like `hash`: forgotten at every change, worked out once on the next ask.
+    rtl: std::sync::atomic::AtomicU8,
+}
+
+const RTL_UNKNOWN: u8 = 0;
+const RTL_NONE: u8 = 1;
+const RTL_SOME: u8 = 2;
+
+/// Whether `c` can make text run right to left or reorder it: a character of a right-to-left
+/// script (Hebrew, Arabic, Syriac, Thaana, N'Ko and the other blocks from U+0590 to U+08FF, the
+/// Hebrew and Arabic presentation forms, the right-to-left blocks of the supplementary planes) or
+/// a bidirectional control (marks, embeddings, overrides, isolates). A cheap superset of the
+/// characters of bidi class R and AL: a `true` only costs the slower, layout-aware caret moves.
+pub fn may_be_rtl(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x0590..=0x08FF
+            | 0x200E..=0x200F
+            | 0x202A..=0x202E
+            | 0x2066..=0x2069
+            | 0xFB1D..=0xFDFF
+            | 0xFE70..=0xFEFF
+            | 0x10800..=0x10FFF
+            | 0x1E800..=0x1EFFF
+    )
 }
 
 impl FieldText {
@@ -854,6 +880,7 @@ impl FieldText {
         Self {
             text: text.into(),
             hash: std::sync::atomic::AtomicU64::new(0),
+            rtl: std::sync::atomic::AtomicU8::new(RTL_UNKNOWN),
         }
     }
 
@@ -861,6 +888,25 @@ impl FieldText {
     pub fn set(&mut self, text: impl Into<String>) {
         self.text = text.into();
         *self.hash.get_mut() = 0;
+        *self.rtl.get_mut() = RTL_UNKNOWN;
+    }
+
+    /// Whether the text has a character that can run right to left (`may_be_rtl`). Reads the
+    /// text once after each change and keeps the answer, so the caret keys can tell
+    /// pure left-to-right text, which they move through by characters with no layout, without
+    /// scanning it on every key.
+    pub fn has_rtl(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        match self.rtl.load(Relaxed) {
+            RTL_NONE => false,
+            RTL_SOME => true,
+            _ => {
+                let some = self.text.chars().any(may_be_rtl);
+                self.rtl
+                    .store(if some { RTL_SOME } else { RTL_NONE }, Relaxed);
+                some
+            }
+        }
     }
 
     /// A 64-bit hash of the text: the same for the same text, taken (reading every byte) once
@@ -896,6 +942,7 @@ impl std::ops::Deref for FieldText {
 impl std::ops::DerefMut for FieldText {
     fn deref_mut(&mut self) -> &mut String {
         *self.hash.get_mut() = 0;
+        *self.rtl.get_mut() = RTL_UNKNOWN;
         &mut self.text
     }
 }
@@ -1000,6 +1047,12 @@ pub struct TextFieldState {
     /// itself uses) -- `None` (the default) means no selection, the
     /// overwhelmingly common case for a freshly-created field.
     pub selection_anchor: Option<usize>,
+    /// New: the caret sits at its upstream side (after the character before `cursor`) when this
+    /// is `Some(cursor)`. In bidirectional text one offset is two places on screen where a
+    /// left-to-right and a right-to-left run meet; a visual arrow key sets this to say which, and
+    /// painting and the next move use it. Any other value (and `None`) is the downstream side,
+    /// so a caret put somewhere else (an edit, `cursor` assigned) needs no reset.
+    pub caret_upstream: Option<usize>,
     /// M17 Phase 2 (§8): a real, *uncommitted* IME composition preview
     /// -- `Some` while an input method is composing (e.g. pinyin
     /// candidates before the user picks one), `None` otherwise.
@@ -1482,6 +1535,7 @@ impl TextFieldState {
             }
         }
         self.content.replace_range(range, replacement);
+        self.caret_upstream = None;
         if !self.folded_ranges.is_empty() {
             self.folded_ranges = self
                 .folded_ranges
@@ -1661,6 +1715,7 @@ impl TextFieldState {
             font_size,
             cursor,
             selection_anchor: None,
+            caret_upstream: None,
             preedit: None,
             text_tint: Animated::new(Color::from_rgba8(0x1C, 0x1B, 0x1F, 0xFF)),
             tint_scheme: false,
