@@ -912,6 +912,10 @@ See [A code editor from a text input](guide/text.md) and the Text input table in
 
 `TextFieldState` keeps the hooks in a boxed `editor` (`style_spans()`, `current_line_fill()`, `line_fills()`, `fold_marker()`, `fold_marker_color()`); `Tree::watch_text_scroll` and `take_text_scroll_changes` report scroll changes; `elide_folded_ranges`, `to_display_offset_folded` and `from_display_offset_folded` take the marker.
 
+### Clipboard text through one connection
+
+New: `Window.read_clipboard()`, `Window.write_clipboard(text)` and the copy, cut and paste of text inputs and terminals use the Wayland data-control connection of `app.clipboard` when it is available, and the older library (`arboard`) when it is not (X11, a compositor without data-control). Signatures, return values and "never raises" are unchanged. What differs on Wayland: a text write offers both `text/plain;charset=utf-8` and `text/plain` (64 MiB in all, so about 32 MiB of text; larger returns `False`), and a read returns `None` for text that is not UTF-8 or larger than 64 MiB. Nothing to change in your code.
+
 ## Unreleased
 
 ### New

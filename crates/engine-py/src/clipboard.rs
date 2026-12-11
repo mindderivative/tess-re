@@ -1,7 +1,7 @@
 //! `App.clipboard` and the `clipboard_changed` event: the app's way to the clipboard thread of
 //! `engine_platform::ClipboardHost` (Wayland data-control: any format, the primary selection, no
-//! keyboard focus needed). `Window.read_clipboard` / `write_clipboard` are a separate, older
-//! path and are not touched here.
+//! keyboard focus needed). `Window.read_clipboard` / `write_clipboard` and the text inputs' copy, cut
+//! and paste use the same host for text (see "The text path" below), falling back to `arboard`.
 //!
 //! **Privacy.** The event carries the offered MIME types only: the app looks at them
 //! (`x-kde-passwordManagerHint`) before it reads anything. Nothing in this file logs or
@@ -23,12 +23,12 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use engine_platform::clipboard::{
-    ClipboardChange, MAX_BYTES, MAX_MIME_LEN, MAX_READ_TIMEOUT, MAX_WRITE_ITEMS, check_write,
-    hint_value_ok,
+    ClipboardChange, DEFAULT_READ_TIMEOUT, MAX_BYTES, MAX_MIME_LEN, MAX_READ_TIMEOUT,
+    MAX_WRITE_ITEMS, WriteRefusal, check_write, hint_value_ok,
 };
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -79,6 +79,11 @@ impl Host {
     fn clear(&self, _: bool) {}
 }
 
+/// Where the older text path (`Window.read_clipboard`, copy, cut, paste) finds the host: the
+/// clipboard of the newest `App` still alive. A `Window` has no link to its `App`, so this is
+/// process-wide; with no live `App` the text path uses `arboard` alone.
+static CURRENT: Mutex<Weak<ClipboardShared>> = Mutex::new(Weak::new());
+
 enum Slot {
     /// Not started: nothing has asked for the clipboard yet.
     Idle,
@@ -96,11 +101,13 @@ pub(crate) struct ClipboardShared {
 
 impl ClipboardShared {
     pub(crate) fn new(calls: CallQueue) -> Arc<Self> {
-        Arc::new(Self {
+        let shared = Arc::new(Self {
             slot: Mutex::new(Slot::Idle),
             pending: Arc::default(),
             calls,
-        })
+        });
+        *CURRENT.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&shared);
+        shared
     }
 
     /// The running host, starting it on first use; `None` when the platform has no clipboard
@@ -146,6 +153,106 @@ impl ClipboardShared {
             .drain(..)
             .collect()
     }
+}
+
+// The text path.
+//
+// `Window.read_clipboard` / `write_clipboard` and the text inputs' copy (Ctrl+C), cut (Ctrl+X),
+// paste (Ctrl+V) and the terminal's copy all go through `text_read` / `text_write` below: the
+// data-control host when the newest `App` has one running (`supported()` is not `None`), else
+// `arboard`, as before. The fallback is decided only by the host being unavailable, never by a
+// failed read or write: a write is applied once, to one backend. Same security rules as
+// `app.clipboard`: the 64 MiB cap, the write allowlist, and no text in any log. A text write
+// carries no password hint (a text input that is `obscured` never reaches this path).
+
+/// The text formats a read looks for, in order.
+const TEXT_READ: [&str; 3] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"];
+/// What a text write offers: both spellings, so every paste target finds one.
+const TEXT_WRITE: [&str; 2] = ["text/plain;charset=utf-8", "text/plain"];
+
+/// A write's formats: MIME type and its bytes.
+type Items = Vec<(String, Vec<u8>)>;
+
+/// The part of the host the text path needs: the real one, or a fake in tests.
+pub(crate) trait Selection {
+    /// Whether the clipboard connection is still alive.
+    fn live(&self) -> bool;
+    fn mimes(&self) -> Vec<String>;
+    fn serial(&self) -> u64;
+    fn read(&self, mime: &str, serial: u64) -> Option<Vec<u8>>;
+    fn write(&self, items: Items) -> Result<bool, WriteRefusal>;
+}
+
+impl Selection for Host {
+    fn live(&self) -> bool {
+        self.protocol().is_some()
+    }
+    fn mimes(&self) -> Vec<String> {
+        Host::mimes(self, false)
+    }
+    fn serial(&self) -> u64 {
+        Host::serial(self, false)
+    }
+    fn read(&self, mime: &str, serial: u64) -> Option<Vec<u8>> {
+        Host::read(
+            self,
+            mime,
+            false,
+            Some(serial),
+            DEFAULT_READ_TIMEOUT,
+            MAX_BYTES,
+        )
+    }
+    fn write(&self, items: Items) -> Result<bool, WriteRefusal> {
+        Host::write(self, items, false)
+    }
+}
+
+/// The running host of the newest live `App`, started on first use; `None` where there is none
+/// (no `App`, no Wayland display, no data-control protocol, the connection gone). May take a
+/// moment the first time.
+pub(crate) fn text_host() -> Option<Arc<Host>> {
+    let shared = CURRENT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .upgrade()?;
+    shared.host().filter(|host| host.live())
+}
+
+/// The clipboard's text through `selection`, or through `fallback` when there is no live host.
+/// `None`: no text on offer (or not UTF-8, over the cap, or the owner did not answer in time).
+pub(crate) fn text_read(
+    selection: Option<&dyn Selection>,
+    fallback: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    let Some(selection) = selection.filter(|s| s.live()) else {
+        return fallback();
+    };
+    // The serial first: the read is refused if the selection changes after the formats were looked at.
+    let serial = selection.serial();
+    let mimes = selection.mimes();
+    let mime = TEXT_READ
+        .iter()
+        .find_map(|wanted| mimes.iter().find(|m| m.eq_ignore_ascii_case(wanted)))?;
+    String::from_utf8(selection.read(mime, serial)?).ok()
+}
+
+/// Puts `text` on the clipboard through `selection` (both text spellings, one selection, one
+/// serial bump), or through `fallback` when there is no live host. `false`: refused (over 64 MiB)
+/// or not applied; it is then not retried on the other backend.
+pub(crate) fn text_write(
+    selection: Option<&dyn Selection>,
+    text: &str,
+    fallback: impl FnOnce(&str) -> bool,
+) -> bool {
+    let Some(selection) = selection.filter(|s| s.live()) else {
+        return fallback(text);
+    };
+    let items = TEXT_WRITE
+        .iter()
+        .map(|mime| ((*mime).to_string(), text.as_bytes().to_vec()))
+        .collect();
+    selection.write(items).unwrap_or(false)
 }
 
 /// What a `clipboard_changed` handler receives: the formats now on offer and two flags. There
@@ -438,4 +545,144 @@ pub(crate) fn simulated(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Clipboar
         }
     }
     Ok(change)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    #[derive(Default)]
+    struct Fake {
+        dead: bool,
+        mimes: Vec<String>,
+        data: Vec<u8>,
+        serial: u64,
+        /// The serial the selection has by the time the read runs.
+        serial_at_read: Cell<Option<u64>>,
+        writes: RefCell<Vec<Items>>,
+        refuse: bool,
+        unanswered: bool,
+        reads: RefCell<Vec<String>>,
+    }
+
+    impl Selection for Fake {
+        fn live(&self) -> bool {
+            !self.dead
+        }
+        fn mimes(&self) -> Vec<String> {
+            self.mimes.clone()
+        }
+        fn serial(&self) -> u64 {
+            self.serial
+        }
+        fn read(&self, mime: &str, serial: u64) -> Option<Vec<u8>> {
+            self.reads.borrow_mut().push(mime.to_string());
+            let now = self.serial_at_read.get().unwrap_or(self.serial);
+            (serial == now).then(|| self.data.clone())
+        }
+        fn write(&self, items: Items) -> Result<bool, WriteRefusal> {
+            if self.refuse {
+                return Err(WriteRefusal::TooLarge);
+            }
+            self.writes.borrow_mut().push(items);
+            Ok(!self.unanswered)
+        }
+    }
+
+    fn fake(mimes: &[&str], data: &str) -> Fake {
+        Fake {
+            mimes: mimes.iter().map(|m| (*m).to_string()).collect(),
+            data: data.as_bytes().to_vec(),
+            serial: 7,
+            ..Fake::default()
+        }
+    }
+
+    fn no_fallback_read() -> Option<String> {
+        panic!("fallback used");
+    }
+
+    fn no_fallback_write(_: &str) -> bool {
+        panic!("fallback used");
+    }
+
+    #[test]
+    fn read_prefers_utf8_text_and_ignores_other_formats() {
+        let f = fake(
+            &["image/png", "text/plain", "text/plain;charset=UTF-8"],
+            "héllo",
+        );
+        assert_eq!(text_read(Some(&f), no_fallback_read), Some("héllo".into()));
+        assert_eq!(*f.reads.borrow(), ["text/plain;charset=UTF-8"]);
+    }
+
+    #[test]
+    fn read_without_a_text_format_is_none_and_does_not_fall_back() {
+        let f = fake(&["image/png"], "x");
+        assert_eq!(text_read(Some(&f), no_fallback_read), None);
+        assert!(f.reads.borrow().is_empty());
+        assert_eq!(text_read(Some(&fake(&[], "")), no_fallback_read), None);
+    }
+
+    #[test]
+    fn read_of_invalid_utf8_or_a_changed_selection_is_none() {
+        let mut f = fake(&["text/plain"], "");
+        f.data = vec![0xff, 0xfe];
+        assert_eq!(text_read(Some(&f), no_fallback_read), None);
+        let f = Fake {
+            serial_at_read: Cell::new(Some(8)),
+            ..fake(&["text/plain"], "late")
+        };
+        assert_eq!(text_read(Some(&f), no_fallback_read), None);
+    }
+
+    #[test]
+    fn empty_text_reads_as_empty_string() {
+        let f = fake(&["text/plain"], "");
+        assert_eq!(text_read(Some(&f), no_fallback_read), Some(String::new()));
+    }
+
+    #[test]
+    fn no_host_or_a_dead_one_uses_the_fallback() {
+        assert_eq!(text_read(None, || Some("fb".into())), Some("fb".into()));
+        let dead = Fake {
+            dead: true,
+            ..fake(&["text/plain"], "x")
+        };
+        assert_eq!(
+            text_read(Some(&dead), || Some("fb".into())),
+            Some("fb".into())
+        );
+        assert!(text_write(Some(&dead), "t", |t| t == "t"));
+        assert!(dead.writes.borrow().is_empty());
+        assert!(!text_write(None, "t", |_| false));
+    }
+
+    #[test]
+    fn write_offers_both_text_spellings_once() {
+        let f = fake(&[], "");
+        assert!(text_write(Some(&f), "hi", no_fallback_write));
+        let writes = f.writes.borrow();
+        assert_eq!(writes.len(), 1);
+        let names: Vec<&str> = writes[0].iter().map(|(m, _)| m.as_str()).collect();
+        assert_eq!(names, ["text/plain;charset=utf-8", "text/plain"]);
+        assert!(writes[0].iter().all(|(_, d)| d == b"hi"));
+        // No password hint: a text write is never a secret write.
+        assert!(!names.contains(&engine_platform::clipboard::PASSWORD_HINT_MIME));
+    }
+
+    #[test]
+    fn a_refused_or_unanswered_write_is_false_and_not_retried_elsewhere() {
+        let refused = Fake {
+            refuse: true,
+            ..fake(&[], "")
+        };
+        assert!(!text_write(Some(&refused), "t", no_fallback_write));
+        let unanswered = Fake {
+            unanswered: true,
+            ..fake(&[], "")
+        };
+        assert!(!text_write(Some(&unanswered), "t", no_fallback_write));
+    }
 }

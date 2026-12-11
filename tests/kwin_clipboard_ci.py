@@ -17,6 +17,8 @@ Needs `wl-copy`/`wl-paste` (wl-clipboard) and `busctl`. Checks, in order, with a
   6. Klipper (b): a write with the password hint (`x-kde-passwordManagerHint` = b"secret") is offered with the
      hint, readable by wl-paste, and is NOT in Klipper's history (checked after a later normal write proved
      Klipper was still recording; a failure here is a finding about Klipper or the engine, not the script);
+  6b. `Window.write_clipboard` / `read_clipboard` (a headless `Window`, no GPU) use the same connection: one own
+     event, no hint, read-back, a foreign copy read, None for an image-only selection;
   7. Klipper (c): `clear()` raises an own event with no formats, and the selection ends up empty, or Klipper's
      "prevent empty clipboard" refilled it (reported, not a failure: that is Klipper's setting).
 It prints formats, lengths and booleans, never clipboard content.
@@ -28,7 +30,7 @@ import sys
 import threading
 import time
 
-from tess_re import App
+from tess_re import App, Window
 
 BASE = "tre-clip-ci-%d-%s" % (os.getpid(), os.urandom(4).hex())
 TEXT = "text/plain;charset=utf-8"
@@ -205,6 +207,26 @@ def run() -> None:
           "found at history index %s: a finding about Klipper's hint handling" % where if where is not None else "")
     check("Klipper (b): the password-hinted entry is not Klipper's clipboard contents",
           mk("secret") not in (klipper("getClipboardContents") or ""))
+
+    # 6b. the text path (Window.read_clipboard / write_clipboard) goes through the same connection
+    drain()
+    window = Window(width=100, height=50)
+    check("legacy: write_clipboard returns True", window.write_clipboard(mk("legacy")) is True)
+    own = wait_event(lambda e: e["own"] and not e["primary"])
+    with lock:
+        seen = [(e["own"], e["primary"], sorted(e["mimes"])) for e in events]
+    check("legacy: one own event with both text formats", own is not None and {TEXT, PLAIN} <= set(own["mimes"]),
+          "own=%s; other events still queued: %s" % (own and sorted(own["mimes"]), seen))
+    check("legacy: no second own event", wait_event(lambda e: e["own"], 1.0) is None)
+    check("legacy: read_clipboard reads the text back", window.read_clipboard() == mk("legacy"))
+    check("legacy: wl-paste sees the text", sh("wl-paste", "--no-newline", "--type", TEXT).stdout == mk("legacy").encode())
+    check("legacy: no password hint is offered", HINT not in types())
+    copy(TEXT, mk("legacy-foreign"))
+    wait_event(lambda e: not e["own"] and not e["primary"] and TEXT in e["mimes"])
+    check("legacy: read_clipboard reads a foreign copy", window.read_clipboard() == mk("legacy-foreign"))
+    copy(PNG_MIME, "x")
+    wait_event(lambda e: not e["own"] and PNG_MIME in e["mimes"])
+    check("legacy: read_clipboard is None when only an image is on offer", window.read_clipboard() is None)
 
     # 7. Klipper (c): clear
     drain()

@@ -1460,10 +1460,21 @@ fn with_clipboard<R>(f: impl FnOnce(&mut arboard::Clipboard) -> R) -> Option<R> 
     })
 }
 
-/// M100: the OS clipboard's text, or `None` when it holds none or can't
-/// be reached (some headless environments have no clipboard service --
-/// logged, never raised). `Window.read_clipboard` and every paste use it.
+/// M100: the clipboard's text, or `None` when it holds none or can't be
+/// reached (some headless environments have no clipboard service -- logged,
+/// never raised). `Window.read_clipboard` and every paste use it: the
+/// data-control host when the app has one (`clipboard.rs`), else `arboard`.
 pub(crate) fn read_clipboard() -> Option<String> {
+    let host = crate::clipboard::text_host();
+    crate::clipboard::text_read(
+        host.as_deref()
+            .map(|h| h as &dyn crate::clipboard::Selection),
+        arboard_read,
+    )
+}
+
+/// `read_clipboard` through `arboard`, the fallback.
+fn arboard_read() -> Option<String> {
     match with_clipboard(|cb| cb.get_text())? {
         Ok(text) => Some(text),
         Err(arboard::Error::ContentNotAvailable) => None,
@@ -1474,10 +1485,21 @@ pub(crate) fn read_clipboard() -> Option<String> {
     }
 }
 
-/// M100: puts `text` on the OS clipboard; `false` when it can't be
-/// reached (logged, never raised). `Window.write_clipboard` and every
-/// copy or cut use it.
+/// M100: puts `text` on the clipboard; `false` when it can't be reached
+/// (logged, never raised). `Window.write_clipboard` and every copy or cut
+/// use it: the data-control host when the app has one, else `arboard`.
 pub(crate) fn write_clipboard(text: &str) -> bool {
+    let host = crate::clipboard::text_host();
+    crate::clipboard::text_write(
+        host.as_deref()
+            .map(|h| h as &dyn crate::clipboard::Selection),
+        text,
+        arboard_write,
+    )
+}
+
+/// `write_clipboard` through `arboard`, the fallback.
+fn arboard_write(text: &str) -> bool {
     match with_clipboard(|cb| cb.set_text(text)) {
         Some(Ok(())) => true,
         Some(Err(err)) => {

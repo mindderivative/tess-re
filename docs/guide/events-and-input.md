@@ -226,8 +226,9 @@ otherwise Page Up and Page Down are left alone, to scroll the view around it. Tw
 
 `window.read_clipboard()` returns the OS clipboard's text and
 `window.write_clipboard(text)` replaces it. Neither raises: where no clipboard
-service is reachable they return `None` and `False`. What a window writes
-stays on the clipboard while it runs. An `obscured` text input never copies
+service is reachable they return `None` and `False`. They use the Wayland
+data-control connection of [`app.clipboard`](clipboard.md) where the app has one, else the OS
+clipboard library. What a window writes stays on the clipboard while it runs. An `obscured` text input never copies
 or cuts.
 
 For images and other formats, the primary selection, and a change event, use
