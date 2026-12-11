@@ -182,6 +182,35 @@ What follows the direction:
 - **Scrollbars.** `scrollbar_side_v="end"` (the default) is the left edge in `"rtl"` and `"start"` the right; `"left"`
   and `"right"` stay where they say.
 
+### Mirroring an icon
+
+New: a back arrow or a chevron points the way text runs, so in `"rtl"` it has to be drawn the other way round.
+`mirror_in_rtl=True` does that for one node: while its `resolved_direction` is `"rtl"` the node and its whole subtree are
+painted flipped left to right about the node's own center; in `"ltr"`, and with the default `False`, nothing changes.
+
+```python
+back = window.create("path", data="M10,2 L2,10 L10,18", stroke_color=(255, 255, 255, 255),
+                     stroke_width=2, width=12, height=20, mirror_in_rtl=True)
+```
+
+It is a paint transform on the same path as `scale` and `rotation_deg`, applied before them (so `rotation_deg` still
+turns clockwise), and it reads the node's own `resolved_direction`, so one set on the root flips every icon under it
+that asks. What it does not do:
+
+- **No layout.** The box, its siblings, the focus order and `layout_width` stay as they are; only the picture is flipped,
+  so the node's own box (symmetric about its center) is hit where it was. A child inside a mirrored node is drawn, hit and
+  placed (`layout_x`, pointer coordinates) flipped with it.
+- **Text is not kept readable.** The flip is a transform of everything painted, so glyphs inside the node are mirrored too:
+  put it on icons, images, paths and small groups of them, not on a container that holds text, a text input, a scroll view
+  or a terminal.
+- **Two mirrors cancel.** A mirrored node inside a mirrored node is drawn upright.
+- **Accessibility bounds** are laid-out boxes and ignore every paint transform (`scale` and `rotation_deg` too), so the
+  bounds of a child inside a mirrored group are not flipped.
+- **Text inputs inside a mirrored node are not supported.** The caret and input-method (IME) rectangle, and the
+  accessibility bounds of a text node's characters and lines, add local offsets to the node's window position, so inside
+  a mirrored subtree they land on the wrong side: they are not mirrored. Do not mirror a text input or a container that
+  holds one.
+
 What does not (yet): the text inside a node already lays out by its own script (see [Text](text.md)), and
 `direction` does not force a base direction on text with no strong characters; a horizontal scroll view starts at
 its left edge in both directions; and `text_align` does not read it. The arrow keys of a text input go by what is on

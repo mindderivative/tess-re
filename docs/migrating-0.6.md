@@ -961,4 +961,25 @@ New: a text node's accessibility runs are cut where the text direction changes a
 
 ### Internal (Rust)
 
+`Direction` moved from `scrollbar_props` to `direction` (still exported from `engine_core`); `LAYOUT_DIRECTION` is gone and `ScrollbarMetrics::resolve` takes the direction (`ScrollbarState::direction` holds it). `Node` has `direction`, `resolved_direction` and `logical_edges`; `Tree::set_direction`, `resolved_direction` and `set_logical_edges` are the setters and the reader. A `Node { .. }` pattern that names every field needs the three new ones.
+
+## New: mirror_in_rtl
+
+New: a node property `mirror_in_rtl` flips an icon in a right-to-left layout. Nothing changes for an app that does not use it.
+
+### Changed defaults
+
+None.
+
+### Mirroring an icon
+
+See [Mirroring an icon](guide/nodes-and-layout.md#mirroring-an-icon) and the Transform table in [Properties](reference/properties.md).
+
+- `mirror_in_rtl` (`bool`, default `False`) paints the node and its whole subtree flipped left to right about the node's own center while its `resolved_direction` is `"rtl"`: a back arrow or a chevron that must point the way text runs. It is not inherited (a node asks for it), and in `"ltr"` it does nothing.
+- It is a paint transform, applied before `scale` and `rotation_deg`: nothing is laid out again, pointer hits and `layout_x` follow what is drawn, and the glyphs of text inside flip too, so use it on icons, images and shapes, not on text. Two nested mirrors cancel. Accessibility bounds ignore it, as they ignore every paint transform, and the caret and IME rectangle and the character bounds of text inside a mirrored node are not mirrored: do not mirror a text input.
+
+### Internal (Rust)
+
+`PaintProperties` has `mirror_in_rtl` (the setting) and `mirrored` (the flip in force: the setting and a right-to-left `resolved_direction`). `Tree::set_mirror_in_rtl` sets the first and `Tree::set_direction` (and attaching or detaching a node) keep the second in step; do not write `mirrored` by hand. `PaintProperties::local_transform` flips a `mirrored` node about the vertical line through the center of its box, and `Tree::absolute_position` reports the left edge of a box drawn mirrored (the image of its local right edge) instead of the image of its local origin. A `PaintProperties { .. }` pattern that names every field needs the two new ones.
+
 `Direction` moved from `scrollbar_props` to `direction` (still exported from `engine_core`); `LAYOUT_DIRECTION` is gone and `ScrollbarMetrics::resolve` takes the direction (`ScrollbarState::direction` holds it). `Node` has `direction`, `resolved_direction` and `logical_edges`; `Tree::set_direction`, `resolved_direction` and `set_logical_edges` are the setters and the reader. A `Node { .. }` pattern that names every field needs the three new ones. For right-to-left text editing: `RowQuery::Visual` and `RowAnswer::upstream` (the arrow keys ask the shaper through `Tree::set_field_rows`), `TextFieldState::caret_upstream`, `FieldText::has_rtl` and `AccessLine::rtl`; a `TextFieldState { .. }` pattern or an `AccessLine { .. }` or `RowAnswer { .. }` literal that names every field needs the new one, and `engine-render` now depends on `unicode-segmentation` (already in the lock).

@@ -2138,6 +2138,9 @@ fn paint_fingerprint(h: &mut impl Hasher, paint: &PaintProperties) {
         scheme_fill,
         state_layer,
         outline,
+        // Only the flip in force reaches paint; the setting alone draws nothing.
+        mirror_in_rtl: _,
+        mirrored,
     } = paint;
     // 0.6.11 (UXREQ-008): how far the ring can reach is part of the painted extent; the style
     // in force is hashed resolved in `node_fingerprint_with`, as which one it is depends on focus.
@@ -2146,6 +2149,10 @@ fn paint_fingerprint(h: &mut impl Hasher, paint: &PaintProperties) {
         outline.as_deref().map_or(0.0, engine_core::Outlines::reach),
     );
     scheme_fill.hash(h);
+    // Hashed only when on, so a node that never mirrors keeps the fingerprint it had.
+    if *mirrored {
+        0x6d69_7272_u32.hash(h);
+    }
     // 0.6.11 (P13): what the state layer shows now, fading included.
     match state_layer
         .as_deref()

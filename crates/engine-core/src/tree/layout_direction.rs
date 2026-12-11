@@ -25,6 +25,18 @@ impl Tree {
         self.refresh_direction(id);
     }
 
+    /// Turns `mirror_in_rtl` on or off for `id`: the node and its subtree paint flipped left
+    /// to right about the node's center while its resolved direction is right to left. Only
+    /// paint, hit testing and window coordinates follow; nothing is laid out again.
+    pub fn set_mirror_in_rtl(&mut self, id: NodeId, mirror: bool) {
+        let node = self
+            .nodes
+            .get_mut(id)
+            .expect("set_mirror_in_rtl: NodeId not found in this Tree");
+        node.paint.mirror_in_rtl = mirror;
+        node.paint.mirrored = mirror && node.resolved_direction.is_rtl();
+    }
+
     /// Replaces `id`'s logical (`start`/`end`) padding, margin and inset, and lays the node
     /// out again with them. Empty edges drop the storage.
     pub fn set_logical_edges(&mut self, id: NodeId, edges: LogicalEdges) {
@@ -58,6 +70,7 @@ impl Tree {
         }
         let node = &mut self.nodes[id];
         node.resolved_direction = resolved;
+        node.paint.mirrored = node.paint.mirror_in_rtl && resolved.is_rtl();
         if let Some(scroller) = node.kind.scroller_mut() {
             scroller.bar_mut().direction = resolved;
         }
@@ -591,5 +604,172 @@ mod tests {
         tree.tick_all(start + Duration::from_millis(200));
         lay(&mut tree, root);
         assert_eq!(xs(&tree, &kids), [0.0, 100.0, 200.0]);
+    }
+
+    /// A 100 by 50 box with no parent.
+    fn boxed_alone(tree: &mut Tree) -> NodeId {
+        let style = Style {
+            size: Size {
+                width: length(100.0),
+                height: length(50.0),
+            },
+            ..Default::default()
+        };
+        tree.insert(NodeKind::Rect, style, paint())
+    }
+
+    /// Whether `id` is flipped now.
+    fn flipped(tree: &Tree, id: NodeId) -> bool {
+        tree.get(id).unwrap().paint.mirrored
+    }
+
+    #[test]
+    fn mirror_in_rtl_flips_a_node_only_when_it_is_on_and_the_direction_is_rtl() {
+        for (direction, mirror, expect) in [
+            (LTR, false, false),
+            (LTR, true, false),
+            (RTL, false, false),
+            (RTL, true, true),
+        ] {
+            let mut tree = Tree::new();
+            let node = boxed_alone(&mut tree);
+            tree.set_direction(node, Some(direction));
+            tree.set_mirror_in_rtl(node, mirror);
+            assert_eq!(
+                flipped(&tree, node),
+                expect,
+                "{direction:?} mirror {mirror}"
+            );
+            let paint = &tree.get(node).unwrap().paint;
+            assert_eq!(paint.mirror_in_rtl, mirror, "the setting reads back as set");
+            let at = |x, y| paint.local_transform(100.0, 50.0) * peniko::kurbo::Point::new(x, y);
+            if expect {
+                assert_eq!(at(0.0, 0.0), peniko::kurbo::Point::new(100.0, 0.0));
+                assert_eq!(at(100.0, 50.0), peniko::kurbo::Point::new(0.0, 50.0));
+                assert_eq!(at(50.0, 25.0), peniko::kurbo::Point::new(50.0, 25.0));
+            } else {
+                assert_eq!(
+                    paint.local_transform(100.0, 50.0),
+                    peniko::kurbo::Affine::IDENTITY,
+                    "the default is the identity, as before"
+                );
+            }
+        }
+    }
+
+    /// A node that is not mirrored has the transform it had before the property existed.
+    #[test]
+    fn a_node_that_never_mirrors_keeps_its_transform_in_both_directions() {
+        let mut tree = Tree::new();
+        let node = boxed_alone(&mut tree);
+        let paint = &mut tree.get_mut(node).unwrap().paint;
+        paint.node_transform.scale.current = 2.0;
+        paint.node_transform.translate_x.current = 7.0;
+        let before = paint.local_transform(100.0, 50.0);
+        tree.set_direction(node, Some(RTL));
+        assert_eq!(
+            tree.get(node).unwrap().paint.local_transform(100.0, 50.0),
+            before
+        );
+    }
+
+    #[test]
+    fn mirror_in_rtl_follows_the_inherited_direction_and_its_changes() {
+        let mut tree = Tree::new();
+        let outer = row(&mut tree, 400.0);
+        let inner = boxed(&mut tree, outer);
+        tree.set_mirror_in_rtl(inner, true);
+        assert!(!flipped(&tree, inner), "ltr");
+
+        tree.set_direction(outer, Some(RTL));
+        assert!(flipped(&tree, inner), "inherited rtl");
+        assert!(!flipped(&tree, outer), "the parent never asked");
+
+        tree.set_direction(inner, Some(LTR));
+        assert!(!flipped(&tree, inner), "its own ltr wins");
+        tree.set_direction(inner, None);
+        assert!(flipped(&tree, inner), "inheriting again");
+
+        tree.set_mirror_in_rtl(inner, false);
+        assert!(!flipped(&tree, inner));
+        tree.set_mirror_in_rtl(inner, true);
+        assert!(flipped(&tree, inner));
+
+        // Moved under a left-to-right parent, then back.
+        let other = row(&mut tree, 400.0);
+        tree.add_child(other, inner);
+        assert!(!flipped(&tree, inner), "attached under ltr");
+        tree.add_child(outer, inner);
+        assert!(flipped(&tree, inner), "attached under rtl");
+    }
+
+    #[test]
+    fn a_node_created_mirrored_flips_once_it_is_attached_under_rtl() {
+        let mut tree = Tree::new();
+        let (root, kids) = row_of_three(&mut tree);
+        tree.set_direction(root, Some(RTL));
+        let late = boxed_alone(&mut tree);
+        tree.set_mirror_in_rtl(late, true);
+        assert!(!flipped(&tree, late), "detached nodes are ltr");
+        tree.add_child(root, late);
+        assert!(flipped(&tree, late));
+        assert!(kids.iter().all(|&kid| !flipped(&tree, kid)));
+    }
+
+    #[test]
+    fn mirroring_lays_nothing_out_again() {
+        let mut tree = Tree::new();
+        let (root, kids) = row_of_three(&mut tree);
+        tree.set_direction(root, Some(RTL));
+        lay(&mut tree, root);
+        let before = xs(&tree, &kids);
+        tree.set_mirror_in_rtl(root, true);
+        lay(&mut tree, root);
+        assert_eq!(xs(&tree, &kids), before, "boxes stay where layout put them");
+        assert_eq!(before, [300.0, 200.0, 100.0]);
+    }
+
+    #[test]
+    fn a_mirrored_group_is_hit_and_positioned_where_it_is_drawn() {
+        let mut tree = Tree::new();
+        let (root, kids) = row_of_three(&mut tree);
+        tree.set_direction(root, Some(RTL));
+        lay(&mut tree, root);
+        let point = |x| peniko::kurbo::Point::new(x, 25.0);
+        // Unmirrored: the first child is the rightmost box, x 300..400.
+        assert_eq!(tree.hit_test(root, point(350.0)), Some(kids[0]));
+        assert_eq!(
+            tree.hit_test(root, point(50.0)),
+            Some(root),
+            "nothing at the left"
+        );
+        assert_eq!(tree.absolute_position(kids[0]), (300.0, 0.0));
+
+        tree.set_mirror_in_rtl(root, true);
+        // The whole row flipped about its center: the first child is drawn at x 0..100.
+        assert_eq!(tree.hit_test(root, point(50.0)), Some(kids[0]));
+        assert_eq!(
+            tree.hit_test(root, point(350.0)),
+            Some(root),
+            "nothing at the right now"
+        );
+        assert_eq!(tree.hit_test(root, point(150.0)), Some(kids[1]));
+        assert_eq!(tree.hit_test(root, point(250.0)), Some(kids[2]));
+        let (hit, local) = tree.hit_test_local(root, point(50.0)).unwrap();
+        assert_eq!(hit, kids[0]);
+        assert_eq!(
+            local,
+            peniko::kurbo::Point::new(50.0, 25.0),
+            "its own frame is flipped too"
+        );
+        // Where a node is drawn: its left edge, whichever side of the flip its origin went to.
+        assert_eq!(tree.absolute_position(root), (0.0, 0.0));
+        assert_eq!(tree.absolute_position(kids[0]), (0.0, 0.0));
+        assert_eq!(tree.absolute_position(kids[2]), (200.0, 0.0));
+
+        // Mirroring a child as well flips it back: the second mirror cancels the first.
+        tree.set_mirror_in_rtl(kids[0], true);
+        assert_eq!(tree.absolute_position(kids[0]), (0.0, 0.0));
+        assert_eq!(tree.hit_test(root, point(50.0)), Some(kids[0]));
     }
 }

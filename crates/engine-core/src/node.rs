@@ -2463,6 +2463,14 @@ pub struct PaintProperties {
     /// 0.6.11 (UXREQ-008): the ring drawn outside the box (`outline_*`, `focus_outline_*`).
     /// Boxed: most nodes have none, and `None` is the same as every width `0`.
     pub outline: Option<Box<crate::Outlines>>,
+    /// `mirror_in_rtl`: paint the node and its whole subtree flipped left to right about the
+    /// node's own center when the node is laid out right to left. Set with
+    /// `Tree::set_mirror_in_rtl`, which also resolves `mirrored`.
+    pub mirror_in_rtl: bool,
+    /// Whether `local_transform` flips the node now: `mirror_in_rtl` and a resolved `direction`
+    /// of right to left. Written by the tree (`Tree::set_mirror_in_rtl` and whenever the node's
+    /// resolved direction changes); never set it by hand.
+    pub mirrored: bool,
 }
 
 /// How a node mixes with what is behind it (CSS `mix-blend-mode`).
@@ -2547,6 +2555,8 @@ impl PaintProperties {
             scheme_fill: false,
             state_layer: None,
             outline: None,
+            mirror_in_rtl: false,
+            mirrored: false,
         }
     }
 
@@ -2561,8 +2571,18 @@ impl PaintProperties {
     /// catch it if a naive walk ever stopped meeting the 16.6ms budget.
     /// M96: this node's whole transform relative to its layout position,
     /// for a `width` x `height` box -- what paint and hit-testing apply.
+    ///
+    /// A `mirrored` node (`mirror_in_rtl` under a right-to-left direction) is flipped left to
+    /// right about the vertical line through the center of its box, before every other part
+    /// applies, so the node and its subtree are drawn, hit and mapped to window coordinates
+    /// mirrored while layout keeps their boxes where they are.
     pub fn local_transform(&self, width: f64, height: f64) -> peniko::kurbo::Affine {
-        self.transform.current * self.node_transform.to_affine(width, height)
+        let placed = self.transform.current * self.node_transform.to_affine(width, height);
+        if self.mirrored {
+            placed * peniko::kurbo::Affine::new([-1.0, 0.0, 0.0, 1.0, width, 0.0])
+        } else {
+            placed
+        }
     }
 
     pub fn tick(&mut self, now: Instant, completed: &mut Vec<crate::CompletionHandle>) -> bool {

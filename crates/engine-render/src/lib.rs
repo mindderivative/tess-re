@@ -511,7 +511,9 @@ pub(crate) fn composed_transform(
 /// and rounding them would step them by whole pixels as the scale animates.
 fn snapped_offset(parent: Affine, position: (f64, f64), grid: f64) -> Affine {
     let [a, b, c, d, e, f] = parent.as_coeffs();
-    if b != 0.0 || c != 0.0 || (a - grid).abs() > 1e-9 || (d - grid).abs() > 1e-9 {
+    // `a` is `-grid` under a mirrored ancestor (`mirror_in_rtl`): the offset is on the device
+    // grid there too, and `position.0 * a` below carries the sign.
+    if b != 0.0 || c != 0.0 || (a.abs() - grid).abs() > 1e-9 || (d - grid).abs() > 1e-9 {
         return parent * Affine::translate(position);
     }
     Affine::new([
@@ -2527,6 +2529,24 @@ impl FrameRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_layout_offset_snaps_to_the_device_grid_under_a_mirrored_parent_too() {
+        let grid = 1.5;
+        let at = |parent: Affine| snapped_offset(parent, (3.0, 3.0), grid).as_coeffs();
+        // Plain scale: 3 logical px is 4.5 device px, rounded to 5 (half away from zero).
+        let plain = at(Affine::new([grid, 0.0, 0.0, grid, 10.0, 20.0]));
+        assert_eq!(plain, [grid, 0.0, 0.0, grid, 15.0, 25.0]);
+        // Mirrored about a box 40 wide (60 device px): x runs the other way, and the offset is
+        // 4.5 device px to the left, rounded to -5, so the edge still lands on a whole pixel.
+        let flipped = at(Affine::new([-grid, 0.0, 0.0, grid, 70.0, 20.0]));
+        assert_eq!(flipped, [-grid, 0.0, 0.0, grid, 65.0, 25.0]);
+        // A parent scaled by anything else (a paint scale) stays exact.
+        let scaled = at(Affine::new([2.0, 0.0, 0.0, 2.0, 0.0, 0.0]));
+        assert_eq!(scaled, [2.0, 0.0, 0.0, 2.0, 6.0, 6.0]);
+        let flipped_scaled = at(Affine::new([-2.0, 0.0, 0.0, 2.0, 0.0, 0.0]));
+        assert_eq!(flipped_scaled, [-2.0, 0.0, 0.0, 2.0, -6.0, 6.0]);
+    }
 
     /// Headless correctness check, not just "did it panic": render the
     /// one-rect scene to an offscreen texture, read the pixels back, and

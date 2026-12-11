@@ -378,6 +378,7 @@ A handle to one node in a window's tree: properties, animation, events, structur
 | `visible` | `bool` | `False` hides the node and its subtree. |
 | `z_index` | `int` | Paint and hit order among siblings. |
 | `clip_children` | `bool` | Clips children to the rounded box. |
+| `mirror_in_rtl` | `bool` | New: paint the node and its subtree flipped left to right about its center while its `resolved_direction` is `"rtl"` (a back arrow, a chevron, an icon). Layout is unchanged; text flips too. |
 | `cursor` | cursor name or `None` | Pointer shape over the node. |
 | `hit_testable` | `bool` or `None` | Whether the node can be a pointer target. `None` (default) is every kind, a `text` label included (0.6.11); `False` makes it transparent to the pointer. |
 | `hit_shape` | `"box"`, `"painted"` (path only) | Whether a path is hit by its box or by what it paints. |

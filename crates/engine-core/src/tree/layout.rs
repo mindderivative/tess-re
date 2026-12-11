@@ -895,7 +895,16 @@ impl Tree {
     /// same concern it would be for `draw_own`/`hit_test_at`'s own
     /// per-frame walks.
     pub fn absolute_position(&self, id: NodeId) -> (f64, f64) {
-        let p = self.composed_transform(id) * Point::ORIGIN;
+        let composed = self.composed_transform(id);
+        // A box drawn mirrored (`mirror_in_rtl`, on it or an ancestor) has its left edge at the
+        // image of its local right edge; report where it is drawn, not where its local origin
+        // went. Only a flip has a negative determinant, so every other transform is unchanged.
+        let local_x = if composed.determinant() < 0.0 {
+            f64::from(self.layout(id).size.width)
+        } else {
+            0.0
+        };
+        let p = composed * Point::new(local_x, 0.0);
         (p.x, p.y)
     }
 

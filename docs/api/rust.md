@@ -757,6 +757,8 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `backdrop_blur` | `Animated<f64>` | Frosted glass — a Gaussian blur, standard deviation in the node's own pixels, of everything painted behind the node, shown inside its box. |
 | `state_layer` | `Option<Box<StateLayer>>` | The hover, pressed and focus overlays the engine draws and fades over the node's fill and border, under its children (`hover_layer`… |
 | `outline` | `Option<Box<Outlines>>` | The ring drawn outside the box (`outline_*`, `focus_outline_*`). |
+| `mirror_in_rtl` | `bool` | `mirror_in_rtl`: paint the node and its whole subtree flipped left to right about the node's own center when the node is laid out right to left. |
+| `mirrored` | `bool` | Whether `local_transform` flips the node now: `mirror_in_rtl` and a resolved `direction` of right to left. |
 
 | Method | Description |
 | --- | --- |
@@ -1927,6 +1929,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn set_layout_style(&mut self, id: NodeId, style: Style)` | Updates a node's layout style and keeps the layout engine in sync. |
 | `fn set_logical_edges(&mut self, id: NodeId, edges: LogicalEdges)` | Replaces `id`'s logical (`start`/`end`) padding, margin and inset, and lays the node out again with them. |
 | `fn set_margin_drag_allowed(&mut self, allowed: bool)` |  |
+| `fn set_mirror_in_rtl(&mut self, id: NodeId, mirror: bool)` | Turns `mirror_in_rtl` on or off for `id`: the node and its subtree paint flipped left to right about the node's center while its resolved direction… |
 | `fn set_os_reduced_motion(&mut self, reduced: bool)` | What the OS asks for (the window reads it at creation and on each change, `InputEvent::ReducedMotionChanged`). |
 | `fn set_outline_when_inactive(&mut self, shown: bool)` | `Window.outline_when_inactive` (`false` hides a focused node's focus outline while the window has no focus, the UX specification's "Window loses… |
 | `fn set_pointer_capture(&mut self, node: Option<NodeId>)` | Routes all later pointer events to a node until capture is cleared. |

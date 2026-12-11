@@ -418,6 +418,13 @@ class Node:
         right and left in `"rtl"`; a later physical write (`padding_left`, ...) to
         a side takes it back. `get("resolved_direction")` reads what applies.
 
+        (New) `mirror_in_rtl` (`bool`, default `False`) paints the node and its whole
+        subtree flipped left to right about the node's own center while its
+        resolved direction is `"rtl"`: for a back arrow, a chevron or an icon that
+        points the way the text runs. Layout does not change; paint, pointer hits
+        and `layout_x` follow the flip, and the glyphs of text inside flip too, so
+        use it on icons, images and shapes, not on text. Two nested mirrors cancel.
+
         (0.6.11) State layers, on every node: `hover_layer`, `pressed_layer`
         and `focus_layer` (default `None`: nothing drawn; or a color whose
         alpha is the layer's opacity, e.g. `(29, 27, 32, 20)` for 8 %) are

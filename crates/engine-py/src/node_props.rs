@@ -30,7 +30,7 @@ use crate::node_layout::{
 
 /// Every property `set` accepts besides the layout ones
 /// (`node_layout::LAYOUT_PROPS`), in the order its error lists them.
-const SETTABLE: [&str; 95] = [
+const SETTABLE: [&str; 96] = [
     // 0.5.7 (#179): placed against another node.
     "anchor",
     "placement",
@@ -38,6 +38,8 @@ const SETTABLE: [&str; 95] = [
     "visible",
     // The layout direction, inherited down the tree.
     "direction",
+    // Paint the node flipped left to right under a right-to-left direction.
+    "mirror_in_rtl",
     // 0.6.13: whether a container that chooses its children can choose this one.
     "item_selectable",
     "z_index",
@@ -285,6 +287,8 @@ pub(crate) enum Change {
     LogicalEdge(LogicalEdit),
     /// `direction`: `None` inherits the parent's.
     Direction(Option<Direction>),
+    /// `mirror_in_rtl`.
+    MirrorInRtl(bool),
     /// 0.5.7 (#176, #177, #178): a `width` or `height`, and which kind of
     /// size it is. Any other value clears the last.
     Size {
@@ -1364,6 +1368,7 @@ fn parse(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Change> {
             })
         }
         "hit_testable" => Change::HitTestable(optional_bool(value, name)?),
+        "mirror_in_rtl" => Change::MirrorInRtl(boolean(value, name)?),
         // `None` inherits the parent's direction; the root's is left to right.
         "direction" => {
             let wanted: Option<String> = optional(value, name, "\"ltr\", \"rtl\", or None")?;
@@ -2272,6 +2277,12 @@ impl Node {
                     .into_pyobject(py)?
                     .into_any()
                     .unbind(),
+                "mirror_in_rtl" => any(node
+                    .paint
+                    .mirror_in_rtl
+                    .into_pyobject(py)?
+                    .to_owned()
+                    .into_any()),
                 "resolved_direction" => node
                     .resolved_direction
                     .name()
@@ -2948,6 +2959,7 @@ impl Node {
         let mut callbacks = Vec::new();
         let mut logical: Option<LogicalEdges> = None;
         let mut direction: Option<Option<Direction>> = None;
+        let mut mirror: Option<bool> = None;
         let mut direction_now = node.resolved_direction;
         for change in changes {
             let access = &mut node.access;
@@ -3013,6 +3025,7 @@ impl Node {
                 Change::LogicalEdge(edit) => edit(logical.get_or_insert_with(|| {
                     node.logical_edges.as_deref().cloned().unwrap_or_default()
                 })),
+                Change::MirrorInRtl(on) => mirror = Some(on),
                 Change::Direction(wanted) => {
                     direction_now = wanted.unwrap_or(inherited_direction);
                     direction = Some(wanted);
@@ -3339,6 +3352,9 @@ impl Node {
         }
         if let Some(direction) = direction {
             tree.set_direction(self.id, direction);
+        }
+        if let Some(mirror) = mirror {
+            tree.set_mirror_in_rtl(self.id, mirror);
         }
         // 0.5.7 (#176, #177): a side that fits the text depends on the text,
         // its font and its wrapping, so a change to any of them lays it out again.
