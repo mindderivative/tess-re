@@ -613,7 +613,9 @@ impl Tree {
                             };
                             let mut moved = false;
                             for &axis in axes {
-                                let along = axis.pick(wheel);
+                                // The wheel is visual: a right-to-left view's horizontal
+                                // offset runs the other way (`physical_sign`).
+                                let along = axis.pick(wheel) * self.physical_sign(id, axis);
                                 if self.can_scroll_axis(id, axis, along) {
                                     self.scroll_input(id, axis, along, now);
                                     moved = true;

@@ -2644,6 +2644,9 @@ fn scroll_fingerprint(h: &mut impl Hasher, state: &ScrollViewState, with_offset:
 /// is, and a drag in progress. (The timings and the scroll feel paint nothing.)
 fn bar_fingerprint(h: &mut impl Hasher, scroller: &dyn Scroller) {
     let bar = scroller.bar();
+    // A right-to-left scroll view draws its horizontal thumb and content mirrored, with no
+    // offset to say so.
+    bar.direction.is_rtl().hash(h);
     bar.drag_anchor
         .map(|(a, b)| (a.to_bits(), b.to_bits()))
         .hash(h);

@@ -76,7 +76,8 @@ impl Tree {
                     let mut started = false;
                     let mut too_slow = false;
                     for &axis in state.axes() {
-                        let along = -axis.pick((velocity.x, velocity.y));
+                        let along =
+                            -axis.pick((velocity.x, velocity.y)) * self.physical_sign(id, axis);
                         if along == 0.0 || !self.can_scroll_axis(id, axis, along) {
                             continue;
                         }
@@ -294,7 +295,7 @@ impl Tree {
     /// lines up the item nearest its current one -- each item (a child of the
     /// scroll content) by its own `snap_align`, or the view's. `None` if there
     /// is nothing to snap to or it is already there.
-    fn snap_target(&self, view: NodeId) -> Option<f64> {
+    pub(super) fn snap_target(&self, view: NodeId) -> Option<f64> {
         let node = self.nodes.get(view)?;
         let NodeKind::ScrollView(state) = &node.kind else {
             return None;
@@ -308,7 +309,14 @@ impl Tree {
             viewport_size.height
         });
         let max = self.max_scroll(view)?;
-        let offset = state.scroll.current;
+        // Scrolled right to left, the offset counts from the right edge: the snap works on the
+        // physical (left-origin) offset, and `Start` is the right edge of an item.
+        let rtl = state.horizontal && self.physical_sign(view, ScrollAxis::Horizontal) < 0.0;
+        let offset = if rtl {
+            max - state.scroll.current.clamp(0.0, max)
+        } else {
+            state.scroll.current
+        };
         let mut best: Option<f64> = None;
         for &item in &self.nodes.get(content)?.children {
             let Some(item_node) = self.nodes.get(item) else {
@@ -324,8 +332,10 @@ impl Tree {
                 (f64::from(layout.location.y), f64::from(layout.size.height))
             };
             let target = match item_node.snap_align.unwrap_or(align) {
+                crate::SnapAlign::Start if rtl => start + size - viewport,
                 crate::SnapAlign::Start => start,
                 crate::SnapAlign::Center => start + size / 2.0 - viewport / 2.0,
+                crate::SnapAlign::End if rtl => start,
                 crate::SnapAlign::End => start + size - viewport,
             }
             .clamp(0.0, max);
@@ -334,6 +344,7 @@ impl Tree {
             }
         }
         best.filter(|target| (target - offset).abs() > 0.5)
+            .map(|target| if rtl { max - target } else { target })
     }
 
     /// 0.5.6 (#166): settles the scroll views the user has stopped scrolling.
@@ -438,7 +449,50 @@ impl Tree {
     ) -> Option<[Option<Thumb>; 2]> {
         let (size, content) = self.scroller_boxes(view)?;
         let scroller = self.nodes[view].kind.scroller()?;
+        // The thumbs sit where the content is drawn: the horizontal offset of a right-to-left
+        // scroll view counts from the right edge, so its thumb is mirrored.
+        let offsets = self.physical_offsets(view, offsets);
         Some(scroller.thumbs(size, content, offsets))
+    }
+
+    /// Scroll offsets count from the START edge, which is the right edge of a scroll view that
+    /// resolves right to left (`direction`): `scroll_x` 0 shows the content's right end and
+    /// growing it reveals what is further left. `-1.0` for the horizontal axis of such a view,
+    /// where a visual (physical) move to the right is toward the start; `1.0` for everything
+    /// else (left-to-right views, vertical axes, lists, text inputs). Wheel, touch, arrow
+    /// keys, edge scrolling and the scrollbar's own pointer moves all speak physical
+    /// directions and multiply by this; offsets, `scroll_into_view`, Home, End and the
+    /// range `0..=max_scroll` are logical and do not.
+    pub(super) fn physical_sign(&self, id: NodeId, axis: ScrollAxis) -> f64 {
+        let Some(node) = self.nodes.get(id) else {
+            return 1.0;
+        };
+        match &node.kind {
+            NodeKind::ScrollView(state)
+                if axis == ScrollAxis::Horizontal
+                    && node.resolved_direction.is_rtl()
+                    && state.axes().contains(&ScrollAxis::Horizontal) =>
+            {
+                -1.0
+            }
+            _ => 1.0,
+        }
+    }
+
+    /// The one place a scroll offset becomes a position: `offsets` (`(x, y)`, from the start
+    /// edge) of scroller `view` as the distance its content is drawn from the LEFT edge. The
+    /// same numbers for a left-to-right view; the horizontal one counted from the far end,
+    /// `max_scroll - x`, for a right-to-left scroll view that scrolls horizontally. Child
+    /// translation (`scroll_shift`, so paint, clipping, hit testing, window coordinates,
+    /// focus and accessibility), the thumbs and sticky nodes all read it.
+    pub(super) fn physical_offsets(&self, view: NodeId, offsets: (f64, f64)) -> (f64, f64) {
+        if self.physical_sign(view, ScrollAxis::Horizontal) > 0.0 {
+            return offsets;
+        }
+        let max = self
+            .max_scroll_axis(view, ScrollAxis::Horizontal)
+            .unwrap_or(0.0);
+        (max - offsets.0.clamp(0.0, max), offsets.1)
     }
 
     /// `point` (window coordinates) in `view`'s own.
@@ -488,7 +542,11 @@ impl Tree {
         for thumb in thumbs.iter().flatten() {
             if let Some(end) = thumb.arrow_at(local) {
                 let dir = if end == 0 { -1.0 } else { 1.0 };
-                self.scroll_axis_by(view, thumb.axis, dir * m.arrow_step);
+                self.scroll_axis_by(
+                    view,
+                    thumb.axis,
+                    dir * self.physical_sign(view, thumb.axis) * m.arrow_step,
+                );
                 self.page_repeat = Some(PageRepeat {
                     view,
                     axis: thumb.axis,
@@ -516,6 +574,12 @@ impl Tree {
             } else {
                 0.0
             };
+            // The thumb's place along the lane is physical; the offset counts from the start.
+            let progress = if self.physical_sign(view, axis) < 0.0 {
+                1.0 - progress
+            } else {
+                progress
+            };
             let target = progress * thumb.max_scroll;
             let coord = axis.pick((point.x, point.y));
             if let Some(scroller) = self.nodes.get_mut(view).and_then(|n| n.kind.scroller_mut()) {
@@ -538,7 +602,8 @@ impl Tree {
         } else {
             1.0
         };
-        self.scroll_axis_by(view, axis, dir * axis.pick(size) * m.page_fraction);
+        let page = dir * self.physical_sign(view, axis) * axis.pick(size) * m.page_fraction;
+        self.scroll_axis_by(view, axis, page);
         self.page_repeat = Some(PageRepeat {
             view,
             axis,
@@ -590,7 +655,8 @@ impl Tree {
                     break;
                 }
             }
-            if !self.can_scroll_axis(repeat.view, repeat.axis, repeat.dir) {
+            let sign = self.physical_sign(repeat.view, repeat.axis);
+            if !self.can_scroll_axis(repeat.view, repeat.axis, repeat.dir * sign) {
                 break;
             }
             let step = if repeat.line {
@@ -598,7 +664,7 @@ impl Tree {
             } else {
                 repeat.axis.pick(size) * m.page_fraction
             };
-            self.scroll_axis_by(repeat.view, repeat.axis, repeat.dir * step);
+            self.scroll_axis_by(repeat.view, repeat.axis, repeat.dir * sign * step);
             repeat.next += millis(m.page_repeat_ms);
         }
         self.page_repeat = None;
@@ -682,7 +748,7 @@ impl Tree {
             } else {
                 1.0
             };
-            let delta = dir * (lo + (hi - lo) * t) * dt * 60.0;
+            let delta = dir * self.physical_sign(view, axis) * (lo + (hi - lo) * t) * dt * 60.0;
             if self.can_scroll_axis(view, axis, delta) {
                 self.scroll_axis_by(view, axis, delta);
                 moved = true;
@@ -783,6 +849,7 @@ impl Tree {
         let Some(thumbs) = self.scroll_thumbs(view) else {
             return;
         };
+        let rtl_x = self.physical_sign(view, ScrollAxis::Horizontal) < 0.0;
         let Some(scroller) = self.nodes.get_mut(view).and_then(|n| n.kind.scroller_mut()) else {
             return;
         };
@@ -798,8 +865,14 @@ impl Tree {
             return;
         }
         let moved = axis.pick((point.x, point.y)) - anchor_coord;
-        let target =
-            (anchor_scroll + moved * (thumb.max_scroll / travel)).clamp(0.0, thumb.max_scroll);
+        // Dragging a right-to-left view's horizontal thumb to the right goes toward the start.
+        let sign = if rtl_x && axis == ScrollAxis::Horizontal {
+            -1.0
+        } else {
+            1.0
+        };
+        let target = (anchor_scroll + sign * moved * (thumb.max_scroll / travel))
+            .clamp(0.0, thumb.max_scroll);
         // A direct write, not `animate_to`: driven by the pointer, never eased.
         let offset = scroller.offset_anim(axis);
         offset.stop();
@@ -1095,6 +1168,9 @@ impl Tree {
             Key::ArrowDown | Key::PageDown | Key::ArrowRight | Key::End => 1.0,
             _ => return None,
         };
+        // Left and Right are visual: in a right-to-left scroll view Right still shows what is on
+        // the right, which is toward the start. Home, End and Page Up/Down are logical.
+        let visual = matches!(key, Key::ArrowLeft | Key::ArrowRight);
         self.ancestors(from).find(|&id| {
             // A terminal's keys are the shell's, and a text input's the caret's, whatever their
             // bars show.
@@ -1103,7 +1179,14 @@ impl Tree {
                     .kind
                     .scroller()
                     .and_then(|s| Self::key_axis(s, key, self.held.shift))
-                    .is_some_and(|axis| self.can_scroll_axis(id, axis, toward))
+                    .is_some_and(|axis| {
+                        let sign = if visual {
+                            self.physical_sign(id, axis)
+                        } else {
+                            1.0
+                        };
+                        self.can_scroll_axis(id, axis, toward * sign)
+                    })
         })
     }
 
@@ -1117,6 +1200,7 @@ impl Tree {
         let Some((size, content)) = self.scroller_boxes(view) else {
             return false;
         };
+        let rtl_x = self.physical_sign(view, ScrollAxis::Horizontal) < 0.0;
         let (reduced, now, shift) = (self.reduced_motion(), self.clock, self.held.shift);
         let Some(scroller) = self.nodes.get_mut(view).and_then(|n| n.kind.scroller_mut()) else {
             return false;
@@ -1136,8 +1220,12 @@ impl Tree {
             *offset.target()
         };
         let to = match key {
-            Key::ArrowUp | Key::ArrowLeft => from - m.key_line,
-            Key::ArrowDown | Key::ArrowRight => from + m.key_line,
+            Key::ArrowUp => from - m.key_line,
+            Key::ArrowLeft if rtl_x => from + m.key_line,
+            Key::ArrowLeft => from - m.key_line,
+            Key::ArrowDown => from + m.key_line,
+            Key::ArrowRight if rtl_x => from - m.key_line,
+            Key::ArrowRight => from + m.key_line,
             Key::PageUp => from - viewport * m.page_fraction,
             Key::PageDown => from + viewport * m.page_fraction,
             Key::Home => 0.0,
@@ -1232,16 +1320,17 @@ impl Tree {
                     continue;
                 };
                 let max_scroll = (content - viewport).max(0.0);
+                let sign = self.physical_sign(view, axis);
                 let NodeKind::ScrollView(state) = &mut self.nodes[view].kind else {
                     continue;
                 };
                 let offset = state.animated(axis);
                 let before = offset.current;
-                let after = (before + delta).clamp(0.0, max_scroll);
+                let after = (before + sign * delta).clamp(0.0, max_scroll);
                 offset.current = after;
                 // The node moves with the content, which the next view out
                 // sees.
-                let shift = after - before;
+                let shift = sign * (after - before);
                 if shift != 0.0 {
                     moved = true;
                     match axis {

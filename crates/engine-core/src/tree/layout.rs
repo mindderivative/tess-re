@@ -923,7 +923,9 @@ impl Tree {
         };
         let (mut dx, mut dy) = match self.nodes.get(parent).map(|n| &n.kind) {
             Some(NodeKind::ScrollView(state)) => {
-                let (x, y) = state.offsets();
+                // Where the content is drawn from the left edge: the offsets themselves, except
+                // a right-to-left scroll view's horizontal one, which counts from the right.
+                let (x, y) = self.physical_offsets(parent, state.offsets());
                 (-x, -y)
             }
             Some(NodeKind::VirtualList(state)) => (0.0, -state.scroll_offset.current),
@@ -960,7 +962,12 @@ impl Tree {
             };
             match &node.kind {
                 NodeKind::ScrollView(state) if at != id => {
-                    break (state.horizontal, state.scroll.current);
+                    let main = if state.horizontal {
+                        self.physical_offsets(at, state.offsets()).0
+                    } else {
+                        state.scroll.current
+                    };
+                    break (state.horizontal, main);
                 }
                 NodeKind::VirtualList(state) if at != id => {
                     break (false, state.scroll_offset.current);

@@ -172,6 +172,7 @@ mod tests {
     use crate::scrollbar::ScrollAxis;
     use crate::scrollbar_props::Edge;
     use peniko::Color;
+    use std::time::Duration;
     use taffy::prelude::{FlexDirection, LengthPercentage, LengthPercentageAuto};
 
     const RTL: Direction = Direction::RightToLeft;
@@ -771,5 +772,431 @@ mod tests {
         tree.set_mirror_in_rtl(kids[0], true);
         assert_eq!(tree.absolute_position(kids[0]), (0.0, 0.0));
         assert_eq!(tree.hit_test(root, point(50.0)), Some(kids[0]));
+    }
+
+    /// A scroll view `view_w` by 50 over a strip of four 100 by 50 boxes (400 wide, the
+    /// strip itself left to right whatever the view does), in `direction`. Laid out.
+    fn strip_view(
+        horizontal: bool,
+        direction: Option<Direction>,
+    ) -> (Tree, NodeId, NodeId, [NodeId; 4]) {
+        let mut tree = Tree::new();
+        let view_style = Style {
+            size: Size {
+                width: length(100.0),
+                height: length(50.0),
+            },
+            ..Default::default()
+        };
+        let view = tree.insert(
+            NodeKind::ScrollView(ScrollViewState::new(horizontal)),
+            view_style,
+            paint(),
+        );
+        let strip_style = Style {
+            display: taffy::Display::Flex,
+            flex_direction: FlexDirection::Row,
+            size: Size {
+                width: length(400.0),
+                height: length(50.0),
+            },
+            ..Default::default()
+        };
+        let strip = tree.insert(NodeKind::Container, strip_style, paint());
+        tree.add_child(view, strip);
+        tree.set_direction(strip, Some(LTR));
+        let boxes = [(); 4].map(|()| boxed(&mut tree, strip));
+        if direction.is_some() {
+            tree.set_direction(view, direction);
+        }
+        for _ in 0..2 {
+            lay_view(&mut tree, view);
+        }
+        (tree, view, strip, boxes)
+    }
+
+    fn lay_view(tree: &mut Tree, view: NodeId) {
+        tree.compute_layout(
+            view,
+            Size {
+                width: AvailableSpace::Definite(100.0),
+                height: AvailableSpace::Definite(50.0),
+            },
+        );
+    }
+
+    fn offset_x(tree: &Tree, view: NodeId) -> f64 {
+        let NodeKind::ScrollView(state) = &tree.get(view).unwrap().kind else {
+            panic!("a scroll view");
+        };
+        state.offsets().0
+    }
+
+    fn wheel_pixels(tree: &mut Tree, view: NodeId, x: f64) {
+        tree.dispatch(
+            view,
+            InputEvent::Scroll {
+                delta: ScrollDelta::Pixels(x, 0.0),
+                position: Point::new(50.0, 25.0),
+            },
+            std::time::Instant::now(),
+        );
+    }
+
+    #[test]
+    fn rtl_scroll_zero_is_the_right_edge_and_the_end_is_the_left_edge() {
+        let (mut tree, view, strip, boxes) = strip_view(true, Some(RTL));
+        // Offset 0: the strip's right end meets the view's right edge.
+        assert_eq!(offset_x(&tree, view), 0.0);
+        assert_eq!(tree.scroll_shift(strip), (-300.0, 0.0));
+        assert_eq!(tree.absolute_position(strip), (-300.0, 0.0));
+        assert_eq!(tree.absolute_position(boxes[3]).0, 0.0);
+        assert_eq!(tree.max_scroll(view), Some(300.0));
+        // Scrolling toward the end (a positive offset) reveals what is further left.
+        tree.scroll_axis_by(view, ScrollAxis::Horizontal, 120.0);
+        assert_eq!(offset_x(&tree, view), 120.0);
+        assert_eq!(tree.scroll_shift(strip), (-180.0, 0.0));
+        tree.scroll_axis_by(view, ScrollAxis::Horizontal, 1000.0);
+        assert_eq!(
+            offset_x(&tree, view),
+            300.0,
+            "clamped to the range, as ever"
+        );
+        assert_eq!(tree.scroll_shift(strip), (0.0, 0.0));
+        assert_eq!(tree.absolute_position(boxes[0]).0, 0.0);
+    }
+
+    #[test]
+    fn a_left_to_right_scroll_view_is_as_it_was() {
+        for direction in [None, Some(LTR)] {
+            let (mut tree, view, strip, _) = strip_view(true, direction);
+            assert_eq!(tree.scroll_shift(strip), (0.0, 0.0));
+            tree.scroll_axis_by(view, ScrollAxis::Horizontal, 120.0);
+            assert_eq!(tree.scroll_shift(strip), (-120.0, 0.0));
+        }
+    }
+
+    #[test]
+    fn a_vertical_rtl_scroll_view_does_not_move_sideways() {
+        let (mut tree, view, strip, _) = strip_view(false, Some(RTL));
+        tree.scroll_axis_by(view, ScrollAxis::Vertical, 10.0);
+        assert_eq!(tree.scroll_shift(strip).0, 0.0);
+        assert_eq!(tree.physical_sign(view, ScrollAxis::Horizontal), 1.0);
+    }
+
+    #[test]
+    fn hit_testing_follows_the_mirrored_offset() {
+        let (mut tree, view, _, boxes) = strip_view(true, Some(RTL));
+        let at = |x: f64| Point::new(x, 25.0);
+        assert_eq!(tree.hit_test(view, at(50.0)), Some(boxes[3]));
+        tree.scroll_axis_by(view, ScrollAxis::Horizontal, 300.0);
+        assert_eq!(tree.hit_test(view, at(50.0)), Some(boxes[0]));
+        tree.scroll_axis_by(view, ScrollAxis::Horizontal, -150.0);
+        assert_eq!(tree.hit_test(view, at(10.0)), Some(boxes[1]));
+        assert_eq!(tree.hit_test(view, at(90.0)), Some(boxes[2]));
+    }
+
+    #[test]
+    fn the_wheel_moves_the_content_the_way_it_looks_in_both_directions() {
+        // winit's negative x is the content moving left; one notch is as the view reads it.
+        for (direction, from, after) in [(Some(LTR), 150.0, 180.0), (Some(RTL), 150.0, 120.0)] {
+            let (mut tree, view, strip, _) = strip_view(true, direction);
+            tree.scroll_axis_by(view, ScrollAxis::Horizontal, from);
+            let before = tree.absolute_position(strip).0;
+            wheel_pixels(&mut tree, view, -30.0);
+            assert_eq!(offset_x(&tree, view), after, "{direction:?}");
+            assert_eq!(
+                tree.absolute_position(strip).0,
+                before - 30.0,
+                "{direction:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_flick_coasts_the_way_the_finger_goes() {
+        for (direction, from) in [(Some(LTR), 150.0), (Some(RTL), 150.0)] {
+            let (mut tree, view, strip, _) = strip_view(true, direction);
+            tree.scroll_axis_by(view, ScrollAxis::Horizontal, from);
+            let before = tree.absolute_position(strip).0;
+            // A finger moving left carries the content left.
+            let now = std::time::Instant::now();
+            assert!(tree.fling_scroll(strip, peniko::kurbo::Vec2::new(-2000.0, 0.0), now));
+            tree.tick_all(now + Duration::from_secs(5));
+            assert!(tree.absolute_position(strip).0 < before, "{direction:?}");
+        }
+    }
+
+    #[test]
+    fn arrows_are_visual_and_home_end_are_logical() {
+        let (mut tree, view, strip, _) = strip_view(true, Some(RTL));
+        // At the start (the right edge) the content cannot move left; Left reveals more.
+        assert_eq!(tree.scroll_view_for_key(strip, Key::ArrowRight), None);
+        assert_eq!(tree.scroll_view_for_key(strip, Key::ArrowLeft), Some(view));
+        assert!(tree.scroll_by_key(view, Key::ArrowLeft));
+        assert!(offset_x(&tree, view) > 0.0);
+        assert_eq!(tree.scroll_view_for_key(strip, Key::ArrowRight), Some(view));
+        let at = tree.absolute_position(strip).0;
+        assert!(tree.scroll_by_key(view, Key::ArrowRight));
+        assert!(
+            tree.absolute_position(strip).0 < at,
+            "Right moves the content left"
+        );
+        // Home is the start edge (the right), End the end (the left).
+        assert!(tree.scroll_by_key(view, Key::End));
+        assert_eq!(tree.absolute_position(strip).0, 0.0);
+        assert!(tree.scroll_by_key(view, Key::Home));
+        assert_eq!(tree.absolute_position(strip).0, -300.0);
+        // And a left-to-right view reads them the old way.
+        let (mut tree, view, strip, _) = strip_view(true, None);
+        assert_eq!(tree.scroll_view_for_key(strip, Key::ArrowLeft), None);
+        assert_eq!(tree.scroll_view_for_key(strip, Key::ArrowRight), Some(view));
+        assert!(tree.scroll_by_key(view, Key::ArrowRight));
+        assert!(tree.absolute_position(strip).0 < 0.0);
+    }
+
+    #[test]
+    fn scroll_into_view_finds_a_box_on_the_left_of_an_rtl_view() {
+        let (mut tree, view, _, boxes) = strip_view(true, Some(RTL));
+        assert!(tree.scroll_into_view(boxes[0]));
+        assert_eq!(offset_x(&tree, view), 300.0);
+        assert_eq!(tree.absolute_position(boxes[0]).0, 0.0);
+        assert!(!tree.scroll_into_view(boxes[0]), "already in view");
+        assert!(tree.scroll_into_view(boxes[3]));
+        assert_eq!(offset_x(&tree, view), 0.0);
+        assert_eq!(tree.absolute_position(boxes[3]).0, 0.0);
+        // A box half out of view moves by the least.
+        tree.scroll_axis_by(view, ScrollAxis::Horizontal, 50.0);
+        assert!(tree.scroll_into_view(boxes[3]));
+        assert_eq!(offset_x(&tree, view), 0.0);
+        assert!(tree.scroll_into_view(boxes[1]));
+        assert_eq!(tree.absolute_position(boxes[1]).0, 0.0);
+    }
+
+    #[test]
+    fn a_change_of_direction_keeps_the_offset_from_the_start() {
+        let (mut tree, view, strip, _) = strip_view(true, None);
+        tree.scroll_axis_by(view, ScrollAxis::Horizontal, 100.0);
+        assert_eq!(tree.scroll_shift(strip).0, -100.0);
+        tree.set_direction(view, Some(RTL));
+        lay_view(&mut tree, view);
+        // Still 100 from the start, which is now the right edge.
+        assert_eq!(offset_x(&tree, view), 100.0);
+        assert_eq!(tree.scroll_shift(strip).0, -200.0);
+        tree.set_direction(view, None);
+        lay_view(&mut tree, view);
+        assert_eq!(offset_x(&tree, view), 100.0);
+        assert_eq!(tree.scroll_shift(strip).0, -100.0);
+    }
+
+    #[test]
+    fn a_nested_direction_decides_per_scroll_view() {
+        let mut tree = Tree::new();
+        let root_style = Style {
+            display: taffy::Display::Flex,
+            flex_direction: FlexDirection::Column,
+            size: Size {
+                width: length(100.0),
+                height: length(100.0),
+            },
+            ..Default::default()
+        };
+        let root = tree.insert(NodeKind::Container, root_style, paint());
+        let mut strips = Vec::new();
+        for direction in [None, Some(LTR)] {
+            let view_style = Style {
+                size: Size {
+                    width: length(100.0),
+                    height: length(50.0),
+                },
+                ..Default::default()
+            };
+            let view = tree.insert(
+                NodeKind::ScrollView(ScrollViewState::new(true)),
+                view_style,
+                paint(),
+            );
+            let (w, h) = (400.0, 50.0);
+            let style = Style {
+                size: Size {
+                    width: length(w),
+                    height: length(h),
+                },
+                ..Default::default()
+            };
+            let strip = tree.insert(NodeKind::Rect, style, paint());
+            tree.add_child(view, strip);
+            tree.add_child(root, view);
+            tree.set_direction(view, direction);
+            strips.push(strip);
+        }
+        tree.set_direction(root, Some(RTL));
+        for _ in 0..2 {
+            tree.compute_layout(
+                root,
+                Size {
+                    width: AvailableSpace::Definite(100.0),
+                    height: AvailableSpace::Definite(100.0),
+                },
+            );
+        }
+        assert_eq!(tree.scroll_shift(strips[0]).0, -300.0, "inherits rtl");
+        assert_eq!(tree.scroll_shift(strips[1]).0, 0.0, "its own ltr");
+    }
+
+    /// A 100 by 100 `both` view over a 1000 by 100 content in `direction`: only the
+    /// horizontal bar shows.
+    fn bar_view(direction: Option<Direction>) -> (Tree, NodeId) {
+        let mut state = ScrollViewState::new(false);
+        state.set_orientation(crate::scrollbar::ScrollOrientation::Both);
+        let mut tree = Tree::new();
+        let view_style = Style {
+            size: Size {
+                width: length(100.0),
+                height: length(100.0),
+            },
+            ..Default::default()
+        };
+        let view = tree.insert(NodeKind::ScrollView(state), view_style, paint());
+        let content_style = Style {
+            size: Size {
+                width: length(1000.0),
+                height: length(100.0),
+            },
+            ..Default::default()
+        };
+        let content = tree.insert(NodeKind::Rect, content_style, paint());
+        tree.add_child(view, content);
+        tree.set_direction(view, direction);
+        for _ in 0..2 {
+            tree.compute_layout(
+                view,
+                Size {
+                    width: AvailableSpace::Definite(100.0),
+                    height: AvailableSpace::Definite(100.0),
+                },
+            );
+        }
+        (tree, view)
+    }
+
+    fn h_thumb(tree: &Tree, view: NodeId) -> crate::scrollbar::Thumb {
+        tree.scroll_thumbs(view).unwrap()[ScrollAxis::Horizontal.index()]
+            .expect("the horizontal bar shows")
+    }
+
+    #[test]
+    fn the_horizontal_thumb_is_at_the_right_at_zero_in_rtl_and_mirrors_the_ltr_one() {
+        let (mut rtl, rtl_view) = bar_view(Some(RTL));
+        let (mut ltr, ltr_view) = bar_view(None);
+        let at_zero = h_thumb(&rtl, rtl_view);
+        let ltr_at_zero = h_thumb(&ltr, ltr_view);
+        assert!(
+            (at_zero.thumb.x1 - at_zero.lane.x1).abs() < 1e-9,
+            "the end of the lane"
+        );
+        assert!(at_zero.thumb.x0 > 50.0, "at the right: {:?}", at_zero.thumb);
+        assert!(
+            ltr_at_zero.thumb.x0 < 50.0,
+            "at the left: {:?}",
+            ltr_at_zero.thumb
+        );
+        // Every offset: the rtl thumb is the ltr one at the mirrored offset.
+        for offset in [0.0, 100.0, 450.0, 900.0] {
+            rtl.scroll_axis_by(
+                rtl_view,
+                ScrollAxis::Horizontal,
+                offset - offset_x(&rtl, rtl_view),
+            );
+            ltr.scroll_axis_by(
+                ltr_view,
+                ScrollAxis::Horizontal,
+                (900.0 - offset) - offset_x(&ltr, ltr_view),
+            );
+            assert_eq!(
+                h_thumb(&rtl, rtl_view),
+                h_thumb(&ltr, ltr_view),
+                "at {offset}"
+            );
+        }
+    }
+
+    fn pointer(tree: &mut Tree, root: NodeId, event: fn(Point) -> InputEvent, x: f64, y: f64) {
+        tree.dispatch(root, event(Point::new(x, y)), std::time::Instant::now());
+    }
+
+    fn down(position: Point) -> InputEvent {
+        InputEvent::PointerPressed {
+            position,
+            button: PointerButton::Primary,
+        }
+    }
+
+    fn moved(position: Point) -> InputEvent {
+        InputEvent::PointerMoved { position }
+    }
+
+    fn up(position: Point) -> InputEvent {
+        InputEvent::PointerReleased {
+            position,
+            button: PointerButton::Primary,
+        }
+    }
+
+    #[test]
+    fn dragging_the_thumb_to_the_right_goes_toward_the_start_in_rtl() {
+        for (direction, grows) in [(None, true), (Some(RTL), false)] {
+            let (mut tree, view) = bar_view(direction);
+            tree.scroll_axis_by(view, ScrollAxis::Horizontal, 450.0);
+            let thumb = h_thumb(&tree, view);
+            let (x, y) = (
+                f64::midpoint(thumb.thumb.x0, thumb.thumb.x1),
+                f64::midpoint(thumb.thumb.y0, thumb.thumb.y1),
+            );
+            pointer(&mut tree, view, down, x, y);
+            pointer(&mut tree, view, moved, x + 5.0, y);
+            let offset = offset_x(&tree, view);
+            assert_eq!(offset > 450.0, grows, "{direction:?}: {offset}");
+            assert_ne!(offset, 450.0);
+            // The thumb itself followed the pointer to the right.
+            let after = h_thumb(&tree, view);
+            assert!(
+                (after.thumb.x0 - (thumb.thumb.x0 + 5.0)).abs() < 1e-6,
+                "{after:?}"
+            );
+            pointer(&mut tree, view, up, x + 5.0, y);
+        }
+    }
+
+    #[test]
+    fn a_press_on_the_lane_pages_toward_the_press_in_either_direction() {
+        for direction in [None, Some(RTL)] {
+            let (mut tree, view) = bar_view(direction);
+            tree.scroll_axis_by(view, ScrollAxis::Horizontal, 450.0);
+            let thumb = h_thumb(&tree, view);
+            let y = f64::midpoint(thumb.thumb.y0, thumb.thumb.y1);
+            // Left of the thumb: what is on the left of the view comes in.
+            let before = tree
+                .absolute_position(tree.get(view).unwrap().children[0])
+                .0;
+            pointer(&mut tree, view, down, thumb.thumb.x0 - 3.0, y);
+            pointer(&mut tree, view, up, thumb.thumb.x0 - 3.0, y);
+            let after = tree
+                .absolute_position(tree.get(view).unwrap().children[0])
+                .0;
+            assert!(after > before, "{direction:?}: {before} -> {after}");
+        }
+    }
+
+    #[test]
+    fn a_snap_in_rtl_settles_on_the_box_nearest_the_right_edge_first() {
+        let (mut tree, view, _, _) = strip_view(true, Some(RTL));
+        if let Some(NodeKind::ScrollView(state)) = tree.get_mut(view).map(|n| &mut n.kind) {
+            state.snap = Some(crate::node::SnapAlign::Start);
+        }
+        tree.scroll_axis_by(view, ScrollAxis::Horizontal, 90.0);
+        // The nearest box edge: offset 90 from the right is 10 short of the next box's right
+        // edge at 100.
+        assert_eq!(tree.snap_target(view), Some(100.0));
     }
 }

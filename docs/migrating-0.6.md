@@ -951,7 +951,7 @@ See [Right-to-left layout](guide/nodes-and-layout.md#right-to-left-layout) and t
 
 - `direction` (`"ltr"`, `"rtl"` or `None`, default `None`: inherit the parent's; the root is `"ltr"`) is inherited by every descendant that does not set its own. In `"rtl"` a horizontal flex row starts at the right and runs left, the cross axis of a vertical column and grid columns mirror, and the scrollbar side `"end"` is the left edge (`"start"` the right). Read `get("resolved_direction")` for what applies to a node.
 - `padding_start`, `padding_end`, `margin_start`, `margin_end`, `inset_start` and `inset_end` are the left and right sides in `"ltr"` and the right and left in `"rtl"`. The physical names (`left`, `right`, `padding_left`, ...) keep their meaning. Giving both for one side: the later `set` wins. Reading a physical or a logical name gives the value the layout uses.
-- Not part of this yet: text with no strong characters keeps its own base direction (`direction` does not force it), a horizontal scroll view starts at its left edge in both directions, and `text_align` does not read `direction`.
+- Not part of this yet: text with no strong characters keeps its own base direction (`direction` does not force it) and `text_align` does not read `direction`.
 
 ### Right-to-left text editing and accessibility
 
@@ -1010,5 +1010,9 @@ What an app should know:
 `engine_core::InputEvent` has four new variants, `DragEnter`, `DragOver`, `DragLeave` and `DragDrop`, carrying an `OfferRef` (a shared `DragOffer`) and the position in window pixels; an exhaustive `match` on `InputEvent` needs them. `DragOffer` gained `fill` (the payload put in hand at the drop), `settled_answer` (the answer, `None` while a `drag_over` is being handled) and `lists`. `engine-platform` has a `dnd_wayland` module (Linux): a thread on `winit`'s `wl_display` with a `wl_data_device` per seat; its events reach the loop as `PlatformEvent::Dnd`.
 
 New: `spans` and `style_spans` take `underline_style` (`"solid"`, `"wavy"`, `"dotted"`, `"dashed"`, `"double"`) and `underline_color` (RGBA). A style alone turns the underline on; `underline=False` in the same span wins. Without either key nothing changes.
+
+## New: right-to-left horizontal scrolling
+
+New: a horizontal scroll view (`"horizontal"` or `"both"`) whose `resolved_direction` is `"rtl"` starts at its right edge. `scroll_offset` and `scroll_offset_x` are still non-negative and now count from the start edge, so `0` is the right end of the content in `"rtl"` (and the left in `"ltr"`, as always) and the largest offset is the left end. The wheel, touch, arrow keys, edge auto-scroll, the scrollbar thumb and lane and `scroll_into_view` follow what is on screen; Home and End are the start and the end. Nothing changes for a left-to-right tree or a vertical view. See [Right-to-left layout](guide/nodes-and-layout.md#right-to-left-layout).
 
 New: `Window.dump_tree()` and `Window.pick(x, y)` give a tool the node tree and the node under a point as plain data, `Node.id` names a node, and `frame_stats()` has `last_damage` and `last_damage_kind`. They add to the API and change no existing behavior; see [Inspector Data](guide/inspector-data.md).

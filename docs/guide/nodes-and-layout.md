@@ -181,6 +181,26 @@ What follows the direction:
   gives what the layout uses.
 - **Scrollbars.** `scrollbar_side_v="end"` (the default) is the left edge in `"rtl"` and `"start"` the right; `"left"`
   and `"right"` stay where they say.
+- **Horizontal scrolling.** A scroll view that resolves to `"rtl"` and scrolls sideways (`"horizontal"` or
+  `"both"`) starts at its right edge, as `direction: rtl` does in CSS. `scroll_offset` (a `"horizontal"` view) and
+  `scroll_offset_x` (a `"both"` view) stay non-negative and count from the **start** edge, which is the right edge:
+  `0` shows the content's right end flush with the view's right edge, and growing it moves toward the end, which
+  reveals what is further left, up to the same `max` in both directions. The same code therefore works in either
+  direction, `scroll_offset=0` always means "at the start" and the `scroll` event's `x` is the same distance. A vertical
+  axis does not depend on the direction. What follows the visual side:
+  - The wheel, a trackpad or a finger drag, a fling, the arrow keys and edge auto-scroll move the content the way
+    the gesture looks: a wheel step that moves the content left in `"ltr"` moves it left in `"rtl"` too, so the
+    offset *falls* (Left and Right reveal what is on that side; `Shift`+wheel is a sideways wheel like any other).
+    Home, End and Page Up/Down are logical: Home is the start (the right), End the end (the left).
+  - The horizontal scrollbar thumb is at the right at offset `0` and grows leftward; dragging it right, a press on
+    the lane left of the thumb and the arrow buttons all follow the picture. `scrollbar_side_v` is as above.
+  - `scroll_into_view`, hit testing, `layout_x`, clipping use where the content is drawn. A sticky node (`position="sticky"`) still pins relative to the
+    LEFT edge of the scroll view in `"rtl"` too (sticky is physical-left only for now).
+    `scroll_snap` aligns `"start"` to an item's right edge in `"rtl"` and `"end"` to its left.
+  - Changing `direction` while scrolled keeps the offset from the start, so the content mirrors with the view.
+    Content narrower than the view stays where layout puts it (at the left); only an overflowing view is anchored
+    to the right.
+  - A `text_input` scrolls on its own: its caret-follow and scroll offset are the text's, unchanged.
 
 ### Mirroring an icon
 
