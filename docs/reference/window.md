@@ -574,6 +574,21 @@ thread) returns a `StatsHandle` that any thread can hold: `handle.read()` return
 dict as `frame_stats()`, except that `profile` is always `None` (it names `Node`s). It
 does not wait for the event loop, so it works while the loop is busy.
 
+**`last_damage`, `last_damage_kind`** (new) say what the last presented frame redrew:
+`"none"`, `"rects"` or `"full"` (`None` before the first frame), and for `"rects"` the list of
+`(x, y, w, h)` damage rects in logical window coordinates (the space of `rect` and `pick`). See [Inspector Data](../guide/inspector-data.md).
+
+## `dump_tree` and `pick`
+
+**`dump_tree(root=None, max_depth=None, include=(), max_nodes=50000)`** (new) returns the node
+tree under `root` as nested dicts of plain values: `id`, `kind`, `rect` (window coordinates
+after layout, scroll and transforms), `visible`, `focused`, `focusable`, `enabled` and
+`children`, plus `props`, `layout`, `a11y` and `state` with `include`. The top dict has
+`truncated` and `node_count`. **`pick(x, y, all=False)`** (new) returns the node a pointer at
+window point `(x, y)` would hit, or `None`; `all=True` gives the chain from it up to the root.
+Neither changes hover, focus or any property. The data model is in
+[Inspector Data](../guide/inspector-data.md).
+
 ## `snapshot`
 
 **`snapshot(width=None, height=None, scale=None, time=0.0)`** (0.5.4) returns

@@ -2419,6 +2419,7 @@ impl App {
                 };
                 let mut stats = crate::frame_stats::lock(&runtime.handles.frame_stats);
                 let record = stats.drew(record);
+                stats.set_damage(&damage, runtime.handles.scale.get());
                 if let Some(profile) = runtime.gpu.renderer.take_profile() {
                     stats.set_profile(record.index, profile);
                 }

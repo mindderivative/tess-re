@@ -102,6 +102,23 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- | --- |
 | `disabled` | `bool` | Whether the node is disabled. |
 
+### AccessSummary { #accesssummary }
+
+*struct.* What the accessibility builder computes for one node, in the app's own terms: sizes and positions are one-based like the `set_size`, `pos_in_set`…
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `label` | `Option<String>` |  |
+| `description` | `Option<String>` |  |
+| `value` | `Option<String>` |  |
+| `numeric_value` | `Option<f64>` |  |
+| `states` | `Vec<&'static str>` | The state flags that are on, by name: `disabled`, `hidden`, `modal`, `busy`, `invalid`, `multiselectable`, and `checked`, `unchecked`, `mixed`… |
+| `set_size` | `Option<usize>` |  |
+| `position_in_set` | `Option<usize>` |  |
+| `level` | `Option<usize>` |  |
+
 ### ActiveAnimation { #activeanimation }
 
 *struct.* A running animation: its start and end values, timing and curve.
@@ -1850,6 +1867,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Method | Description |
 | --- | --- |
 | `fn absolute_position(&self, id: NodeId) -> (f64, f64)` | Returns a node's on-screen position, including every ancestor's transform. |
+| `fn access_summaries(&self, root: NodeId) -> HashMap<NodeId, AccessSummary>` | What the accessibility builder computes for each node of `root`'s subtree that an update reaches (visible, with every ancestor up to `root` visible). |
 | `fn activate(&self, node: NodeId) -> DispatchOutcome` | Activates a node directly, as if it had been clicked, and returns the outcome. |
 | `fn add_child(&mut self, parent: NodeId, child: NodeId)` | Attaches a child under a parent in both the node and layout structures. |
 | `fn adopt_text_selection(&mut self, id: NodeId)` | Makes text node `id` the owner of the static selection if it has one, or releases it if it was the owner and has none: for code that sets… |
@@ -1937,9 +1955,11 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn pending_cut(&self, field: NodeId) -> Option<Edit>` | New: `pending_edit` for the Cut of the selected text of `field`: the selection, removed. |
 | `fn pending_edit(&self, field: NodeId, event: &InputEvent) -> Option<Edit>` | New: the text edit `event` is about to make to text input `field`, worked out without making it, by the rules the edit itself follows: `Edit {… |
 | `fn pending_replay(&self, field: NodeId, forward: bool) -> Option<Edit>` | New: `pending_edit` for undo (or, `forward`, redo) of `field`'s history: the net change of the transaction as the smallest differing span… |
+| `fn pick_chain(&self, root: NodeId, point: Point) -> Vec<NodeId>` | The nodes input at `point` reaches, topmost first, then each ancestor up to the root: the node `hit_test_input` finds (so an open modal layer blocks… |
 | `fn pointer_capture(&self) -> Option<NodeId>` | Returns the node that currently captures pointer events, if any. |
 | `fn pointer_over_scrollbar(&self) -> bool` | Whether the pointer is over a scrollbar thumb (its hit area) or is dragging one. |
 | `fn position_overlay_over(&mut self, content: NodeId, rect: Rect)` | Positions an overlay's content so it covers a given rectangle. |
+| `fn pressed(&self) -> Option<NodeId>` | The node being pressed, while a pointer button is down on one. |
 | `fn redo_text_field(&mut self, field: NodeId) -> bool` | New: redoes what `undo_text_field` undid. |
 | `fn reduced_motion(&self) -> bool` | Whether motion is reduced: the window's own say (`Window.reduced_motion`) if it has one, else the OS's. |
 | `fn reduced_motion_override(&self) -> Option<bool>` | The window's own say, if it has one. |
@@ -2048,6 +2068,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn watch_layout(&mut self, id: NodeId, on: bool)` | Starts (or, with `false`, stops) reporting `id`'s laid-out size through `take_layout_changes`. |
 | `fn watch_text_scroll(&mut self, id: NodeId, on: bool)` | Starts (or, with `false`, stops) reporting text input `id`'s scroll offsets through `take_text_scroll_changes`. |
 | `fn window_drag_allowed(&self) -> bool` |  |
+| `fn window_rect(&self, id: NodeId) -> (f64, f64, f64, f64)` | `id`'s box in window coordinates as the bounding box of where it is drawn: layout, scrolling and every transform of it and its ancestors (a… |
 | `fn window_to_local(&self, id: NodeId, point: Point) -> Point` | Converts a window-space point into a node's own space. |
 
 ### VirtualListState { #virtualliststate }

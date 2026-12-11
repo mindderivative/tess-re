@@ -173,7 +173,7 @@ impl Tree {
 
     /// 0.5.6 (#160): whether `id` is a node of this tree that an access update
     /// reaches: it and every ancestor are alive and visible.
-    fn in_access_tree(&self, id: NodeId) -> bool {
+    pub(super) fn in_access_tree(&self, id: NodeId) -> bool {
         let mut at = Some(id);
         while let Some(current) = at {
             let Some(node) = self.nodes.get(current) else {
@@ -435,7 +435,7 @@ pub struct AccessLine {
 /// Bit 63 marks the ids of the accessibility nodes a text node makes for
 /// itself (its runs and links): a real node's id has a slot version there,
 /// which never gets that large.
-const TEXT_PART: u64 = 1 << 63;
+pub(super) const TEXT_PART: u64 = 1 << 63;
 const OWNER_MASK: u64 = 0x7FFF_FFFF_FFFF;
 
 /// The id of part `part` of text node `owner`'s accessibility subtree.

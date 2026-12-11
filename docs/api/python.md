@@ -166,6 +166,7 @@ Owns a node tree and its size and title; creates nodes, shows layers, docks pane
 | `close() -> None` | Closes the window as if the user had: `close_requested` fires first, and a listener that cancels it keeps the window open. |
 | `create(kind: str, **props: Any) -> Node` | Makes a detached node of a kind; attach it with `add_child`. |
 | `dock_panel(side: str, panel: Node) -> None` | Docks `panel` into `side`'s zone and shows it. |
+| `dump_tree(root, max_depth, include, max_nodes) -> dict[str, Any]` | (New) The node tree under `root` (default the window's root) as nested dicts of plain Python values, for a developer inspector. |
 | `every(ms: float, fn: Callable[[], object]) -> TimerHandle` | Calls `fn` every `ms` milliseconds (at least 1) until the handle is cancelled. |
 | `frame_stats(reset: bool=False) -> dict[str, Any]` | What this window's frames cost, as a dict: `frames` (drawn since the window opened), `skipped` (passes that found nothing to… |
 | `get_defaults(kind: str \| None=None) -> dict[str, Any]` | This window's own defaults (not its app's): `{property: value}` for `kind` (empty when none), or `{kind: {property: value}}` for… |
@@ -175,6 +176,7 @@ Owns a node tree and its size and title; creates nodes, shows layers, docks pane
 | `minimize() -> None` | Minimizes the window — or, before `App.run()`, opens it minimized. |
 | `off(event: str) -> None` | Removes the window's listener for `event`, if any. |
 | `on(event: str, handler: Callable[..., object]) -> None` | Registers `handler` for a window event. |
+| `pick(x: float, y: float, all: bool=False) -> Node \| list[Node] \| None` | (New) The node input at window point `(x, y)` reaches, found as a pointer event finds it, or `None`; with `all=True` the list… |
 | `read_clipboard() -> str \| None` | Returns the OS clipboard's text, or `None` when there is none or it can't be reached. |
 | `ready() -> None` | Tells a window made with `first_present="on_ready"` (or a deadline) that its first frame is complete: it is presented, and the… |
 | `request_activation_token(callback: Callable[[str \| None], object], app_id: str \| None=None) -> None` | Asks the system for an activation token (`xdg_activation_v1` on Wayland, a startup-notification id on X11) and calls… |
@@ -314,6 +316,12 @@ What an `App.on("clipboard_changed", ...)` handler receives: the formats on offe
 A handle to one node in a window's tree: properties, animation, events, structure.
 
 **Inherits:** [`object`](https://docs.python.org/3/library/functions.html#object)  ·  **Details:** [Node reference](../reference/node.md)
+
+**Properties:**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `id` | `int` | (New) A number naming this node, equal on every handle to it. |
 
 **Kinds** (`window.create(kind, **props)`):
 

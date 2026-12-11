@@ -63,6 +63,7 @@ nav:
       - Bars and Panels: guide/bars-and-panels.md
       - Menus from a Bar: guide/menus-from-a-bar.md
       - Threading: guide/threading.md
+      - Inspector Data: guide/inspector-data.md
       - Custom Title Bars: guide/custom-title-bars.md
       - Shaders: guide/shaders.md
       - Building a Widget: guide/building-a-widget.md

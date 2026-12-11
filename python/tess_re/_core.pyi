@@ -283,6 +283,11 @@ class Node:
     when they name the same node.
     """
 
+    @property
+    def id(self) -> int:
+        """(New) A number naming this node, equal on every handle to it. `Window.dump_tree` carries it
+        as each node's `id`."""
+        ...
     def animate(
         self,
         property: str,
@@ -1247,7 +1252,33 @@ class Window:
         video memory, from the allocator when this is called -- `allocated_bytes`,
         `reserved_bytes`, `blocks` and `largest` (the five biggest allocations as
         `{"name", "bytes"}`) and `shared_device` (windows share one GPU device, so the numbers cover
-        all of them); `None` before the window opens or where the backend cannot say."""
+        all of them); `None` before the window opens or where the backend cannot say.
+        (New) `last_damage` and `last_damage_kind`: what the last presented frame redrew, as
+        `"none"`, `"rects"` (`last_damage` is the list of `(x, y, w, h)` rects, in logical window coordinates like `dump_tree`'s `rect`) or
+        `"full"` (the list is empty); `last_damage_kind` is `None` before the first frame."""
+        ...
+    def dump_tree(
+        self,
+        root: Node | None = None,
+        max_depth: int | None = None,
+        include: str | Sequence[str] | None = None,
+        max_nodes: int = ...,
+    ) -> dict[str, Any]:
+        """(New) The node tree under `root` (default the window's root) as nested dicts of plain
+        Python values, for a developer inspector. Each node has `id` (`Node.id`), `kind`, `rect`
+        (`(x, y, w, h)` in window coordinates after layout, scroll and transforms), `visible`,
+        `focused`, `focusable`, `enabled` and `children`. `max_nodes` defaults to 50000. `include` (default none) adds `"props"` (the properties that
+        differ from a fresh node of the kind), `"layout"` (the effective layout style),
+        `"a11y"` (`role`, `name`, `description`, `value`, `states`, `set_size`, `position_in_set`,
+        `level`, from the accessibility tree builder; `None` for a node it leaves out) and
+        `"state"` (`hovered`, `hover_within`, `pressed`, `press_within`, `captured`). The top
+        dict has `truncated` and `node_count`; a node cut by `max_depth` or `max_nodes` has
+        `truncated: True` and `child_count`. Lays out first, like a frame; changes no property."""
+        ...
+    def pick(self, x: float, y: float, all: bool = False) -> Node | list[Node] | None:
+        """(New) The node input at window point `(x, y)` reaches, found as a pointer event finds it,
+        or `None`; with `all=True` the list from that node up to the root (empty when none).
+        Changes nothing: no hover, no events."""
         ...
     def stats_handle(self) -> StatsHandle:
         """(0.5.4) A handle any thread can use to read this window's frame

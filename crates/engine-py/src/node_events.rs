@@ -59,6 +59,14 @@ impl Node {
         self.id == other.id && Rc::ptr_eq(&self.tree, &other.tree)
     }
 
+    /// New: a number naming this node, the same on every handle to it and never reused by
+    /// another node of its window while the window lives. `Window.dump_tree` and
+    /// `Window.pick` carry it, to match a dump to a live node. Read only.
+    #[getter]
+    fn id(&self) -> u64 {
+        node_id_as_u64(self.id)
+    }
+
     fn __hash__(&self) -> u64 {
         node_id_as_u64(self.id) ^ (Rc::as_ptr(&self.tree) as u64)
     }

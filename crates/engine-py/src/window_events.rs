@@ -675,7 +675,7 @@ fn parse_min_edge(name: &str, value: &Bound<'_, PyAny>) -> PyResult<f64> {
 impl PyWindow {
     /// The window's root node -- the box its content lives in.
     #[getter]
-    fn root(&self) -> Node {
+    pub(crate) fn root(&self) -> Node {
         Node::from(NodeState {
             id: self.handles.root,
             tree: self.handles.tree.clone(),

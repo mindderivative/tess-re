@@ -29,6 +29,7 @@ mod gpu_message;
 mod gpu_share;
 mod gradient;
 mod grid;
+mod inspector;
 mod layer_policy;
 mod layer_window;
 mod list_selection;

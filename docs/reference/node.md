@@ -54,6 +54,9 @@ at its current, mid-animation value — plus the read-only `kind`, `focused`,
 `layer_placement`, and `layout_*` values; see
 [Nodes and Properties](properties.md#read-only).
 
+**`id`** (new) is a read-only `int` that names the node, the same on every handle to it; see
+[Inspector Data](../guide/inspector-data.md).
+
 **`focus()`** moves keyboard focus to the node, firing `unfocus` and `focus`;
 the scroll views around it scroll to show it (0.4.2).
 

@@ -126,6 +126,11 @@ pub(crate) struct FrameStats {
     skipped: u64,
     /// Whether the adapter can time the GPU (it does not change on reset).
     gpu_timing: bool,
+    /// What the last presented frame redrew: `none`, `rects` or `full`, and for `rects` the
+    /// damage rects (x, y, w, h) in logical window coordinates (the renderer's pixels over the scale factor). Refilled in place each frame (no allocation
+    /// once it has grown), so keeping it costs a short copy.
+    last_damage_kind: &'static str,
+    last_damage: Vec<(f64, f64, f64, f64)>,
     /// 0.5.4 (#135): the last profiled frame's node costs, and which frame.
     profile: Option<(u64, engine_render::FrameProfile)>,
     /// 0.5.4 (#135): a trace being written, and why one stopped on its own.
@@ -208,6 +213,27 @@ impl FrameStats {
             self.trace_failed(why);
         }
         record
+    }
+
+    /// Keeps what the frame just drawn redrew, for `frame_stats()['last_damage']`.
+    pub(crate) fn set_damage(&mut self, damage: &engine_render::Damage, scale: f64) {
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+        self.last_damage.clear();
+        self.last_damage_kind = match damage {
+            engine_render::Damage::None => "none",
+            engine_render::Damage::Full => "full",
+            engine_render::Damage::Rects(rects) => {
+                self.last_damage.extend(rects.iter().map(|r| {
+                    (
+                        r.x0 / scale,
+                        r.y0 / scale,
+                        r.width() / scale,
+                        r.height() / scale,
+                    )
+                }));
+                "rects"
+            }
+        };
     }
 
     pub(crate) fn drawn(&self) -> u64 {
@@ -461,6 +487,16 @@ pub(crate) fn stats_dict<'py>(py: Python<'py>, stats: &FrameStats) -> PyResult<B
     d.set_item("frames", stats.drawn())?;
     d.set_item("skipped", stats.skipped())?;
     d.set_item("gpu_timing", stats.gpu_timing())?;
+    // New: what the last presented frame redrew, in logical window coordinates.
+    d.set_item("last_damage", stats.last_damage.clone())?;
+    d.set_item(
+        "last_damage_kind",
+        if stats.last().is_some() {
+            Some(stats.last_damage_kind)
+        } else {
+            None
+        },
+    )?;
     d.set_item("profile", py.None())?;
     match stats.memory() {
         Some(m) => {

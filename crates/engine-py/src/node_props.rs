@@ -30,7 +30,7 @@ use crate::node_layout::{
 
 /// Every property `set` accepts besides the layout ones
 /// (`node_layout::LAYOUT_PROPS`), in the order its error lists them.
-const SETTABLE: [&str; 96] = [
+pub(crate) const SETTABLE: [&str; 96] = [
     // 0.5.7 (#179): placed against another node.
     "anchor",
     "placement",
@@ -1996,7 +1996,7 @@ impl Node {
     /// Reads one property: any `set` property, `focused`, or -- for the
     /// animatable numeric properties -- its current, possibly
     /// mid-animation value. `value` is the accessibility value.
-    fn get(&self, name: &str, py: Python<'_>) -> PyResult<Py<PyAny>> {
+    pub(crate) fn get(&self, name: &str, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let value = {
             let tree = self.tree.borrow();
             let node = tree.get(self.id).ok_or_else(|| {

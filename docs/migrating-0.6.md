@@ -1010,3 +1010,5 @@ What an app should know:
 `engine_core::InputEvent` has four new variants, `DragEnter`, `DragOver`, `DragLeave` and `DragDrop`, carrying an `OfferRef` (a shared `DragOffer`) and the position in window pixels; an exhaustive `match` on `InputEvent` needs them. `DragOffer` gained `fill` (the payload put in hand at the drop), `settled_answer` (the answer, `None` while a `drag_over` is being handled) and `lists`. `engine-platform` has a `dnd_wayland` module (Linux): a thread on `winit`'s `wl_display` with a `wl_data_device` per seat; its events reach the loop as `PlatformEvent::Dnd`.
 
 New: `spans` and `style_spans` take `underline_style` (`"solid"`, `"wavy"`, `"dotted"`, `"dashed"`, `"double"`) and `underline_color` (RGBA). A style alone turns the underline on; `underline=False` in the same span wins. Without either key nothing changes.
+
+New: `Window.dump_tree()` and `Window.pick(x, y)` give a tool the node tree and the node under a point as plain data, `Node.id` names a node, and `frame_stats()` has `last_damage` and `last_damage_kind`. They add to the API and change no existing behavior; see [Inspector Data](guide/inspector-data.md).
