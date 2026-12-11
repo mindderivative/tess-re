@@ -218,13 +218,22 @@ label.set(spans=[
 ```
 
 A style may set any of `color`, `weight` (an OpenType weight, 100 to 950),
-`italic`, `underline`, `strikethrough`, `font_size` (pixels), `font_family` and
-`link`; what it leaves out stays the node's
+`italic`, `underline`, `underline_style`, `underline_color`, `strikethrough`,
+`font_size` (pixels), `font_family` and `link`; what it leaves out stays the node's
 own, and a later span wins where two overlap. Offsets past the text, or inside a
 multi-byte character, are clamped, so a span survives a shorter `text`. Spans
 change the shape of the text (a heavier weight is wider), so the node's width
 is yours to size, as it is for any text. Underline and strikethrough follow the
 text's own font metrics and are drawn in the span's color.
+
+`underline_style` is `"solid"` (the default), `"wavy"` (a spell-check
+squiggle), `"dotted"`, `"dashed"` or `"double"`, and `underline_color` is an
+RGBA color for the line (default: the glyph color). A style by itself turns the
+underline on, as `{"underline_style": "wavy"}`; `underline=False` in the same
+span wins and draws nothing. Reading `spans` back returns `underline_style` (unless it is solid) and `underline_color` as set, and `underline` only when it is on. A color alone draws no line. The extra shapes are
+painted analytically, never change the text's size, and start their pattern at
+the left edge of each styled run, so it holds still while the text scrolls.
+`text_input`'s `style_spans` take the same two keys. Terminals are unchanged.
 
 `selectable=True` lets the user select the text with the pointer and copy it
 (0.5.4):

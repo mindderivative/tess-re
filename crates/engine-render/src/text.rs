@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use engine_core::{
     FontSettings, NodeId, NodeKind, ResolvedPalette, TerminalCell, TerminalState, TextAlign,
-    TextFieldState, TextOptions, TextSpan, TextState, Tree,
+    TextFieldState, TextOptions, TextSpan, TextState, Tree, UnderlineStyle,
 };
 use parley::fontique::{Collection, CollectionOptions};
 use parley::{
@@ -29,6 +29,7 @@ use vello_gpu::{Resources, Scene};
 
 use crate::fonts;
 use crate::measure_cache::{MeasureCache, MeasureKey};
+use crate::underline;
 
 const ROBOTO_REGULAR: &[u8] = include_bytes!("../assets/fonts/Roboto-Regular.ttf");
 const ROBOTO_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Roboto-Medium.ttf");
@@ -303,8 +304,11 @@ fn paint_decorations(
     x: f64,
     y: f64,
     default: Color,
+    mut walk: Option<&mut UnderlineWalk<'_>>,
 ) {
     let style = glyph_run.style();
+    // 0.6.18: the underline segments by style, only when a span asks for a non-solid one.
+    let segments = walk.as_mut().map(|w| w.segments(glyph_run));
     let metrics = glyph_run.run().metrics();
     let (left, width) = (
         x + f64::from(glyph_run.offset()),
@@ -322,6 +326,7 @@ fn paint_decorations(
             metrics.strikethrough_size,
         ),
     ] {
+        let is_underline = std::ptr::eq(decoration, &style.underline);
         let Some(decoration) = decoration else {
             continue;
         };
@@ -329,7 +334,114 @@ fn paint_decorations(
         let size = decoration.size.unwrap_or(size).max(1.0);
         scene.set_paint(resolve_brush(decoration.brush, default));
         let top = y + f64::from(glyph_run.baseline() - offset);
+        if let Some(segments) = segments.as_ref().filter(|_| is_underline) {
+            // A change of style or color restarts the pattern's phase at the segment's left.
+            for seg in segments {
+                if let Some(color) = seg.color {
+                    scene.set_paint(color);
+                }
+                paint_styled_underline(
+                    scene,
+                    seg.style,
+                    left + seg.x0,
+                    left + seg.x1,
+                    top,
+                    f64::from(size),
+                );
+            }
+            continue;
+        }
         scene.fill_rect(&Rect::new(left, top, left + width, top + f64::from(size)));
+    }
+}
+
+/// 0.6.18: a wavy, dotted, dashed or double underline, from `underline::shapes`, in the paint
+/// already set.
+fn paint_styled_underline(
+    scene: &mut Scene,
+    style: UnderlineStyle,
+    left: f64,
+    right: f64,
+    top: f64,
+    thickness: f64,
+) {
+    for shape in underline::shapes(style, left, right, top, thickness) {
+        match shape {
+            underline::Shape2::Rect(rect) => scene.fill_rect(&rect),
+            underline::Shape2::Dot { cx, cy, r } => {
+                scene.fill_path(&underline::dot_path(cx, cy, r));
+            }
+            underline::Shape2::Wave(points) => {
+                let mut path = peniko::kurbo::BezPath::new();
+                for (i, p) in points.into_iter().enumerate() {
+                    if i == 0 {
+                        path.move_to(p);
+                    } else {
+                        path.line_to(p);
+                    }
+                }
+                scene.set_stroke(peniko::kurbo::Stroke::new(thickness));
+                scene.stroke_path(&path);
+            }
+        }
+    }
+}
+
+/// 0.6.18: where a layout's glyph runs are in their shaped runs, so the underline style of the
+/// text under each can be found by position. parley merges ranged styles that are the same to it
+/// (`underline_style` is not one of its properties), so a style index cannot say which span a
+/// glyph is in; its clusters' byte offsets can. `None` unless some underlining span asks for a
+/// non-solid style, so the common case walks nothing.
+struct UnderlineWalk<'a> {
+    spans: &'a [TextSpan],
+    /// The shaped run the last glyph run was cut from, and how many of its style groups have
+    /// been painted.
+    run: Range<usize>,
+    next: usize,
+    last_offset: f32,
+}
+
+impl<'a> UnderlineWalk<'a> {
+    fn new(spans: &'a [TextSpan]) -> Option<Self> {
+        spans
+            .iter()
+            .any(|s| s.underline && s.underline_style != UnderlineStyle::Solid)
+            .then_some(Self {
+                spans,
+                run: 0..0,
+                next: 0,
+                last_offset: f32::MAX,
+            })
+    }
+
+    /// The decoration segments of `glyph_run`, `x` relative to its left edge. A shaped run is cut
+    /// into glyph runs at each change of parley style index, in order, so the `n`th glyph run of
+    /// a run is its `n`th group of clusters with one style index.
+    fn segments(&mut self, glyph_run: &parley::GlyphRun<'_, [u8; 4]>) -> Vec<underline::Segment> {
+        let run = glyph_run.run();
+        let range = run.text_range();
+        if range != self.run || glyph_run.offset() <= self.last_offset {
+            self.run = range;
+            self.next = 0;
+        }
+        self.last_offset = glyph_run.offset();
+        let mut groups: Vec<Vec<(Range<usize>, f64)>> = Vec::new();
+        let mut current = None;
+        for cluster in run.visual_clusters() {
+            let index = cluster.glyphs().next().map(|g| g.style_index());
+            if let Some(index) = index
+                && current != Some(index)
+            {
+                groups.push(Vec::new());
+                current = Some(index);
+            }
+            if let Some(group) = groups.last_mut() {
+                group.push((cluster.text_range(), f64::from(cluster.advance())));
+            }
+        }
+        let group = groups.get(self.next).map(Vec::as_slice).unwrap_or(&[]);
+        self.next += 1;
+        underline::segments(group, self.spans)
     }
 }
 
@@ -539,6 +651,11 @@ fn push_span_styles(
         push_range_font_settings(builder, &span.font_settings, range.clone());
         if span.underline {
             builder.push(StyleProperty::Underline(true), range.clone());
+            // 0.6.18: reset by a later underlined span with no color of its own.
+            builder.push(
+                StyleProperty::UnderlineBrush(span.underline_color.map(brush_of)),
+                range.clone(),
+            );
         }
         if span.strikethrough {
             builder.push(StyleProperty::Strikethrough(true), range);
@@ -1657,6 +1774,7 @@ impl TextRenderer {
             None => scene.set_paint(at.color),
         }
         let rich = !state.options.spans.is_empty();
+        let mut underline_walk = UnderlineWalk::new(&state.options.spans);
         for (line_index, line) in layout.lines().take(shown).enumerate() {
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
@@ -1721,7 +1839,14 @@ impl TextRenderer {
                     }
                 }
                 if rich {
-                    paint_decorations(scene, &glyph_run, at.x, at.y, at.color);
+                    paint_decorations(
+                        scene,
+                        &glyph_run,
+                        at.x,
+                        at.y,
+                        at.color,
+                        underline_walk.as_mut(),
+                    );
                 }
             }
         }
@@ -2593,6 +2718,7 @@ impl TextRenderer {
         let selection_index =
             build_selection_index(&selected_rects, selection_foreground.is_some());
 
+        let mut underline_walk = UnderlineWalk::new(&field_spans);
         for (line_index, line) in layout.lines().enumerate() {
             let metrics = line.metrics();
             if !span_is_visible(
@@ -2667,7 +2793,14 @@ impl TextRenderer {
                 // 0.6.17: the underline and strikethrough a `style_spans` range asks for (a run
                 // with none draws nothing).
                 let run_color = resolve_brush(glyph_run.style().brush, text_color);
-                paint_decorations(scene, &glyph_run, at.x, at.y, run_color);
+                paint_decorations(
+                    scene,
+                    &glyph_run,
+                    at.x,
+                    at.y,
+                    run_color,
+                    underline_walk.as_mut(),
+                );
             }
         }
 
@@ -4519,6 +4652,8 @@ fn field_text_spans<M: Fn(usize, bool) -> usize>(
             weight: span.weight,
             italic: span.italic,
             underline: span.underline,
+            underline_style: span.underline_style,
+            underline_color: span.underline_color,
             strikethrough: span.strikethrough,
             font_settings: span.font_settings.clone(),
             ..TextSpan::default()

@@ -84,7 +84,8 @@ pub use node::{
     PaintProperties, ResolvedPalette, SCROLLBAR_GRAB_SLOP, SCROLLBAR_MARGIN, SCROLLBAR_MIN_LENGTH,
     SCROLLBAR_THICKNESS, ScrollAnchor, ScrollViewState, Shadow, Shadows, SnapAlign, TerminalCell,
     TerminalCells, TerminalPalette, TerminalState, TextAlign, TextFieldState, TextOptions,
-    TextSpan, TextState, UnfocusedCursor, VerticalAlign, VirtualListState, WindowRegion,
+    TextSpan, TextState, UnderlineStyle, UnfocusedCursor, VerticalAlign, VirtualListState,
+    WindowRegion,
 };
 pub use outline::{OUTLINE_ROLE, Outline, OutlineStyle, Outlines};
 pub use overlay::{

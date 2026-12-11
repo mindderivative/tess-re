@@ -1430,6 +1430,40 @@ impl CaretShape {
     ];
 }
 
+/// How an underline of a span is drawn (`underline_style`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum UnderlineStyle {
+    /// One straight rule.
+    #[default]
+    Solid,
+    /// A sine-like squiggle, as a spell checker draws.
+    Wavy,
+    /// Round dots.
+    Dotted,
+    /// Short dashes.
+    Dashed,
+    /// Two straight rules.
+    Double,
+}
+
+impl UnderlineStyle {
+    pub const ALL: [(&'static str, UnderlineStyle); 5] = [
+        ("solid", UnderlineStyle::Solid),
+        ("wavy", UnderlineStyle::Wavy),
+        ("dotted", UnderlineStyle::Dotted),
+        ("dashed", UnderlineStyle::Dashed),
+        ("double", UnderlineStyle::Double),
+    ];
+
+    /// The name `ALL` lists this style under.
+    pub fn name(self) -> &'static str {
+        Self::ALL
+            .iter()
+            .find(|(_, style)| *style == self)
+            .map_or("solid", |(name, _)| name)
+    }
+}
+
 /// 0.6.17: one styled byte range of a text input's content (`style_spans`): what a code editor
 /// asks of a token beyond a color -- bold, italic, an underline. Shaped in the same layout as
 /// the text, so a bold range's wider advances move the caret, the selection and the hit-test
@@ -1444,6 +1478,10 @@ pub struct FieldSpan {
     /// `Some(true)` italic, `Some(false)` upright.
     pub italic: Option<bool>,
     pub underline: bool,
+    /// How the underline is drawn; only read where `underline` is on.
+    pub underline_style: UnderlineStyle,
+    /// The underline's color; `None` is the glyph color.
+    pub underline_color: Option<Color>,
     pub strikethrough: bool,
     /// OpenType features and variation-axis values for this range; a kind left empty keeps the
     /// input's own, one given replaces it for the range (see `FontSettings`).
@@ -2170,6 +2208,10 @@ pub struct TextSpan {
     /// `Some(true)` italic, `Some(false)` upright.
     pub italic: Option<bool>,
     pub underline: bool,
+    /// How the underline is drawn; only read where `underline` is on.
+    pub underline_style: UnderlineStyle,
+    /// The underline's color; `None` is the glyph color.
+    pub underline_color: Option<Color>,
     pub strikethrough: bool,
     /// 0.5.4 (#131): the font size in pixels, for this range. A larger one
     /// makes its line taller.

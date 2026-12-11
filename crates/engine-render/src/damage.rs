@@ -2305,6 +2305,8 @@ fn options_fingerprint(h: &mut impl Hasher, options: &TextOptions) {
             weight,
             italic,
             underline,
+            underline_style,
+            underline_color,
             strikethrough,
             font_size,
             font_family,
@@ -2323,6 +2325,14 @@ fn options_fingerprint(h: &mut impl Hasher, options: &TextOptions) {
         weight.map(f32::to_bits).hash(h);
         italic.hash(h);
         underline.hash(h);
+        underline_style.hash(h);
+        match underline_color {
+            Some(c) => {
+                1u8.hash(h);
+                color(h, *c);
+            }
+            None => 0u8.hash(h),
+        }
         strikethrough.hash(h);
         font_size.map(f32::to_bits).hash(h);
         font_family.hash(h);
@@ -2451,6 +2461,11 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
         }
         span.weight.map(f32::to_bits).hash(h);
         (span.italic, span.underline, span.strikethrough).hash(h);
+        span.underline_style.hash(h);
+        span.underline_color.is_some().hash(h);
+        if let Some(c) = span.underline_color {
+            color(h, c);
+        }
         span.font_settings.hash(h);
     }
     for fill in [state.current_line_fill(), state.fold_marker_color()] {
@@ -4565,5 +4580,65 @@ mod terminal_tests {
             **state = copy;
         }
         assert_eq!(rig.frame(), Damage::None);
+    }
+
+    fn hashed(f: impl FnOnce(&mut std::collections::hash_map::DefaultHasher)) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        f(&mut h);
+        h.finish()
+    }
+
+    #[test]
+    fn an_underline_style_and_color_change_the_text_and_field_fingerprints() {
+        use engine_core::{FieldSpan, TextSpan, UnderlineStyle};
+        let text = |span: TextSpan| {
+            hashed(|h| {
+                options_fingerprint(
+                    h,
+                    &TextOptions {
+                        spans: vec![span],
+                        ..TextOptions::default()
+                    },
+                )
+            })
+        };
+        let base = TextSpan {
+            end: 3,
+            underline: true,
+            ..TextSpan::default()
+        };
+        let wavy = TextSpan {
+            underline_style: UnderlineStyle::Wavy,
+            ..base.clone()
+        };
+        let red = TextSpan {
+            underline_color: Some(Color::from_rgba8(255, 0, 0, 255)),
+            ..base.clone()
+        };
+        let all = [text(base), text(wavy), text(red)];
+        assert!(all[0] != all[1] && all[0] != all[2] && all[1] != all[2]);
+
+        let field = |span: FieldSpan| {
+            hashed(|h| {
+                let mut state = TextFieldState::new("abc", "Roboto", 400.0, 14.0);
+                state.edit_hooks(|hooks| hooks.style_spans = vec![span]);
+                field_fingerprint(h, &state)
+            })
+        };
+        let base = FieldSpan {
+            range: 0..3,
+            underline: true,
+            ..FieldSpan::default()
+        };
+        let dotted = FieldSpan {
+            underline_style: UnderlineStyle::Dotted,
+            ..base.clone()
+        };
+        let blue = FieldSpan {
+            underline_color: Some(Color::from_rgba8(0, 0, 255, 255)),
+            ..base.clone()
+        };
+        let all = [field(base), field(dotted), field(blue)];
+        assert!(all[0] != all[1] && all[0] != all[2] && all[1] != all[2]);
     }
 }

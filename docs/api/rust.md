@@ -361,6 +361,8 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `weight` | `Option<f32>` | An OpenType weight (`100.0..=900.0`). |
 | `italic` | `Option<bool>` | `Some(true)` italic, `Some(false)` upright. |
 | `underline` | `bool` |  |
+| `underline_style` | `UnderlineStyle` | How the underline is drawn; only read where `underline` is on. |
+| `underline_color` | `Option<Color>` | The underline's color; `None` is the glyph color. |
 | `strikethrough` | `bool` |  |
 | `font_settings` | `FontSettings` | OpenType features and variation-axis values for this range; a kind left empty keeps the input's own, one given replaces it for the range (see… |
 
@@ -1763,6 +1765,8 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `weight` | `Option<f32>` | An OpenType weight (`100.0..=950.0`). |
 | `italic` | `Option<bool>` | `Some(true)` italic, `Some(false)` upright. |
 | `underline` | `bool` |  |
+| `underline_style` | `UnderlineStyle` | How the underline is drawn; only read where `underline` is on. |
+| `underline_color` | `Option<Color>` | The underline's color; `None` is the glyph color. |
 | `strikethrough` | `bool` |  |
 | `font_size` | `Option<f32>` | The font size in pixels, for this range. |
 | `font_family` | `Option<String>` | The font family for this range. |
@@ -3229,6 +3233,24 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `Moved` |  |  |
 | `Ended` |  |  |
 | `Cancelled` |  | The system took the touch away (a palm, a gesture of its own). |
+
+### UnderlineStyle { #underlinestyle }
+
+*enum.* How an underline of a span is drawn (`underline_style`).
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html), [`Hash`](https://doc.rust-lang.org/std/hash/trait.Hash.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `Solid` |  | One straight rule. |
+| `Wavy` |  | A sine-like squiggle, as a spell checker draws. |
+| `Dotted` |  | Round dots. |
+| `Dashed` |  | Short dashes. |
+| `Double` |  | Two straight rules. |
+
+| Method | Description |
+| --- | --- |
+| `fn name(self) -> &'static str` | The name `ALL` lists this style under. |
 
 ### UnfocusedCursor { #unfocusedcursor }
 

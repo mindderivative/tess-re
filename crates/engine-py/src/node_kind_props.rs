@@ -1109,8 +1109,9 @@ fn parse_known(
         }
         "spans" => {
             let expected = "a list of (start, end, style) tuples, each style a dict with any of \
-                            color, weight, italic, underline, strikethrough, font_size, \
-                            font_family, link, font_features, font_variations";
+                            color, weight, italic, underline, underline_style, underline_color, \
+                            strikethrough, font_size, font_family, link, font_features, \
+                            font_variations";
             let items: Vec<Bound<'_, PyAny>> =
                 value.extract().map_err(|_| invalid(name, expected))?;
             let mut spans = Vec::with_capacity(items.len());
@@ -1125,6 +1126,7 @@ fn parse_known(
                     end,
                     ..Default::default()
                 };
+                let (mut underline, mut styled) = (None, false);
                 for (key, v) in style.iter() {
                     let key: String = key.extract().map_err(|_| invalid(name, expected))?;
                     match key.as_str() {
@@ -1139,7 +1141,12 @@ fn parse_known(
                             );
                         }
                         "italic" => span.italic = Some(boolean(&v, name)?),
-                        "underline" => span.underline = boolean(&v, name)?,
+                        "underline" => underline = Some(boolean(&v, name)?),
+                        "underline_style" => {
+                            span.underline_style = parse_underline_style(&v, name)?;
+                            styled = true;
+                        }
+                        "underline_color" => span.underline_color = Some(parse_color(&v, name)?),
                         "strikethrough" => span.strikethrough = boolean(&v, name)?,
                         "font_size" => {
                             not_bool(&v, name, "a font size above 0")?;
@@ -1175,13 +1182,16 @@ fn parse_known(
                                 name,
                                 &format!(
                                     "spans styled with color, weight, italic, underline, \
-                                     strikethrough, font_size, font_family, link, \
-                                     font_features or font_variations, not {other:?}"
+                                     underline_style, underline_color, strikethrough, \
+                                     font_size, font_family, link, font_features or \
+                                     font_variations, not {other:?}"
                                 ),
                             ));
                         }
                     }
                 }
+                // `underline_style` alone turns the underline on; `underline=False` wins.
+                span.underline = underline.unwrap_or(styled);
                 spans.push(span);
             }
             change(move |node| {
@@ -1224,8 +1234,8 @@ fn parse_known(
         }
         "style_spans" => {
             let expected = "a list of (start, end, style) tuples, each style a dict with any of \
-                            color, weight (100 to 900), italic, underline, strikethrough, \
-                            font_features, font_variations";
+                            color, weight (100 to 900), italic, underline, underline_style, \
+                            underline_color, strikethrough, font_features, font_variations";
             let items: Vec<Bound<'_, PyAny>> =
                 value.extract().map_err(|_| invalid(name, expected))?;
             let mut spans = Vec::with_capacity(items.len());
@@ -1239,6 +1249,7 @@ fn parse_known(
                     range: start..end,
                     ..Default::default()
                 };
+                let (mut underline, mut styled) = (None, false);
                 for (key, v) in style.iter() {
                     let key: String = key.extract().map_err(|_| invalid(name, expected))?;
                     match key.as_str() {
@@ -1253,7 +1264,12 @@ fn parse_known(
                             );
                         }
                         "italic" => span.italic = Some(boolean(&v, name)?),
-                        "underline" => span.underline = boolean(&v, name)?,
+                        "underline" => underline = Some(boolean(&v, name)?),
+                        "underline_style" => {
+                            span.underline_style = parse_underline_style(&v, name)?;
+                            styled = true;
+                        }
+                        "underline_color" => span.underline_color = Some(parse_color(&v, name)?),
                         "strikethrough" => span.strikethrough = boolean(&v, name)?,
                         "font_features" => {
                             span.font_settings
@@ -1268,13 +1284,14 @@ fn parse_known(
                                 name,
                                 &format!(
                                     "spans styled with color, weight, italic, underline, \
-                                     strikethrough, font_features or font_variations, \
-                                     not {other:?}"
+                                     underline_style, underline_color, strikethrough, \
+                                     font_features or font_variations, not {other:?}"
                                 ),
                             ));
                         }
                     }
                 }
+                span.underline = underline.unwrap_or(styled);
                 spans.push(span);
             }
             change(move |node| {
@@ -1729,6 +1746,12 @@ fn read_known(name: &str, kind: &NodeKind, py: Python<'_>) -> PyResult<Py<PyAny>
                 if span.underline {
                     style.set_item("underline", true)?;
                 }
+                if span.underline_style != engine_core::UnderlineStyle::Solid {
+                    style.set_item("underline_style", span.underline_style.name())?;
+                }
+                if let Some(color) = span.underline_color {
+                    style.set_item("underline_color", color_to_py(color, py)?)?;
+                }
                 if span.strikethrough {
                     style.set_item("strikethrough", true)?;
                 }
@@ -1791,6 +1814,12 @@ fn read_known(name: &str, kind: &NodeKind, py: Python<'_>) -> PyResult<Py<PyAny>
                 }
                 if span.underline {
                     style.set_item("underline", true)?;
+                }
+                if span.underline_style != engine_core::UnderlineStyle::Solid {
+                    style.set_item("underline_style", span.underline_style.name())?;
+                }
+                if let Some(color) = span.underline_color {
+                    style.set_item("underline_color", color_to_py(color, py)?)?;
                 }
                 if span.strikethrough {
                     style.set_item("strikethrough", true)?;
@@ -1893,4 +1922,31 @@ fn read_known(name: &str, kind: &NodeKind, py: Python<'_>) -> PyResult<Py<PyAny>
         ("rows", NodeKind::Terminal(s)) => to_py(s.rows, py),
         _ => unreachable!("read_kind_prop checks the kind first"),
     }
+}
+
+/// 0.6.18: a span's `underline_style`: one of the names `UnderlineStyle::ALL` lists.
+fn parse_underline_style(
+    value: &Bound<'_, PyAny>,
+    name: &str,
+) -> PyResult<engine_core::UnderlineStyle> {
+    let names = || {
+        engine_core::UnderlineStyle::ALL
+            .iter()
+            .map(|(n, _)| format!("{n:?}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let text: String = value
+        .extract()
+        .map_err(|_| invalid(name, &format!("an underline_style, one of {}", names())))?;
+    engine_core::UnderlineStyle::ALL
+        .iter()
+        .find(|(n, _)| *n == text)
+        .map(|(_, style)| *style)
+        .ok_or_else(|| {
+            invalid(
+                name,
+                &format!("an underline_style, one of {}, not {text:?}", names()),
+            )
+        })
 }

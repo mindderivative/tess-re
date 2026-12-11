@@ -993,3 +993,5 @@ New: OpenType feature and variable-axis control for text. `font_features` (a dic
 ### Internal (Rust)
 
 New `engine_core::FontSettings` (`features`, `variations`; `set_features`/`set_variations` normalize; `parse_features`, `parse_variations`, `check_tag`). `TextOptions`, `TextFieldState`, `TextSpan` and `FieldSpan` have a `font_settings` field, so a struct literal that names every field needs it (`..Default::default()` does not). In `engine-render`, `MeasureKey` has `font_settings`, and `build_field_layout`, `field_layout` and `field_entry` take `(letter_spacing, line_height, &FontSettings)` where they took the first two.
+
+New: `spans` and `style_spans` take `underline_style` (`"solid"`, `"wavy"`, `"dotted"`, `"dashed"`, `"double"`) and `underline_color` (RGBA). A style alone turns the underline on; `underline=False` in the same span wins. Without either key nothing changes.

@@ -36,6 +36,7 @@ mod profile;
 mod shader_pass;
 mod snapshot;
 mod text;
+mod underline;
 mod walk;
 mod window_renderer;
 
