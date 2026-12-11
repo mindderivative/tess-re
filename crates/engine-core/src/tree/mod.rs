@@ -47,6 +47,7 @@ mod field_bar;
 mod focus;
 mod layers;
 mod layout;
+mod layout_direction;
 mod list_selection;
 pub use layout::{FIT_CONTENT_SLACK, LayoutChange, TextMeasure};
 pub use list_selection::{ListKey, SelectionChange};
@@ -530,7 +531,7 @@ impl Tree {
             NodeKind::Svg(_) => self.svg_count += 1,
             _ => {}
         }
-        let style = layout::laid_out_style(&kind, &layout_style);
+        let style = layout::laid_out_style(&kind, &layout_style, None, Default::default(), false);
         // A text leaf carries its own id, for the measure function. The key is
         // minted below, so the context is set once it exists.
         let taffy_node = self
@@ -569,6 +570,9 @@ impl Tree {
             anchored: None,
             item_selectable: true,
             selection: None,
+            direction: None,
+            resolved_direction: crate::direction::Direction::default(),
+            logical_edges: None,
         });
         self.taffy_nodes.insert(id, taffy_node);
         if matches!(self.nodes[id].kind, NodeKind::Text(_)) {
@@ -649,6 +653,8 @@ impl Tree {
         self.nodes[parent].children.insert(index, child);
         self.nodes[child].parent = Some(parent);
         self.collectible.remove(&child);
+        self.refresh_direction(child);
+        self.resync_logical(child);
     }
 
     /// M96: how many of `parent`'s children come before its open
@@ -785,6 +791,8 @@ impl Tree {
             .expect("detach: taffy rejected removing this parent/child pair");
         self.nodes[parent].children.retain(|&c| c != child);
         self.nodes[child].parent = None;
+        self.refresh_direction(child);
+        self.resync_logical(child);
     }
 
     /// 0.6.11 (P13): `child` is about to leave `parent` (or the tree): the hover or press it
@@ -993,6 +1001,16 @@ impl Tree {
         // the tree hands the style to taffy once every node has ticked.
         if let Some(anims) = &mut node.layout_anims {
             let mut style = node.layout_style.clone();
+            // An animation of a side writes it outright, like a physical `set`: it takes the
+            // side back from a logical edge, or the edge would mask every frame.
+            if let Some(logical) = node.logical_edges.as_deref_mut() {
+                for anim in anims.iter() {
+                    logical.clear(&anim.prop.physical_edges(), node.resolved_direction);
+                }
+                if logical.is_empty() {
+                    node.logical_edges = None;
+                }
+            }
             for anim in anims.iter_mut() {
                 if anim.value.tick(now, completed) {
                     active = true;
@@ -1106,6 +1124,9 @@ impl Tree {
     ) -> Result<(), LayoutAnimError> {
         use crate::layout_anim::{LayoutAnim, LayoutProp};
         let laid_out = self.layout(id).size;
+        // Where it starts is what the layout uses: a logical `padding_start` and the like
+        // count, since the animation takes that side over from the first frame.
+        let effective_start = prop.read(&self.effective_layout_style(id));
         let node = self.nodes.get_mut(id).ok_or(LayoutAnimError::Missing)?;
         if let Some(anim) = node
             .layout_anims
@@ -1122,8 +1143,7 @@ impl Tree {
             self.dirty = true;
             return Ok(());
         }
-        let from = prop
-            .read(&node.layout_style)
+        let from = effective_start
             .or(match prop {
                 LayoutProp::Width => Some(f64::from(laid_out.width)),
                 LayoutProp::Height => Some(f64::from(laid_out.height)),

@@ -5,6 +5,7 @@
 //! giving the value back the way it was set. The vocabularies are tables
 //! read in both directions.
 
+use engine_core::{Direction, LogicalEdges, PhysicalEdges};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use taffy::prelude::{
@@ -18,6 +19,22 @@ use taffy::style::{ExpandedDimension, ExpandedLengthPercentage, ExpandedLengthPe
 
 /// A parsed, validated layout write, applied once every property passed.
 pub(crate) type StyleEdit = Box<dyn FnOnce(&mut Style)>;
+
+/// A parsed, validated write of a logical (`start`/`end`) edge, applied to the node's
+/// `LogicalEdges` once every property passed.
+pub(crate) type LogicalEdit = Box<dyn FnOnce(&mut LogicalEdges)>;
+
+/// The logical padding, margin and inset names (`engine_core::LogicalEdges`): the side they
+/// mean follows the node's resolved direction, so they are kept apart from the taffy
+/// `Style`. The later `set` of one of these and its physical twin wins.
+pub(crate) const LOGICAL_PROPS: [&str; 6] = [
+    "padding_start",
+    "padding_end",
+    "margin_start",
+    "margin_end",
+    "inset_start",
+    "inset_end",
+];
 
 /// Every taffy-style layout property, in the order errors list them.
 pub(crate) const LAYOUT_PROPS: [&str; 47] = [
@@ -336,6 +353,44 @@ pub(crate) fn parse_layout(name: &str, value: &Bound<'_, PyAny>) -> Option<PyRes
     Some(parse_known(name, value))
 }
 
+/// Parses logical edge property `name` (`LOGICAL_PROPS`), or `None` if it isn't one.
+pub(crate) fn parse_logical(name: &str, value: &Bound<'_, PyAny>) -> Option<PyResult<LogicalEdit>> {
+    if !LOGICAL_PROPS.contains(&name) {
+        return None;
+    }
+    let slot = usize::from(name.ends_with("_end"));
+    Some(if name.starts_with("padding") {
+        length_percentage(value, name)
+            .map(|v| -> LogicalEdit { Box::new(move |edges| edges.padding[slot] = Some(v)) })
+    } else if name.starts_with("margin") {
+        length_percentage_auto(value, name)
+            .map(|v| -> LogicalEdit { Box::new(move |edges| edges.margin[slot] = Some(v)) })
+    } else {
+        length_percentage_auto(value, name)
+            .map(|v| -> LogicalEdit { Box::new(move |edges| edges.inset[slot] = Some(v)) })
+    })
+}
+
+/// The physical sides a write of layout property `name` takes over from a logical edge set
+/// earlier: `padding_left` the left padding (the `start` one in ltr, the `end` one in rtl),
+/// `inset` all four.
+pub(crate) fn physical_edges(name: &str) -> PhysicalEdges {
+    let mut written = PhysicalEdges::default();
+    match name {
+        "x" | "left" => written.inset[0] = true,
+        "right" => written.inset[1] = true,
+        "inset" => written.inset = [true; 2],
+        "padding_left" => written.padding[0] = true,
+        "padding_right" => written.padding[1] = true,
+        "padding" => written.padding = [true; 2],
+        "margin_left" => written.margin[0] = true,
+        "margin_right" => written.margin[1] = true,
+        "margin" => written.margin = [true; 2],
+        _ => {}
+    }
+    written
+}
+
 fn parse_known(name: &str, value: &Bound<'_, PyAny>) -> PyResult<StyleEdit> {
     match name {
         "width" => {
@@ -566,13 +621,36 @@ fn parse_known(name: &str, value: &Bound<'_, PyAny>) -> PyResult<StyleEdit> {
 }
 
 /// Reads layout property `name` from `style` the way it was set, or `None`
-/// if it isn't one.
+/// if it isn't one. `style` is the node's effective one (its logical edges laid over it),
+/// and `direction` its resolved direction, which says which side `start` and `end` read.
 pub(crate) fn read_layout(
     name: &str,
     style: &Style,
+    direction: Direction,
     py: Python<'_>,
 ) -> Option<PyResult<Py<PyAny>>> {
+    // The side a logical name stands for: start is the left in ltr, end the right.
+    let left = |end: bool| end == direction.is_rtl();
     let value = match name {
+        "padding_start" | "padding_end" => {
+            let (padding, end) = (style.padding, name.ends_with("_end"));
+            length_percentage_to_py(
+                if left(end) {
+                    padding.left
+                } else {
+                    padding.right
+                },
+                py,
+            )
+        }
+        "margin_start" | "margin_end" => {
+            let (margin, end) = (style.margin, name.ends_with("_end"));
+            length_percentage_auto_to_py(if left(end) { margin.left } else { margin.right }, py)
+        }
+        "inset_start" | "inset_end" => {
+            let (inset, end) = (style.inset, name.ends_with("_end"));
+            length_percentage_auto_to_py(if left(end) { inset.left } else { inset.right }, py)
+        }
         "width" => dimension_to_py(style.size.width, py),
         "height" => dimension_to_py(style.size.height, py),
         "min_width" => length_percentage_auto_to_py(style.min_size.width, py),

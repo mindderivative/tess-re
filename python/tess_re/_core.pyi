@@ -385,6 +385,7 @@ class Node:
         """Reads one property: any property `set` accepts -- an animating
         one at its current, mid-animation value -- plus the read-only
         `kind` (by the name `create` takes), `focused`, `layer_placement`,
+        (New) `resolved_direction` (`"ltr"` or `"rtl"`: the direction the node is laid out in),
         and `layout_x`/`layout_y`/`layout_width`/`layout_height`, which
         run any pending layout first. (0.6.17) A text input also reads, read only,
         `line_count` (its logical lines, at least 1), `text_scroll` (`(x, y)`: how far its
@@ -408,6 +409,14 @@ class Node:
         properties; each kind adds its own (text, text input, image,
         path, canvas, scroll view, virtual list, terminal). An unknown
         name lists the valid ones. See the Properties reference.
+
+        (New) `direction` (`"ltr"`, `"rtl"`, or `None` to inherit the parent's; the
+        root is `"ltr"`) is inherited down the tree. In `"rtl"` a horizontal flex row
+        starts at the right and runs left, and the scrollbar side `"end"` is the left
+        edge. `padding_start`/`padding_end`, `margin_start`/`margin_end` and
+        `inset_start`/`inset_end` are the left and right sides in `"ltr"` and the
+        right and left in `"rtl"`; a later physical write (`padding_left`, ...) to
+        a side takes it back. `get("resolved_direction")` reads what applies.
 
         (0.6.11) State layers, on every node: `hover_layer`, `pressed_layer`
         and `focus_layer` (default `None`: nothing drawn; or a color whose

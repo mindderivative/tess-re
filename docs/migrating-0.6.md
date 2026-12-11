@@ -401,9 +401,9 @@ One behavior changes for every scroll view and virtual list: the wheel notch. Th
 
 - **`scrollbar_side_v` and `scrollbar_side_h` (P1, new).** The edge of each bar: `"end"` (default: right, bottom),
   `"start"` (left, top), or physical (`"left"`, `"right"` for the vertical bar, `"top"`, `"bottom"` for the horizontal).
-  `"start"` and `"end"` follow the layout direction; there is no right-to-left layout yet, so they are left-to-right,
-  resolved in one place. The gutter and the corner follow the bar to its edge (a left bar makes the content start 12 px
-  in).
+  `"start"` and `"end"` follow the layout direction (until the `direction` property, below, every layout was
+  left-to-right, so they were the right and the left edge). The gutter and the corner follow the bar to its edge (a
+  left bar makes the content start 12 px in).
 
 - **`scrollbar_show`, `scrollbar_hide_delay_ms` (P1, new).** `"overflow"` (default, today's behavior), `"always"` (a
   full-length thumb even without overflow, no gutter), `"auto_hide"` (fades out after the delay, default 1000 ms, and
@@ -936,3 +936,23 @@ New: `Window.read_clipboard()`, `Window.write_clipboard(text)` and the copy, cut
   tre moved its focus on Tab but an AT-SPI client never heard `object:state-changed:focused`. A redraw still unanswered
   after 100 ms now sends the accessibility tree by itself; a window whose frames come as usual builds nothing extra.
   Layer surfaces and popups are not covered yet. Nothing to change in an app.
+
+## New: layout direction
+
+New: nodes have a layout direction, `ltr` (the default) or `rtl`, and logical `start`/`end` edges that follow it. Nothing changes for an app that does not use them.
+
+### Changed defaults
+
+None.
+
+### Right-to-left layout
+
+See [Right-to-left layout](guide/nodes-and-layout.md#right-to-left-layout) and the Flex layout table in [Properties](reference/properties.md).
+
+- `direction` (`"ltr"`, `"rtl"` or `None`, default `None`: inherit the parent's; the root is `"ltr"`) is inherited by every descendant that does not set its own. In `"rtl"` a horizontal flex row starts at the right and runs left, the cross axis of a vertical column and grid columns mirror, and the scrollbar side `"end"` is the left edge (`"start"` the right). Read `get("resolved_direction")` for what applies to a node.
+- `padding_start`, `padding_end`, `margin_start`, `margin_end`, `inset_start` and `inset_end` are the left and right sides in `"ltr"` and the right and left in `"rtl"`. The physical names (`left`, `right`, `padding_left`, ...) keep their meaning. Giving both for one side: the later `set` wins. Reading a physical or a logical name gives the value the layout uses.
+- Not part of this yet: text with no strong characters keeps its own base direction (`direction` does not force it), a horizontal scroll view starts at its left edge in both directions, and the arrow keys, `text_align` and the accessibility text direction do not read `direction`.
+
+### Internal (Rust)
+
+`Direction` moved from `scrollbar_props` to `direction` (still exported from `engine_core`); `LAYOUT_DIRECTION` is gone and `ScrollbarMetrics::resolve` takes the direction (`ScrollbarState::direction` holds it). `Node` has `direction`, `resolved_direction` and `logical_edges`; `Tree::set_direction`, `resolved_direction` and `set_logical_edges` are the setters and the reader. A `Node { .. }` pattern that names every field needs the three new ones.

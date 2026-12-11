@@ -8,8 +8,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use engine_core::{
-    AccessValue, Anchored, Animated, CalcLen, CornerRadii, Cursor, Interpolate, Live, NodeId,
-    NodeKind, PathData, Placement, Role, Shadow, Shadows, TerminalPalette, Tree, WindowRegion,
+    AccessValue, Anchored, Animated, CalcLen, CornerRadii, Cursor, Direction, Interpolate, Live,
+    LogicalEdges, NodeId, NodeKind, PathData, PhysicalEdges, Placement, Role, Shadow, Shadows,
+    TerminalPalette, Tree, WindowRegion,
 };
 use peniko::Color;
 use peniko::kurbo::Rect;
@@ -22,16 +23,21 @@ use taffy::style::ExpandedDimension;
 use crate::dispatch::{HandlerKey, fire_focus_transition};
 use crate::node::Node;
 use crate::node_kind_props::{KIND_PROPS, KindChange, parse_kind_prop, read_kind_prop};
-use crate::node_layout::{LAYOUT_PROPS, StyleEdit, parse_layout, read_layout};
+use crate::node_layout::{
+    LAYOUT_PROPS, LOGICAL_PROPS, LogicalEdit, StyleEdit, parse_layout, parse_logical,
+    physical_edges, read_layout,
+};
 
 /// Every property `set` accepts besides the layout ones
 /// (`node_layout::LAYOUT_PROPS`), in the order its error lists them.
-const SETTABLE: [&str; 94] = [
+const SETTABLE: [&str; 95] = [
     // 0.5.7 (#179): placed against another node.
     "anchor",
     "placement",
     "offset",
     "visible",
+    // The layout direction, inherited down the tree.
+    "direction",
     // 0.6.13: whether a container that chooses its children can choose this one.
     "item_selectable",
     "z_index",
@@ -272,7 +278,13 @@ pub(crate) enum Change {
     StateLayer(crate::state_layer_props::Edit),
     /// 0.5.1 (#66): the node's `shader`; `None` clears it.
     Shader(Option<std::sync::Arc<engine_core::Shader>>),
-    Style(StyleEdit),
+    /// A taffy-style layout property, and the physical padding, margin and inset sides it
+    /// writes (they take the side back from a logical edge set earlier).
+    Style(StyleEdit, PhysicalEdges),
+    /// `padding_start`, `margin_end`, `inset_start` and the like.
+    LogicalEdge(LogicalEdit),
+    /// `direction`: `None` inherits the parent's.
+    Direction(Option<Direction>),
     /// 0.5.7 (#176, #177, #178): a `width` or `height`, and which kind of
     /// size it is. Any other value clears the last.
     Size {
@@ -1124,7 +1136,10 @@ fn parse(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Change> {
         }
     }
     if let Some(edit) = parse_layout(name, value) {
-        return edit.map(Change::Style);
+        return edit.map(|edit| Change::Style(edit, physical_edges(name)));
+    }
+    if let Some(edit) = parse_logical(name, value) {
+        return edit.map(Change::LogicalEdge);
     }
     if let Some(change) = crate::outline_props::parse(name, value) {
         return change.map(Change::Outline);
@@ -1349,6 +1364,18 @@ fn parse(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Change> {
             })
         }
         "hit_testable" => Change::HitTestable(optional_bool(value, name)?),
+        // `None` inherits the parent's direction; the root's is left to right.
+        "direction" => {
+            let wanted: Option<String> = optional(value, name, "\"ltr\", \"rtl\", or None")?;
+            Change::Direction(match wanted {
+                None => None,
+                Some(text) => Some(
+                    crate::node_layout::lookup(&Direction::ALL, &text).map_err(|expected| {
+                        invalid(name, &format!("{expected}, or None to inherit"))
+                    })?,
+                ),
+            })
+        }
         name if crate::state_layer_props::NAMES.contains(&name) => {
             Change::StateLayer(crate::state_layer_props::parse(name, value)?)
         }
@@ -1543,7 +1570,12 @@ fn parse(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Change> {
             return Err(PyValueError::new_err(format!(
                 "unknown node property {name:?} -- settable: {}, {}, {}, draw, materialize, \
                  size_hint",
-                LAYOUT_PROPS.join(", "),
+                LAYOUT_PROPS
+                    .iter()
+                    .chain(&LOGICAL_PROPS)
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(", "),
                 SETTABLE.join(", "),
                 KIND_PROPS
                     .iter()
@@ -2016,7 +2048,12 @@ impl Node {
                     .into_any()
                     .unbind());
             }
-            if let Some(value) = read_layout(name, &node.layout_style, py) {
+            if let Some(value) = read_layout(
+                name,
+                &tree.effective_layout_style(self.id),
+                node.resolved_direction,
+                py,
+            ) {
                 return value;
             }
             if let Some(value) = read_kind_prop(name, node, py) {
@@ -2229,6 +2266,18 @@ impl Node {
                     .to_owned()
                     .into_any()),
                 "sticky" => node.sticky.into_pyobject(py)?.into_any().into(),
+                "direction" => node
+                    .direction
+                    .map(Direction::name)
+                    .into_pyobject(py)?
+                    .into_any()
+                    .unbind(),
+                "resolved_direction" => node
+                    .resolved_direction
+                    .name()
+                    .into_pyobject(py)?
+                    .into_any()
+                    .unbind(),
                 "layout_x" | "layout_y" | "layout_width" | "layout_height" => {
                     drop(tree);
                     let (x, y, w, h) = self.layout_box(py);
@@ -2876,6 +2925,13 @@ impl Node {
     /// an atomic `set`, shared with `Window.create`.
     pub(crate) fn apply(&self, changes: Vec<Change>) {
         let mut tree = self.tree.borrow_mut();
+        // What a `direction` of `None` resolves to here: the parent's.
+        let inherited_direction = tree
+            .get(self.id)
+            .and_then(|node| node.parent)
+            .map_or(Direction::default(), |parent| {
+                tree.resolved_direction(parent)
+            });
         let Some(node) = tree.get_mut(self.id) else {
             return;
         };
@@ -2890,6 +2946,9 @@ impl Node {
         let mut resize_terminal = false;
         let mut reset_rows = false;
         let mut callbacks = Vec::new();
+        let mut logical: Option<LogicalEdges> = None;
+        let mut direction: Option<Option<Direction>> = None;
+        let mut direction_now = node.resolved_direction;
         for change in changes {
             let access = &mut node.access;
             match change {
@@ -2939,7 +2998,25 @@ impl Node {
                     state_layer_changed = true;
                 }
                 Change::Shader(shader) => node.shader = shader,
-                Change::Style(edit) => edit(style.get_or_insert_with(|| node.layout_style.clone())),
+                Change::Style(edit, written) => {
+                    // A physical write to a side takes it back from a logical edge set
+                    // earlier (the later `set` wins), in the direction the node has by then.
+                    if written.any() && (logical.is_some() || node.logical_edges.is_some()) {
+                        logical
+                            .get_or_insert_with(|| {
+                                node.logical_edges.as_deref().cloned().unwrap_or_default()
+                            })
+                            .clear(&written, direction_now);
+                    }
+                    edit(style.get_or_insert_with(|| node.layout_style.clone()));
+                }
+                Change::LogicalEdge(edit) => edit(logical.get_or_insert_with(|| {
+                    node.logical_edges.as_deref().cloned().unwrap_or_default()
+                })),
+                Change::Direction(wanted) => {
+                    direction_now = wanted.unwrap_or(inherited_direction);
+                    direction = Some(wanted);
+                }
                 Change::Size { height, mode, edit } => {
                     let style = style.get_or_insert_with(|| node.layout_style.clone());
                     edit(style);
@@ -3252,8 +3329,16 @@ impl Node {
                 state.set_history(state.history_len, state.history_back);
             }
         }
+        // The logical edges go first, then the style: each pushes the node's style to taffy,
+        // and the last push must hold both.
+        if let Some(edges) = logical {
+            tree.set_logical_edges(self.id, edges);
+        }
         if let Some(style) = style {
             tree.set_layout_style(self.id, style);
+        }
+        if let Some(direction) = direction {
+            tree.set_direction(self.id, direction);
         }
         // 0.5.7 (#176, #177): a side that fits the text depends on the text,
         // its font and its wrapping, so a change to any of them lays it out again.

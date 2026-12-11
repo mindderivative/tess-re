@@ -1980,6 +1980,11 @@ fn node_fingerprint_with(
         // 0.6.13: which children are chosen is the toolkit's to draw (a fill it sets itself).
         item_selectable: _,
         selection: _,
+        // The layout direction and the logical edges reach paint as the box and the
+        // position (layout), and as a bar's edge (hashed with the bar's metrics below).
+        direction: _,
+        resolved_direction: _,
+        logical_edges: _,
     } = node;
     visible.hash(h);
     z_index.hash(h);

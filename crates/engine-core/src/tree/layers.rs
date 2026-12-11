@@ -38,12 +38,15 @@ impl Tree {
             right: auto(),
             bottom: auto(),
         };
+        // Placing the node is a write of its inset, like a physical `set` of `x`.
+        self.clear_logical_insets(content);
         self.set_layout_style(content, style);
 
         let top = self.nodes[root].children.len();
         self.attach_at(root, top, content);
         self.overlays.retain(|(open, _)| *open != content);
         self.overlays.push((content, meta));
+        self.resync_logical(content);
     }
 
     /// M10 Phase 3 (§11.4): `open_overlay`'s own missing "cover an
@@ -83,6 +86,8 @@ impl Tree {
             width: length(rect.width()),
             height: length(rect.height()),
         };
+        // Placing the node is a write of its inset, like a physical `set` of `x`.
+        self.clear_logical_insets(content);
         self.set_layout_style(content, style);
     }
 
@@ -103,6 +108,7 @@ impl Tree {
             return false;
         };
         self.overlays.remove(index);
+        self.resync_logical(id);
         if let Some(parent) = self.get(id).and_then(|node| node.parent) {
             self.detach(parent, id);
         }
@@ -244,6 +250,7 @@ impl Tree {
         let top = self.nodes[root].children.len();
         self.attach_at(root, top, node);
         self.overlays.push((node, meta));
+        self.resync_logical(node);
         true
     }
 
@@ -253,6 +260,7 @@ impl Tree {
     pub fn hide_layer(&mut self, node: NodeId) -> Option<OverlayMeta> {
         let index = self.overlays.iter().position(|(open, _)| *open == node)?;
         let (_, meta) = self.overlays.remove(index);
+        self.resync_logical(node);
         self.detach_collectible(node);
         Some(meta)
     }

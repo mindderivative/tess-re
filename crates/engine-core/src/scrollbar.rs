@@ -14,14 +14,13 @@ use peniko::kurbo::{Point, Rect};
 use std::time::{Duration, Instant};
 
 use crate::animation::{Animated, CompletionHandle, MotionCurve};
+use crate::direction::Direction;
 use crate::easing::{self, Easing};
 use crate::node::{
     SCROLLBAR_GRAB_SLOP, SCROLLBAR_MARGIN, SCROLLBAR_MIN_LENGTH, SCROLLBAR_THICKNESS,
     ScrollViewState, TerminalState, VirtualListState,
 };
-use crate::scrollbar_props::{
-    Arrows, BarSide, Edge, LAYOUT_DIRECTION, LaneClick, Overrides, Prop, Show, Value,
-};
+use crate::scrollbar_props::{Arrows, BarSide, Edge, LaneClick, Overrides, Prop, Show, Value};
 
 /// How far one wheel notch scrolls, in pixels (`Lines` deltas; `Pixels`
 /// deltas are taken as they come): `wheel_notch`.
@@ -227,8 +226,9 @@ pub fn millis(ms: f64) -> Duration {
 }
 
 impl ScrollbarMetrics {
-    /// What `overrides` and the defaults `d` make of every measure.
-    pub fn resolve(o: &Overrides, d: Defaults) -> Self {
+    /// What `overrides` and the defaults `d` make of every measure, for a view laid out in
+    /// `direction` (which side `Start` and `End` name).
+    pub fn resolve(o: &Overrides, d: Defaults, direction: Direction) -> Self {
         let spec = d.is_spec();
         let n = |prop: Prop, default: f64| o.number(prop).unwrap_or(default);
         let thickness = n(
@@ -244,7 +244,7 @@ impl ScrollbarMetrics {
             o.choice(prop)
                 .and_then(|i| BarSide::from_index(axis, i))
                 .unwrap_or(BarSide::End)
-                .edge(axis, LAYOUT_DIRECTION)
+                .edge(axis, direction)
         };
         Self {
             thickness,
@@ -653,6 +653,9 @@ impl ScrollbarMetrics {
 pub struct ScrollbarState {
     /// What the user set (`Prop`); the rest are defaults (`Defaults`).
     pub settings: Overrides,
+    /// The layout direction of the node the bar belongs to, resolved by the tree
+    /// (`Tree::set_direction`): the side `Start` and `End` name for a vertical bar.
+    pub direction: Direction,
     /// How emphasized each thumb is, `[vertical, horizontal]`: 0 at rest, 1
     /// with the pointer over its hit area, 2 while dragged. Animated over
     /// `scrollbar_fade_in_ms` / `scrollbar_fade_out_ms`; the thumb's opacity
@@ -689,6 +692,7 @@ impl ScrollbarState {
     pub fn new() -> Self {
         Self {
             settings: Overrides::default(),
+            direction: Direction::default(),
             level: [Animated::new(0.0), Animated::new(0.0)],
             shown: Animated::new(1.0),
             hovered: [false; 2],
@@ -703,7 +707,7 @@ impl ScrollbarState {
 
     /// The measures in force for a scroller with defaults `d`.
     pub fn metrics(&self, d: Defaults) -> ScrollbarMetrics {
-        ScrollbarMetrics::resolve(&self.settings, d)
+        ScrollbarMetrics::resolve(&self.settings, d, self.direction)
     }
 
     /// What property `prop` reads: the value in force, except for a color

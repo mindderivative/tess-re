@@ -539,6 +539,7 @@ impl Clone for TerminalState {
     fn clone(&self) -> Self {
         let mut bar = crate::scrollbar::ScrollbarState::new();
         bar.settings = self.bar.settings;
+        bar.direction = self.bar.direction;
         Self {
             cols: self.cols,
             rows: self.rows,
@@ -2615,6 +2616,17 @@ pub struct Node {
     /// (`selection_mode`, `selection`, ...); the keys are the children's indices. `None` until
     /// a selection property is set; a mode of `none` (the default) makes it inert.
     pub selection: Option<Box<crate::selection::SelectionState>>,
+    /// The `direction` the node was given; `None` inherits its parent's. Set with
+    /// `Tree::set_direction`, which also resolves it.
+    pub direction: Option<crate::direction::Direction>,
+    /// The direction the node is laid out in: its own `direction`, else its parent's resolved
+    /// one, else left to right. Written by the tree (`Tree::set_direction`, and whenever the
+    /// node moves under another parent); read it with `Tree::resolved_direction`.
+    pub resolved_direction: crate::direction::Direction,
+    /// `padding_start`/`padding_end`, `margin_start`/`margin_end` and
+    /// `inset_start`/`inset_end`: kept apart from `layout_style` because which physical side
+    /// they mean follows `resolved_direction`. Boxed: most nodes have none.
+    pub logical_edges: Option<Box<crate::direction::LogicalEdges>>,
 }
 
 impl Node {

@@ -7764,7 +7764,11 @@ mod momentum {
     use std::time::Duration;
 
     fn fling_plan(speed: f64, at: f64, max: f64) -> Option<(f64, Duration, f64)> {
-        let m = ScrollbarMetrics::resolve(&Overrides::default(), Defaults::Spec);
+        let m = ScrollbarMetrics::resolve(
+            &Overrides::default(),
+            Defaults::Spec,
+            crate::Direction::default(),
+        );
         plan_with(speed, at, max, &m)
     }
 
@@ -7930,7 +7934,11 @@ mod momentum {
     /// 0.6.11: a flick's time constant, stop speed and minimum speed are properties.
     #[test]
     fn the_fling_constants_are_properties_with_the_old_values_as_defaults() {
-        let m = ScrollbarMetrics::resolve(&Overrides::default(), Defaults::Spec);
+        let m = ScrollbarMetrics::resolve(
+            &Overrides::default(),
+            Defaults::Spec,
+            crate::Direction::default(),
+        );
         assert_eq!(
             (m.fling_tau_ms, m.fling_stop_speed, m.fling_min_speed),
             (350.0, 30.0, 150.0)
@@ -7942,6 +7950,7 @@ mod momentum {
                 o
             },
             Defaults::Spec,
+            crate::Direction::default(),
         );
         let (d, t, k) = plan_with(1000.0, 0.0, 1e9, &m).unwrap();
         let (d2, t2, k2) = plan_with(1000.0, 0.0, 1e9, &slow).unwrap();
@@ -7954,17 +7963,18 @@ mod momentum {
         // A higher stop speed ends the coast sooner; a minimum above the flick refuses it.
         let mut o = Overrides::default();
         assert!(o.set_number(Prop::FlingStop, Some(300.0)));
-        let stops_early = ScrollbarMetrics::resolve(&o, Defaults::Spec);
+        let stops_early =
+            ScrollbarMetrics::resolve(&o, Defaults::Spec, crate::Direction::default());
         assert!(plan_with(1000.0, 0.0, 1e9, &stops_early).unwrap().1 < t);
         let mut o = Overrides::default();
         assert!(o.set_number(Prop::FlingMin, Some(2000.0)));
-        let picky = ScrollbarMetrics::resolve(&o, Defaults::Spec);
+        let picky = ScrollbarMetrics::resolve(&o, Defaults::Spec, crate::Direction::default());
         assert!(plan_with(1000.0, 0.0, 1e9, &picky).is_none());
         // A stop speed at or above the flick leaves nothing to coast.
         let mut o = Overrides::default();
         assert!(o.set_number(Prop::FlingStop, Some(1000.0)));
         o.set_number(Prop::FlingMin, Some(0.0));
-        let all_stop = ScrollbarMetrics::resolve(&o, Defaults::Spec);
+        let all_stop = ScrollbarMetrics::resolve(&o, Defaults::Spec, crate::Direction::default());
         assert!(plan_with(1000.0, 0.0, 1e9, &all_stop).is_none());
     }
 

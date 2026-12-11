@@ -21,6 +21,7 @@ mod access;
 mod animation;
 mod box_shape;
 mod canvas;
+mod direction;
 mod dock;
 mod easing;
 mod edit;
@@ -54,6 +55,7 @@ pub use animation::{
 };
 pub use box_shape::box_outline;
 pub use canvas::{CanvasState, CustomHitTest, DrawCommand};
+pub use direction::{Direction, LogicalEdges, PhysicalEdges};
 pub use dock::{DockLayout, DockSide, DockZone};
 pub use easing::{Easing, PRESETS as EASINGS};
 pub use edit::{EditError, EditRefused, Splice, apply_to, map_offset, normalize};
@@ -90,7 +92,7 @@ pub use scrollbar::{
     WHEEL_NOTCH,
 };
 pub use scrollbar_props::{
-    Arrows, BarSide, Direction, Edge, HORIZONTAL_SIDE_NAMES, Kind as PropKind, LaneClick,
+    Arrows, BarSide, Edge, HORIZONTAL_SIDE_NAMES, Kind as PropKind, LaneClick,
     MAX_MILLIS as MAX_SCROLL_MILLIS, Overrides, Prop as ScrollProp, Show, VERTICAL_SIDE_NAMES,
     Value as PropValue,
 };

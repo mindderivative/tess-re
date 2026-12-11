@@ -543,6 +543,24 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `consumed` | `bool` | The key was the list's: it must not also scroll the list, and a Space must not also click the row. |
 | `focus` | `Option<(Option<NodeId>, Option<NodeId>)>` | Focus moved from the first node to the second. |
 
+### LogicalEdges { #logicaledges }
+
+*struct.* The `padding_start`/`padding_end`, `margin_start`/`margin_end` and `inset_start`/`inset_end` a node was given (slot `0` start, `1` end; `None` unset).
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `padding` | `[Option<LengthPercentage>; 2]` |  |
+| `margin` | `[Option<LengthPercentageAuto>; 2]` |  |
+| `inset` | `[Option<LengthPercentageAuto>; 2]` |  |
+
+| Method | Description |
+| --- | --- |
+| `fn apply(&self, style: &mut Style, direction: Direction, inset_owned: bool)` | Lays every set slot over `style`, on the physical side it names in `direction`. |
+| `fn clear(&mut self, written: &PhysicalEdges, direction: Direction)` | Drops the slots a physical write to `written` takes over, in `direction`. |
+| `fn is_empty(&self) -> bool` |  |
+
 ### Modifiers { #modifiers }
 
 *struct.* The modifier keys held while an event happens.
@@ -587,6 +605,9 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `anchored` | `Option<Box<Anchored>>` | `Some` places the node against another node in the tree. |
 | `item_selectable` | `bool` | `item_selectable` — whether the node, as a child of a container with a `selection_mode`, can be chosen. |
 | `selection` | `Option<Box<SelectionState>>` | Which children of this box, container or scroll view are chosen (`selection_mode`, `selection`, ...); the keys are the children's indices. |
+| `direction` | `Option<Direction>` | The `direction` the node was given; `None` inherits its parent's. |
+| `resolved_direction` | `Direction` | The direction the node is laid out in: its own `direction`, else its parent's resolved one, else left to right. |
+| `logical_edges` | `Option<Box<LogicalEdges>>` | `padding_start`/`padding_end`, `margin_start`/`margin_end` and `inset_start`/`inset_end`: kept apart from `layout_style` because which physical side… |
 
 | Method | Description |
 | --- | --- |
@@ -798,6 +819,22 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn parse(text: &str) -> Result<Self, String>` | Parses a template: every `{` closes with a `}` and holds an expression. |
 | `fn source(&self) -> &str` | The template as written. |
 
+### PhysicalEdges { #physicaledges }
+
+*struct.* The physical sides (`[left, right]`) a property write sets, per family: what a write of `padding_left`, `inset` or `margin` takes over from a…
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `padding` | `[bool; 2]` |  |
+| `margin` | `[bool; 2]` |  |
+| `inset` | `[bool; 2]` |  |
+
+| Method | Description |
+| --- | --- |
+| `fn any(&self) -> bool` |  |
+
 ### PlaceInput { #placeinput }
 
 *struct.* Everything `place` needs to put a layer against its anchor.
@@ -1008,7 +1045,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn get(&self, prop: Prop) -> Option<Value>` | What property `prop` reads: the value in force, for every property that is not a color (colors and the side names are what the user set… |
 | `fn opacity(&self, level: f64) -> f64` | The thumb's opacity at emphasis `level` (0 rest, 1 hover, 2 drag; in between while it fades). |
 | `fn reserved_gutter(&self) -> f64` | What the gutter reserves along the edge of an overflowing axis: nothing when `scrollbar_gutter_reserve` is off (the thumb overlays content) or no… |
-| `fn resolve(o: &Overrides, d: Defaults) -> Self` | What `overrides` and the defaults `d` make of every measure. |
+| `fn resolve(o: &Overrides, d: Defaults, direction: Direction) -> Self` | What `overrides` and the defaults `d` make of every measure, for a view laid out in `direction` (which side `Start` and `End` name). |
 | `fn shows(&self, viewport: f64, content: f64) -> bool` | Whether `show` lets a bar show for the axis of a view of `viewport` over `content` along it: never for `never`, always for `always`, else when the… |
 | `fn smooth(&self, reduced: bool) -> Duration` | How long a smooth scroll takes: nothing under reduced motion. |
 | `fn snap_duration(&self, reduced: bool) -> Duration` | How long a snap settle takes: nothing under reduced motion (the spec's AC-SCB-17). |
@@ -1023,6 +1060,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Field | Type | Description |
 | --- | --- | --- |
 | `settings` | `Overrides` | What the user set (`Prop`); the rest are defaults (`Defaults`). |
+| `direction` | `Direction` | The layout direction of the node the bar belongs to, resolved by the tree (`Tree::set_direction`): the side `Start` and `End` name for a vertical bar. |
 | `level` | `[Animated<f64>; 2]` | How emphasized each thumb is, `[vertical, horizontal]`: 0 at rest, 1 with the pointer over its hit area, 2 while dragged. |
 | `shown` | `Animated<f64>` | How visible the bars are, 0 to 1: 1 unless `scrollbar_show` is `auto_hide` and the bars have faded out. |
 | `hovered` | `[bool; 2]` | Which thumb the pointer is over, and since when. |
@@ -1780,6 +1818,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn dispatch(&mut self, root: NodeId, event: InputEvent, now: Instant) -> DispatchOutcome` | Handles one input event for a root and returns what the host must act on. |
 | `fn edit_state_layer(&mut self, id: NodeId, edit: impl FnOnce(&mut StateLayer))` | Edits `id`'s state layers through `edit` (given the existing ones, or fresh defaults, with which a node starts having any) and looks at them again… |
 | `fn edit_text_field(&mut self, field: NodeId, edits: &[(usize, usize, String)], selection: Option<(usize, usize)>, merge: bool) -> Result<bool, EditRefused>` | New: `TextFieldState::edit` on text input `field`, with the tree's own work after it: the caret is kept out of a fold and in view, its move is noted… |
+| `fn effective_layout_style(&self, id: NodeId) -> Cow<'_, Style>` | The style `id` is laid out with as far as layout properties go: its `layout_style` with the logical (`start`/`end`) padding, margin and inset laid… |
 | `fn end_text_press(&mut self)` | Ends `text_press_pending`: the press has placed its caret, or placed none. |
 | `fn extend_static_selection(&mut self, key: Key) -> bool` | `extend_static_selection_by` by one character. |
 | `fn extend_static_selection_by(&mut self, key: Key, by_word: bool) -> bool` | Shift+Left, Shift+Right, Shift+Home or Shift+End in static text (`by_word`: with Ctrl, Left and Right move a word): moves the selection's focus end… |
@@ -1846,6 +1885,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn reparse_svgs(&mut self, fonts: &SvgFonts)` | Every SVG node whose document has text is parsed again with `fonts`. |
 | `fn resolve_list_focus(&mut self) -> Vec<(Option<NodeId>, Option<NodeId>)>` | Moves focus into the rows `focus_list_row` was waiting for and that are built now (call it after layout), as long as focus is still in their list or… |
 | `fn resolve_text_part(&self, id: NodeId) -> Option<TextPart>` | What the synthetic accessibility id `id` stands for, if it is the run or link of one of this tree's text nodes (0.5.4, #151). |
+| `fn resolved_direction(&self, id: NodeId) -> Direction` | The direction `id` is laid out in: its own `direction`, else its parent's resolved one, else left to right. |
 | `fn root_of(&self, id: NodeId) -> NodeId` | Returns the top of a node's tree, or the node itself if it has no parent. |
 | `fn scheme_colors(&self) -> &SchemeColors` | The scheme colors a node with no color of its own paints in. |
 | `fn scheme_revision(&self) -> u64` | How many times the scheme colors changed. |
@@ -1869,6 +1909,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn set_anchor(&mut self, id: NodeId, anchored: Option<Anchored>) -> bool` | Places `id` against another node in the tree (`Some`), or puts it back in the flow (`None`). |
 | `fn set_calc_size(&mut self, id: NodeId, height: bool, calc: Option<CalcLen>)` | Makes one side of `id`'s size a `calc` (or, with `None`, an ordinary size again). |
 | `fn set_canvas_content(&mut self, id: NodeId, commands: Vec<DrawCommand>, hit_test: Option<CustomHitTest>) -> Option<()>` | Replaces a canvas node's draw commands and optional custom hit test. |
+| `fn set_direction(&mut self, id: NodeId, direction: Option<Direction>)` | Gives `id` a `direction` (`None` inherits its parent's) and resolves it for the node and the descendants that inherit it. |
 | `fn set_drag_start_px(&mut self, px: f64)` | `drag_start_px` of the window, which the window sets before each event. |
 | `fn set_field_rows(&mut self, rows: FieldRows)` | Installs what answers a text input's questions about its shaped rows. |
 | `fn set_fit_content(&mut self, id: NodeId, fit: FitContent)` | Sets which sides of text node `id` take the text's own size. |
@@ -1880,6 +1921,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn set_hovered(&mut self, hit: Option<NodeId>) -> Option<NodeId>` | Sets the hovered node and returns the previous one if it changed. |
 | `fn set_layer_defaults(&mut self, defaults: LayerDefaults)` | Sets that policy; every layer without its own is placed again at the next layout. |
 | `fn set_layout_style(&mut self, id: NodeId, style: Style)` | Updates a node's layout style and keeps the layout engine in sync. |
+| `fn set_logical_edges(&mut self, id: NodeId, edges: LogicalEdges)` | Replaces `id`'s logical (`start`/`end`) padding, margin and inset, and lays the node out again with them. |
 | `fn set_margin_drag_allowed(&mut self, allowed: bool)` |  |
 | `fn set_os_reduced_motion(&mut self, reduced: bool)` | What the OS asks for (the window reads it at creation and on each change, `InputEvent::ReducedMotionChanged`). |
 | `fn set_outline_when_inactive(&mut self, shown: bool)` | `Window.outline_when_inactive` (`false` hides a focused node's focus outline while the window has no focus, the UX specification's "Window loses… |
@@ -2171,12 +2213,17 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 *enum.* The direction text and inline content run.
 
-**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
 
 | Variant | Payload | Description |
 | --- | --- | --- |
 | `LeftToRight` |  |  |
 | `RightToLeft` |  |  |
+
+| Method | Description |
+| --- | --- |
+| `fn is_rtl(self) -> bool` |  |
+| `fn name(self) -> &'static str` | The name the `direction` property reads back as. |
 
 ### DispatchOutcome { #dispatchoutcome }
 
@@ -2557,6 +2604,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn from_name(name: &str) -> Vec<LayoutProp>` | The properties a Python property name stands for: one, or the sides of a shorthand (`padding`, `margin`, `gap`). |
 | `fn name(self) -> &'static str` | The Python property name of this one property. |
 | `fn non_negative(self) -> bool` | Whether the property can't be negative. |
+| `fn physical_edges(self) -> PhysicalEdges` | The physical sides of padding, margin and inset this property writes: a write takes those sides over from a logical (`start`/`end`) edge set earlier. |
 | `fn read(self, style: &Style) -> Option<f64>` | The property's value in pixels, or `None` when it is `auto` or a percentage. |
 | `fn write(self, style: &mut Style, pixels: f64)` | Writes `pixels` into the style as the property's value. |
 

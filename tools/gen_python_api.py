@@ -99,6 +99,7 @@ NODE_PROPERTIES = [
         ("`aspect_ratio`", "number or `None`", "Width over height."),
         ("`position`", "`\"relative\"` or `\"absolute\"`", "In the flow, or placed by `x`/`y`."),
         ("`x`, `y`", "pixels, percentage, `\"auto\"`", "Left and top offset."),
+        ("`inset_start`, `inset_end`", "pixels, percentage, `\"auto\"`", "New: the inset from the start or end edge of the `direction`."),
     ]),
     ("Flex layout", [
         ("`flex_direction`", "`\"horizontal\"` or `\"vertical\"`", "Main axis."),
@@ -106,9 +107,12 @@ NODE_PROPERTIES = [
         ("`align_items`, `justify_content`", "alignment names", "Cross- and main-axis alignment of children."),
         ("`gap`", "pixels or percentage", "Space between children."),
         ("`padding`, `padding_top`/`_right`/`_bottom`/`_left`", "pixels or percentage", "Inset; a node's own content draws inside it."),
+        ("`padding_start`, `padding_end`", "pixels or percentage", "New: padding on the start or end side of the `direction`."),
+        ("`direction`", "`\"ltr\"`, `\"rtl\"`, or `None`", "New: which way content runs; inherited (`None` takes the parent's, the root's is `\"ltr\"`). Mirrors flex rows, grid columns and the scrollbar's end side. `resolved_direction` reads what applies."),
         ("`flex_grow`, `flex_shrink`, `flex_basis`", "numbers / like `width`", "How a flex child grows, shrinks and starts."),
         ("`align_self`", "an `align_items` value or `None`", "Overrides the parent's alignment for this child."),
         ("`margin`, `margin_top`/`_right`/`_bottom`/`_left`", "pixels, percentage, `\"auto\"`", "Outer space."),
+        ("`margin_start`, `margin_end`", "pixels, percentage, `\"auto\"`", "New: outer space on the start or end side of the `direction`."),
     ]),
     ("Grid layout", [
         ("`display`", "`\"flex\"` or `\"grid\"`", "Which layout a node's children use."),

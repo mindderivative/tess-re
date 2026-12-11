@@ -14,10 +14,18 @@ use crate::scrollbar::Scroller;
 /// reads it back exactly); only the laid-out size is the whole pixel above.
 /// Percentages, `auto` and every other kind are untouched, and so are
 /// heights (a text node's height doesn't wrap anything).
-pub(super) fn laid_out_style(kind: &NodeKind, style: &Style) -> Style {
-    if !matches!(kind, NodeKind::Text(_)) {
-        return style.clone();
-    }
+///
+/// The node's logical (`start`/`end`) padding, margin and inset are laid over `style` on the
+/// sides `direction` gives them, and `direction` goes to taffy, which mirrors flex rows, the
+/// cross axis of flex columns and grid columns with it. `inset_owned` is whether the tree
+/// writes the node's insets itself (`Tree::owns_inset`): the logical ones then wait.
+pub(super) fn laid_out_style(
+    kind: &NodeKind,
+    style: &Style,
+    logical: Option<&crate::direction::LogicalEdges>,
+    direction: crate::direction::Direction,
+    inset_owned: bool,
+) -> Style {
     fn up(dimension: taffy::style::Dimension) -> taffy::style::Dimension {
         match dimension.expand() {
             taffy::style::ExpandedDimension::Length(v) if v.is_finite() && v > 0.0 => {
@@ -35,10 +43,14 @@ pub(super) fn laid_out_style(kind: &NodeKind, style: &Style) -> Style {
             _ => limit,
         }
     }
-    let mut out = style.clone();
-    out.size.width = up(out.size.width);
-    out.min_size.width = up_limit(out.min_size.width);
-    out.max_size.width = up_limit(out.max_size.width);
+    let mut out =
+        crate::direction::with_logical(style, logical, direction, inset_owned).into_owned();
+    out.direction = direction.taffy();
+    if matches!(kind, NodeKind::Text(_)) {
+        out.size.width = up(out.size.width);
+        out.min_size.width = up_limit(out.min_size.width);
+        out.max_size.width = up_limit(out.max_size.width);
+    }
     out
 }
 
@@ -376,6 +388,8 @@ impl Tree {
                     self.set_layout_style(id, style);
                 } else {
                     self.relayout(id);
+                    // Its inset is the tree's now: a logical one stops applying.
+                    self.resync_logical(id);
                 }
             }
             None => {
@@ -717,15 +731,32 @@ impl Tree {
                         0.0
                     }
                 };
+                // taffy reserves the vertical bar's gutter at the right in a left-to-right
+                // view and at the LEFT in a right-to-left one (flexbox.rs: the gutter
+                // goes on `content_box_inset.left` for `Direction::Rtl`), whichever edge the
+                // bar sits on. The content child's left inset therefore adds the gutter
+                // where taffy put none (a near bar in ltr) and takes it back where taffy put
+                // it on the wrong side (a far bar in rtl); the content ends up where it
+                // does in a left-to-right view.
+                let vertical_left = {
+                    let vertical = crate::scrollbar::ScrollAxis::Vertical;
+                    let near_edge = metrics.edge(vertical) == crate::scrollbar_props::Edge::Near;
+                    match (self.nodes[view].resolved_direction.is_rtl(), near_edge) {
+                        (false, true) if over[vertical.index()] => gutter as f32,
+                        (true, false) if over[vertical.index()] => -(gutter as f32),
+                        _ => 0.0,
+                    }
+                };
                 (
                     TaffyPoint {
                         x: side(over[crate::scrollbar::ScrollAxis::Horizontal.index()]),
                         y: side(over[crate::scrollbar::ScrollAxis::Vertical.index()]),
                     },
                     gutter as f32,
-                    // The vertical bar's gutter is at the left, the horizontal's at the top.
+                    // The horizontal bar's gutter is at the top, the vertical bar's is
+                    // cancelled or added at the left (`vertical_left`).
                     (
-                        near(crate::scrollbar::ScrollAxis::Vertical),
+                        vertical_left,
                         near(crate::scrollbar::ScrollAxis::Horizontal),
                     ),
                 )
@@ -1004,12 +1035,26 @@ impl Tree {
             .taffy_nodes
             .get(id)
             .expect("set_layout_style: NodeId not found in this Tree");
+        let owned = self
+            .nodes
+            .get(id)
+            .is_some_and(|node| node.logical_edges.is_some())
+            && self.owns_inset(id);
         let node = self
             .nodes
             .get_mut(id)
             .expect("set_layout_style: NodeId not found in this Tree");
         self.taffy
-            .set_style(taffy_node, laid_out_style(&node.kind, &style))
+            .set_style(
+                taffy_node,
+                laid_out_style(
+                    &node.kind,
+                    &style,
+                    node.logical_edges.as_deref(),
+                    node.resolved_direction,
+                    owned,
+                ),
+            )
             .expect("set_layout_style: taffy rejected the style update");
         node.layout_style = style;
     }
