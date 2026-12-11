@@ -702,6 +702,10 @@ fn process_input_inner(
         crate::touch::process(ctx, io, root, event, py);
         return DispatchOutcome::None;
     }
+    // New: a typed drag from the platform (Wayland) runs the same routing as `simulate`.
+    if crate::dnd::from_platform(ctx, io, root, event, py) {
+        return DispatchOutcome::None;
+    }
     // 0.5.4 (#114): files are queued, and delivered together by `files::flush`.
     if matches!(
         event,

@@ -85,6 +85,8 @@ pub mod clipboard;
 mod clipboard_host;
 mod coalesce;
 pub mod cursors;
+#[cfg(target_os = "linux")]
+mod dnd_wayland;
 mod keylog;
 #[cfg(target_os = "linux")]
 pub mod layer;
@@ -535,6 +537,9 @@ enum PlatformEvent {
     /// 0.5.8 (#200): a screen reader connected to, or acted on, a layer surface.
     #[cfg(target_os = "linux")]
     LayerAccess(WindowId, layer_access::LayerAccessEvent),
+    /// New: a typed drag from another app over one of this client's surfaces (Wayland).
+    #[cfg(target_os = "linux")]
+    Dnd(dnd_wayland::DndEvent),
     /// 0.5.8 (#202): start reporting output changes (`EventLoopWaker::watch_outputs`).
     #[cfg(target_os = "linux")]
     WatchOutputs,
@@ -852,6 +857,10 @@ where
         layer_host: None,
         #[cfg(target_os = "linux")]
         next_layer: 0,
+        #[cfg(target_os = "linux")]
+        dnd_host: None,
+        #[cfg(target_os = "linux")]
+        dnd_tried: false,
     };
     let result = event_loop.run_app(&mut app);
     // The loop may end right after a wait began: take the lock back.
@@ -1029,6 +1038,12 @@ struct MultiWindowApp<C, F, A, N, X, L> {
     layer_host: Option<layer::LayerHost>,
     #[cfg(target_os = "linux")]
     next_layer: u64,
+    /// New: the Wayland drop target (`dnd_wayland`), started with the first window or layer
+    /// surface on a Wayland session; `dnd_tried` so a compositor without one is asked once.
+    #[cfg(target_os = "linux")]
+    dnd_host: Option<dnd_wayland::DndHost>,
+    #[cfg(target_os = "linux")]
+    dnd_tried: bool,
 }
 
 impl<C, F, A, N, X, L> MultiWindowApp<C, F, A, N, X, L> {
@@ -1114,6 +1129,8 @@ impl<C, F, A, N, X, L> MultiWindowApp<C, F, A, N, X, L> {
     fn wake_layers(&mut self) {}
     fn tell_layers(&mut self, _: InputEvent) {}
     fn shutdown_layers(&mut self) {}
+    fn ensure_dnd_host(&mut self, _: &ActiveEventLoop) {}
+    fn stop_dnd(&mut self) {}
     fn start_output_watch(&mut self, _: &ActiveEventLoop) {}
     fn stop_layers(&mut self) {}
 }
@@ -1147,6 +1164,8 @@ where
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         self.attach();
+        // The drop-target thread goes before `winit`'s connection does.
+        self.stop_dnd();
         self.shutdown_layers();
     }
 
@@ -1291,6 +1310,7 @@ where
                     }
                     return;
                 }
+                self.ensure_dnd_host(event_loop);
                 self.windows.insert(
                     id,
                     PerWindow {
@@ -1455,6 +1475,9 @@ where
             PlatformEvent::Layer(event) => self.layer_event(event_loop, event),
             #[cfg(target_os = "linux")]
             PlatformEvent::LayerAccess(window, event) => self.layer_access_event(window, event),
+
+            #[cfg(target_os = "linux")]
+            PlatformEvent::Dnd(event) => self.dnd_event(event),
             #[cfg(target_os = "linux")]
             PlatformEvent::WatchOutputs => {
                 if let Some(hooks) = &mut self.layer_hooks {

@@ -502,7 +502,7 @@ A handle to one node in a window's tree: properties, animation, events, structur
 | `tap`, `long_press` | yes | A quick touch and release in place (`count`), or one held half a second (0.5.4). |
 | `pan`, `pinch` | yes | A dragging or pinching gesture (0.5.4); `phase`, deltas, `scale`. |
 | `file_hover`, `file_hover_cancel`, `file_drop` | yes | Files dragged from the OS over, away from, or dropped on the node (0.5.4); `paths`. |
-| `drag_enter`, `drag_over`, `drag_leave`, `drop` | `drag_over`, `drop`: yes | A typed drag from another app over the node under the pointer (new); `mimes`, `actions`, `window_x`, `window_y`, `accept`, `read`. Only `simulate` fires them so far. |
+| `drag_enter`, `drag_over`, `drag_leave`, `drop` | `drag_over`, `drop`: yes | A typed drag from another app over the node under the pointer (new); `mimes`, `actions`, `window_x`, `window_y`, `accept`, `read`. Fired by `simulate` and by a Wayland session (a real drop; a drop reaches the app only if a `drag_over` accepted it). |
 | `link` | yes | A click on a text span that has a `link` (0.5.4); `href`. |
 
 ## Event { #event }

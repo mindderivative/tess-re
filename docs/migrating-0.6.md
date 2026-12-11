@@ -959,7 +959,7 @@ New: in a `text_input` whose text has a right-to-left character, Left and Right 
 
 New: a text node's accessibility runs are cut where the text direction changes and each says `LeftToRight` or `RightToLeft`; a right-to-left run's character positions are measured from its right edge and every character is where it is drawn. It was `LeftToRight` for every run, with positions in logical order from the run's start. Nothing to change in an app.
 
-New: typed drag-and-drop events on nodes, `drag_enter`, `drag_over`, `drag_leave` and `drop` (`mimes`, `actions`, `window_x`/`window_y`; `event.accept(mime, action)` and `Window.drag_accepted`; `event.read(mime, timeout=0.5)`), fed by `Window.simulate(...)`, with a `text/uri-list` drop also firing `file_hover`/`file_drop` as before. On Wayland, winit has no data-device support, so `file_drop`/`file_hover` never fire in a Wayland session today (only X11 and `simulate`): a later change connects the compositor. For now nothing reaches the OS; see the [guide](guide/events-and-input.md#typed-drag-and-drop).
+New: typed drag-and-drop events on nodes, `drag_enter`, `drag_over`, `drag_leave` and `drop` (`mimes`, `actions`, `window_x`/`window_y`; `event.accept(mime, action)` and `Window.drag_accepted`; `event.read(mime, timeout=0.5)`), fed by `Window.simulate(...)` and, on Wayland, by a real drop from another app (see "New: Wayland drop target" below), with a `text/uri-list` drop also firing `file_hover`/`file_drop` as before; see the [guide](guide/events-and-input.md#typed-drag-and-drop).
 
 ### Internal (Rust)
 
@@ -993,5 +993,20 @@ New: OpenType feature and variable-axis control for text. `font_features` (a dic
 ### Internal (Rust)
 
 New `engine_core::FontSettings` (`features`, `variations`; `set_features`/`set_variations` normalize; `parse_features`, `parse_variations`, `check_tag`). `TextOptions`, `TextFieldState`, `TextSpan` and `FieldSpan` have a `font_settings` field, so a struct literal that names every field needs it (`..Default::default()` does not). In `engine-render`, `MeasureKey` has `font_settings`, and `build_field_layout`, `field_layout` and `field_entry` take `(letter_spacing, line_height, &FontSettings)` where they took the first two.
+
+## New: Wayland drop target
+
+New: a Wayland session now delivers drops. Before this, `winit` 0.30 never bound the compositor's `wl_data_device_manager`, so nothing dropped on a Wayland window reached it: `file_drop` and `file_hover` never fired there (a bug; X11 and `simulate` worked). The engine now binds it on its own event queue of `winit`'s connection and delivers the typed events (`drag_enter`, `drag_over`, `drag_leave`, `drop`, with the pointer's real position) to windows and layer surfaces, and `file_drop` for a `text/uri-list` drop.
+
+What an app should know:
+
+* **A drop only lands if a `drag_over` accepts it.** Until the app calls `e.accept(mime, action)` the compositor shows the target as not droppable and never sends the drop. An app that only listens for `file_drop` changes nothing: a `drag_over` that ends unanswered on an offer that lists `text/uri-list` is answered `copy` (or what the source allows) for it, while a `file_drop` listener exists.
+* **No `file_hover` on Wayland.** The paths are only known after the drop (nothing is read while the pointer is over the window), so `file_hover` and `file_hover_cancel` do not fire; `file_drop` does.
+* **The bytes are read at the drop**, before `drop` is delivered: the accepted type, `text/uri-list`, and the other offered types the clipboard may also carry (`text/plain`, `text/plain;charset=utf-8`, `image/png`), at most 8 types, 64 MiB and 10 seconds in all. `e.read(mime)` is a lookup and gives `None` for an offered type that was not read (an app-specific type the app did not accept). If the accepted type cannot be read whole, the drag is cancelled (the source keeps its data) and the app hears `drag_leave`.
+* **Actions** are `"copy"` and `"move"`; Wayland has no `"link"`, and `ask` is not offered to the app.
+
+### Internal (Rust)
+
+`engine_core::InputEvent` has four new variants, `DragEnter`, `DragOver`, `DragLeave` and `DragDrop`, carrying an `OfferRef` (a shared `DragOffer`) and the position in window pixels; an exhaustive `match` on `InputEvent` needs them. `DragOffer` gained `fill` (the payload put in hand at the drop), `settled_answer` (the answer, `None` while a `drag_over` is being handled) and `lists`. `engine-platform` has a `dnd_wayland` module (Linux): a thread on `winit`'s `wl_display` with a `wl_data_device` per seat; its events reach the loop as `PlatformEvent::Dnd`.
 
 New: `spans` and `style_spans` take `underline_style` (`"solid"`, `"wavy"`, `"dotted"`, `"dashed"`, `"double"`) and `underline_color` (RGBA). A style alone turns the underline on; `underline=False` in the same span wins. Without either key nothing changes.

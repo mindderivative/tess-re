@@ -36,10 +36,12 @@ pub(crate) struct PerLayer {
     /// For a popup, the number of the surface it hangs off.
     parent: Option<u64>,
     controller: LayerController,
-    surface: Option<RawPtr>,
+    pub(crate) surface: Option<RawPtr>,
+    /// The surface's scale as the compositor last said (what drop positions are scaled by).
+    pub(crate) scale: f64,
     /// Whether the host has built its GPU side (after the first configure).
-    opened: bool,
-    needs_frame: bool,
+    pub(crate) opened: bool,
+    pub(crate) needs_frame: bool,
     animating: bool,
     frame: u32,
     max_frames: Option<u32>,
@@ -130,6 +132,7 @@ where
             self.notice(id, request.token, LayerNotice::Failed(message));
             return;
         }
+        self.ensure_dnd_host(event_loop);
         let controller = self
             .layer_host
             .as_ref()
@@ -148,6 +151,7 @@ where
                 parent,
                 controller,
                 surface: None,
+                scale: 1.0,
                 opened: false,
                 needs_frame: false,
                 animating: false,
@@ -216,6 +220,7 @@ where
                 let Some(layer) = self.layers.get_mut(&wid) else {
                     return;
                 };
+                layer.scale = scale;
                 if layer.opened {
                     layer.needs_frame = true;
                     (self.on_input)(

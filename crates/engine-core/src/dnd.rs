@@ -281,6 +281,10 @@ struct OfferState {
     /// The `text/uri-list` payload's paths, parsed once at construction; emptied by `close`.
     paths: Vec<PathBuf>,
     accepting: bool,
+    /// True from the moment an answer is being replaced (a `drag_over` begun, the answer
+    /// cleared) until the `drag_over` handlers have returned: the platform layer must not read
+    /// the answer in between, or a half-made answer would reach the compositor.
+    answer_pending: bool,
     /// Counts the `drag_over`s begun; an `accept` must carry the current one.
     over_generation: u64,
     accepted: Option<(String, DropAction)>,
@@ -391,18 +395,23 @@ impl DragOffer {
         let mut state = self.state();
         state.over_generation += 1;
         state.accepting = true;
+        state.answer_pending = true;
         state.accepted = None;
         state.over_generation
     }
 
     /// Closes `accept` once the `drag_over` handlers have returned.
     pub fn end_over(&self) {
-        self.state().accepting = false;
+        let mut state = self.state();
+        state.accepting = false;
+        state.answer_pending = false;
     }
 
     /// Forgets the answer (a leave, a new enter).
     pub fn clear_accepted(&self) {
-        self.state().accepted = None;
+        let mut state = self.state();
+        state.accepted = None;
+        state.answer_pending = true;
     }
 
     /// Records that the app will take `mime` with `action`. Only while the `drag_over` of
@@ -429,6 +438,67 @@ impl DragOffer {
         self.state().accepted.clone()
     }
 
+    /// The answer the platform layer may send to the compositor now: `None` while the app is
+    /// still making one (a `drag_over` is being handled, or an answer was just cleared and the
+    /// next `drag_over` has not finished), otherwise `Some(answer)` where the answer is `None`
+    /// when the app has not accepted. Reading [`accepted`](Self::accepted) from another thread
+    /// at any moment could see the blank between the old answer and the new one.
+    pub fn settled_answer(&self) -> Option<Option<(String, DropAction)>> {
+        let state = self.state();
+        if state.answer_pending {
+            None
+        } else {
+            Some(state.accepted.clone())
+        }
+    }
+
+    /// Whether the offer lists `mime` (already lowercase, as [`normalize_mime`] gives it).
+    pub fn lists(&self, mime: &str) -> bool {
+        self.mimes.iter().any(|m| m == mime)
+    }
+
+    /// Puts the payload in hand after the drop, for a platform whose data arrives only then
+    /// (Wayland: the bytes are read when the drop happens, never during the drag). Every name
+    /// must be an offered type, all payloads together at most [`MAX_BYTES`]; a refused call
+    /// changes nothing. Types already in hand are replaced. A closed offer refuses with
+    /// [`DndError::Closed`]. The `text/uri-list` paths are parsed again.
+    pub fn fill(&self, data: Vec<(String, Vec<u8>)>) -> Result<(), DndError> {
+        let mut total = 0usize;
+        let mut incoming: Vec<(String, Vec<u8>)> = Vec::with_capacity(data.len());
+        for (name, bytes) in data {
+            let name = normalize_mime(&name).ok_or(DndError::BadMime)?;
+            if !self.mimes.contains(&name) {
+                return Err(DndError::NotOffered(name));
+            }
+            total = total.saturating_add(bytes.len());
+            if total > MAX_BYTES {
+                return Err(DndError::TooManyBytes);
+            }
+            incoming.push((name, bytes));
+        }
+        let mut state = self.state();
+        let Some(map) = state.data.as_mut() else {
+            return Err(DndError::Closed);
+        };
+        let kept: usize = map
+            .iter()
+            .filter(|(name, _)| !incoming.iter().any(|(n, _)| n == *name))
+            .map(|(_, bytes)| bytes.len())
+            .sum();
+        if kept.saturating_add(total) > MAX_BYTES {
+            return Err(DndError::TooManyBytes);
+        }
+        for (name, bytes) in incoming {
+            map.insert(name, bytes);
+        }
+        let paths = map
+            .get(URI_LIST_MIME)
+            .map(|bytes| parse_uri_list(bytes))
+            .unwrap_or_default();
+        state.paths = paths;
+        Ok(())
+    }
+
     /// The payload of `mime` (compared ignoring case): `None` for a type not offered or with no
     /// payload in hand; `Closed` once the drop ended. All reads of this offer together return at
     /// most [`MAX_BYTES`]; one that would pass it is refused. `timeout` is checked, and unused
@@ -450,6 +520,23 @@ impl DragOffer {
         let bytes = bytes.clone();
         state.read_bytes = total;
         Ok(Some(bytes))
+    }
+}
+
+/// A [`DragOffer`] as an input event carries it: shared, and equal to itself only (an offer is a
+/// live object with an answer, not a value).
+#[derive(Clone)]
+pub struct OfferRef(pub std::sync::Arc<DragOffer>);
+
+impl PartialEq for OfferRef {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl fmt::Debug for OfferRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
     }
 }
 
@@ -715,5 +802,90 @@ mod tests {
         let o = offer(&["text/plain"], &[("text/plain", b"SECRET")]);
         let text = format!("{o:?}");
         assert!(!text.contains("SECRET") && text.contains("text/plain"));
+    }
+
+    #[test]
+    fn the_answer_is_not_readable_while_it_is_being_made() {
+        let o = offer(&["a/b"], &[]);
+        assert_eq!(
+            o.settled_answer(),
+            Some(None),
+            "a fresh drag: no answer yet"
+        );
+        let g = o.begin_over();
+        assert_eq!(o.settled_answer(), None, "handlers running");
+        o.accept(g, "a/b", DropAction::Copy).unwrap();
+        assert_eq!(o.settled_answer(), None, "still inside the over");
+        o.end_over();
+        assert_eq!(
+            o.settled_answer(),
+            Some(Some(("a/b".into(), DropAction::Copy)))
+        );
+        o.clear_accepted();
+        assert_eq!(o.settled_answer(), None, "cleared, the next over is coming");
+        let g = o.begin_over();
+        let _ = g;
+        o.end_over();
+        assert_eq!(o.settled_answer(), Some(None));
+        assert!(o.lists("a/b") && !o.lists("A/B") && !o.lists("c/d"));
+    }
+
+    #[test]
+    fn fill_puts_a_payload_in_hand_after_the_drop() {
+        let o = offer(&["text/uri-list", "a/b"], &[]);
+        assert_eq!(
+            o.read("a/b", 0.5).unwrap(),
+            None,
+            "offered, nothing in hand"
+        );
+        assert!(o.file_paths().is_empty());
+        o.fill(vec![
+            ("Text/URI-List".into(), b"file:///tmp/x\r\n".to_vec()),
+            ("a/b".into(), b"1".to_vec()),
+        ])
+        .unwrap();
+        assert_eq!(o.read("a/b", 0.5).unwrap(), Some(b"1".to_vec()));
+        assert_eq!(o.file_paths(), vec![PathBuf::from("/tmp/x")]);
+        o.fill(vec![("a/b".into(), b"22".to_vec())]).unwrap();
+        assert_eq!(o.read("a/b", 0.5).unwrap(), Some(b"22".to_vec()));
+        assert_eq!(o.file_paths().len(), 1, "the uri-list stayed");
+        o.close();
+        assert_eq!(o.fill(vec![("a/b".into(), vec![1])]), Err(DndError::Closed));
+    }
+
+    #[test]
+    fn fill_refuses_unoffered_bad_and_oversized_and_changes_nothing() {
+        let o = offer(&["a/b", "c/d"], &[("a/b", b"keep")]);
+        assert_eq!(
+            o.fill(vec![("x/y".into(), vec![1])]),
+            Err(DndError::NotOffered("x/y".into()))
+        );
+        assert_eq!(
+            o.fill(vec![("bad".into(), vec![1])]),
+            Err(DndError::BadMime)
+        );
+        let big = vec![0u8; MAX_BYTES / 2 + 1];
+        assert_eq!(
+            o.fill(vec![
+                ("a/b".into(), big.clone()),
+                ("c/d".into(), big.clone())
+            ]),
+            Err(DndError::TooManyBytes)
+        );
+        // one type alone fits, but with the other already in hand the sum does not
+        o.fill(vec![("c/d".into(), big.clone())]).unwrap();
+        assert_eq!(
+            o.fill(vec![("a/b".into(), big)]),
+            Err(DndError::TooManyBytes)
+        );
+        assert_eq!(o.read("a/b", 0.5).unwrap(), Some(b"keep".to_vec()));
+    }
+
+    #[test]
+    fn an_offer_ref_equals_itself_only() {
+        let a = std::sync::Arc::new(offer(&["a/b"], &[]));
+        let b = std::sync::Arc::new(offer(&["a/b"], &[]));
+        assert_eq!(OfferRef(a.clone()), OfferRef(a.clone()));
+        assert_ne!(OfferRef(a), OfferRef(b));
     }
 }

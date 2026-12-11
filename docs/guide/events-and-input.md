@@ -180,14 +180,7 @@ is yours.
 Limits: the OS gives a file drag no position of its own while it is over the window,
 so the node is the one under the pointer's last known position, which on some
 platforms is where it was when the drag entered; for a full-window drop target,
-listen on the window. On X11 this was measured (0.5.8): the pointer does not move during a drag, so a drop whose pointer never entered the window reaches the window's listener and no node's. File drag and drop works on Windows, macOS and X11. It does not
-on Wayland (`winit` 0.30 doesn't implement it there), so a Wayland session never
-fires these events; `simulate` does.
-
-> **On Wayland, winit has no data-device support, so `file_drop`/`file_hover` NEVER fire in a
-> Wayland session today (only X11 and `simulate`): the change that connects the compositor
-> fixes it. This change adds the typed events below and `simulate` only. Nothing reaches the OS
-> yet.**
+listen on the window. On X11 this was measured (0.5.8): the pointer does not move during a drag, so a drop whose pointer never entered the window reaches the window's listener and no node's. File drag and drop works on Windows, macOS and X11. On Wayland it **did not before this change** (a bug: `winit` 0.30 never binds the compositor's data device, so no drop of any kind reached a Wayland window and `file_drop` never fired); it now does, through the typed drop target below, with the differences listed there (a real position, but no `file_hover`, because the paths are not read before the drop).
 
 ### Typed drag and drop
 
@@ -220,8 +213,10 @@ zone.on("drop", dropped)
 * `e.accept(mime, action="copy")` works in a `drag_over` handler, on that event only (a stored
   older `drag_over` event cannot answer a later one); the last call stands, and each
   `drag_over` starts unanswered. The window keeps the answer (`window.drag_accepted`, a
-  `(mime, action)` or `None`) for the platform layer to send to the compositor. `ValueError` for a
-  type or action the drag does not offer.
+  `(mime, action)` or `None`) and, on Wayland, the engine sends it to the compositor within about
+  10 ms of the handlers returning: until the app has answered, nothing is accepted and the compositor
+  shows the target as not droppable, so **a Wayland drop only reaches an app that accepts it** (see
+  below for `file_drop` apps). `ValueError` for a type or action the drag does not offer.
 * `e.read(mime, timeout=0.5)` works on `drop`: the bytes, or `None` for a type the drag did not
   offer. `timeout` is 0 to 30 seconds; all reads of one drop together return at most 64 MiB.
   Treat the bytes as untrusted input. Read inside the handler: the payload is dropped when the
@@ -229,7 +224,8 @@ zone.on("drop", dropped)
   `read` on a stored event raises `ValueError("the drop has ended")`. Only what `accept` answered
   stays (`window.drag_accepted`).
 * A drop of `text/uri-list` **also** fires the older events, so an app written for `file_drop`
-  changes nothing: `file_hover` once when the drag enters (with the `file:` paths of the list),
+  changes nothing: `file_hover` once when the drag enters (with the `file:` paths of the list; not on
+  Wayland, where the paths are unknown until the drop),
   `file_hover_cancel` when it leaves, and `file_drop` after `drop`, the paths parsed from the
   list (`file:` URIs on this machine only: no host, `localhost`, or `file:/path`; `%XX` decoded;
   a raw `?` or `#` ends the path; entries with a NUL or invalid UTF-8 are skipped; comment and
@@ -249,7 +245,44 @@ w.simulate("drop", position=(41, 40))      # or w.simulate("drag_leave") to canc
 `data` values are `bytes` (not `str`, not `bytearray`), at most 64 MiB in all, and each key must be
 one of `mimes` (when `mimes` is left out, they are the keys). A bad name, more than 64 types or a
 bad action raises `ValueError`. `simulate("drop")` delivers whether or not a handler accepted;
-the compositor will decide that once it is connected.
+the compositor decides that on a real drop.
+
+### Typed drops on Wayland
+
+A Wayland session now delivers typed drops (and with them `file_drop`) to windows and to layer
+surfaces (new: before this, nothing dropped on a Wayland window reached it at all, `file_drop`
+included). How it differs from `simulate` and from X11:
+
+* **Nothing is read before the drop.** While the drag is over the window the events carry the offered
+  types, the actions the source allows (`"copy"` and `"move"`; Wayland has no `"link"`), and a real
+  position (`window_x`, `window_y`: the compositor gives the pointer's place, which `winit` never did);
+  no byte is requested until the user releases the button. So `file_hover` (it needs the paths) does
+  **not** fire on Wayland; `file_drop` does, after the drop.
+* **A Wayland drop only lands if the app accepted it.** `e.accept(mime, action)` in `drag_over` is
+  how the compositor learns the window takes the drag (the cursor changes, and the drop happens at
+  all). An app that only listens for `file_drop` need not call `accept`: if a `drag_over` ends with no
+  answer, the offer lists `text/uri-list` and a `file_drop` listener exists (on the window or a node),
+  the engine accepts `text/uri-list` for it (`copy` if the source allows it). The same answer is
+  recorded in `window.drag_accepted`, on `simulate` too.
+* **The bytes are read eagerly, at the drop.** The compositor hands the data over a pipe that must be
+  read while the drop is being handled, and the handler runs on another thread from the connection, so
+  the engine reads before it calls `drop`: the type the app accepted, `text/uri-list` if offered, and
+  the other offered types the clipboard may also carry (`text/plain`, `text/plain;charset=utf-8`,
+  `image/png`), at most 8 types, 64 MiB in all, 10 seconds in all. `e.read(mime)` is then a lookup:
+  a type that was offered but not read (an app-specific name the app did not accept) gives `None`.
+  The source is told the transfer is finished once the bytes are in hand, before the handler runs.
+* **A failed read is not a drop.** If the accepted type cannot be read whole (the source stalls, or sends
+  more than the cap), the source is **not** told the drop finished (it sees the drag cancelled and
+  keeps its data, so a `"move"` never deletes what the app did not get) and the app hears
+  `drag_leave`, not `drop`. Another offered type that fails is only missing from the payload.
+* **Offers that are refused.** An offer with more than 256 type names, or with no usable name, is
+  never accepted. Names are checked and truncated as above.
+* **Scale.** Positions are scaled like pointer events: the compositor's logical position times the
+  window's scale factor, then back to logical for the app.
+* **Layer surfaces** (bars, panels, popups) take drops too, by the same code; their position uses
+  the surface's own scale. A layer surface with no input region (click-through) cannot.
+* **Not covered yet:** the drag *source* side (this process dragging data out), the `ask` action, and
+  X11 typed drops beyond `text/uri-list` (X11 keeps `winit`'s path-only `file_drop`).
 
 ## Focus and the keyboard
 

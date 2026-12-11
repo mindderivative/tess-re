@@ -306,7 +306,9 @@ popup), `test_hidden_window_live.py`, `test_resize_present_cap_live.py` and `tes
 `test_layer_window_live.py` (through `live_compositor.LayoutPointer`; it also gives a sway without
 `pywayland` a virtual pointer, so they run there too). `test_kwin_lane_live.py` checks the sandbox itself from
 inside. `test_window_controls.py` and `test_window_titlebar.py`, which are listed below as hand-run on a
-floating compositor, pass in this lane unchanged.
+floating compositor, pass in this lane unchanged. `test_wayland_drop_live.py` (typed drops from a second
+Wayland client acting as the drag source, through `live_compositor.input_device()`; it is written for both
+compositors, but its `[kwin]` variant has not been run yet) belongs to the same family.
 
 ### What differs in KWin
 

@@ -349,7 +349,7 @@ impl Drop for ClipboardHost {
 
 // ---- pipes -------------------------------------------------------------------------------
 
-fn pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
+pub(crate) fn pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
     let mut fds = [0 as libc::c_int; 2];
     // SAFETY: `fds` has room for the two descriptors `pipe2` writes.
     if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
@@ -409,20 +409,36 @@ pub(crate) enum Drained {
     Failed,
 }
 
-/// Reads `fd` to its end, or until `deadline`, or until more than `cap` bytes came. Runs on the
-/// caller's thread; the pipe's read end is closed on return.
 pub(crate) fn drain(fd: OwnedFd, deadline: Instant, cap: usize) -> Drained {
+    drain_cancel(fd, deadline, cap, &AtomicBool::new(false))
+}
+
+/// How often a wait for data looks at the cancel flag.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
+
+/// Reads `fd` to its end, or until `deadline`, or until more than `cap` bytes came, or until
+/// `cancel` is set (`Failed`, within [`CANCEL_POLL`], even if the writer never writes or closes).
+/// Runs on the caller's thread; the pipe's read end is closed on return.
+pub(crate) fn drain_cancel(
+    fd: OwnedFd,
+    deadline: Instant,
+    cap: usize,
+    cancel: &AtomicBool,
+) -> Drained {
     if !set_nonblocking(&fd) {
         return Drained::Failed;
     }
     let mut data: Vec<u8> = Vec::new();
     let mut chunk = vec![0u8; 64 * 1024];
     loop {
+        if cancel.load(Ordering::Acquire) {
+            return Drained::Failed;
+        }
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Drained::TimedOut;
         }
-        match wait_for(&fd, libc::POLLIN, left) {
+        match wait_for(&fd, libc::POLLIN, left.min(CANCEL_POLL)) {
             Wait::Ready => {}
             Wait::TimedOut => {
                 if Instant::now() >= deadline {

@@ -262,7 +262,8 @@ class Event:
     def accept(self, mime: str, action: str = "copy") -> None:
         """`drag_over` (new): takes the drag for `mime` with `action`; the last call in the
         handlers stands, and each new `drag_over` starts unanswered. Recorded on the window
-        (`Window.drag_accepted`); nothing reaches the OS yet. `ValueError` for a type or action the
+        (`Window.drag_accepted`) and, on Wayland, sent to the compositor (nothing is accepted until
+        the app answers). `ValueError` for a type or action the
         drag does not offer, and outside a `drag_over` handler."""
         ...
     def read(self, mime: str, timeout: float = 0.5) -> bytes | None:
@@ -607,7 +608,8 @@ class Node:
         a text span's link); see the events reference for each one's fields.
         (new) Also the typed drag events `drag_enter`, `drag_over`, `drag_leave` and `drop` (`event.mimes`,
         `event.actions`, `event.window_x`/`event.window_y`; `event.accept(mime, action)` in `drag_over`,
-        `event.read(mime)` in `drop`). Only `simulate` fires them so far: nothing reaches the OS yet.
+        `event.read(mime)` in `drop`). `simulate` fires them, and so does a Wayland session
+        (a drop from another app; X11 only reports `file_drop`).
         `drag_enter` and `drag_leave` do not bubble.
         (0.5.6) Also `animation_end` (an animation on the node ended, with
         `event.property` and `event.finished`), `submit` (Enter in a single-line
@@ -1317,7 +1319,7 @@ class Window:
     def drag_accepted(self) -> tuple[str, str] | None:
         """(new) The `(mime, action)` the app last accepted with `event.accept(...)` in a `drag_over`
         handler, or `None`: nothing accepted since the last `drag_over`, or no drag. It survives a
-        `drop`. This is what a platform layer will answer the compositor with; nothing does yet."""
+        `drop`. On Wayland this is what the engine answers the compositor with."""
         ...
     # -- size and clipboard ----------------------------------------------
     def resize(self, width: int, height: int) -> None:

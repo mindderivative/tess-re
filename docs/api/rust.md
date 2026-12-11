@@ -293,9 +293,12 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn close(&self)` | Ends the drop: the payload and parsed paths are dropped, `read` is refused from now on. |
 | `fn end_over(&self)` | Closes `accept` once the `drag_over` handlers have returned. |
 | `fn file_paths(&self) -> Vec<PathBuf>` | The local paths the offer's `text/uri-list` payload names (parsed once; empty after `close`). |
+| `fn fill(&self, data: Vec<(String, Vec<u8>)>) -> Result<(), DndError>` | Puts the payload in hand after the drop, for a platform whose data arrives only then (Wayland: the bytes are read when the drop happens, never… |
+| `fn lists(&self, mime: &str) -> bool` | Whether the offer lists `mime` (already lowercase, as `normalize_mime` gives it). |
 | `fn mimes(&self) -> &[String]` |  |
 | `fn new(mimes: Vec<String>, actions: Vec<DropAction>, data: Vec<(String, Vec<u8>)>) -> Result<Self, DndError>` | An offer, checked. |
 | `fn read(&self, mime: &str, timeout_secs: f64) -> Result<Option<Vec<u8>>, DndError>` | The payload of `mime` (compared ignoring case): `None` for a type not offered or with no payload in hand; `Closed` once the drop ended. |
+| `fn settled_answer(&self) -> Option<Option<(String, DropAction)>>` | The answer the platform layer may send to the compositor now: `None` while the app is still making one (a `drag_over` is being handled, or an answer… |
 
 ### Edges { #edges }
 
@@ -678,6 +681,16 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Method | Description |
 | --- | --- |
 | `fn to_affine(&self, width: f64, height: f64) -> Affine` | Returns the current transform for a box of the given size. |
+
+### OfferRef { #offerref }
+
+*struct.* A `DragOffer` as an input event carries it: shared, and equal to itself only (an offer is a live object with an answer, not a value).
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `0` | `Arc<DragOffer>` |  |
 
 ### Outline { #outline }
 
@@ -2545,6 +2558,10 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `FileHovered` | `{ path: PathBuf, position: Point }` | The OS is dragging a file over the window. |
 | `FileHoverCancelled` |  | The drag left the window or was abandoned. |
 | `FileDropped` | `{ path: PathBuf, position: Point }` | A file was dropped on the window (one per file). |
+| `DragEnter` | `{ offer: OfferRef, position: Point }` | New: a typed drag from another app entered the window (Wayland). |
+| `DragOver` | `{ offer: OfferRef, position: Point }` | New: the typed drag moved; `position` is where the pointer is now. |
+| `DragLeave` | `{ offer: OfferRef }` | New: the typed drag left the window, or was abandoned or refused. |
+| `DragDrop` | `{ offer: OfferRef, position: Point }` | New: the typed drag was dropped. |
 | `Touch` | `{ id: u64, phase: TouchPhase, position: Point }` | One finger on a touch screen. |
 | `TrackpadPinch` | `{ delta: f64, phase: TouchPhase, position: Point }` | A trackpad's pinch (macOS and iOS report one directly, as a magnification step: `1.0 + delta` is the scale to apply). |
 | `PointerMoved` | `{ position: Point }` | The pointer moved to a position. |

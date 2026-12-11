@@ -284,6 +284,28 @@ pub enum InputEvent {
         path: std::path::PathBuf,
         position: Point,
     },
+    /// New: a typed drag from another app entered the window (Wayland). The window starts the
+    /// drag (`drag_enter`) and answers like a `DragOver` at the same `position`. `offer` lists the
+    /// MIME types only; no bytes have been read.
+    DragEnter {
+        offer: crate::OfferRef,
+        position: Point,
+    },
+    /// New: the typed drag moved; `position` is where the pointer is now.
+    DragOver {
+        offer: crate::OfferRef,
+        position: Point,
+    },
+    /// New: the typed drag left the window, or was abandoned or refused.
+    DragLeave {
+        offer: crate::OfferRef,
+    },
+    /// New: the typed drag was dropped. The platform has already put the payload in hand
+    /// ([`DragOffer::fill`](crate::DragOffer::fill)), once, here, never during the drag.
+    DragDrop {
+        offer: crate::OfferRef,
+        position: Point,
+    },
     /// 0.5.4 (#113): one finger on a touch screen. `id` tells fingers apart for
     /// as long as they are down. `Tree::dispatch` does nothing with it: the
     /// window's gesture recognizer and event delivery do (`engine-py`).

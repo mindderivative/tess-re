@@ -646,6 +646,11 @@ impl Tree {
             InputEvent::FileHovered { .. }
             | InputEvent::FileHoverCancelled
             | InputEvent::FileDropped { .. } => DispatchOutcome::None,
+            // New: typed drags are delivered by the window (`engine-py`).
+            InputEvent::DragEnter { .. }
+            | InputEvent::DragOver { .. }
+            | InputEvent::DragLeave { .. }
+            | InputEvent::DragDrop { .. } => DispatchOutcome::None,
             // 0.5.0 M2: plumbing only, like `ThemeChanged`.
             InputEvent::Focused { .. }
             | InputEvent::Occluded { .. }

@@ -309,3 +309,40 @@ def test_a_nested_simulate_replacing_the_drag_is_not_overwritten():
     window.simulate("drag_over", position=(41, 41))
     window.simulate("drop", position=(200, 40))
     assert ("other", "drop") in kinds(log)
+
+
+def test_a_file_drop_listener_gets_uri_lists_accepted_without_calling_accept():
+    # A Wayland compositor sends a drop only to a target that accepted; an app written for
+    # `file_drop` never calls `accept`, so the engine answers for it.
+    window, zone, other, log = scene()  # `file_drop` listeners on both nodes
+    window.simulate("drag_enter", mimes=[URIS], data={URIS: b"file:///tmp/a\r\n"}, position=(40, 40))
+    window.simulate("drag_over", position=(41, 40))
+    assert window.drag_accepted == (URIS, "copy")
+    window.simulate("drag_over", position=(42, 40))
+    assert window.drag_accepted == (URIS, "copy"), "answered again for each drag_over"
+    window.simulate("drag_leave")
+    window.simulate(
+        "drag_enter", mimes=[URIS], data={URIS: b"file:///tmp/a\r\n"}, actions=("move",), position=(40, 40)
+    )
+    window.simulate("drag_over", position=(41, 40))
+    assert window.drag_accepted == (URIS, "move"), "what the source allows when it does not allow copy"
+
+
+def test_an_explicit_answer_wins_and_no_listener_means_no_answer():
+    window, zone, other, log = scene()
+    zone.on("drag_over", lambda e: e.accept(TEXT, "copy"))
+    window.simulate("drag_enter", mimes=[TEXT, URIS], data={URIS: b"file:///tmp/a\r\n"}, position=(40, 40))
+    window.simulate("drag_over", position=(41, 40))
+    assert window.drag_accepted == (TEXT, "copy")
+
+    bare = Window(width=300, height=200)
+    bare.root.set(padding=0, gap=0)
+    bare.simulate("drag_enter", mimes=[URIS], data={URIS: b"file:///tmp/a\r\n"}, position=(40, 40))
+    bare.simulate("drag_over", position=(41, 40))
+    assert bare.drag_accepted is None, "nothing listens for files: nothing is accepted for it"
+
+    text_only = Window(width=300, height=200)
+    text_only.on("file_drop", lambda e: None)
+    text_only.simulate("drag_enter", mimes=[TEXT], data={TEXT: b"x"}, position=(40, 40))
+    text_only.simulate("drag_over", position=(41, 40))
+    assert text_only.drag_accepted is None, "only text/uri-list is answered for a file listener"

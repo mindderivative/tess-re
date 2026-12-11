@@ -28,6 +28,18 @@ pub(crate) fn to_logical(event: InputEvent, scale: f64) -> InputEvent {
             path,
             position: point(position),
         },
+        InputEvent::DragEnter { offer, position } => InputEvent::DragEnter {
+            offer,
+            position: point(position),
+        },
+        InputEvent::DragOver { offer, position } => InputEvent::DragOver {
+            offer,
+            position: point(position),
+        },
+        InputEvent::DragDrop { offer, position } => InputEvent::DragDrop {
+            offer,
+            position: point(position),
+        },
         InputEvent::Touch {
             id,
             phase,
