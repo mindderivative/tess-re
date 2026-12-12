@@ -355,6 +355,9 @@ pub(crate) enum WindowEventType {
     FileHover,
     FileHoverCancel,
     FileDrop,
+    /// New: a drag this window started with `start_drag` ended; `action` is `"copy"`, `"move"`
+    /// or `"none"`.
+    DragEnd,
     /// 0.5.4 (#115): the OS's reduced-motion or increased-contrast preference changed.
     ReducedMotion,
     HighContrast,
@@ -373,7 +376,7 @@ pub(crate) enum WindowEventType {
 }
 
 impl WindowEventType {
-    const ALL: [WindowEventType; 26] = [
+    const ALL: [WindowEventType; 27] = [
         Self::Resize,
         Self::ColorScheme,
         Self::ScaleFactor,
@@ -392,6 +395,7 @@ impl WindowEventType {
         Self::FileHover,
         Self::FileHoverCancel,
         Self::FileDrop,
+        Self::DragEnd,
         Self::ReducedMotion,
         Self::HighContrast,
         Self::Frame,
@@ -422,6 +426,7 @@ impl WindowEventType {
             Self::FileHover => "file_hover",
             Self::FileHoverCancel => "file_hover_cancel",
             Self::FileDrop => "file_drop",
+            Self::DragEnd => "drag_end",
             Self::ReducedMotion => "reduced_motion",
             Self::HighContrast => "high_contrast",
             Self::Frame => "frame",

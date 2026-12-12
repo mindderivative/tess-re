@@ -18,6 +18,7 @@ mod defaults;
 mod dispatch;
 mod dnd;
 mod dock;
+mod drag_out;
 mod easing;
 mod error;
 mod event;

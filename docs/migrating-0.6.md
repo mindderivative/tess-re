@@ -1016,3 +1016,18 @@ New: `spans` and `style_spans` take `underline_style` (`"solid"`, `"wavy"`, `"do
 New: a horizontal scroll view (`"horizontal"` or `"both"`) whose `resolved_direction` is `"rtl"` starts at its right edge. `scroll_offset` and `scroll_offset_x` are still non-negative and now count from the start edge, so `0` is the right end of the content in `"rtl"` (and the left in `"ltr"`, as always) and the largest offset is the left end. The wheel, touch, arrow keys, edge auto-scroll, the scrollbar thumb and lane and `scroll_into_view` follow what is on screen; Home and End are the start and the end. Nothing changes for a left-to-right tree or a vertical view. See [Right-to-left layout](guide/nodes-and-layout.md#right-to-left-layout).
 
 New: `Window.dump_tree()` and `Window.pick(x, y)` give a tool the node tree and the node under a point as plain data, `Node.id` names a node, and `frame_stats()` has `last_damage` and `last_damage_kind`. They add to the API and change no existing behavior; see [Inspector Data](guide/inspector-data.md).
+
+## New: dragging data out of a window (Wayland)
+
+New: `window.start_drag(payload, actions=None, image=None, hotspot=None)` starts a drag that carries a `{mime: bytes}` payload out of the window, and the window hears `drag_end` (`e.action`: `"copy"`, `"move"` or `"none"`) when it ends. It adds to the API and changes nothing that exists; see [Dragging data out of a window](guide/events-and-input.md#dragging-data-out-of-a-window).
+
+What an app should know:
+
+* **Only from a press.** `start_drag` returns `False` anywhere but inside a `pointer_down` or `pointer_move` handler with the button still held (and in a headless window, on X11, in a `LayerWindow`, or when a drag of this process is already running). A drag that starts takes the press: the pressed node hears `pointer_cancel`, and no `pointer_up` or `click` follows.
+* **Only the clipboard's types.** `image/png`, `text/plain;charset=utf-8`, `text/plain` and `text/uri-list`, at most 8, 64 MiB in all; a payload outside that returns `False`. The list is the clipboard's (`engine-platform/src/clipboard.rs`, `WRITE_ALLOWLIST`): add a type there to allow it for both.
+* **`"move"` is a report, not a delivery guarantee.** The target asks the source to delete what was moved; tre only tells the app (`drag_end` with `"move"`), the app deletes its own data. A transfer that was cut short or refused (a target that read while hovering, a reader that stalled or left, no free writer) ends `"none"` instead, so a stalled target cannot make the app delete data it never fully got.
+* **The types are announced to every window the pointer passes over; the bytes are sent only after the drop**, by the clipboard's bounded writer threads (a target that reads while hovering gets nothing), and never after the drag ended. A drag the compositor never took (a stale click) ends `"none"` on its own, and so does one still carried after 10 minutes. The icon (`image=(width, height, rgba)`, at most 256 by 256) is drawn at scale 1.
+
+### Internal (Rust)
+
+`engine_core::InputEvent` has a new variant, `DragEnded { action: Option<DropAction> }`; an exhaustive `match` on `InputEvent` needs it. `engine_platform` has a new public module `dnd_source` (`DragSpec`, `DragIcon`, `DragSpecError`, `start_drag`) and its `clipboard_host` writer threads can stop on a cancel flag.

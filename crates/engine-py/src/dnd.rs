@@ -335,6 +335,12 @@ pub(crate) fn from_platform(
                 offer.0.close();
             }
         }
+        // A drag this window started has ended: the window's `drag_end` (see `drag_out`).
+        InputEvent::DragEnded { action } => {
+            listeners::deliver_window(io.listeners, py, WindowEventType::DragEnd, |e| {
+                e.action = Some(crate::drag_out::action_name(*action).to_string());
+            });
+        }
         _ => return false,
     }
     true

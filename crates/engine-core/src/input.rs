@@ -306,6 +306,12 @@ pub enum InputEvent {
         offer: crate::OfferRef,
         position: Point,
     },
+    /// New: a drag this window started with `start_drag` ended. `action` is what the target did
+    /// with the data (`Copy` or `Move`; a `Move` means the target asked the source to delete),
+    /// `None` when the drag was cancelled, refused or dropped where nothing took it.
+    DragEnded {
+        action: Option<crate::DropAction>,
+    },
     /// 0.5.4 (#113): one finger on a touch screen. `id` tells fingers apart for
     /// as long as they are down. `Tree::dispatch` does nothing with it: the
     /// window's gesture recognizer and event delivery do (`engine-py`).

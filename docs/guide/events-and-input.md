@@ -281,8 +281,69 @@ included). How it differs from `simulate` and from X11:
   window's scale factor, then back to logical for the app.
 * **Layer surfaces** (bars, panels, popups) take drops too, by the same code; their position uses
   the surface's own scale. A layer surface with no input region (click-through) cannot.
-* **Not covered yet:** the drag *source* side (this process dragging data out), the `ask` action, and
-  X11 typed drops beyond `text/uri-list` (X11 keeps `winit`'s path-only `file_drop`).
+* **Not covered yet:** the `ask` action, and X11 typed drops beyond `text/uri-list` (X11 keeps
+  `winit`'s path-only `file_drop`). Dragging data *out* is below.
+
+### Dragging data out of a window
+
+`window.start_drag(payload)` starts a drag that carries `payload`, a dict of MIME type to `bytes`,
+out of the window, so another app (or another window of yours) can take it. It works on a Wayland
+session whose compositor has a data device manager of version 3 (every current compositor does).
+
+```python
+def press(e):
+    started = window.start_drag(
+        {"text/plain;charset=utf-8": b"hello", "text/uri-list": b"file:///tmp/a.png\r\n"},
+        actions=("copy", "move"),
+        image=(32, 32, rgba_bytes),   # optional icon: (width, height, 4 * width * height bytes)
+        hotspot=(16, 16),             # the icon's pixel that sits under the pointer
+    )
+    if not started:
+        ...                           # refused: see below
+
+card.on("pointer_down", press)
+window.on("drag_end", lambda e: forget(card) if e.action == "move" else None)
+```
+
+* **Only from a press.** Call it from inside a `pointer_down` handler (or a `pointer_move` handler
+  while the button is still held), on the window the press happened in. Anywhere else (a timer, a
+  background task, a key handler) it returns `False`: a drag can only start with a pointer button
+  that is held down, and the compositor checks the press itself. A drag that starts takes the press as
+  a window move does: the pressed node hears `pointer_cancel`, no `pointer_up` or `click` follows, and
+  the engine's own window drag (`window_region="drag"`) does not also start.
+* **`False` is a refusal, not an error.** It also means: the payload broke the clipboard's rules
+  (only `image/png`, `text/plain;charset=utf-8`, `text/plain` and `text/uri-list` may be dragged, at
+  most 8 types and 64 MiB in all, no type twice, at least one type), a drag of this process is already
+  running (one at a time), the window is headless, on X11, or a `LayerWindow` (not supported yet),
+  or the compositor has no data device manager of version 3. `ValueError` is for arguments of the
+  wrong shape: `payload` not a dict of `str` to `bytes`, an empty or unknown `actions` (`"link"`
+  too: Wayland has no such action), an `image` that is not `(width, height, rgba bytes)` of at most
+  256 by 256 with exactly 4 bytes a pixel, a `hotspot` that is not two integers.
+* **What is sent, and when.** The *types* are announced to every window the pointer passes over
+  (the protocol makes that unavoidable); the *bytes* are only sent after the drop, when the target
+  asks for them. A target that asks while the pointer still hovers (some toolkits read for a
+  preview) gets nothing, an empty read, until the drop; do not put a secret in a payload all the
+  same, since the drop target is whatever window the user releases over. Bounded writer threads
+  send the bytes (at most 8 at once for the whole process, shared with the clipboard; one stops
+  after 120 seconds in all or 30 seconds with no progress, and as soon as the drag ends), and
+  never after the drag ended. The payload is held until then and dropped with the drag.
+* **`drag_end`.** The window hears it exactly once per drag that started, with `e.action`:
+  `"copy"` or `"move"` when a target took the data, `"none"` when the drag was cancelled (Escape),
+  dropped where nothing accepted it, or the target never finished, or the compositor never took the
+  drag (a quick click that was released before the compositor handled the request; the engine
+  sees that on its own pointer and ends it), or **a transfer was cut short or refused**: a target
+  that asked too early, a reader that stalled or closed its end, a payload the writers could not
+  serve. A cut transfer ends `"none"` even if the target reported success, so the app does not
+  delete what the target may not have. **`"move"` is still not a guarantee of delivery beyond that**:
+  it only reports that the target asked the source to move the data, and the app deletes its own
+  copy, the engine never does. A drag still being carried after 10 minutes is ended as `"none"`.
+  A drag whose `start_drag` returned `False` never reports `drag_end`.
+* **The icon** is a surface at scale 1 (one image pixel is one logical pixel, not scaled for a
+  HiDPI output); without `image` the compositor shows its own. A compositor that cannot make the
+  icon surface still drags, with its default icon.
+* **Tests.** In a headless window `start_drag` returns `False` (`simulate("pointer_down", ...)` runs
+  the handler, but there is no window to drag from); `window.simulate("drag_end", action="copy")`
+  fires the end, so a handler can be tested without a compositor.
 
 ## Focus and the keyboard
 

@@ -253,6 +253,7 @@ WINDOW_EVENTS = [
     ("`gpu_error`", "`message`", "The GPU reported an error; the draw was skipped."),
     ("`gpu_stalled`", "`seconds`", "A submitted frame has not completed after `gpu_watchdog` seconds."),
     ("`file_hover`, `file_hover_cancel`, `file_drop`", "`paths`, `path`", "Files dragged over, away from, or dropped on the window (0.5.4)."),
+    ("`drag_end`", "`action`", "A drag started with `start_drag` ended: `\"copy\"`, `\"move\"` or `\"none\"` (new)."),
     ("`reduced_motion`, `high_contrast`", "`reduced_motion`, `high_contrast`", "The OS's motion or contrast preference changed (0.5.4)."),
     ("`frame`", "`stats`", "A frame was drawn and presented; `stats` holds its costs (0.5.4)."),
 ]
@@ -276,7 +277,7 @@ EVENT_FIELDS = {
     "text": "The committed text of an `input` event.",
     "old_value": "The previous text (`change`) or offset (`scroll`).",
     "new_value": "The new text (`change`) or offset (`scroll`).",
-    "action": "The requested action of an `a11y_action`.",
+    "action": "The requested action of an `a11y_action`; what the target did with a `drag_end`: `\"copy\"`, `\"move\"` or `\"none\"`.",
     "value": "The value of an `a11y_action` such as `set_value`.",
     "related_target": "The node on the other side of a `focus` / `unfocus` move.",
     "focus_visible": "Whether `focus` arrived by keyboard.",
@@ -323,6 +324,7 @@ OVERRIDES: dict[str, str] = {
     "Event.accept": "`drag_over`: takes the drag for a MIME type and action; recorded on the window.",
     "Event.read": "`drop`: the bytes of a MIME type, or `None` if not offered; capped.",
     "Window.drag_accepted": "The `(mime, action)` last accepted in a `drag_over` handler, or `None`.",
+    "Window.start_drag": "Starts a drag of a `{mime: bytes}` payload out of the window, from a pointer handler with the button held; `False` if refused (new).",
     "Event.cancel": "The same as `prevent_default()`.",
     "Event.prevent_default": "Cancels a cancelable event: keeps a window open on `close_requested`, stops the engine handling a `key_down` in a focused text input, cancels a `before_input` edit.",
 }

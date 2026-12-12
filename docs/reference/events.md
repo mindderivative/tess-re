@@ -135,6 +135,7 @@ window.on("close_requested", lambda e: e.cancel())  # keep the window open
 | `file_hover` | Files are being dragged from the OS over the window (0.5.4); `paths` | — |
 | `file_hover_cancel` | The file drag left the window or was abandoned (0.5.4) | — |
 | `file_drop` | Files were dropped on the window (0.5.4); `paths` | — |
+| `drag_end` | A drag this window started with [`start_drag`](window.md#start_drag) ended (new); `action` is `"copy"` or `"move"` (the target took the data; with `"move"` the app deletes its own copy) or `"none"` (cancelled, dropped where nothing accepted it, the target never finished, the compositor never took the drag, or a transfer was cut short or refused). Fires once per drag that started; a refused `start_drag` fires nothing | `action` |
 | `dock_drop` | A docking drag ended with the primary button's release; the panel has moved to the zone there, if any | `panel`, `side` |
 | `titlebar_double_click` | A double-click on a `window_region="drag"` node, only with `window.set(titlebar_double_click="event")` (0.6.12) | `x`, `y` |
 | `dock_cancel` | A docking drag was cancelled with Escape (0.6.12): the panel stays in its zone and `dock_drop` never fires. If a zone was highlighted, `dock_target` fires first with `side=None` | `panel` |
@@ -236,7 +237,7 @@ hardware; the Windows and macOS code is compiled for those targets and untested.
 | `shift`, `ctrl`, `alt`, `meta` | pointer, wheel, key, and click events |
 | `text` | `input` — the committed text; `before_input` — the text the edit inserts (new) |
 | `old_value`, `new_value` | `change` — the text; `scroll` — the offset of the view's main axis, which is its own on a `"vertical"` or `"horizontal"` view and the vertical one on a `"both"` view; `layout` — the `(width, height)` size before (`None` the first time) and after; `text_scroll` — the `(x, y)` offsets before and after (new) |
-| `action`, `value` | `a11y_action` |
+| `action`, `value` | `a11y_action`; `drag_end` has `action` only (`"copy"`, `"move"` or `"none"`) |
 | `related_target` | `focus`, `unfocus` — the node on the other side of the move; `terminal_escape` — the node that took focus |
 | `focus_visible` | `focus` — whether focus arrived by keyboard |
 | `width`, `height` / `dark` / `scale_factor` | `resize` / `color_scheme` / `scale_factor` (and `layout` on a node: its new size) |
@@ -287,6 +288,7 @@ window.simulate("resize", width=800, height=600)
 | `link` | `node` and `href` (a `str`); delivers the event as a click on a link would |
 | `file_hover_cancel` | — |
 | `drag_enter`, `drag_over`, `drag_leave`, `drop` | `mimes` (list of MIME `str`) and/or `data` (`{mime: bytes}`) to start a drag; `actions` (default `("copy",)`); `position=(x, y)` in window coordinates, or `node` and/or `x`, `y` |
+| `drag_end` | `action`: `"copy"`, `"move"` or `"none"` (required); fires the window's `drag_end` as a finished `start_drag` does |
 | `touch_start`, `touch_move`, `touch_end`, `touch_cancel` | `node` and/or `x`, `y`; `id` (default 0) tells fingers apart |
 | `trackpad_pinch` | `node` and/or `x`, `y`; `delta` (a magnification step, `1 + delta` the scale to apply), `phase` (`"started"`, `"moved"` — the default — `"ended"`, `"cancelled"`) |
 | `key_down`, `key_up` | `key`; `repeat` |

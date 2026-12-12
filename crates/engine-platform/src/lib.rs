@@ -85,6 +85,7 @@ pub mod clipboard;
 mod clipboard_host;
 mod coalesce;
 pub mod cursors;
+pub mod dnd_source;
 #[cfg(target_os = "linux")]
 mod dnd_wayland;
 mod keylog;

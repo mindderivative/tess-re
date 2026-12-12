@@ -43,13 +43,32 @@
 //! none usable, is ignored: never accepted); nothing here logs or prints payload bytes or puts
 //! them in an error. The offer's `wl_data_offer` is destroyed at the leave or after the drop.
 //!
-//! **Not covered:** a drag started by this very process (no drag source exists yet), the
-//! `ask` action (the app can answer `copy` or `move`), and Wayland has no `link` action.
+//! **Drag source.** The same thread is also the source of a drag the app starts
+//! (`Window.start_drag`, see [`start_drag`] and [`crate::dnd_source`] for the rules). The
+//! loop thread hands a [`Request`] over a channel and wakes the thread, then waits (at most
+//! `START_WAIT`) on a ticket for the truthful answer; the thread makes a `wl_data_source`, offers
+//! the payload's types, and calls `wl_data_device.start_drag` with the serial of a button press
+//! it recorded itself. **The serial:** `winit` hides button serials, so the thread binds a
+//! `wl_pointer` of its own on each seat (a second pointer object on a seat is legal and gets the
+//! same events), remembers the surface under it (`enter`) and the latest `button` press with its
+//! serial, and which buttons are down ([`crate::dnd_source::ButtonLog`]); a drag is refused unless
+//! the press was on the window's `wl_surface`, is still held and at most a few seconds old.
+//! `send(mime, fd)` is served by the clipboard's bounded writer threads
+//! ([`crate::clipboard_host::serve_cancelable`]), which stop writing when the drag ends;
+//! `action`, `dnd_drop_performed`, `dnd_finished` and `cancelled` drive the
+//! [`SourceMachine`], whose single end is reported as `DndKind::SourceEnd` (the app's `drag_end`).
+//! The icon (optional) is a `wl_surface` with a `wl_shm` buffer, scale 1. No libwayland call is
+//! made by a worker for the source: writers only write to the pipe they were given, so the
+//! [`Life`] gate is not needed for them.
+//!
+//! **Not covered:** the `ask` action (the app can answer `copy` or `move`), and Wayland has no
+//! `link` action. A drag source needs the compositor's `wl_data_device_manager` version 3 and
+//! starts only from a mouse button (no touch drag).
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::io::Read;
-use std::os::fd::{AsFd, AsRawFd};
+use std::io::{Read, Write};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -61,21 +80,25 @@ use std::time::{Duration, Instant};
 use engine_core::dnd::{MAX_BYTES, MAX_MIMES, URI_LIST_MIME, normalize_mime, sanitize_offered};
 use engine_core::{DragOffer, DropAction, InputEvent, OfferRef};
 use peniko::kurbo::Point;
-use smithay_client_toolkit::data_device_manager::DataDeviceManagerState;
 use smithay_client_toolkit::data_device_manager::data_device::{
     DataDevice, DataDeviceData, DataDeviceHandler,
 };
 use smithay_client_toolkit::data_device_manager::data_offer::{
     DataOfferHandler, DragOffer as WlDragOffer,
 };
-use smithay_client_toolkit::data_device_manager::data_source::DataSourceHandler;
+use smithay_client_toolkit::data_device_manager::data_source::{DataSourceHandler, DragSource};
+use smithay_client_toolkit::data_device_manager::{DataDeviceManagerState, WritePipe};
 use smithay_client_toolkit::reexports::client::backend::{ObjectId, WaylandError};
 use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
 use smithay_client_toolkit::reexports::client::protocol::wl_data_device::WlDataDevice;
 use smithay_client_toolkit::reexports::client::protocol::wl_data_device_manager::DndAction;
 use smithay_client_toolkit::reexports::client::protocol::wl_data_source::WlDataSource;
-use smithay_client_toolkit::reexports::client::protocol::{wl_seat, wl_surface};
-use smithay_client_toolkit::reexports::client::{Connection, Proxy, QueueHandle};
+use smithay_client_toolkit::reexports::client::protocol::{
+    wl_buffer, wl_compositor, wl_pointer, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+};
+use smithay_client_toolkit::reexports::client::{
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
+};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::{
@@ -88,8 +111,11 @@ use winit::raw_window_handle::{
 };
 use winit::window::{Window, WindowId};
 
-use crate::clipboard::allowed_write_mime;
-use crate::clipboard_host::{Drained, drain_cancel, pipe};
+use crate::clipboard::{Payload, allowed_write_mime};
+use crate::clipboard_host::{Drained, drain_cancel, pipe, serve_cancelable};
+use crate::dnd_source::{
+    ButtonLog, DragIcon, DragSpec, Ended, START_GRACE, START_WAIT, SourceMachine, Ticket,
+};
 use crate::layer::RawPtr;
 use crate::{MultiWindowApp, PlatformEvent, WindowLifecycle};
 
@@ -127,9 +153,26 @@ pub(crate) enum DndKind {
         offer: Arc<DragOffer>,
         at: (f64, f64),
     },
+    /// A drag this process started (`start_drag`) is over, on the window whose surface is
+    /// [`DndEvent::surface`]: what the target did with it, `None` for nothing.
+    SourceEnd {
+        action: Option<DropAction>,
+    },
 }
 
 // ---- pure rules (no compositor): unit-tested ---------------------------------------------
+
+/// The action the compositor selected for a drag this process is the source of: `Copy` or
+/// `Move`, `None` when it chose none (or `ask`, which this module never offers).
+pub(crate) fn action_of(flags: DndAction) -> Option<DropAction> {
+    if flags.contains(DndAction::Move) {
+        Some(DropAction::Move)
+    } else if flags.contains(DndAction::Copy) {
+        Some(DropAction::Copy)
+    } else {
+        None
+    }
+}
 
 /// The usable names of an offer heard from the compositor as `(normalized, as sent)` pairs: the
 /// normalized name is what the app sees (lowercase, validated, at most [`MAX_MIMES`]), the
@@ -414,6 +457,105 @@ struct Drag {
     moved: bool,
 }
 
+/// One seat's pointer object this thread bound for itself: it is sent the same `enter` and
+/// `button` events as `winit`'s, with the serials `winit` hides.
+struct PointerTrack {
+    pointer: wl_pointer::WlPointer,
+    seat: ObjectId,
+    /// The surface under the pointer since its latest `enter`: its key and the proxy.
+    focus: Option<(usize, wl_surface::WlSurface)>,
+    buttons: ButtonLog,
+    /// The surface the latest press was on (what a drag names as its origin).
+    press_surface: Option<wl_surface::WlSurface>,
+}
+
+/// The press a drag starts with, copied out of its [`PointerTrack`].
+struct PressPick {
+    pointer: ObjectId,
+    seat: ObjectId,
+    serial: u32,
+    /// The button the press was of: its release is evidence the grab was never taken.
+    button: u32,
+    origin: wl_surface::WlSurface,
+}
+
+/// What the thread's own pointer heard that bears on whether a drag it started is real (see
+/// [`SourceMachine`]).
+enum PointerSign {
+    /// The pointer left the surface: a real grab takes the pointer from the origin client.
+    Left,
+    Moved,
+    Released(u32),
+}
+
+/// A drag icon: a surface with a buffer of the app's pixels. Both are destroyed with it.
+struct IconSurface {
+    surface: wl_surface::WlSurface,
+    buffer: wl_buffer::WlBuffer,
+    width: i32,
+    height: i32,
+}
+
+impl IconSurface {
+    /// Attaches the buffer so that pixel `hotspot` of the image sits under the pointer (the
+    /// surface's top left is at minus the hotspot), and commits. `wl_surface.offset` (version 5)
+    /// replaces the offset arguments of `attach`, which a version-5 surface must leave at zero.
+    fn commit(&self, hotspot: (i32, i32)) {
+        let (dx, dy) = (-hotspot.0, -hotspot.1);
+        if self.surface.version() >= 5 {
+            self.surface.attach(Some(&self.buffer), 0, 0);
+            self.surface.offset(dx, dy);
+        } else {
+            self.surface.attach(Some(&self.buffer), dx, dy);
+        }
+        if self.surface.version() >= 4 {
+            self.surface.damage_buffer(0, 0, self.width, self.height);
+        } else {
+            self.surface.damage(0, 0, self.width, self.height);
+        }
+        self.surface.commit();
+    }
+}
+
+impl Drop for IconSurface {
+    fn drop(&mut self) {
+        self.buffer.destroy();
+        self.surface.destroy();
+    }
+}
+
+/// The drag this process is the source of.
+struct ActiveSource {
+    /// Dropping it destroys the `wl_data_source`, which cancels a drag still running.
+    _source: DragSource,
+    id: ObjectId,
+    machine: SourceMachine,
+    payload: Payload,
+    /// The key of the window's surface, where the end is reported.
+    surface: usize,
+    /// The button the drag started with.
+    button: u32,
+    /// Set when the drag ends: the writer threads stop writing.
+    cancel: Arc<AtomicBool>,
+    /// Set when a `send` was refused or a writer gave up for a reason of its own: the drag then
+    /// ends as `none` (see [`SourceMachine::finished`]).
+    cut: Arc<AtomicBool>,
+    _icon: Option<IconSurface>,
+}
+
+impl Drop for ActiveSource {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+}
+
+/// What the loop thread asks of this one: start a drag from `surface`.
+struct Request {
+    surface: usize,
+    spec: DragSpec,
+    ticket: Arc<Ticket>,
+}
+
 struct State {
     registry: RegistryState,
     seats: SeatState,
@@ -428,6 +570,14 @@ struct State {
     /// Bumped by every `enter`; see [`is_stale`].
     generation: Arc<AtomicU64>,
     alive: bool,
+    /// By pointer object; see [`PointerTrack`].
+    pointers: HashMap<ObjectId, PointerTrack>,
+    compositor: Option<wl_compositor::WlCompositor>,
+    shm: Option<wl_shm::WlShm>,
+    source: Option<ActiveSource>,
+    /// A drag is being started for a caller who waits for the answer: if it ends at once the
+    /// caller is told `false` and no `drag_end` is reported.
+    starting: bool,
 }
 
 fn drag_offer_of(device: &WlDataDevice) -> Option<WlDragOffer> {
@@ -445,6 +595,255 @@ impl State {
         if !self.devices.contains_key(&seat.id()) {
             let device = self.manager.get_data_device(qh, seat);
             self.devices.insert(seat.id(), device);
+        }
+    }
+
+    fn ensure_pointer(&mut self, qh: &QueueHandle<Self>, seat: &wl_seat::WlSeat) {
+        if self.pointers.values().any(|track| track.seat == seat.id()) {
+            return;
+        }
+        let pointer = seat.get_pointer(qh, ());
+        self.pointers.insert(
+            pointer.id(),
+            PointerTrack {
+                pointer,
+                seat: seat.id(),
+                focus: None,
+                buttons: ButtonLog::default(),
+                press_surface: None,
+            },
+        );
+    }
+
+    fn drop_pointers_of(&mut self, seat: &ObjectId) {
+        self.pointers.retain(|_, track| {
+            if track.seat != *seat {
+                return true;
+            }
+            if track.pointer.version() >= 3 {
+                track.pointer.release();
+            }
+            false
+        });
+    }
+
+    /// Releases every pointer object of this thread (the host is going away).
+    fn release_pointers(&mut self) {
+        for track in self.pointers.values() {
+            if track.pointer.version() >= 3 {
+                track.pointer.release();
+            }
+        }
+        self.pointers.clear();
+    }
+
+    /// The held, recent press on `surface` that may start a drag, if any pointer has one.
+    fn find_press(&self, surface: usize) -> Option<PressPick> {
+        let now = Instant::now();
+        self.pointers.iter().find_map(|(id, track)| {
+            let press = track.buttons.usable(surface, now)?;
+            let origin = track.press_surface.clone().filter(|s| s.is_alive())?;
+            Some(PressPick {
+                pointer: id.clone(),
+                seat: track.seat.clone(),
+                serial: press.serial,
+                button: press.button,
+                origin,
+            })
+        })
+    }
+
+    /// The icon's surface and buffer, `None` if the compositor has no `wl_shm` or compositor
+    /// global or a request failed: the drag then simply has the compositor's default icon.
+    fn build_icon(&self, qh: &QueueHandle<Self>, icon: &DragIcon) -> Option<IconSurface> {
+        let compositor = self.compositor.as_ref()?;
+        let shm = self.shm.as_ref()?;
+        let pixels = icon.argb8888();
+        let (width, height) = (icon.width as i32, icon.height as i32);
+        let file = memfd_with(&pixels)?;
+        let pool = shm.create_pool(file.as_fd(), i32::try_from(pixels.len()).ok()?, qh, ());
+        let buffer = pool.create_buffer(
+            0,
+            width,
+            height,
+            width * 4,
+            wl_shm::Format::Argb8888,
+            qh,
+            (),
+        );
+        pool.destroy();
+        let surface = compositor.create_surface(qh, ());
+        Some(IconSurface {
+            surface,
+            buffer,
+            width,
+            height,
+        })
+    }
+
+    /// Makes the drag source and starts the drag with `pick`'s press. `false` if one is live
+    /// already or the compositor's data device manager is older than version 3 (no actions, no
+    /// `dnd_finished`).
+    fn start_source(
+        &mut self,
+        qh: &QueueHandle<Self>,
+        surface: usize,
+        spec: DragSpec,
+        pick: PressPick,
+    ) -> bool {
+        if self.source.is_some() || self.manager.data_device_manager().version() < 3 {
+            return false;
+        }
+        let Some(device) = self.devices.get(&pick.seat) else {
+            return false;
+        };
+        let mut actions = DndAction::empty();
+        if spec.copy {
+            actions |= DndAction::Copy;
+        }
+        if spec.mv {
+            actions |= DndAction::Move;
+        }
+        let source = self
+            .manager
+            .create_drag_and_drop_source(qh, spec.payload.mimes(), actions);
+        let icon = spec
+            .icon
+            .as_ref()
+            .and_then(|icon| self.build_icon(qh, icon));
+        source.start_drag(
+            device,
+            &pick.origin,
+            icon.as_ref().map(|i| &i.surface),
+            pick.serial,
+        );
+        if let Some(icon) = &icon {
+            icon.commit(spec.hotspot);
+        }
+        if let Some(track) = self.pointers.get_mut(&pick.pointer) {
+            track.buttons.consume();
+        }
+        let id = source.inner().id();
+        self.source = Some(ActiveSource {
+            _source: source,
+            id,
+            machine: SourceMachine::new(),
+            payload: spec.payload,
+            surface,
+            button: pick.button,
+            cancel: Arc::new(AtomicBool::new(false)),
+            cut: Arc::new(AtomicBool::new(false)),
+            _icon: icon,
+        });
+        let _ = self.conn.flush();
+        true
+    }
+
+    /// One request from the loop thread: finds the press, starts the drag, and waits one
+    /// compositor roundtrip to learn whether the compositor took it (it answers a refused
+    /// `start_drag`, a bad serial say, with `cancelled`).
+    fn handle_request(&mut self, queue: &mut EventQueue<Self>, request: Request) {
+        let Request {
+            surface,
+            spec,
+            ticket,
+        } = request;
+        if !ticket.claim() {
+            return;
+        }
+        let qh = queue.handle();
+        // The press may still sit in the socket if `winit`'s read split the compositor's two
+        // `button` events: one roundtrip makes sure it has been heard before saying no.
+        let pick = self.find_press(surface).or_else(|| {
+            let _ = queue.roundtrip(self);
+            self.find_press(surface)
+        });
+        let started = match pick {
+            Some(pick) if self.source.is_none() => {
+                self.starting = true;
+                let started = self.start_source(&qh, surface, spec, pick);
+                if started {
+                    let _ = queue.roundtrip(self);
+                    // Everything the compositor sent before it handled the request has been
+                    // heard: from here, a pointer motion is evidence against the grab.
+                    if let Some(active) = self.source.as_mut() {
+                        active.machine.arm();
+                    }
+                }
+                self.starting = false;
+                started && self.source.is_some()
+            }
+            _ => false,
+        };
+        // The caller gave up meanwhile and was told no: the drag must not run.
+        if !ticket.finish(started) && started {
+            self.source = None;
+        }
+    }
+
+    /// Ends the drag source (cancelling writers, destroying the objects) and reports the end.
+    fn end_source(&mut self, ended: Ended) {
+        let Some(active) = self.source.take() else {
+            return;
+        };
+        let surface = active.surface;
+        drop(active);
+        if !self.starting {
+            self.send(DndEvent {
+                surface,
+                kind: DndKind::SourceEnd { action: ended.0 },
+            });
+        }
+    }
+
+    /// Runs `step` on the machine of `source` if it is the live drag's; ends the drag if that
+    /// ended it. Events of any other source (an ended one) are ignored.
+    fn step_source(
+        &mut self,
+        source: &WlDataSource,
+        step: impl FnOnce(&mut SourceMachine) -> Option<Ended>,
+    ) {
+        let ended = match self.source.as_mut().filter(|a| a.id == source.id()) {
+            Some(active) => step(&mut active.machine),
+            None => return,
+        };
+        if let Some(ended) = ended {
+            self.end_source(ended);
+        }
+    }
+
+    /// A dropped drag nobody finished for too long is ended as cancelled.
+    fn tick_source(&mut self) {
+        let now = Instant::now();
+        if self
+            .source
+            .as_ref()
+            .is_some_and(|active| active.machine.overdue(now))
+            && let Some(ended) = self.source.as_mut().and_then(|a| a.machine.cancelled())
+        {
+            self.end_source(ended);
+        }
+    }
+
+    /// What the thread's own pointer heard while a drag is live: evidence the grab is real, or
+    /// that the compositor never took it (it ignored a stale serial without saying so).
+    fn pointer_sign(&mut self, sign: PointerSign) {
+        let Some(active) = self.source.as_mut() else {
+            return;
+        };
+        let ended = match sign {
+            PointerSign::Left => {
+                active.machine.grab_confirmed();
+                None
+            }
+            PointerSign::Moved => active.machine.motion_seen(),
+            PointerSign::Released(button) if button == active.button => {
+                active.machine.release_of_starting_button()
+            }
+            PointerSign::Released(_) => None,
+        };
+        if let Some(ended) = ended {
+            self.end_source(ended);
         }
     }
 
@@ -661,29 +1060,85 @@ impl DataOfferHandler for State {
     }
 }
 
-/// This module makes no data sources; the toolkit's dispatch wants the handler.
+/// The events of the drag this process is the source of (`start_drag`). Every one names its
+/// `wl_data_source`; those of any other (an ended drag's) are ignored.
 impl DataSourceHandler for State {
     fn accept_mime(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &WlDataSource,
+        source: &WlDataSource,
         _: Option<String>,
     ) {
+        // A target answered the drag: the grab is real.
+        self.step_source(source, |machine| {
+            machine.grab_confirmed();
+            None
+        });
     }
+    /// A target asked for the bytes of `mime`. Only after the drop was performed, and only for a
+    /// type offered, a bounded writer thread writes them into `fd`; any other request (while the
+    /// pointer still hovers, after the end, for an unoffered type, or with no free writer) is
+    /// refused by closing the pipe unwritten, and marks the drag cut, so it cannot end as a
+    /// delivery.
     fn send_request(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &WlDataSource,
-        _: String,
-        _: smithay_client_toolkit::data_device_manager::WritePipe,
+        source: &WlDataSource,
+        mime: String,
+        fd: WritePipe,
     ) {
+        let Some(active) = self.source.as_ref().filter(|a| a.id == source.id()) else {
+            return;
+        };
+        let served = active.machine.may_serve(&active.payload, &mime)
+            && serve_cancelable(
+                fd.into(),
+                &active.payload,
+                &mime,
+                active.cancel.clone(),
+                active.cut.clone(),
+            );
+        if !served {
+            active.cut.store(true, Ordering::Release);
+        }
     }
-    fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
-    fn dnd_dropped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
-    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
-    fn action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: DndAction) {}
+    fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
+        self.step_source(source, SourceMachine::cancelled);
+    }
+    fn dnd_dropped(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
+        self.step_source(source, |machine| {
+            machine.dropped(Instant::now());
+            None
+        });
+    }
+    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
+        let cut = self
+            .source
+            .as_ref()
+            .filter(|a| a.id == source.id())
+            .is_some_and(|a| a.cut.load(Ordering::Acquire));
+        self.step_source(source, move |machine| {
+            if cut {
+                machine.transfer_cut();
+            }
+            machine.finished()
+        });
+    }
+    fn action(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        source: &WlDataSource,
+        action: DndAction,
+    ) {
+        self.step_source(source, |machine| {
+            machine.grab_confirmed();
+            machine.action_chosen(action_of(action));
+            None
+        });
+    }
 }
 
 impl SeatHandler for State {
@@ -696,20 +1151,27 @@ impl SeatHandler for State {
     fn new_capability(
         &mut self,
         _: &Connection,
-        _: &QueueHandle<Self>,
-        _: wl_seat::WlSeat,
-        _: Capability,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
     ) {
+        if capability == Capability::Pointer {
+            self.ensure_pointer(qh, &seat);
+        }
     }
     fn remove_capability(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: wl_seat::WlSeat,
-        _: Capability,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
     ) {
+        if capability == Capability::Pointer {
+            self.drop_pointers_of(&seat.id());
+        }
     }
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        self.drop_pointers_of(&seat.id());
         if let Some(device) = self.devices.remove(&seat.id()) {
             self.end_drag(&device.inner().id());
         }
@@ -726,6 +1188,97 @@ impl ProvidesRegistryState for State {
 delegate_data_device!(State);
 delegate_seat!(State);
 delegate_registry!(State);
+
+/// The pointer object of [`PointerTrack`]: the surface under it and its button presses (with
+/// serials) are all it is bound for.
+impl Dispatch<wl_pointer::WlPointer, ()> for State {
+    fn event(
+        state: &mut Self,
+        pointer: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let Some(track) = state.pointers.get_mut(&pointer.id()) else {
+            return;
+        };
+        let mut sign = None;
+        match event {
+            wl_pointer::Event::Enter { surface, .. } => {
+                // A button seen down before may have gone up unseen: none is held now.
+                track.buttons.forget_held();
+                track.focus = Some((surface.id().as_ptr() as usize, surface));
+            }
+            wl_pointer::Event::Leave { .. } => {
+                track.buttons.forget_held();
+                track.focus = None;
+                sign = Some(PointerSign::Left);
+            }
+            wl_pointer::Event::Motion { .. } => sign = Some(PointerSign::Moved),
+            wl_pointer::Event::Button {
+                serial,
+                button,
+                state: WEnum::Value(button_state),
+                ..
+            } => match button_state {
+                wl_pointer::ButtonState::Pressed => {
+                    let key = track.focus.as_ref().map(|(key, _)| *key);
+                    track.press_surface = track.focus.as_ref().map(|(_, s)| s.clone());
+                    track.buttons.press(button, serial, key, Instant::now());
+                }
+                wl_pointer::ButtonState::Released => {
+                    track.buttons.release(button);
+                    sign = Some(PointerSign::Released(button));
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+        if let Some(sign) = sign {
+            state.pointer_sign(sign);
+        }
+    }
+}
+
+/// The globals the drag icon needs have no events this module uses.
+macro_rules! no_events {
+    ($($interface:ty),+) => {$(
+        impl Dispatch<$interface, ()> for State {
+            fn event(
+                _: &mut Self,
+                _: &$interface,
+                _: <$interface as Proxy>::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+    )+};
+}
+
+no_events!(
+    wl_compositor::WlCompositor,
+    wl_surface::WlSurface,
+    wl_shm::WlShm,
+    wl_shm_pool::WlShmPool,
+    wl_buffer::WlBuffer
+);
+
+/// A memory file holding `bytes`, for a `wl_shm` pool. The file's size is the bytes' length.
+fn memfd_with(bytes: &[u8]) -> Option<OwnedFd> {
+    // SAFETY: a valid NUL-terminated name and a flag `memfd_create` knows; the result is
+    // checked before it is used.
+    let raw = unsafe { libc::memfd_create(c"tre-drag-icon".as_ptr(), libc::MFD_CLOEXEC) };
+    if raw < 0 {
+        return None;
+    }
+    // SAFETY: `memfd_create` returned a new descriptor that nothing else owns.
+    let mut file = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(raw) });
+    file.write_all(bytes).ok()?;
+    Some(file.into())
+}
 
 /// What a worker needs to finish one drop. All its Wayland objects are thread-safe handles.
 struct DropJob {
@@ -825,10 +1378,51 @@ impl DropJob {
     }
 }
 
+/// What `start_drag` reaches the thread through: the request channel and the wake socket.
+struct Control {
+    requests: mpsc::Sender<Request>,
+    wake: UnixStream,
+}
+
+/// The running host's [`Control`], for [`start_drag`]: a `Window` has no link to the host, which
+/// lives in the event loop, and the loop thread cannot be borrowed while it runs the app's
+/// handlers. Set once the thread is up, cleared when the host drops.
+static CONTROL: Mutex<Option<Arc<Control>>> = Mutex::new(None);
+
+/// Starts a drag out of `window` (see [`crate::dnd_source::start_drag`], which calls this).
+pub(crate) fn start_drag(window: &Window, spec: DragSpec) -> bool {
+    let Some(surface) = window_surface_key(window) else {
+        return false;
+    };
+    let Some(control) = CONTROL
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+    else {
+        return false;
+    };
+    let ticket = Ticket::new();
+    let request = Request {
+        surface,
+        spec,
+        ticket: ticket.clone(),
+    };
+    if control.requests.send(request).is_err() {
+        return false;
+    }
+    if (&control.wake).write(&[1]).is_err() {
+        // The request is queued but the thread may never hear of it: make sure it is never run.
+        let _ = ticket.wait(Duration::ZERO, Duration::ZERO);
+        return false;
+    }
+    ticket.wait(START_WAIT, START_GRACE)
+}
+
 /// Owns the Wayland thread; dropping it stops the thread and the drop workers and waits for them.
 pub(crate) struct DndHost {
     stop: Arc<AtomicBool>,
     wake: UnixStream,
+    control: Arc<Control>,
     life: Arc<Life>,
     thread: Option<JoinHandle<()>>,
 }
@@ -848,6 +1442,10 @@ impl DndHost {
         on_event: impl FnMut(DndEvent) -> bool + Send + 'static,
     ) -> Result<Self, String> {
         let (wake_tx, wake_rx) = UnixStream::pair().map_err(|e| format!("no wake pipe: {e}"))?;
+        let control_wake = wake_tx
+            .try_clone()
+            .map_err(|e| format!("no wake pipe: {e}"))?;
+        let (request_tx, request_rx) = mpsc::channel();
         wake_rx.set_nonblocking(true).ok();
         let stop = Arc::new(AtomicBool::new(false));
         let life = Life::new();
@@ -859,15 +1457,34 @@ impl DndHost {
         let thread_life = life.clone();
         let thread = thread::Builder::new()
             .name("tre-dnd".into())
-            .spawn(move || run(display, sink, thread_life, thread_stop, wake_rx, ready_tx))
+            .spawn(move || {
+                run(
+                    display,
+                    sink,
+                    thread_life,
+                    thread_stop,
+                    wake_rx,
+                    request_rx,
+                    ready_tx,
+                )
+            })
             .map_err(|e| format!("no drop-target thread: {e}"))?;
         match ready_rx.recv_timeout(START_TIMEOUT) {
-            Ok(Ok(())) => Ok(Self {
-                stop,
-                wake: wake_tx,
-                life,
-                thread: Some(thread),
-            }),
+            Ok(Ok(())) => {
+                let control = Arc::new(Control {
+                    requests: request_tx,
+                    wake: control_wake,
+                });
+                control.wake.set_nonblocking(true).ok();
+                *CONTROL.lock().unwrap_or_else(PoisonError::into_inner) = Some(control.clone());
+                Ok(Self {
+                    stop,
+                    wake: wake_tx,
+                    control,
+                    life,
+                    thread: Some(thread),
+                })
+            }
             Ok(Err(message)) => {
                 let _ = thread.join();
                 Err(message)
@@ -875,7 +1492,6 @@ impl DndHost {
             Err(_) => {
                 // Not answering (a stalled compositor): ask it to end and leave it, as the
                 // clipboard host does; the loop must not wait on it.
-                use std::io::Write;
                 stop.store(true, Ordering::Release);
                 let _ = (&wake_tx).write(&[1]);
                 Err("the drop-target thread did not start in time".into())
@@ -886,10 +1502,18 @@ impl DndHost {
 
 impl Drop for DndHost {
     fn drop(&mut self) {
-        use std::io::Write;
         // Workers first: blocked reads return and no libwayland call of theirs runs from here on
         // (the gate), then the Wayland thread, all before `winit` closes the display.
         self.stop.store(true, Ordering::Release);
+        {
+            let mut current = CONTROL.lock().unwrap_or_else(PoisonError::into_inner);
+            if current
+                .as_ref()
+                .is_some_and(|control| Arc::ptr_eq(control, &self.control))
+            {
+                *current = None;
+            }
+        }
         let _ = (&self.wake).write(&[1]);
         self.life.stop_and_wait(WORKER_WAIT);
         if let Some(thread) = self.thread.take() {
@@ -904,6 +1528,7 @@ fn run(
     life: Arc<Life>,
     stop: Arc<AtomicBool>,
     mut wake: UnixStream,
+    requests: mpsc::Receiver<Request>,
     ready: mpsc::Sender<Result<(), String>>,
 ) {
     // SAFETY: the pointer is `winit`'s `wl_display`, alive until the loop ends and the host is
@@ -930,12 +1555,22 @@ fn run(
         life,
         generation: Arc::new(AtomicU64::new(0)),
         alive: true,
+        pointers: HashMap::new(),
+        // Only the drag icon needs these two; a compositor without either still drags (with
+        // its default icon).
+        compositor: globals.bind(&qh, 1..=5, ()).ok(),
+        shm: globals.bind(&qh, 1..=1, ()).ok(),
+        source: None,
+        starting: false,
     };
     // Learn the seats; one that existed at start never reaches `new_seat`.
     let _ = queue.roundtrip(&mut state);
     let seats: Vec<wl_seat::WlSeat> = state.seats.seats().collect();
     for seat in &seats {
         state.ensure_device(&qh, seat);
+        if state.seats.info(seat).is_some_and(|info| info.has_pointer) {
+            state.ensure_pointer(&qh, seat);
+        }
     }
     let _ = queue.roundtrip(&mut state);
     let _ = ready.send(Ok(()));
@@ -949,11 +1584,19 @@ fn run(
         }
         state.flush_over();
         state.answer();
+        while let Ok(request) = requests.try_recv() {
+            state.handle_request(&mut queue, request);
+        }
+        state.tick_source();
         let _ = queue.flush();
-        let timeout = if state.drags.is_empty() {
-            -1
-        } else {
+        let timeout = if !state.drags.is_empty() {
             ANSWER_POLL.as_millis() as i32
+        } else if state.source.is_some() {
+            // A live drag has deadlines to check (`tick_source`): a dropped one nobody finishes,
+            // one carried for too long.
+            1000
+        } else {
+            -1
         };
         if let Some(guard) = queue.prepare_read() {
             let mut fds = [
@@ -987,6 +1630,8 @@ fn run(
         state.answer();
     }
     // Objects go before the thread does; `winit`'s connection stays.
+    state.source = None;
+    state.release_pointers();
     state.drags.clear();
     state.devices.clear();
     let _ = queue.flush();
@@ -1072,6 +1717,7 @@ where
                 offer: OfferRef(offer),
                 position: window_position(at, scale),
             },
+            DndKind::SourceEnd { action } => InputEvent::DragEnded { action },
         };
         (self.on_input)(id, input);
         if let Some(win) = self.windows.get_mut(&id) {
@@ -1088,6 +1734,100 @@ mod tests {
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// What the handlers of a drag source do with one event, with a sink standing in for the
+    /// loop: the machine is stepped as `step_source` steps it and the end is recorded once.
+    struct FakeSource {
+        machine: SourceMachine,
+        ends: Vec<Option<DropAction>>,
+    }
+
+    impl FakeSource {
+        fn new() -> Self {
+            Self {
+                machine: SourceMachine::new(),
+                ends: Vec::new(),
+            }
+        }
+        fn step(&mut self, ended: Option<Ended>) {
+            if let Some(Ended(action)) = ended {
+                self.ends.push(action);
+            }
+        }
+        fn action(&mut self, flags: DndAction) {
+            self.machine.action_chosen(action_of(flags));
+        }
+        fn dropped(&mut self) {
+            self.machine.dropped(Instant::now());
+        }
+        fn finished(&mut self) {
+            let ended = self.machine.finished();
+            self.step(ended);
+        }
+        fn cancelled(&mut self) {
+            let ended = self.machine.cancelled();
+            self.step(ended);
+        }
+    }
+
+    #[test]
+    fn dnd_the_selected_action_is_copy_move_or_none() {
+        assert_eq!(action_of(DndAction::Copy), Some(DropAction::Copy));
+        assert_eq!(action_of(DndAction::Move), Some(DropAction::Move));
+        assert_eq!(action_of(DndAction::empty()), None);
+        assert_eq!(action_of(DndAction::Ask), None, "ask is never offered");
+        assert_eq!(
+            action_of(DndAction::Copy | DndAction::Move),
+            Some(DropAction::Move),
+            "the compositor sends one bit; with two, move is the stricter"
+        );
+    }
+
+    #[test]
+    fn dnd_a_copy_drag_ends_once_with_copy() {
+        let mut source = FakeSource::new();
+        source.action(DndAction::empty());
+        source.action(DndAction::Copy);
+        source.dropped();
+        source.finished();
+        assert_eq!(source.ends, vec![Some(DropAction::Copy)]);
+    }
+
+    #[test]
+    fn dnd_a_move_drag_reports_move_and_the_app_deletes() {
+        let mut source = FakeSource::new();
+        source.action(DndAction::Move);
+        source.dropped();
+        source.finished();
+        assert_eq!(source.ends, vec![Some(DropAction::Move)]);
+    }
+
+    #[test]
+    fn dnd_a_drag_released_outside_any_target_ends_none() {
+        let mut source = FakeSource::new();
+        source.action(DndAction::Copy);
+        source.action(DndAction::empty());
+        source.cancelled();
+        assert_eq!(source.ends, vec![None]);
+    }
+
+    #[test]
+    fn dnd_a_refused_start_or_escape_ends_none_without_a_drop() {
+        let mut source = FakeSource::new();
+        source.cancelled();
+        assert_eq!(source.ends, vec![None]);
+    }
+
+    #[test]
+    fn dnd_sways_cancelled_after_finished_does_not_end_the_drag_twice() {
+        let mut source = FakeSource::new();
+        source.action(DndAction::Copy);
+        source.dropped();
+        source.finished();
+        source.cancelled();
+        source.finished();
+        assert_eq!(source.ends, vec![Some(DropAction::Copy)]);
     }
 
     #[test]

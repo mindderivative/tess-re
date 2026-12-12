@@ -308,7 +308,9 @@ popup), `test_hidden_window_live.py`, `test_resize_present_cap_live.py` and `tes
 inside. `test_window_controls.py` and `test_window_titlebar.py`, which are listed below as hand-run on a
 floating compositor, pass in this lane unchanged. `test_wayland_drop_live.py` (typed drops from a second
 Wayland client acting as the drag source, through `live_compositor.input_device()`; it is written for both
-compositors, but its `[kwin]` variant has not been run yet) belongs to the same family.
+compositors, but its `[kwin]` variant has not been run yet) belongs to the same family, and so does
+`test_wayland_drag_out_live.py` (a tre window starts a drag with `Window.start_drag` and a second
+Wayland client, `wl_drag_target.py`, takes the drop; written for both compositors, run on neither yet).
 
 ### What differs in KWin
 

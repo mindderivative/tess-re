@@ -2583,6 +2583,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `DragOver` | `{ offer: OfferRef, position: Point }` | New: the typed drag moved; `position` is where the pointer is now. |
 | `DragLeave` | `{ offer: OfferRef }` | New: the typed drag left the window, or was abandoned or refused. |
 | `DragDrop` | `{ offer: OfferRef, position: Point }` | New: the typed drag was dropped. |
+| `DragEnded` | `{ action: Option<DropAction> }` | New: a drag this window started with `start_drag` ended. |
 | `Touch` | `{ id: u64, phase: TouchPhase, position: Point }` | One finger on a touch screen. |
 | `TrackpadPinch` | `{ delta: f64, phase: TouchPhase, position: Point }` | A trackpad's pinch (macOS and iOS report one directly, as a magnification step: `1.0 + delta` is the scale to apply). |
 | `PointerMoved` | `{ position: Point }` | The pointer moved to a position. |

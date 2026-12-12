@@ -650,6 +650,31 @@ A focused text input handles Ctrl+C, Ctrl+X, Ctrl+V, and Ctrl+A itself —
 copy, cut (which fires `change`), paste (typed input, so `input` fires), and
 select all — and never copies from an `obscured` input.
 
+## `start_drag`
+
+**`start_drag(payload, actions=None, image=None, hotspot=None) -> bool`** (new) starts a drag that
+carries `payload` (a dict of MIME type `str` to `bytes`) out of the window, on a Wayland session. Call
+it from a `pointer_down` handler, or a `pointer_move` handler while the button is held: anywhere
+else it returns `False`.
+
+| Argument | Meaning |
+| --- | --- |
+| `payload` | `{mime: bytes}`; only the clipboard's types (`image/png`, `text/plain;charset=utf-8`, `text/plain`, `text/uri-list`), at most 8, 64 MiB in all, no repeats |
+| `actions` | `"copy"` and/or `"move"` (a list or tuple); default `("copy",)`. `"link"` is a `ValueError` (Wayland has none) |
+| `image` | `(width, height, rgba_bytes)`, each side 1 to 256, exactly `4 * width * height` straight-alpha RGBA bytes: the drag icon, drawn at scale 1; `None`: the compositor's own |
+| `hotspot` | `(x, y)`, the pixel of `image` under the pointer (default `(0, 0)`); within 4096 of the origin |
+
+It returns `True` once the compositor has taken the drag, `False` when it is refused: not in a
+pointer handler, no held press on this window within the last 5 seconds, another drag of this process
+running, a payload the clipboard's rules refuse (nothing is raised for those), a headless, X11 or
+`LayerWindow` window, or no `wl_data_device_manager` version 3. `ValueError` is for arguments of the
+wrong shape. A drag that starts ends the press (`pointer_cancel`, no `pointer_up`/`click`), and the
+window hears the [`drag_end`](events.md) event once, with `action` `"copy"`, `"move"` or `"none"`; a
+`"move"` is only the target's request, the app deletes its own data, and a transfer that was cut
+short or refused ends `"none"` instead. The types are announced to every window the pointer passes
+over; the bytes are sent only after the drop (a target that reads while hovering gets nothing). See
+[Dragging data out of a window](../guide/events-and-input.md#dragging-data-out-of-a-window).
+
 ## Testing without a display
 
 **`simulate(event, node=None, **fields)`** delivers a synthetic event through

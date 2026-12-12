@@ -775,8 +775,26 @@ fn process_input_inner(
     };
     // 0.6.12 (P6): the moves of a press that has not gone `drag_start_px` yet.
     let held = io.window.pointer.holds_move(delivered);
+    let mut drag_started = false;
     if !swallowed && !held {
+        // New: `start_drag` is allowed inside the handlers of a press and of a move, nowhere else.
+        let pointer = match delivered {
+            InputEvent::PointerPressed { position, .. } | InputEvent::PointerMoved { position } => {
+                Some(*position)
+            }
+            _ => None,
+        };
+        let scope = pointer.map(|_| io.window.drag_out.pointer_handler());
         let prevented = listeners::route_input(ctx, target, delivered, py);
+        drop(scope);
+        // A drag a handler started has taken the press, as a window move does: the pressed node
+        // hears `pointer_cancel`, and the release (which goes to the drag) reaches no listener.
+        if let Some(position) = pointer
+            && io.window.drag_out.take_started()
+        {
+            drag_started = true;
+            end_press(ctx, io, target, position, py);
+        }
         // New: a `key_down` listener that prevented a press in a focused text input takes the
         // key: the engine key, shortcut or text the same press produces next is dropped
         // (`terminal_escape` does the dropping). The press itself was heard before any of them.
@@ -798,8 +816,10 @@ fn process_input_inner(
             KEY_SWALLOW.with(|s| s.set(true));
         }
     }
-    window_drag(ctx, io, delivered, target, py);
-    margin_drag(ctx, io, delivered, target, py);
+    if !drag_started {
+        window_drag(ctx, io, delivered, target, py);
+        margin_drag(ctx, io, delivered, target, py);
+    }
     // M96: layers an outside press or Escape asked to dismiss.
     let dismissed = ctx.tree.borrow_mut().take_dismissals();
     for layer in dismissed {

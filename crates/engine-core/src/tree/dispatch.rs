@@ -652,7 +652,8 @@ impl Tree {
             InputEvent::DragEnter { .. }
             | InputEvent::DragOver { .. }
             | InputEvent::DragLeave { .. }
-            | InputEvent::DragDrop { .. } => DispatchOutcome::None,
+            | InputEvent::DragDrop { .. }
+            | InputEvent::DragEnded { .. } => DispatchOutcome::None,
             // 0.5.0 M2: plumbing only, like `ThemeChanged`.
             InputEvent::Focused { .. }
             | InputEvent::Occluded { .. }

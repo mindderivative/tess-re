@@ -36,7 +36,7 @@ use crate::terminal::TerminalSession;
 use crate::window::PyWindow;
 
 /// Every event `simulate` accepts, for its own error message.
-const SIMULATED_EVENTS: [&str; 43] = [
+const SIMULATED_EVENTS: [&str; 44] = [
     "pointer_down",
     "pointer_up",
     "pointer_move",
@@ -54,6 +54,7 @@ const SIMULATED_EVENTS: [&str; 43] = [
     "drag_over",
     "drag_leave",
     "drop",
+    "drag_end",
     "link",
     "click",
     "secondary_click",
@@ -2227,6 +2228,23 @@ impl PyWindow {
                     },
                     py,
                 );
+            }
+            // New: a drag this window started with `start_drag` ended; `action` is the
+            // `drag_end`'s: "copy", "move" or "none".
+            "drag_end" => {
+                let name = f.string("action")?;
+                f.done()?;
+                let action = match name.as_deref() {
+                    Some("copy") => Some(engine_core::DropAction::Copy),
+                    Some("move") => Some(engine_core::DropAction::Move),
+                    Some("none") => None,
+                    _ => {
+                        return Err(PyValueError::new_err(
+                            "simulate(\"drag_end\") needs `action`: \"copy\", \"move\" or \"none\"",
+                        ));
+                    }
+                };
+                process_input(&ctx, &io, root, &InputEvent::DragEnded { action }, py);
             }
             // 0.5.4 (#114): files dragged from the OS. `paths` is a list of
             // paths (or `path` for one), aimed like a pointer event.

@@ -13,10 +13,18 @@ itself, without a thread: `pump` reads and dispatches what the compositor sent, 
 while the target is receiving (a `send` request is answered inside `pump`).
 """
 
+import ctypes
 import mmap
 import os
 import select
 import time
+
+
+def _leak(obj):
+    """Never frees `obj` (nor anything it reaches), not even at interpreter shutdown: one extra
+    reference that is never given back."""
+    ctypes.pythonapi.Py_IncRef(ctypes.py_object(obj))
+
 
 #: wl_data_device_manager.dnd_action
 ACTIONS = {"copy": 1, "move": 2}
@@ -197,6 +205,11 @@ class DragSource:
             self.display.disconnect()
         except Exception:
             pass
+        # pywayland proxies call into the display when they are freed: once the connection is
+        # closed, a garbage collection that frees them later crashes the interpreter (seen in
+        # CI as a segfault inside an unrelated `subprocess.Popen` of the next test). Keep this
+        # client, and so every proxy it holds, alive for the rest of the process.
+        _leak(self)
 
     def __enter__(self):
         return self

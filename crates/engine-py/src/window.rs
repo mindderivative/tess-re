@@ -201,6 +201,9 @@ pub(crate) struct WindowHandles {
     pub(crate) files: Rc<RefCell<crate::files::FileDrops>>,
     /// New: the typed drag in progress over this window, and what the app accepted of it.
     pub(crate) drag: Rc<RefCell<crate::dnd::DragState>>,
+    /// New: whether a `pointer_down` / `pointer_move` handler is running (the only place
+    /// `start_drag` is allowed) and whether one started a drag.
+    pub(crate) drag_out: Rc<crate::drag_out::DragOut>,
     /// 0.5.4 (#116): this window's recent frames' costs.
     pub(crate) frame_stats: crate::frame_stats::SharedStats,
     /// New: when the oldest input event since the last drawn frame reached the engine (a frame
@@ -432,6 +435,7 @@ impl PyWindow {
                 sim_text: Rc::new(RefCell::new(None)),
                 files: Rc::new(RefCell::new(crate::files::FileDrops::default())),
                 drag: Rc::new(RefCell::new(crate::dnd::DragState::default())),
+                drag_out: Rc::default(),
                 frame_stats: Default::default(),
                 input_at: Cell::new(None),
                 resize_border: Rc::new(Cell::new(0.0)),

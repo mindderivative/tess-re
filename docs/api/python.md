@@ -188,6 +188,7 @@ Owns a node tree and its size and title; creates nodes, shows layers, docks pane
 | `show_layer(node, anchor, placement, modal, dismissible, offset, flip, viewport_margin, flip_threshold, align, shift) -> None` | Shows `node` over the window's content, above every layer already open. |
 | `simulate(event: str, node: Node \| None=None, **fields: Any) -> None` | Delivers a synthetic event as real input would, for tests with no display. |
 | `snapshot(width, height, scale, time) -> tuple[bytes, int, int]` | What the window draws, as `(rgba, width, height)`: straight-alpha RGBA8 bytes, `width * height * 4` of them, top row first. |
+| `start_drag(payload, actions, image, hotspot) -> bool` | Starts a drag of a `{mime: bytes}` payload out of the window, from a pointer handler with the button held; `False` if refused (new). |
 | `start_panel_drag(panel: Node) -> None` | Starts dragging `panel`, a docked panel. |
 | `start_trace(path: str) -> None` | Writes every frame this window draws from now on to `path` as a Chrome / Perfetto trace (open it at ui.perfetto.dev or… |
 | `stats_handle() -> StatsHandle` | A handle any thread can use to read this window's frame statistics (`handle.read()`) without waiting for the event loop. |
@@ -213,6 +214,7 @@ Owns a node tree and its size and title; creates nodes, shows layers, docks pane
 | `gpu_error` | `message` | The GPU reported an error; the draw was skipped. |
 | `gpu_stalled` | `seconds` | A submitted frame has not completed after `gpu_watchdog` seconds. |
 | `file_hover`, `file_hover_cancel`, `file_drop` | `paths`, `path` | Files dragged over, away from, or dropped on the window (0.5.4). |
+| `drag_end` | `action` | A drag started with `start_drag` ended: `"copy"`, `"move"` or `"none"` (new). |
 | `reduced_motion`, `high_contrast` | `reduced_motion`, `high_contrast` | The OS's motion or contrast preference changed (0.5.4). |
 | `frame` | `stats` | A frame was drawn and presented; `stats` holds its costs (0.5.4). |
 
@@ -542,7 +544,7 @@ What a listener receives when it takes one argument; never constructed directly.
 | `alt` | `bool \| None` | Modifier held during pointer, wheel, key and click events. |
 | `meta` | `bool \| None` | Modifier held during pointer, wheel, key and click events. |
 | `text` | `str \| None` | The committed text of an `input` event. |
-| `action` | `str \| None` | The requested action of an `a11y_action`. |
+| `action` | `str \| None` | The requested action of an `a11y_action`; what the target did with a `drag_end`: `"copy"`, `"move"` or `"none"`. |
 | `value` | `Any \| None` | The value of an `a11y_action` such as `set_value`. |
 | `width` | `float \| None` | New size on `resize`. |
 | `height` | `float \| None` | New size on `resize`. |

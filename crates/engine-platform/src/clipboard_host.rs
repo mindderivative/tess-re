@@ -479,6 +479,19 @@ pub(crate) fn write_all_deadline(
     stall: Duration,
     budget: Duration,
 ) -> bool {
+    write_all_cancel(fd, data, stall, budget, &AtomicBool::new(false))
+}
+
+/// [`write_all_deadline`] that also gives up (`false`, within [`CANCEL_POLL`], and writing
+/// nothing more) once `cancel` is set: a drag that was cancelled or finished must not keep
+/// writing into a pipe whose reader may be gone.
+pub(crate) fn write_all_cancel(
+    fd: OwnedFd,
+    data: &[u8],
+    stall: Duration,
+    budget: Duration,
+    cancel: &AtomicBool,
+) -> bool {
     block_sigpipe();
     if !set_nonblocking(&fd) {
         // Without it a write could block past every limit here.
@@ -488,17 +501,24 @@ pub(crate) fn write_all_deadline(
     let mut last_progress = Instant::now();
     let mut sent = 0;
     while sent < data.len() {
+        if cancel.load(Ordering::Acquire) {
+            return false;
+        }
         let now = Instant::now();
         if now >= end || now.duration_since(last_progress) >= stall {
             return false;
         }
         let wait = end
             .saturating_duration_since(now)
-            .min(stall.saturating_sub(now.duration_since(last_progress)));
+            .min(stall.saturating_sub(now.duration_since(last_progress)))
+            .min(CANCEL_POLL);
         match wait_for(&fd, libc::POLLOUT, wait) {
             Wait::Ready => {}
             Wait::TimedOut => continue,
             Wait::Failed => return false,
+        }
+        if cancel.load(Ordering::Acquire) {
+            return false;
         }
         let rest = &data[sent..];
         // SAFETY: `rest` is a live slice of the length passed; `fd` is a live descriptor.
@@ -568,6 +588,46 @@ fn serve(fd: OwnedFd, payload: &Payload, mime: &str) {
             let _slot = slot;
             let _ = write_all_deadline(fd, &data, STALL, WRITE_BUDGET);
         });
+}
+
+/// How long a drag's writer waits for a reader that takes nothing while the drag is live. A dead
+/// reader is already seen at once (`EPIPE`) and the drag's end sets the cancel flag, so this is
+/// only the limit for a reader that holds its end open and reads nothing: generous, because
+/// giving up early would hand the target a short payload.
+const DRAG_STALL: Duration = Duration::from_secs(30);
+/// The most time one drag transfer may take in all.
+const DRAG_BUDGET: Duration = Duration::from_secs(120);
+
+/// [`serve`] for a drag: the same writer threads (the pool of [`MAX_WRITERS`] is shared with the
+/// clipboard), and the writer stops at once, writing nothing more, when `cancel` is set (the drag
+/// was cancelled or finished, so nobody reads the pipe any more). `false` when the request is
+/// refused (a type the payload lacks, no free writer, no thread). A writer that ends for any
+/// reason other than `cancel` without having written everything (a reader that left, a stall, the
+/// time budget) sets `cut`: the target saw end of file and may take the short payload for a whole
+/// one.
+pub(crate) fn serve_cancelable(
+    fd: OwnedFd,
+    payload: &Payload,
+    mime: &str,
+    cancel: Arc<AtomicBool>,
+    cut: Arc<AtomicBool>,
+) -> bool {
+    let Some(data) = payload.share(mime) else {
+        return false;
+    };
+    let Some(slot) = WriterSlot::take() else {
+        return false;
+    };
+    thread::Builder::new()
+        .name("tre-drag-send".into())
+        .spawn(move || {
+            let _slot = slot;
+            let complete = write_all_cancel(fd, &data, DRAG_STALL, DRAG_BUDGET, &cancel);
+            if !complete && !cancel.load(Ordering::Acquire) {
+                cut.store(true, Ordering::Release);
+            }
+        })
+        .is_ok()
 }
 
 // ---- wayland objects -----------------------------------------------------------------------
@@ -1248,8 +1308,187 @@ impl Drop for EndGuard {
 mod tests {
     use super::*;
 
+    /// The writer-slot pool is process-wide, so the tests that take slots (or start writer
+    /// threads, which hold one until they end) run one at a time, each starting with the pool
+    /// empty again (a writer drops its slot a moment after its last visible effect).
+    static SLOT_TESTS: Mutex<()> = Mutex::new(());
+
+    fn slot_guard() -> std::sync::MutexGuard<'static, ()> {
+        let guard = SLOT_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
+        let end = Instant::now() + Duration::from_secs(10);
+        while WRITERS.load(Ordering::Acquire) != 0 && Instant::now() < end {
+            thread::sleep(Duration::from_millis(10));
+        }
+        guard
+    }
+
     fn deadline(ms: u64) -> Instant {
         Instant::now() + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn dnd_a_cancelled_drag_writer_writes_nothing_more() {
+        // The reader never reads, so a large write would stall; with `cancel` set the writer
+        // returns at once, and none of the bytes reaches the pipe.
+        let (read_end, write_end) = pipe().unwrap();
+        let cancel = AtomicBool::new(true);
+        let started = Instant::now();
+        assert!(!write_all_cancel(
+            write_end,
+            &vec![7u8; 1 << 20],
+            Duration::from_secs(5),
+            Duration::from_secs(20),
+            &cancel
+        ));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(
+            drain(read_end, deadline(1000), 1 << 21),
+            Drained::Complete(Vec::new()),
+            "the pipe closed with nothing in it"
+        );
+    }
+
+    #[test]
+    fn dnd_a_drag_writer_stops_when_the_drag_ends_midway() {
+        let (read_end, write_end) = pipe().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let writer_cancel = cancel.clone();
+        let writer = thread::spawn(move || {
+            // More than a pipe holds: the writer blocks until cancelled.
+            write_all_cancel(
+                write_end,
+                &vec![1u8; 4 << 20],
+                Duration::from_secs(30),
+                Duration::from_secs(60),
+                &writer_cancel,
+            )
+        });
+        thread::sleep(Duration::from_millis(100));
+        cancel.store(true, Ordering::Release);
+        let started = Instant::now();
+        assert!(!writer.join().unwrap());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        drop(read_end);
+    }
+
+    #[test]
+    fn dnd_a_drag_writer_delivers_the_whole_payload_when_not_cancelled() {
+        let (read_end, write_end) = pipe().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let data: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        let expected = data.clone();
+        let writer = thread::spawn(move || {
+            write_all_cancel(
+                write_end,
+                &data,
+                Duration::from_secs(5),
+                Duration::from_secs(20),
+                &cancel,
+            )
+        });
+        let got = drain(read_end, deadline(10_000), 1 << 20);
+        assert!(writer.join().unwrap());
+        assert_eq!(got, Drained::Complete(expected));
+    }
+
+    #[test]
+    fn dnd_a_receiver_that_closed_its_end_is_an_error_not_a_crash() {
+        let (read_end, write_end) = pipe().unwrap();
+        drop(read_end);
+        assert!(!write_all_cancel(
+            write_end,
+            b"data",
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+            &AtomicBool::new(false)
+        ));
+    }
+
+    fn big_payload() -> Payload {
+        Payload::new(vec![("image/png".to_string(), vec![9u8; 1 << 20])]).unwrap()
+    }
+
+    fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+        let end = Instant::now() + limit;
+        while Instant::now() < end {
+            if done() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        done()
+    }
+
+    #[test]
+    fn dnd_a_drag_writer_whose_reader_left_marks_the_transfer_cut() {
+        let _serial = slot_guard();
+        let (read_end, write_end) = pipe().unwrap();
+        drop(read_end);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cut = Arc::new(AtomicBool::new(false));
+        assert!(serve_cancelable(
+            write_end,
+            &big_payload(),
+            "image/png",
+            cancel,
+            cut.clone()
+        ));
+        assert!(wait_until(Duration::from_secs(5), || cut.load(Ordering::Acquire)));
+    }
+
+    #[test]
+    fn dnd_a_drag_writer_stopped_by_the_drags_end_is_not_a_cut() {
+        let _serial = slot_guard();
+        let (read_end, write_end) = pipe().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cut = Arc::new(AtomicBool::new(false));
+        assert!(serve_cancelable(
+            write_end,
+            &big_payload(),
+            "image/png",
+            cancel.clone(),
+            cut.clone()
+        ));
+        thread::sleep(Duration::from_millis(100));
+        cancel.store(true, Ordering::Release);
+        // The writer ends (the pool slot is free again) without having been cut.
+        thread::sleep(Duration::from_millis(300));
+        assert!(!cut.load(Ordering::Acquire));
+        drop(read_end);
+    }
+
+    #[test]
+    fn dnd_a_complete_drag_transfer_is_not_a_cut() {
+        let _serial = slot_guard();
+        let (read_end, write_end) = pipe().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cut = Arc::new(AtomicBool::new(false));
+        assert!(serve_cancelable(
+            write_end,
+            &big_payload(),
+            "image/png",
+            cancel,
+            cut.clone()
+        ));
+        assert_eq!(
+            drain(read_end, deadline(10_000), 2 << 20),
+            Drained::Complete(vec![9u8; 1 << 20])
+        );
+        thread::sleep(Duration::from_millis(100));
+        assert!(!cut.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn dnd_a_refused_serve_is_reported_to_the_caller() {
+        let _serial = slot_guard();
+        let (_read_end, write_end) = pipe().unwrap();
+        assert!(!serve_cancelable(
+            write_end,
+            &big_payload(),
+            "text/plain",
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false))
+        ));
     }
 
     #[test]
@@ -1355,6 +1594,7 @@ mod tests {
 
     #[test]
     fn writer_slots_are_limited_and_given_back() {
+        let _serial = slot_guard();
         let slots: Vec<_> = (0..MAX_WRITERS).map(|_| WriterSlot::take()).collect();
         assert!(slots.iter().all(Option::is_some));
         assert!(WriterSlot::take().is_none(), "a ninth writer is refused");

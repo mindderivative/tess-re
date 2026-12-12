@@ -124,7 +124,8 @@ class Event:
     """`input`: the committed text. `before_input` (new): the text the edit inserts (`""` for a
     deletion)."""
     action: str | None
-    """`a11y_action`: the requested action."""
+    """`a11y_action`: the requested action. `drag_end` (new): what the target did, `"copy"`, `"move"`
+    or `"none"`."""
     value: Any | None
     """`a11y_action` with action `"set_value"`: the requested value."""
     width: float | None
@@ -1343,7 +1344,8 @@ class Window:
         as for a pointer): a drag starts with the first event that names `mimes` or `data`, and the
         rest of it needs none. A drop whose payload holds a `text/uri-list` also fires `file_hover`
         / `file_drop` with its `file:` paths. A bad name, count (64), size or action raises
-        `ValueError`. Unknown events or fields raise `ValueError`.
+        `ValueError`. (new) `drag_end` takes `action` (`"copy"`, `"move"` or `"none"`) and fires the
+        window's `drag_end` as a finished `start_drag` does. Unknown events or fields raise `ValueError`.
         """
         ...
     @property
@@ -1351,6 +1353,35 @@ class Window:
         """(new) The `(mime, action)` the app last accepted with `event.accept(...)` in a `drag_over`
         handler, or `None`: nothing accepted since the last `drag_over`, or no drag. It survives a
         `drop`. On Wayland this is what the engine answers the compositor with."""
+        ...
+    def start_drag(
+        self,
+        payload: Mapping[str, bytes],
+        actions: Sequence[str] | None = None,
+        image: tuple[int, int, bytes] | None = None,
+        hotspot: tuple[int, int] | None = None,
+    ) -> bool:
+        """(new) Starts dragging `payload` (a dict of MIME type to `bytes`) out of this window, so
+        another app can take it; `True` once the compositor has taken the drag. Only from inside a
+        `pointer_down` or `pointer_move` handler, while the pointer button is held (on Wayland,
+        with a data device manager of version 3): anywhere else, in a headless window, on X11 and
+        in a `LayerWindow` it returns `False`, and so it does for a payload the clipboard's rules
+        refuse (a type outside `image/png`, `text/plain;charset=utf-8`, `text/plain` and
+        `text/uri-list`, more than 8 types or 64 MiB, a repeated type, no type) and while another
+        drag started here is still running. `actions` is a list of `"copy"` and/or `"move"` (default
+        `("copy",)`); `image` is `(width, height, rgba_bytes)`, at most 256 by 256 and exactly
+        `4 * width * height` bytes, drawn at the pointer with the pixel `hotspot` (default
+        `(0, 0)`) under it (the compositor's own icon without one). `ValueError` for arguments of
+        the wrong shape: a `payload` that is not a dict of `str` to `bytes`, a bad or empty
+        `actions` (or `"link"`: Wayland has none), a bad `image` or `hotspot`. A drag that starts takes
+        the press: the pressed node hears `pointer_cancel`, and the release reaches no listener.
+        The types are announced to every window the pointer passes over; the bytes are sent only
+        after the drop (a target that reads while hovering gets nothing), so do not put a secret in
+        a payload. The window then hears `drag_end` once; its `event.action` is `"copy"` or `"move"`
+        (a `"move"` only reports that the target asked for the data to be moved: **the app deletes
+        its own data**, and it is no guarantee of delivery beyond this: a transfer that was cut
+        short or refused ends `"none"`) or `"none"` for a drag that was cancelled, dropped where
+        nothing took it, never taken by the compositor, or refused."""
         ...
     # -- size and clipboard ----------------------------------------------
     def resize(self, width: int, height: int) -> None:
