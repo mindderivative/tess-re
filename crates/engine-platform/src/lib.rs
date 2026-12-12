@@ -122,8 +122,8 @@ pub use layer_loop::window_id as layer_window_id;
 pub use layer_loop::{LockHandle, LockHooks, LockNotice};
 #[cfg(target_os = "linux")]
 pub use session_lock::{
-    AckIf, LockRefusal, LockState, Prepared, UnlockOutcome, lock_exit_status, lock_state,
-    prepare_lock_frame,
+    AckIf, LockRefusal, LockState, Prepared, UnlockOutcome, lock_exit_now, lock_exit_status,
+    lock_state, prepare_lock_frame,
 };
 pub mod titlebar;
 
@@ -868,6 +868,9 @@ where
 {
     let event_loop = EventLoop::<PlatformEvent>::with_user_event().build()?;
     let _loop_exit = LoopExit;
+    // The thread that runs the loop is the one that may unlock (see `LockHandle::unlock`).
+    #[cfg(target_os = "linux")]
+    session_lock::register_loop_thread();
     event_loop.set_control_flow(ControlFlow::Poll);
     let proxy = event_loop.create_proxy();
 

@@ -194,7 +194,8 @@ fn main() {
                 }
                 LockNotice::Refused(refusal) => {
                     println!("REFUSED {refusal}");
-                    std::process::exit(refusal.exit_status());
+                    // Never `std::process::exit`: it would skip the lock's own exit rule.
+                    engine_platform::lock_exit_now(refusal.exit_status());
                 }
                 LockNotice::State(state) => {
                     println!("STATE {state:?}");
@@ -202,11 +203,15 @@ fn main() {
                         LockState::Locked => println!("LOCKED"),
                         LockState::Refused => {
                             println!("FINISHED refused");
-                            std::process::exit(engine_platform::lock_exit_status().unwrap_or(64));
+                            engine_platform::lock_exit_now(
+                                engine_platform::lock_exit_status().unwrap_or(64),
+                            );
                         }
                         LockState::Ended => {
                             println!("FINISHED ended");
-                            std::process::exit(engine_platform::lock_exit_status().unwrap_or(65));
+                            engine_platform::lock_exit_now(
+                                engine_platform::lock_exit_status().unwrap_or(65),
+                            );
                         }
                         LockState::Unlocked => println!("UNLOCKED"),
                         _ => {}
@@ -314,7 +319,7 @@ fn main() {
     );
     if let Err(error) = result {
         eprintln!("session_lock_probe: the event loop failed: {error}");
-        std::process::exit(1);
+        engine_platform::lock_exit_now(1);
     }
-    std::process::exit(engine_platform::lock_exit_status().unwrap_or(0));
+    engine_platform::lock_exit_now(engine_platform::lock_exit_status().unwrap_or(0));
 }

@@ -22,7 +22,7 @@ use crate::layer::{
 use crate::outputs::OutputInfo;
 use crate::session_lock::{
     LockRefusal, LockState, Prepared, UnlockOutcome, lock_drawable, lock_may_be_held,
-    mark_unlock_unconfirmed, prepare_lock_frame,
+    mark_unlock_unconfirmed, on_loop_thread, prepare_lock_frame,
 };
 use crate::{MultiWindowApp, PerWindow, PlatformEvent, WindowLifecycle};
 
@@ -106,13 +106,22 @@ impl std::fmt::Debug for LockHandle {
 }
 
 impl LockHandle {
-    /// Unlocks the session: `unlock_and_destroy`, then a round trip to the compositor, which
-    /// blocks for at most a few seconds and never takes the loop. [`UnlockOutcome::Confirmed`]
-    /// is the only success; the process then leaves with status 0 whatever else happens. Call
-    /// it only after authenticating the user, and from the loop thread (a host callback): the
-    /// loop thread is the only committer of a lock surface, so no frame is being drawn while it
-    /// runs. Once `unlock_and_destroy` is sent the loop draws no more lock frames.
+    /// Unlocks the session: `unlock_and_destroy`, then a round trip to the compositor (up to 5
+    /// s on the layer thread; the caller waits 7 s), which never takes the loop.
+    /// [`UnlockOutcome::Confirmed`] is the only success; the process then leaves with status 0
+    /// whatever else happens. Anything else but `NotLocked` and `WrongThread` (nothing was
+    /// sent) is [`UnlockOutcome::Unconfirmed`], after which the process leaves with status 70
+    /// and a supervisor locks again: the user may have to authenticate twice.
+    ///
+    /// Call it only after authenticating the user, and **only from the loop thread** (a host
+    /// callback): the loop thread is the only committer of a lock surface, so no frame is being
+    /// drawn while it runs. From another thread it sends nothing and returns
+    /// [`UnlockOutcome::WrongThread`]. Once `unlock_and_destroy` is sent the loop draws no more
+    /// lock frames.
     pub fn unlock(&self) -> UnlockOutcome {
+        if !on_loop_thread() {
+            return UnlockOutcome::WrongThread;
+        }
         let outcome = self.controller.lock_unlock();
         if outcome == UnlockOutcome::Unconfirmed {
             // From here the process leaves with status 70, whatever the layer thread learns.
@@ -330,6 +339,7 @@ where
                     return;
                 };
                 let controller = layer.controller.clone();
+                let is_lock = layer.lock.is_some();
                 let display = self
                     .layer_host
                     .as_ref()
@@ -343,6 +353,7 @@ where
                     height: ph,
                     scale,
                     controller: controller.clone(),
+                    lock: is_lock,
                 };
                 let accepted = self
                     .layer_hooks

@@ -15,7 +15,7 @@ Scenarios (each a fresh sway):
                            desktop); a second locker may then take the abandoned lock over (recorded).
   sigterm_stays_locked     SIGTERM: the same.
   stop_while_locked        the loop ends while locked (`stop`): exit status 70, the output stays locked.
-  trace_rules              the protocol trace (`WAYLAND_DISPLAY=1`): no `attach(nil` on the lock surface,
+  trace_rules              the protocol trace (`WAYLAND_DEBUG=1`): no `attach(nil` on the lock surface,
                            no commit before the first `ack_configure`, the viewport destination equals
                            the acked size at every commit, one `unlock_and_destroy` and no other end of
                            the lock object.

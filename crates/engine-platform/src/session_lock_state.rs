@@ -89,6 +89,12 @@ impl LockGeneration {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
     }
+
+    /// The number, for a sink to make its surface handles unique across locks (a stale handle
+    /// of an earlier lock never names a surface of a later one).
+    pub(super) fn raw(self) -> u64 {
+        self.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -877,6 +883,63 @@ pub fn prepare_lock_frame(
         }
     }
     (Prepared::NotReady, size)
+}
+
+/// Surfaces the machine let go of whose objects the sink still holds: the `wl_surface` waits
+/// for the loop thread to drop its wgpu surface, and, while the lock object is alive (an output
+/// went away mid-lock), the lock surface and the objects on it wait too, so the loop never
+/// presents on a surface whose role object was destroyed under it. The container is the rule
+/// and holds no Wayland objects itself (`T` is what the sink keeps), so it is unit-tested.
+#[derive(Debug)]
+pub struct RetiredSurfaces<T> {
+    entries: BTreeMap<SurfaceHandle, RetiredEntry<T>>,
+}
+
+#[derive(Debug)]
+struct RetiredEntry<T> {
+    output: OutputName,
+    /// The lock surface is still alive (destroyed with the release).
+    live: bool,
+    value: T,
+}
+
+impl<T> Default for RetiredSurfaces<T> {
+    fn default() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+        }
+    }
+}
+
+impl<T> RetiredSurfaces<T> {
+    pub fn retire(&mut self, handle: SurfaceHandle, output: OutputName, live: bool, value: T) {
+        self.entries.insert(
+            handle,
+            RetiredEntry {
+                output,
+                live,
+                value,
+            },
+        );
+    }
+
+    /// Takes the entry out (the sink then destroys what it holds, in order).
+    pub fn release(&mut self, handle: SurfaceHandle) -> Option<T> {
+        self.entries.remove(&handle).map(|entry| entry.value)
+    }
+
+    pub fn contains(&self, handle: SurfaceHandle) -> bool {
+        self.entries.contains_key(&handle)
+    }
+
+    /// Whether a lock surface of this output is still alive on the wire: a new one for the
+    /// same output must wait (`duplicate_output`); the output stays blank until it is announced
+    /// again.
+    pub fn blocks(&self, output: OutputName) -> bool {
+        self.entries
+            .values()
+            .any(|entry| entry.live && entry.output == output)
+    }
 }
 
 /// How the process leaves. The real one ends it without destructors; tests record the call

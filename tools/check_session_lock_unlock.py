@@ -181,6 +181,45 @@ def problems_of(root: pathlib.Path) -> list[str]:
     if not guarded:
         problems.append(f"{LAYER}: the InputRegion commit must be guarded by may_commit_bare()")
 
+    # The crate-level unlock chain: one call of the driver's send_unlock (in `unlock_and_sync`),
+    # one Command::LockUnlock constructor, one caller of the controller's lock_unlock.
+    sends = []
+    for relative, text in crate_files.items():
+        if relative in (STATE, WIRE):
+            continue
+        for m in re.finditer(r"\.\s*send_unlock\s*\(", text):
+            sends.append((relative, enclosing_fn(text, m.start())))
+    if sends != [(LAYER, "unlock_and_sync")]:
+        problems.append(f"the driver's send_unlock must be called once, in fn unlock_and_sync of {LAYER}; found {sends}")
+    constructors = [enclosing_fn(layer, m.start()) for m in re.finditer(r"Command::LockUnlock\b", layer)]
+    if constructors != ["lock_unlock", "run"]:
+        problems.append(f"{LAYER}: Command::LockUnlock must appear in fn lock_unlock and the command match of fn run only; found {constructors}")
+    callers = []
+    for relative, text in crate_files.items():
+        for m in re.finditer(r"\.\s*lock_unlock\s*\(", text):
+            callers.append((relative, enclosing_fn(text, m.start())))
+    if callers != [(LAYER_LOOP, "unlock")]:
+        problems.append(f"lock_unlock must be called once, in LockHandle::unlock of {LAYER_LOOP}; found {callers}")
+
+    # A live lock surface is never destroyed by the layer thread: State::destroy returns early for
+    # a lock role, destroy_lock does nothing unless the surface is retired, and the final surface
+    # loop skips lock surfaces.
+    if not re.search(
+        r"fn destroy\(&mut self, id: u64\)\s*\{\s*if let Some\(&Role::Lock \{ name, handle \}\)[^{]*\{\s*self\.destroy_lock\(id, name, handle\);\s*return;\s*\}",
+        layer,
+    ):
+        problems.append(f"{LAYER}: State::destroy must return early through destroy_lock for a Role::Lock surface")
+    if not re.search(
+        r"fn destroy_lock\([^)]*\)\s*\{\s*let retired = self\s*\.lock\s*\.as_ref\(\)\s*\.is_some_and\(\|lock\| lock\.is_retired\(handle\)\);\s*if !retired \{\s*return;\s*\}",
+        layer,
+    ):
+        problems.append(f"{LAYER}: destroy_lock must do nothing unless the surface is retired")
+    if not re.search(
+        r"for id in ids \{\s*if matches!\(\s*state\.surfaces\.get\(&id\)\.map\(\|surf\| &surf\.role\),\s*Some\(Role::Lock \{ \.\. \}\)\s*\) \{\s*continue;\s*\}\s*state\.destroy\(id\);",
+        layer,
+    ):
+        problems.append(f"{LAYER}: the thread's final surface loop must skip Role::Lock surfaces")
+
     # No Drop impl in the lock files (tests included: strip their comments too).
     for relative in LOCK_FILES:
         text = strip_comments(texts[relative])

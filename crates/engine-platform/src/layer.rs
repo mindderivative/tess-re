@@ -129,6 +129,10 @@ pub struct LayerSurfaceInfo {
     pub scale: f64,
     /// For `update`, `set_cursor` and `destroy`.
     pub controller: LayerController,
+    /// A session-lock surface. Nothing may be committed on it before its first ack: a host must
+    /// not present or reconfigure a swapchain from `on_created` (the loop presents only after
+    /// its own reconfigure and ack, see `LockHooks::on_resize`).
+    pub lock: bool,
 }
 
 /// Something that happened to a layer surface that is not input or a frame.
@@ -271,10 +275,11 @@ pub enum LockEvent {
 /// How long the loop thread waits for the layer thread to answer a lock command.
 const LOCK_REPLY_WAIT: Duration = Duration::from_secs(2);
 /// How long the layer thread waits for the compositor to answer after `unlock_and_destroy`.
-const UNLOCK_SYNC_WAIT: Duration = Duration::from_secs(2);
+const UNLOCK_SYNC_WAIT: Duration = Duration::from_secs(5);
 /// How long the caller of an unlock waits: the round trip's bound and a margin. A caller that
-/// hears nothing in this time treats the unlock as unconfirmed.
-const UNLOCK_REPLY_WAIT: Duration = Duration::from_secs(3);
+/// hears nothing in this time treats the unlock as unconfirmed (status 70, a supervisor locks
+/// again).
+const UNLOCK_REPLY_WAIT: Duration = Duration::from_secs(7);
 
 enum Command {
     Create(u64, LayerConfig),
@@ -443,14 +448,14 @@ impl LayerController {
     /// Asks the compositor for the session lock. `Err` says why nothing was sent, except
     /// [`LockRefusal::SendFailed`], which also covers a layer thread that did not answer: the
     /// request may have been sent.
-    pub fn lock_request(&self) -> Result<(), LockRefusal> {
+    pub(crate) fn lock_request(&self) -> Result<(), LockRefusal> {
         self.ask(Command::LockRequest, LOCK_REPLY_WAIT)
             .unwrap_or(Err(LockRefusal::SendFailed))
     }
 
     /// Gives the output with registry name `output` a lock surface, drawn as the surface `id`.
     /// Its `Created` and `Configure` events follow, or a `Failed` (the output stays blank).
-    pub fn lock_surface(&self, id: u64, output: u32) {
+    pub(crate) fn lock_surface(&self, id: u64, output: u32) {
         self.send(Command::LockSurface(id, output));
     }
 
@@ -458,15 +463,15 @@ impl LayerController {
     /// and sets its viewport destination to it. The loop thread calls this after it has
     /// reconfigured its swapchain for `expect` and before it presents: it is the sole
     /// committer of a lock surface. `AckIf::Failed` when the layer thread does not answer.
-    pub fn lock_ack(&self, id: u64, expect: (u32, u32)) -> AckIf {
+    pub(crate) fn lock_ack(&self, id: u64, expect: (u32, u32)) -> AckIf {
         self.ask(|reply| Command::LockAck(id, expect, reply), LOCK_REPLY_WAIT)
             .unwrap_or(AckIf::Failed)
     }
 
     /// Unlocks the session: `unlock_and_destroy`, then a round trip to the compositor. Blocks
     /// up to a few seconds with no lock of this process held; any failure to hear back is
-    /// [`UnlockOutcome::Unconfirmed`].
-    pub fn lock_unlock(&self) -> UnlockOutcome {
+    /// [`UnlockOutcome::Unconfirmed`]. Crate-private: the host's way is `LockHandle::unlock`.
+    pub(crate) fn lock_unlock(&self) -> UnlockOutcome {
         self.ask(Command::LockUnlock, UNLOCK_REPLY_WAIT)
             .unwrap_or(UnlockOutcome::Unconfirmed)
     }
@@ -2573,26 +2578,24 @@ impl State {
         }
     }
 
-    /// An output's global is going away: its lock surface is destroyed (legal in any state) and
-    /// the loop is told the surface is closed, so it drops its GPU surface before the
-    /// `wl_surface` is released.
+    /// An output's global is going away: the loop is told first that its lock surface is closed,
+    /// so it drops its GPU surface; the machine lets the surface go at once, but the sink keeps
+    /// the lock surface, its viewport and the `wl_surface` alive until the loop's `Destroy`
+    /// (after the wgpu surface is dropped), so no present meets a destroyed role object.
     fn lock_output_gone(&mut self, output: &wl_output::WlOutput) {
         let Some(raw_name) = self.outputs.info(output).map(|info| info.id) else {
             return;
         };
         self.lock_announced.remove(&raw_name);
         let name = OutputName(raw_name);
-        let Some(lock) = self.lock.as_mut() else {
-            return;
-        };
-        let removed = lock.remove_output(name);
-        if removed.is_some()
-            && let Some(id) = self.lock_ids.remove(&name)
-        {
+        if let Some(id) = self.lock_ids.remove(&name) {
             self.emit(LayerEvent::Closed {
                 id,
                 reason: CloseReason::OutputRemoved,
             });
+        }
+        if let Some(lock) = self.lock.as_mut() {
+            let _ = lock.remove_output(name);
         }
     }
 
@@ -2605,6 +2608,14 @@ impl State {
 
     /// The loop wants a lock surface for the output with registry name `name`, drawn as `id`.
     fn lock_surface(&mut self, qh: &QueueHandle<Self>, id: u64, name: u32) {
+        if self.surfaces.contains_key(&id) {
+            // Lock surface ids are made by the loop from its own counter, apart from every
+            // layer surface's: an id in use is a bug or an attack, and no `Failed` is sent (it
+            // would close the surface that has the id).
+            let _ = std::io::stderr()
+                .write_all(b"tess_re: a lock surface id is in use by another surface: ignored\n");
+            return;
+        }
         let found = self
             .outputs
             .outputs()

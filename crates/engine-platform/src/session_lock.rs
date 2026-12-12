@@ -48,8 +48,9 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::os::fd::AsRawFd;
-use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, OnceLock};
+use std::thread::ThreadId;
 
 use smithay_client_toolkit::compositor::SurfaceData;
 use smithay_client_toolkit::reexports::client::backend::WaylandError;
@@ -79,7 +80,8 @@ pub use state::{
     prepare_lock_frame,
 };
 use state::{
-    Configure, ConfigureRecorder, LockSink, Recorded, SendDestroy, SendUnlock, SinkError, WireEvent,
+    Configure, ConfigureRecorder, LockSink, Recorded, RetiredSurfaces, SendDestroy, SendUnlock,
+    SinkError, WireEvent,
 };
 #[allow(unused_imports)] // the thread driver and the tests use these
 pub(crate) use state::{
@@ -138,10 +140,26 @@ impl<D> LockDispatch for D where
 
 /// A lock surface, the `wl_surface` it gives a role to, and the objects on that surface.
 struct WaylandLockSurface {
+    output: OutputName,
     lock_surface: ExtSessionLockSurfaceV1,
     wl_surface: WlSurface,
     /// Required: without it a buffer cannot be made to match the acked size at a fractional
-    /// scale. Destroyed before the lock surface.
+    /// scale.
+    viewport: WpViewport,
+    fractional: Option<WpFractionalScaleV1>,
+}
+
+/// What the sink holds for a retired surface: its `wl_surface` always, and the lock surface and
+/// the objects on it too when the lock object was still alive at the retirement (an output went
+/// away mid-lock: they are destroyed with the release, after the loop dropped its wgpu surface,
+/// so a present is never made on a surface whose role object is gone).
+struct RetiredObjects {
+    wl_surface: WlSurface,
+    deferred: Option<DeferredObjects>,
+}
+
+struct DeferredObjects {
+    lock_surface: ExtSessionLockSurfaceV1,
     viewport: WpViewport,
     fractional: Option<WpFractionalScaleV1>,
 }
@@ -158,9 +176,11 @@ pub(crate) struct WaylandLockSink<D: 'static> {
     /// One proxy per registry global name, filled by the registry owner.
     outputs: BTreeMap<OutputName, WlOutput>,
     surfaces: BTreeMap<SurfaceHandle, WaylandLockSurface>,
-    /// Surfaces whose lock surface is gone and whose `wl_surface` waits for the loop thread to
-    /// drop its wgpu surface (see the module doc).
-    retired: BTreeMap<SurfaceHandle, WlSurface>,
+    /// Surfaces the machine let go of, until the loop thread drops its wgpu surface (see the
+    /// module doc).
+    retired: RetiredSurfaces<RetiredObjects>,
+    /// The next surface handle. It starts at `generation << 32` when `lock` is sent, so a stale
+    /// handle of an earlier lock never names a surface of this one.
     next_handle: u64,
 }
 
@@ -183,7 +203,7 @@ impl<D: LockDispatch> WaylandLockSink<D> {
             lock: None,
             outputs: BTreeMap::new(),
             surfaces: BTreeMap::new(),
-            retired: BTreeMap::new(),
+            retired: RetiredSurfaces::default(),
             next_handle: 0,
         }
     }
@@ -236,21 +256,29 @@ impl<D: LockDispatch> WaylandLockSink<D> {
         self.flush()
     }
 
-    /// Destroys the `wl_surface` of a surface that was retired by [`LockSink::destroy_surface`],
-    /// once the loop thread has dropped its wgpu surface. `false`: nothing was retired under
-    /// the handle.
+    /// Destroys what is left of a surface retired by [`LockSink::destroy_surface`], once the
+    /// loop thread has dropped its wgpu surface: the lock surface and the objects on it if they
+    /// were kept alive (the lock surface first), then the `wl_surface`. `false`: nothing was
+    /// retired under the handle.
     pub(crate) fn release_retired(&mut self, handle: SurfaceHandle) -> bool {
-        let Some(wl_surface) = self.retired.remove(&handle) else {
+        let Some(retired) = self.retired.release(handle) else {
             return false;
         };
-        wl_surface.destroy();
+        if let Some(deferred) = retired.deferred {
+            deferred.lock_surface.destroy();
+            deferred.viewport.destroy();
+            if let Some(fractional) = deferred.fractional {
+                fractional.destroy();
+            }
+        }
+        retired.wl_surface.destroy();
         let _ = self.flush();
         true
     }
 
-    /// Whether the handle's `wl_surface` is retired and waits for [`Self::release_retired`].
+    /// Whether the handle's surface is retired and waits for [`Self::release_retired`].
     pub(crate) fn is_retired(&self, handle: SurfaceHandle) -> bool {
-        self.retired.contains_key(&handle)
+        self.retired.contains(handle)
     }
 }
 
@@ -261,6 +289,7 @@ impl<D: LockDispatch> LockSink for WaylandLockSink<D> {
         if self.lock.is_some() {
             return Err(SinkError::AlreadyLocking);
         }
+        self.next_handle = generation.raw() << 32;
         self.lock = Some(self.manager.lock(&self.qh, generation));
         self.flush()
     }
@@ -295,6 +324,11 @@ impl<D: LockDispatch> LockSink for WaylandLockSink<D> {
         recorder: ConfigureRecorder,
     ) -> Result<SurfaceHandle, SinkError> {
         // Checked now, at the moment of sending, not when the global was announced.
+        if self.retired.blocks(output) {
+            // A lock surface of this output is still alive on the wire (it waits for the loop
+            // thread): a second one would be `duplicate_output`. The output stays blank.
+            return Err(SinkError::OutputGone);
+        }
         let wl_output = self.outputs.get(&output).ok_or(SinkError::OutputGone)?;
         let lock = self.lock.as_ref().ok_or(SinkError::NoLockObject)?;
         // Fresh: no role, no buffer, nothing between creating it and giving it the role (the
@@ -322,6 +356,7 @@ impl<D: LockDispatch> LockSink for WaylandLockSink<D> {
         self.surfaces.insert(
             handle,
             WaylandLockSurface {
+                output,
                 lock_surface,
                 wl_surface,
                 viewport,
@@ -332,11 +367,11 @@ impl<D: LockDispatch> LockSink for WaylandLockSink<D> {
             // No surface may stay behind that the machine does not know: it would make a later
             // surface for the same output `duplicate_output`. Destroying is legal at any time.
             if let Some(surface) = self.surfaces.remove(&handle) {
+                surface.lock_surface.destroy();
                 surface.viewport.destroy();
                 if let Some(fractional) = surface.fractional {
                     fractional.destroy();
                 }
-                surface.lock_surface.destroy();
                 surface.wl_surface.destroy();
             }
             return Err(error);
@@ -351,15 +386,47 @@ impl<D: LockDispatch> LockSink for WaylandLockSink<D> {
     }
 
     fn destroy_surface(&mut self, surface: SurfaceHandle) {
-        if let Some(surface_objects) = self.surfaces.remove(&surface) {
-            // The objects on the surface, then the role object. The `wl_surface` itself is
-            // retired, not destroyed: the loop thread's wgpu surface is still made from it.
-            surface_objects.viewport.destroy();
-            if let Some(fractional) = surface_objects.fractional {
+        let Some(objects) = self.surfaces.remove(&surface) else {
+            return;
+        };
+        let output = objects.output;
+        if self.lock.is_some() {
+            // The lock object is alive (an output went away mid-lock): nothing of the surface
+            // is destroyed yet. The loop thread may still be presenting on it until it has
+            // heard the surface is closed and dropped its wgpu surface; destroying the role
+            // object or the viewport under it could fail a commit. Everything goes with the
+            // release.
+            self.retired.retire(
+                surface,
+                output,
+                true,
+                RetiredObjects {
+                    wl_surface: objects.wl_surface,
+                    deferred: Some(DeferredObjects {
+                        lock_surface: objects.lock_surface,
+                        viewport: objects.viewport,
+                        fractional: objects.fractional,
+                    }),
+                },
+            );
+        } else {
+            // The lock object is gone (unlock or refusal): the role object first, then the
+            // objects on the surface. The `wl_surface` itself is retired, not destroyed: the
+            // loop thread's wgpu surface is still made from it.
+            objects.lock_surface.destroy();
+            objects.viewport.destroy();
+            if let Some(fractional) = objects.fractional {
                 fractional.destroy();
             }
-            surface_objects.lock_surface.destroy();
-            self.retired.insert(surface, surface_objects.wl_surface);
+            self.retired.retire(
+                surface,
+                output,
+                false,
+                RetiredObjects {
+                    wl_surface: objects.wl_surface,
+                    deferred: None,
+                },
+            );
             let _ = self.flush();
         }
     }
@@ -453,12 +520,17 @@ pub enum LockRefusal {
 }
 
 impl LockRefusal {
-    /// The status a locker leaves with: 64 for a precondition, 70 when a lock may be held.
+    /// The status a locker leaves with: 64 for a precondition that failed with no lock held, 70
+    /// whenever a lock may be held (a refusal that arrives while this process holds or awaits
+    /// the lock, `AlreadyRequested(Locked)` say, must not read as "do not restart"), and the
+    /// sticky 0 after a confirmed unlock. The process's lock phase decides, then the variant.
     pub fn exit_status(&self) -> i32 {
-        match self {
+        let by_variant = match self {
             Self::SendFailed => state::EXIT_ABANDONED,
+            Self::AlreadyRequested(state) if state.may_hold_lock() => state::EXIT_ABANDONED,
             _ => state::EXIT_REFUSED,
-        }
+        };
+        forced_exit(process_phase().get(), unlock_was_unconfirmed()).unwrap_or(by_variant)
     }
 }
 
@@ -493,6 +565,10 @@ pub enum UnlockOutcome {
     Unconfirmed,
     /// Nothing was sent: the lock was not in the `Locked` state (the state it was in).
     NotLocked(LockState),
+    /// Nothing was sent: `unlock` was called from a thread that is not the loop thread, the
+    /// only committer of a lock surface (a present racing the unlock would be committed on a
+    /// surface whose lock surface is gone).
+    WrongThread,
 }
 
 /// The layer thread's lock: the machine over the real sink.
@@ -528,6 +604,23 @@ pub(crate) fn lock_drawable() -> bool {
     )
 }
 
+static LOOP_THREAD: OnceLock<ThreadId> = OnceLock::new();
+
+/// Called by the loop's runner on the thread that runs the loop: the one thread that may ask
+/// for an unlock (it is the only committer of a lock surface).
+pub(crate) fn register_loop_thread() {
+    let _ = LOOP_THREAD.set(std::thread::current().id());
+}
+
+/// Whether the calling thread is the loop thread.
+pub(crate) fn on_loop_thread() -> bool {
+    is_loop_thread(LOOP_THREAD.get().copied(), std::thread::current().id())
+}
+
+fn is_loop_thread(registered: Option<ThreadId>, current: ThreadId) -> bool {
+    registered == Some(current)
+}
+
 /// Whether a lock is pending or held: the loop must not end for lack of windows, and the
 /// process must not leave through teardown.
 pub(crate) fn lock_may_be_held() -> bool {
@@ -546,6 +639,15 @@ pub(crate) fn exit_if_lock_held() {
 /// How the process's lock ended, as the status a locker exits with: see [`exit_status`].
 pub fn lock_exit_status() -> Option<i32> {
     exit_status(process_phase().get(), unlock_was_unconfirmed())
+}
+
+/// Ends the process now with `code`, unless the lock decides otherwise first: a lock that may
+/// be held gives 70 and a confirmed unlock 0 (see [`forced_exit`]). `_exit`: no destructor, no
+/// request. The way for a host to leave after a refusal or at the end, instead of
+/// `std::process::exit`, which would skip [`exit_if_lock_held`] and run destructors.
+pub fn lock_exit_now(code: i32) -> ! {
+    exit_if_lock_held();
+    ProcessExit::exit_now(code)
 }
 
 /// The process's current lock state.

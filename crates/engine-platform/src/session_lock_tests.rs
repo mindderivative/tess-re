@@ -1453,6 +1453,38 @@ fn the_exit_status_follows_the_lock_state() {
     assert_eq!(super::super::LockRefusal::NoViewporter.exit_status(), 64);
     assert_eq!(super::super::LockRefusal::WindowsOpen.exit_status(), 64);
     assert_eq!(super::super::LockRefusal::SendFailed.exit_status(), 70);
+    // A refusal that arrives while this process holds or awaits the lock must not read as "do
+    // not restart" (64): a lock that may be held is 70.
+    for held in [
+        LockState::Pending,
+        LockState::Locked,
+        LockState::UnlockSent,
+        LockState::UnlockUnconfirmed,
+    ] {
+        assert_eq!(
+            super::super::LockRefusal::AlreadyRequested(held).exit_status(),
+            70,
+            "{held:?}"
+        );
+    }
+    // No lock held: a refusal stays a refusal.
+    for idle in [
+        LockState::NotRequested,
+        LockState::Refused,
+        LockState::Ended,
+        LockState::Unlocked,
+    ] {
+        assert_eq!(
+            super::super::LockRefusal::AlreadyRequested(idle).exit_status(),
+            64,
+            "{idle:?}"
+        );
+    }
+    assert_eq!(
+        super::super::LockRefusal::NotWayland(String::new()).exit_status(),
+        64
+    );
+    assert_eq!(super::super::LockRefusal::NoLockManager.exit_status(), 64);
 }
 
 #[test]
@@ -1503,4 +1535,49 @@ fn the_layer_thread_commits_no_lock_surface_bare() {
             "the session lock code commits nothing"
         );
     }
+}
+
+// ---- surfaces retired while the loop may still draw on them ----------------------------------
+
+#[test]
+fn a_live_retired_surface_blocks_a_new_surface_for_its_output_until_it_is_released() {
+    let mut retired: RetiredSurfaces<&str> = RetiredSurfaces::default();
+    let (first, second) = (SurfaceHandle(1), SurfaceHandle(2));
+    retired.retire(first, A, true, "role object kept");
+    retired.retire(second, B, false, "role object gone");
+    assert!(retired.contains(first) && retired.contains(second));
+    assert!(
+        retired.blocks(A),
+        "a second surface for A would be duplicate_output"
+    );
+    assert!(
+        !retired.blocks(B),
+        "the role object of B is gone: nothing to collide with"
+    );
+    assert_eq!(retired.release(first), Some("role object kept"));
+    assert_eq!(retired.release(first), None, "released once");
+    assert!(!retired.blocks(A) && !retired.contains(first));
+    assert_eq!(retired.release(second), Some("role object gone"));
+    assert!(!retired.contains(second));
+}
+
+#[test]
+fn surface_handles_of_two_locks_never_overlap() {
+    let (older, newer) = (LockGeneration::next(), LockGeneration::next());
+    let last_of_older = (older.raw() << 32) + u64::from(u32::MAX);
+    assert!(last_of_older < newer.raw() << 32);
+}
+
+#[test]
+fn only_the_registered_thread_is_the_loop_thread() {
+    let here = std::thread::current().id();
+    let other = std::thread::spawn(|| std::thread::current().id())
+        .join()
+        .unwrap();
+    assert!(super::super::is_loop_thread(Some(here), here));
+    assert!(!super::super::is_loop_thread(Some(here), other));
+    assert!(
+        !super::super::is_loop_thread(None, here),
+        "no registered loop: nobody may unlock"
+    );
 }

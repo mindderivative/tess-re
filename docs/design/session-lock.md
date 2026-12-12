@@ -67,7 +67,7 @@ loop thread (winit; the only committer)              layer thread ("tre-layer", 
         |  commands with a reply (mpsc, 2 s)                 ^ owns the machine, the sink, the queue; dispatches
         |   LockRequest | LockSurface(id, output)            |   every event; feeds WireEvents to the machine
         |   LockAck(id, expect size) -> AckIf                |   after each dispatch (`pump_lock`)
-        |   LockUnlock -> UnlockOutcome (3 s)                |
+        |   LockUnlock -> UnlockOutcome (7 s)                |
         +--------------------------------------------------->+  events back: LayerEvent::Lock(State | Output),
         <---- Created, Configure(size, scale), Closed, ... ---+  Created/Configure/Closed for lock surfaces
 ```
@@ -86,8 +86,8 @@ The layer shell is optional now: a process that only locks binds `ext_session_lo
 
 ### Teardown exemptions
 
-* `State::destroy` for a lock surface does nothing while its lock surface is live; it releases only a *retired* `wl_surface` (its lock surface was destroyed by the machine: output removed, lock refused, unlock), after the loop dropped its wgpu surface. The thread's final loop over surfaces skips lock surfaces.
-* The sink destroys the viewport, the fractional-scale object and the lock surface, then *retires* the `wl_surface` (destroyed later by `release_retired`), so the `wl_surface` is never destroyed under a live swapchain.
+* `State::destroy` for a lock surface does nothing while its lock surface is live; it releases only a *retired* surface, after the loop dropped its wgpu surface (`destroy_lock`, which does nothing unless `is_retired`). The thread's final loop over surfaces skips lock surfaces. Surface handles carry the lock's generation in their high 32 bits, so a stale `Destroy` of an earlier lock never names a surface of a later one.
+* Retiring has two shapes. When the lock object is gone (unlock, refusal) the sink destroys the lock surface, then the viewport and the fractional-scale object, and keeps only the `wl_surface`. When the lock object is alive (an output went away mid-lock) the sink keeps *everything* of the surface alive: the layer thread tells the loop `Closed` first, the loop drops its wgpu surface and answers `Destroy`, and only then the lock surface, the viewport, the scale object and the `wl_surface` are destroyed, in that order, so a present never meets a destroyed role object. A new surface for the same output waits until then (`RetiredSurfaces::blocks`, `duplicate_output`); the output stays blank until it is announced again.
 * `LayerHost::drop` calls `exit_if_lock_held()` before it stops and joins the thread; the layer thread's body runs inside `guard_lock_thread` (status 70 if it ends or panics while a lock may be held).
 * `stop_layers` skips lock layers (a stop ends the loop; the loop's exit rule decides the status); `close_layer` ignores a lock window; `shutdown_layers` is reached only when no lock is held.
 * The loop thread: `exiting()` calls `exit_if_lock_held()` first, before any teardown, and `run_windowed_multi_with` holds a guard whose `Drop` calls it again on any return or unwind. That function is `_exit(70)` while a lock may be held (Pending, Locked, UnlockSent, UnlockUnconfirmed, or the app was told the unlock is unconfirmed) and `_exit(0)` after a confirmed unlock (sticky: a late teardown error cannot turn into 70 and make a supervisor lock an authenticated user again). It sends nothing and runs no destructor.
@@ -95,13 +95,13 @@ The layer shell is optional now: a process that only locks binds `ext_session_lo
 
 ### The unlock path
 
-`LockHandle::unlock()` (callable from any thread; call it from the loop thread, a host callback, so no frame is being drawn) sends `LockUnlock`; the layer thread sends `unlock_and_destroy` through PR 1's type-state (still the only place), flushes, runs a `wl_display.sync` **on its own queue** with a 2 s deadline (the driver is taken out of the state for the round trip; events that arrive wait in the handler), and reports `confirm_unlock(sent, ok)`. The caller waits 3 s on the reply, with no Python and no GIL involved in 2a. States:
+`LockHandle::unlock()` (it sends nothing and returns `WrongThread` from any thread but the loop thread, which `run_windowed_multi_with` registers; no frame is being drawn while the host callback that calls it runs) sends `LockUnlock`; the layer thread sends `unlock_and_destroy` through PR 1's type-state (still the only place), flushes, runs a `wl_display.sync` **on its own queue** with a 5 s deadline (the driver is taken out of the state for the round trip; events that arrive wait in the handler), and reports `confirm_unlock(sent, ok)`. The caller waits 7 s on the reply, with no Python and no GIL involved in 2a. `Unconfirmed` means exit 70 and a supervisor locks again, so the user may authenticate twice. States:
 
 | After | Result | Process exit |
 | --- | --- | --- |
 | sync answered | `Unlocked`, `UnlockOutcome::Confirmed` | 0, sticky |
-| sync did not answer in 2 s, or the connection failed | `UnlockUnconfirmed`, `Unconfirmed` (no retry: the lock object is gone) | 70 |
-| no reply in 3 s | `Unconfirmed`, and a process flag makes the status 70 even if the layer thread confirms later | 70 |
+| sync did not answer in 5 s, or the connection failed | `UnlockUnconfirmed`, `Unconfirmed` (no retry: the lock object is gone) | 70 |
+| no reply in 7 s | `Unconfirmed`, and a process flag makes the status 70 even if the layer thread confirms later | 70 |
 | the state was not `Locked` | `NotLocked(state)`, nothing sent | unchanged |
 
 ### Exit statuses (sysexits)
@@ -117,3 +117,11 @@ The layer shell is optional now: a process that only locks binds `ext_session_lo
 * CPU, against the fake compositor (`cargo test -p engine-platform --lib session_lock`): the frame sequence (configure with a frame queued; two configures with a frame queued; a stale ack is never sent; a failed ack or resize leaves the frame unprepared), the exit-status table, the unlock outcome to status mapping, and the commit-site count.
 * Live, on sway only (`tests/test_session_lock_live.py` with `examples/session_lock_probe.rs`; CI builds the example): lock and unlock, SIGKILL, SIGTERM, `stop` while locked (70), the protocol trace rules, two back-to-back resizes. **Written without a compositor: not run.**
 * Not verified anywhere: that Mesa's WSI never attaches a null buffer on a lock surface in every case (measured on lavapipe: zero on layer and window surfaces; the live test re-checks the lock surface itself), real-GPU drivers, sway's treatment of an abandoned lock by a second client, the `wl_surface` retire order under Mesa.
+
+### Review hardening (PR 2a)
+
+* The four lock commands of `LayerController` are `pub(crate)`: `LockHandle` is the only way out of the crate, and `lock_surface` ignores an id that is already a surface (lock ids come from the loop's own counter).
+* `LockRefusal::exit_status()` follows the process's lock phase: `AlreadyRequested` with a state that may hold a lock is 70, not 64 (a refusal that arrives while this process holds or awaits the lock must not read as "do not restart"). Hosts leave through `lock_exit_now(code)` (which applies the lock's own rule first), never `std::process::exit`.
+* `LayerSurfaceInfo.lock` tells a host `on_created` that the surface is a lock surface: it may create its swapchain there, and must not present or reconfigure one before the loop's own reconfigure and ack.
+* The "no present in flight" wait stays in the `LockHooks::on_resize` contract: the GPU wrapper that could do it belongs to `engine-py` (PR 2b), which should do the `device.poll(wait)` itself and drop the contract.
+* `tools/check_session_lock_unlock.py` pins the crate-level chain: one `.send_unlock(` in `unlock_and_sync`, `Command::LockUnlock` only in `lock_unlock` and the command match, one `.lock_unlock(` in `LockHandle::unlock`, and the three destroy guards of `layer.rs` (`State::destroy`, `destroy_lock`, the final surface loop). The new checks were mutation-tested.
