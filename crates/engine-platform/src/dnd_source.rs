@@ -3,6 +3,7 @@
 //! one drag source (started, action chosen, dropped, finished or cancelled, and the single
 //! `drag_end` that comes out). The Wayland side that applies them is in `dnd_wayland`; this
 //! module has no Wayland object in it, so every rule here is unit-tested without a compositor.
+//! The X11 side (XDND: `xdnd` and `xdnd_x11`) reuses `DragSpec`, `Ticket` and `SourceMachine`.
 //!
 //! **Privacy.** A drag's payload goes through the clipboard's [`Payload`], so a drag offers only
 //! what a clipboard write may offer: the same allowlist ([`crate::clipboard::allowed_write_mime`]),
@@ -234,10 +235,13 @@ impl DragSpec {
     }
 }
 
-/// Starts a drag out of `window` with what `spec` holds; `true` once the compositor has taken
-/// it. `false` (nothing started) when: this is not a Wayland window, the platform has no drag
-/// source (no `wl_data_device_manager` of version 3, no host running), a drag is already live,
-/// or no button is held that was pressed on this window within the last few seconds. The
+/// Starts a drag out of `window` with what `spec` holds; `true` once the compositor (Wayland) or
+/// the X server (XDND, `xdnd_x11`) has taken it. `false` (nothing started) when: this is neither
+/// a Wayland nor an X11 window, the platform has no drag source (no `wl_data_device_manager` of
+/// version 3, no host running, no second X connection), a drag is already live, no button is
+/// held that was pressed on this window (within the last few seconds on Wayland; held with the
+/// pointer inside the window on X11), or, on X11, a payload type is too big for one property
+/// write. On X11 the icon and hotspot are ignored. The
 /// `drag_end` that follows a `true` reaches the app as `InputEvent::DragEnded`.
 ///
 /// Call it from the event loop thread, from inside the handler of the press (or of a move while
@@ -245,7 +249,12 @@ impl DragSpec {
 pub fn start_drag(window: &winit::window::Window, spec: DragSpec) -> bool {
     #[cfg(target_os = "linux")]
     {
-        crate::dnd_wayland::start_drag(window, spec)
+        // The window's own session decides: an X11 window or (else) a Wayland surface.
+        if crate::xdnd_x11::window_xid(window).is_some() {
+            crate::xdnd_x11::start_drag(window, spec)
+        } else {
+            crate::dnd_wayland::start_drag(window, spec)
+        }
     }
     #[cfg(not(target_os = "linux"))]
     {

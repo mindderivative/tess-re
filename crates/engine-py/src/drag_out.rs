@@ -1,6 +1,7 @@
 //! New: `Window.start_drag` -- a drag *out* of the window -- and the `drag_end` event that ends
 //! it. The rules (what may be offered, the icon, which press may start one, the state machine of
-//! the source) are in `engine_platform::dnd_source`; the Wayland side is in `dnd_wayland`. This
+//! the source) are in `engine_platform::dnd_source`; the Wayland side is in `dnd_wayland`, the X11
+//! side (XDND; the icon is ignored there) in `xdnd` and `xdnd_x11`. This
 //! file is only the Python surface and the one thing that needs the window's own state: whether
 //! the call comes from inside a `pointer_down` / `pointer_move` handler.
 //!
@@ -10,7 +11,8 @@
 //!   returns `False`, so no timer or background task can start a drag.
 //! * `False` is a refusal: outside such a handler, a payload the clipboard's rules refuse (a type
 //!   outside the allowlist, over 8 types or 64 MiB, a duplicate, an empty dict), no Wayland data
-//!   device or no live loop (headless, X11), no held press on this window, or a drag already
+//!   device or no live loop (headless), no held press on this window, on X11 a payload type over one
+//!   X request (about 16 MiB), or a drag already
 //!   live. `ValueError` is for arguments that are the wrong shape: `payload` not a dict of `str`
 //!   to `bytes`, an unknown or empty `actions`, `link` (Wayland has none), a bad `image` or
 //!   `hotspot`.

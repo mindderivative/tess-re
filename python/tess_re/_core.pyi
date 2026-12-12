@@ -1365,19 +1365,24 @@ class Window:
         """(new) Starts dragging `payload` (a dict of MIME type to `bytes`) out of this window, so
         another app can take it; `True` once the compositor has taken the drag. Only from inside a
         `pointer_down` or `pointer_move` handler, while the pointer button is held (on Wayland,
-        with a data device manager of version 3): anywhere else, in a headless window, on X11 and
-        in a `LayerWindow` it returns `False`, and so it does for a payload the clipboard's rules
+        with a data device manager of version 3; on X11 an XDND source, see below): anywhere else, in a
+        headless window and in a `LayerWindow` it returns `False`, and so it does for a payload the clipboard's rules
         refuse (a type outside `image/png`, `text/plain;charset=utf-8`, `text/plain` and
         `text/uri-list`, more than 8 types or 64 MiB, a repeated type, no type) and while another
         drag started here is still running. `actions` is a list of `"copy"` and/or `"move"` (default
         `("copy",)`); `image` is `(width, height, rgba_bytes)`, at most 256 by 256 and exactly
         `4 * width * height` bytes, drawn at the pointer with the pixel `hotspot` (default
-        `(0, 0)`) under it (the compositor's own icon without one). `image` may instead be a
-        `Node` of this window: its box is rendered offscreen at scale 1 (the `Window.snapshot` path,
-        so it needs a GPU adapter, a software one will do), cut out of the window and, if over 256
-        by 256, shrunk to fit with a box filter, the aspect kept (nothing is refused for size).
-        With a node, `hotspot` is in the node's own pixels (scaled with the icon; a rotated or mirrored node is its bounding box, counted from that corner) and defaults to
-        where the pointer is inside the node; what other nodes cover or clip is part of the image. `ValueError` for arguments of
+        `(0, 0)`) under it (the compositor's own icon without one; **on X11 `image` and `hotspot`
+        are ignored**, and a payload type over what one X request carries, about 16 MiB, makes it
+        return `False`; the window keeps hearing the pointer's moves during an X11 drag).
+        `image` may instead be a `Node` of this window: its box is rendered offscreen at scale 1 (the
+        `Window.snapshot` path, so it needs a GPU adapter, a software one will do), cut out of the window
+        and, if over 256 by 256, shrunk to fit with a box filter, the aspect kept (nothing is refused for
+        size; not drawn on X11). With a node, `hotspot` is in the node's own pixels (scaled with the icon; a
+        rotated or mirrored node is its bounding box, counted from that corner) and defaults to where the
+        pointer is inside the node; what other nodes cover or clip is part of the image.
+        **On X11 the payload is readable by any local X client from the drop until the drag ends**
+        (the X server cannot tell who asks; same as the X clipboard): never put a secret in it. `ValueError` for arguments of
         the wrong shape: a `payload` that is not a dict of `str` to `bytes`, a bad or empty
         `actions` (or `"link"`: Wayland has none), a bad `image` (or a node of another window, or one with no area in the window) or `hotspot`. A drag that starts takes
         the press: the pressed node hears `pointer_cancel`, and the release reaches no listener.

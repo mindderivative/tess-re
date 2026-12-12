@@ -288,7 +288,8 @@ included). How it differs from `simulate` and from X11:
 
 `window.start_drag(payload)` starts a drag that carries `payload`, a dict of MIME type to `bytes`,
 out of the window, so another app (or another window of yours) can take it. It works on a Wayland
-session whose compositor has a data device manager of version 3 (every current compositor does).
+session whose compositor has a data device manager of version 3 (every current compositor does) and,
+with the differences listed under [On X11](#dragging-data-out-of-a-window) (the last bullet of that section), on an X11 session.
 
 ```python
 def press(e):
@@ -314,12 +315,14 @@ window.on("drag_end", lambda e: forget(card) if e.action == "move" else None)
 * **`False` is a refusal, not an error.** It also means: the payload broke the clipboard's rules
   (only `image/png`, `text/plain;charset=utf-8`, `text/plain` and `text/uri-list` may be dragged, at
   most 8 types and 64 MiB in all, no type twice, at least one type), a drag of this process is already
-  running (one at a time), the window is headless, on X11, or a `LayerWindow` (not supported yet),
-  or the compositor has no data device manager of version 3. `ValueError` is for arguments of the
+  running (one at a time), the window is headless or a `LayerWindow` (not supported yet), the
+  compositor has no data device manager of version 3, or, on X11, a type of the payload is too big
+  for one X request (see below). `ValueError` is for arguments of the
   wrong shape: `payload` not a dict of `str` to `bytes`, an empty or unknown `actions` (`"link"`
   too: Wayland has no such action), an `image` that is not `(width, height, rgba bytes)` of at most
   256 by 256 with exactly 4 bytes a pixel, a `hotspot` that is not two integers.
-* **What is sent, and when.** The *types* are announced to every window the pointer passes over
+* **What is sent, and when.** (On X11 the bytes are readable by any local client after the drop;
+  see the X11 notes below.) The *types* are announced to every window the pointer passes over
   (the protocol makes that unavoidable); the *bytes* are only sent after the drop, when the target
   asks for them. A target that asks while the pointer still hovers (some toolkits read for a
   preview) gets nothing, an empty read, until the drop; do not put a secret in a payload all the
@@ -346,9 +349,49 @@ window.on("drag_end", lambda e: forget(card) if e.action == "move" else None)
   allowed. With a node, `hotspot` is in the node's own pixels (scaled with the icon; for a rotated or mirrored node the box is its bounding box, and the hotspot is counted from that box's corner) and defaults to
   where the pointer is inside the node, so the node does not jump under the pointer. A node of another
   window, a destroyed one, or one with no area inside the window is a `ValueError`.
-* **The icon** is a surface at scale 1 (one image pixel is one logical pixel, not scaled for a
+* **The icon** (Wayland only: not drawn on X11) is a surface at scale 1 (one image pixel is one logical pixel, not scaled for a
   HiDPI output); without `image` the compositor shows its own. A compositor that cannot make the
   icon surface still drags, with its default icon.
+* **On X11** (the drag source of a window on an X session, XDND version 5; a second X connection
+  of the engine carries the drag, so nothing about `winit`'s own windows changes) a drag works the
+  same way, with these differences:
+    * *The icon is not drawn:* `image` and `hotspot` are accepted and ignored, and the pointer
+      keeps the window's own cursor (the press's implicit pointer grab stays with the window, and
+      a second X client cannot take it, so the engine does not grab: it polls the pointer).
+    * *The window keeps hearing the pointer* while the drag runs (`pointer_move` events, and the
+      `pointer_up` when the button is released), unlike Wayland, where the compositor takes the
+      pointer away. The press is ended as on Wayland (`pointer_cancel`), so an app that guards its
+      own handlers on "a press is active" sees no click; an app that also tracks raw
+      `pointer_move` should ignore them between `start_drag` and `drag_end`.
+    * *One property write:* there is no INCR, so every type of the payload must fit one X request
+      (the server's maximum, about 16 MiB with BIG-REQUESTS); a larger payload makes `start_drag`
+      return `False` (the clipboard allows up to 64 MiB, a Wayland drag too).
+    * *`start_drag` must be called while a button is held with the pointer inside the window*; the
+      engine checks that on the X server itself, so a drag cannot start from a stale press.
+    * *Action:* with `("copy", "move")` the proposed action is `copy`, and `move` while Shift is
+      held (Control forces `copy`); with one action, that one. A target that answers with anything
+      else (`private`, `ask`, `link`) is treated as not accepting. `drag_end` is the action the
+      target reports in `XdndFinished` (version 5); a target older than version 5 never says it
+      is done, so the drag ends two seconds after its last request for the bytes (ten seconds
+      after the drop if it never asks) with the action it accepted. Targets of XDND version 2 or
+      older are not offered the drag.
+    * *Escape* cancels (`drag_end` `"none"`): the engine reads the Escape key's state from the X
+      server every few milliseconds while the drag is carried (and nothing else of the keyboard).
+      It is read **globally**: an Escape pressed in any other app cancels the drag too, and that
+      app sees the key as well.
+    * ***The bytes are not private on X11.*** The X server cannot tell who asks for a selection,
+      so from the drop until the drag ends **any local X client can read the payload**, as with the
+      X clipboard. **Do not put a secret in an X11 drag payload.** The engine only filters
+      requests (none before `XdndDrop`; each type at most twice; none once the target said it is
+      finished; a version 5 target that read the bytes and does not finish within 5 seconds is
+      given up on and the drag ends `"none"`; requests that look forged are refused). Those
+      filters stop accidents and blind clients, not a hostile program on the same display.
+    * *Not trusted either:* a target's `XdndStatus` and `XdndFinished` can be forged by any X client
+      too, so `"move"` is believed only after a type was really read (and is the action the target
+      accepted, never one named by the finish message), but `"move"` is still no proof the right
+      program got the data. `UTF8_STRING` is offered as well for UTF-8 text.
+    * *Dropping in:* typed drops into a tre window on X11 stay as before: `winit` answers the
+      protocol itself and only `text/uri-list` arrives, as `file_drop`.
 * **Tests.** In a headless window `start_drag` returns `False` (`simulate("pointer_down", ...)` runs
   the handler, but there is no window to drag from); `window.simulate("drag_end", action="copy")`
   fires the end, so a handler can be tested without a compositor.

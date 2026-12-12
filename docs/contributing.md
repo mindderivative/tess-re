@@ -397,6 +397,7 @@ they write, and the ones that change something (`pr_chain.py`, `board.py move`/`
 | `tools/bench_tree_build.py` | Times building a tree through the Python API: `add_child` at 1k, 5k and 20k siblings, `create`, `set`, a 3,100-node tree, and `build`, `apply` and `set_children` (medians, run by hand; no CI assertion). |
 | `tools/vram_probe.py` | How much GPU memory a window holds: one, two or five windows, a bar, a full-screen overlay, each in its own process on the current Wayland session. |
 | `tools/xdnd_source.py` | A ctypes XDND drag source, to drive X11 file drops with nobody holding the mouse. |
+| `tools/xdnd_target.py` | A ctypes XDND drop target (the other half of `xdnd_source.py`): accepts or refuses a drag, reads the data after the drop, prints JSON; used by `tests/test_x11_drag_out_live.py` for the X11 drag source. |
 | `tools/check_shaders_live.py` | A live check of the shader pipeline on the machine it runs on (#91): a video-style input repainting every frame, an effect across real resizes, and idle and animated CPU; prints PASS/FAIL. |
 | `tools/check_agent_docs.py` | `CLAUDE.md` only imports `AGENTS.md` (`--fix` restores it); a `verify.sh` step. |
 | `tools/graphify_agents.py`, `tools/graphify_refresh.sh` | Write the graphify section of `AGENTS.md` after a graphify upgrade; refresh the code graph when sources are newer (the `Stop` hook). |

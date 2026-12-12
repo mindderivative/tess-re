@@ -45,6 +45,10 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 # is its Linux backend, already in the lock at this version with these features.
 accesskit_unix = { version = "0.23.0", default-features = false, features = ["async-io"] }
 xkbcommon-dl = "0.4.2"
+# New: the X11 drag source (`xdnd_x11.rs`) talks to the X server on a second connection with
+# `x11rb`'s pure-Rust `RustConnection` (no libxcb), the version `winit` already locks; no feature
+# of its own is needed (`winit` turns on the extension features it uses).
+x11rb = { version = "0.13.2", default-features = false }
 memmap2 = "0.9"
 libc = "0.2"
 

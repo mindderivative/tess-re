@@ -1031,6 +1031,8 @@ New: `window.start_drag(payload, actions=None, image=None, hotspot=None)` starts
 
 What an app should know:
 
+* **Only from a press.** `start_drag` returns `False` anywhere but inside a `pointer_down` or `pointer_move` handler with the button still held (and in a headless window, in a `LayerWindow`, or when a drag of this process is already running; X11 works too, see the next section). A drag that starts takes the press: the pressed node hears `pointer_cancel`, and no `pointer_up` or `click` follows.
+
 * **A node as the icon.** `image=` also takes a `Node` of the window: it is rendered offscreen at scale 1 (a GPU adapter is needed, a software one will do), cut out of the window and shrunk to fit 256 by 256 with a box filter; `hotspot` then defaults to the pointer's place inside the node. The `(width, height, rgba)` form is unchanged.
 * **Only from a press.** `start_drag` returns `False` anywhere but inside a `pointer_down` or `pointer_move` handler with the button still held (and in a headless window, on X11, in a `LayerWindow`, or when a drag of this process is already running). A drag that starts takes the press: the pressed node hears `pointer_cancel`, and no `pointer_up` or `click` follows.
 * **Only the clipboard's types.** `image/png`, `text/plain;charset=utf-8`, `text/plain` and `text/uri-list`, at most 8, 64 MiB in all; a payload outside that returns `False`. The list is the clipboard's (`engine-platform/src/clipboard.rs`, `WRITE_ALLOWLIST`): add a type there to allow it for both.
@@ -1040,6 +1042,24 @@ What an app should know:
 ### Internal (Rust)
 
 `engine_core::InputEvent` has a new variant, `DragEnded { action: Option<DropAction> }`; an exhaustive `match` on `InputEvent` needs it. `engine_platform` has a new public module `dnd_source` (`DragSpec`, `DragIcon`, `DragSpecError`, `start_drag`) and its `clipboard_host` writer threads can stop on a cancel flag.
+
+## New: dragging data out of a window (X11)
+
+New: `window.start_drag(...)` and `drag_end` now work in an X11 session as well (XDND version 5, a drag source on a second X connection of the engine). The API is the same and nothing that exists changes; on X11 `start_drag` used to return `False`. See [Dragging data out of a window](guide/events-and-input.md#dragging-data-out-of-a-window).
+
+What differs from Wayland, in short:
+
+* **No icon.** `image` and `hotspot` are accepted and ignored, and the cursor stays the window's own: the press's implicit pointer grab belongs to the window's connection and cannot be taken, so the engine polls the pointer instead of grabbing it.
+* **The window keeps hearing the pointer** (`pointer_move`, then `pointer_up`) while the drag runs. The press itself is ended as on Wayland (`pointer_cancel`, no `click`).
+* **Not private.** The X server cannot tell who asks for a selection: from the drop until the drag ends any local X client can read the payload, as with the X clipboard. Put no secret in an X11 drag payload.
+* **Payload size.** There is no INCR: a payload type over what one X request carries (about 16 MiB) makes `start_drag` return `False`.
+* **Actions and the end.** `("copy", "move")` proposes `copy`, `move` while Shift is held; `drag_end` is what the target says in `XdndFinished`. A target older than XDND 5 never says it is done: the drag ends two seconds after its last request for the bytes, with the action it accepted. Escape cancels.
+* **Typed drops in stay as they are on X11:** `winit` answers the protocol and only `text/uri-list` arrives (as `file_drop`).
+
+### Internal (Rust)
+
+`engine-platform` has a direct dependency on `x11rb` 0.13.2 (the version `winit` already locks; no extra feature, the pure-Rust connection) and two new private modules: `xdnd` (the protocol's pure rules and the `Session` state machine, unit tested) and `xdnd_x11` (the `tre-xdnd` thread, the X calls). `dnd_source::start_drag` dispatches on the window's own handle. No public item changed.
+
 
 ## Idle watch (branch `feat/idle-notify`; New, not yet released)
 

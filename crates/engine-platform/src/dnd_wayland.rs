@@ -117,6 +117,7 @@ use crate::dnd_source::{
     ButtonLog, DragIcon, DragSpec, Ended, START_GRACE, START_WAIT, SourceMachine, Ticket,
 };
 use crate::layer::RawPtr;
+use crate::xdnd_x11::{XdndHost, window_xid};
 use crate::{MultiWindowApp, PlatformEvent, WindowLifecycle};
 
 /// How often the Wayland thread looks at the app's answer while a drag is over a window.
@@ -1665,6 +1666,16 @@ where
         self.dnd_tried = true;
         let display = match event_loop.display_handle().map(|h| h.as_raw()) {
             Ok(RawDisplayHandle::Wayland(handle)) => handle.display,
+            Ok(RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_)) => {
+                // X11: `winit`'s own path-only target stays; this is a drag source only.
+                let proxy = self.proxy.clone();
+                if let Ok(host) = XdndHost::start(move |event| {
+                    proxy.send_event(PlatformEvent::Dnd(event)).is_ok()
+                }) {
+                    self.xdnd_host = Some(host);
+                }
+                return;
+            }
             _ => return,
         };
         let proxy = self.proxy.clone();
@@ -1678,6 +1689,7 @@ where
     /// The loop is exiting: the thread goes before `winit`'s connection does.
     pub(crate) fn stop_dnd(&mut self) {
         self.dnd_host = None;
+        self.xdnd_host = None;
     }
 
     /// `PlatformEvent::Dnd`: one thing the drop-target thread reports, as the host's input.
@@ -1688,7 +1700,8 @@ where
             .map(|(id, win)| {
                 (
                     *id,
-                    window_surface_key(&win.window),
+                    window_surface_key(&win.window)
+                        .or_else(|| window_xid(&win.window).map(|xid| xid as usize)),
                     win.window.scale_factor(),
                 )
             })

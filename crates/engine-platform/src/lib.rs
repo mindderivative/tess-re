@@ -109,6 +109,10 @@ pub mod outputs;
 #[cfg(target_os = "linux")]
 mod session_lock;
 #[cfg(target_os = "linux")]
+mod xdnd;
+#[cfg(target_os = "linux")]
+mod xdnd_x11;
+#[cfg(target_os = "linux")]
 pub use clipboard_host::{ClipboardError, ClipboardHost};
 #[cfg(target_os = "linux")]
 pub use idle_host::IdleHost;
@@ -868,6 +872,8 @@ where
         #[cfg(target_os = "linux")]
         dnd_host: None,
         #[cfg(target_os = "linux")]
+        xdnd_host: None,
+        #[cfg(target_os = "linux")]
         dnd_tried: false,
     };
     let result = event_loop.run_app(&mut app);
@@ -1050,6 +1056,9 @@ struct MultiWindowApp<C, F, A, N, X, L> {
     /// surface on a Wayland session; `dnd_tried` so a compositor without one is asked once.
     #[cfg(target_os = "linux")]
     dnd_host: Option<dnd_wayland::DndHost>,
+    /// New: the X11 drag source (`xdnd_x11`), started with the first window on an X11 session.
+    #[cfg(target_os = "linux")]
+    xdnd_host: Option<xdnd_x11::XdndHost>,
     #[cfg(target_os = "linux")]
     dnd_tried: bool,
 }
