@@ -295,8 +295,8 @@ def press(e):
     started = window.start_drag(
         {"text/plain;charset=utf-8": b"hello", "text/uri-list": b"file:///tmp/a.png\r\n"},
         actions=("copy", "move"),
-        image=(32, 32, rgba_bytes),   # optional icon: (width, height, 4 * width * height bytes)
-        hotspot=(16, 16),             # the icon's pixel that sits under the pointer
+        image=card,                   # optional icon: a Node, or (width, height, 4 * width * height bytes)
+        hotspot=None,                 # the icon's pixel under the pointer (a Node: default = where you pressed)
     )
     if not started:
         ...                           # refused: see below
@@ -338,6 +338,14 @@ window.on("drag_end", lambda e: forget(card) if e.action == "move" else None)
   it only reports that the target asked the source to move the data, and the app deletes its own
   copy, the engine never does. A drag still being carried after 10 minutes is ended as `"none"`.
   A drag whose `start_drag` returned `False` never reports `drag_end`.
+* **A node as the icon.** `image=node` renders that node of the window offscreen (the same path as
+  `Window.snapshot`, so it needs a GPU adapter; a software one will do) at scale 1, cuts its box out
+  of the window, and shrinks it with a box filter, aspect kept, if it is over 256 by 256 (nothing is
+  refused for size). The icon is the node's box as the window draws it, so a sibling that overlaps
+  it or an ancestor's clip shows. The render happens inside the handler, only once the drag is
+  allowed. With a node, `hotspot` is in the node's own pixels (scaled with the icon; for a rotated or mirrored node the box is its bounding box, and the hotspot is counted from that box's corner) and defaults to
+  where the pointer is inside the node, so the node does not jump under the pointer. A node of another
+  window, a destroyed one, or one with no area inside the window is a `ValueError`.
 * **The icon** is a surface at scale 1 (one image pixel is one logical pixel, not scaled for a
   HiDPI output); without `image` the compositor shows its own. A compositor that cannot make the
   icon surface still drags, with its default icon.

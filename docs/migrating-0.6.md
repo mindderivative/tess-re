@@ -1023,6 +1023,7 @@ New: `window.start_drag(payload, actions=None, image=None, hotspot=None)` starts
 
 What an app should know:
 
+* **A node as the icon.** `image=` also takes a `Node` of the window: it is rendered offscreen at scale 1 (a GPU adapter is needed, a software one will do), cut out of the window and shrunk to fit 256 by 256 with a box filter; `hotspot` then defaults to the pointer's place inside the node. The `(width, height, rgba)` form is unchanged.
 * **Only from a press.** `start_drag` returns `False` anywhere but inside a `pointer_down` or `pointer_move` handler with the button still held (and in a headless window, on X11, in a `LayerWindow`, or when a drag of this process is already running). A drag that starts takes the press: the pressed node hears `pointer_cancel`, and no `pointer_up` or `click` follows.
 * **Only the clipboard's types.** `image/png`, `text/plain;charset=utf-8`, `text/plain` and `text/uri-list`, at most 8, 64 MiB in all; a payload outside that returns `False`. The list is the clipboard's (`engine-platform/src/clipboard.rs`, `WRITE_ALLOWLIST`): add a type there to allow it for both.
 * **`"move"` is a report, not a delivery guarantee.** The target asks the source to delete what was moved; tre only tells the app (`drag_end` with `"move"`), the app deletes its own data. A transfer that was cut short or refused (a target that read while hovering, a reader that stalled or left, no free writer) ends `"none"` instead, so a stalled target cannot make the app delete data it never fully got.

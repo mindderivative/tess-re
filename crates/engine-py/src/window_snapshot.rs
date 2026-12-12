@@ -88,6 +88,26 @@ impl PyWindow {
         scale: Option<f64>,
         time: f32,
     ) -> PyResult<(Py<PyBytes>, u32, u32)> {
+        let shot = self.render_snapshot(py, width, height, scale, time)?;
+        Ok((
+            PyBytes::new(py, &shot.rgba).unbind(),
+            shot.width,
+            shot.height,
+        ))
+    }
+}
+
+impl PyWindow {
+    /// `snapshot`'s render, as the engine's `Snapshot` (New: `start_drag(image=<Node>)` crops
+    /// its icon from one).
+    pub(crate) fn render_snapshot(
+        &self,
+        py: Python<'_>,
+        width: Option<f64>,
+        height: Option<f64>,
+        scale: Option<f64>,
+        time: f32,
+    ) -> PyResult<engine_render::Snapshot> {
         let (own_w, own_h) = self.handles.logical_size();
         let (w, h) = (width.unwrap_or(own_w), height.unwrap_or(own_h));
         let scale = scale.unwrap_or_else(|| self.handles.scale.get());
@@ -177,11 +197,6 @@ impl PyWindow {
         // window's next frame lays it out again.
         tree.borrow_mut().mark_dirty();
 
-        let shot = result.map_err(PyRuntimeError::new_err)?;
-        Ok((
-            PyBytes::new(py, &shot.rgba).unbind(),
-            shot.width,
-            shot.height,
-        ))
+        result.map_err(PyRuntimeError::new_err)
     }
 }

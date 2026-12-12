@@ -326,7 +326,7 @@ OVERRIDES: dict[str, str] = {
     "Event.accept": "`drag_over`: takes the drag for a MIME type and action; recorded on the window.",
     "Event.read": "`drop`: the bytes of a MIME type, or `None` if not offered; capped.",
     "Window.drag_accepted": "The `(mime, action)` last accepted in a `drag_over` handler, or `None`.",
-    "Window.start_drag": "Starts a drag of a `{mime: bytes}` payload out of the window, from a pointer handler with the button held; `False` if refused (new).",
+    "Window.start_drag": "Starts a drag of a `{mime: bytes}` payload out of the window, from a pointer handler with the button held, with an optional drag icon (an RGBA tuple or a `Node`); `False` if refused (new).",
     "Event.cancel": "The same as `prevent_default()`.",
     "Event.prevent_default": "Cancels a cancelable event: keeps a window open on `close_requested`, stops the engine handling a `key_down` in a focused text input, cancels a `before_input` edit.",
 }

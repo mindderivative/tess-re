@@ -67,6 +67,7 @@ created only after Forgejo CI is green on that commit (the Orchestrator checks b
 `localhost/tess-ci-kwin:arch` image, starts a throwaway KWin (`--virtual`) with Klipper (`tools/ci/kwin/`) and runs `tests/kwin_clipboard_ci.py`:
 `app.clipboard` against `ext_data_control`, `wl-copy`/`wl-paste` and Klipper's history (a password-hinted write must not be kept). No real clipboard is touched.
 `kwin-orca.yml` (manual, an experiment) runs `tests/kwin_orca_app.py` in the same kind of session on lavapipe with Orca and checks what Orca speaks for it (`tests/kwin_orca_ci.py`); it prints the app's output and the AT-SPI tree before asserting.
+`kwin-dnd.yml` (manual) drags between two tre windows on a real KWin with the real pointer (`kwin-input move ... press ... release`; `tests/kwin_dnd_ci.py` with `tests/kwin_dnd_app.py` as `source` and `target`): drop with exact bytes and `drag_end("copy")`, release over empty space (`"none"`), a Node icon, and `start_drag` outside a handler; it prints KWin's window list and both logs before asserting. Written blind: not run yet.
 
 ## The GitHub project
 

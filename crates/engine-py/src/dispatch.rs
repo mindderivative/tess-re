@@ -784,7 +784,7 @@ fn process_input_inner(
             }
             _ => None,
         };
-        let scope = pointer.map(|_| io.window.drag_out.pointer_handler());
+        let scope = pointer.map(|at| io.window.drag_out.pointer_handler((at.x, at.y)));
         let prevented = listeners::route_input(ctx, target, delivered, py);
         drop(scope);
         // A drag a handler started has taken the press, as a window move does: the pressed node

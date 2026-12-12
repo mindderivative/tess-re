@@ -191,7 +191,7 @@ Owns a node tree and its size and title; creates nodes, shows layers, docks pane
 | `show_layer(node, anchor, placement, modal, dismissible, offset, flip, viewport_margin, flip_threshold, align, shift) -> None` | Shows `node` over the window's content, above every layer already open. |
 | `simulate(event: str, node: Node \| None=None, **fields: Any) -> None` | Delivers a synthetic event as real input would, for tests with no display. |
 | `snapshot(width, height, scale, time) -> tuple[bytes, int, int]` | What the window draws, as `(rgba, width, height)`: straight-alpha RGBA8 bytes, `width * height * 4` of them, top row first. |
-| `start_drag(payload, actions, image, hotspot) -> bool` | Starts a drag of a `{mime: bytes}` payload out of the window, from a pointer handler with the button held; `False` if refused (new). |
+| `start_drag(payload, actions, image, hotspot) -> bool` | Starts a drag of a `{mime: bytes}` payload out of the window, from a pointer handler with the button held, with an optional drag icon (an RGBA tuple or a `Node`); `False` if refused (new). |
 | `start_panel_drag(panel: Node) -> None` | Starts dragging `panel`, a docked panel. |
 | `start_trace(path: str) -> None` | Writes every frame this window draws from now on to `path` as a Chrome / Perfetto trace (open it at ui.perfetto.dev or… |
 | `stats_handle() -> StatsHandle` | A handle any thread can use to read this window's frame statistics (`handle.read()`) without waiting for the event loop. |

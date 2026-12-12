@@ -661,8 +661,8 @@ else it returns `False`.
 | --- | --- |
 | `payload` | `{mime: bytes}`; only the clipboard's types (`image/png`, `text/plain;charset=utf-8`, `text/plain`, `text/uri-list`), at most 8, 64 MiB in all, no repeats |
 | `actions` | `"copy"` and/or `"move"` (a list or tuple); default `("copy",)`. `"link"` is a `ValueError` (Wayland has none) |
-| `image` | `(width, height, rgba_bytes)`, each side 1 to 256, exactly `4 * width * height` straight-alpha RGBA bytes: the drag icon, drawn at scale 1; `None`: the compositor's own |
-| `hotspot` | `(x, y)`, the pixel of `image` under the pointer (default `(0, 0)`); within 4096 of the origin |
+| `image` | `(width, height, rgba_bytes)`, each side 1 to 256, exactly `4 * width * height` straight-alpha RGBA bytes: the drag icon, drawn at scale 1; or a `Node` of this window, rendered offscreen at scale 1 (needs a GPU adapter) and box-filtered down to fit 256 by 256 (new); `None`: the compositor's own |
+| `hotspot` | `(x, y)`, the pixel of `image` under the pointer (default `(0, 0)`; with a `Node`, in the node's pixels and by default the pointer's place inside the node); within 4096 of the origin |
 
 It returns `True` once the compositor has taken the drag, `False` when it is refused: not in a
 pointer handler, no held press on this window within the last 5 seconds, another drag of this process

@@ -133,3 +133,24 @@ def test_drag_end_is_a_window_event_not_a_node_event():
     w = window()
     with pytest.raises(ValueError):
         w.root.on("drag_end", lambda e: None)
+
+
+def test_a_node_of_this_window_is_a_fine_icon_but_headless_nothing_starts():
+    w = window()
+    card = w.create("box", width=40, height=30)
+    w.root.add_child(card)
+    assert w.start_drag({TEXT: b"x"}, image=card) is False
+    assert w.start_drag({TEXT: b"x"}, image=card, hotspot=(5, 5)) is False
+
+
+def test_a_node_of_another_window_is_refused_as_an_icon():
+    w, other = window(), window()
+    foreign = other.create("box", width=10, height=10)
+    other.root.add_child(foreign)
+    with pytest.raises(ValueError):
+        w.start_drag({TEXT: b"x"}, image=foreign)
+
+
+def test_an_icon_that_is_neither_a_node_nor_an_image_tuple_is_refused():
+    with pytest.raises(ValueError):
+        window().start_drag({TEXT: b"x"}, image="icon")

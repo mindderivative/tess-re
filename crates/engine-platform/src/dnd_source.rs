@@ -218,6 +218,20 @@ impl DragSpec {
             hotspot,
         })
     }
+
+    /// Gives the spec its icon after the fact (an icon rendered once the drag is known to be
+    /// allowed). The same size check as `new`; `hotspot` replaces the one `new` took.
+    pub fn set_icon(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+        hotspot: (i32, i32),
+    ) -> Result<(), DragSpecError> {
+        self.icon = Some(DragIcon::new(width, height, rgba)?);
+        self.hotspot = hotspot;
+        Ok(())
+    }
 }
 
 /// Starts a drag out of `window` with what `spec` holds; `true` once the compositor has taken

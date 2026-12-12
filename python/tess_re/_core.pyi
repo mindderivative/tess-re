@@ -1359,7 +1359,7 @@ class Window:
         self,
         payload: Mapping[str, bytes],
         actions: Sequence[str] | None = None,
-        image: tuple[int, int, bytes] | None = None,
+        image: tuple[int, int, bytes] | Node | None = None,
         hotspot: tuple[int, int] | None = None,
     ) -> bool:
         """(new) Starts dragging `payload` (a dict of MIME type to `bytes`) out of this window, so
@@ -1372,9 +1372,14 @@ class Window:
         drag started here is still running. `actions` is a list of `"copy"` and/or `"move"` (default
         `("copy",)`); `image` is `(width, height, rgba_bytes)`, at most 256 by 256 and exactly
         `4 * width * height` bytes, drawn at the pointer with the pixel `hotspot` (default
-        `(0, 0)`) under it (the compositor's own icon without one). `ValueError` for arguments of
+        `(0, 0)`) under it (the compositor's own icon without one). `image` may instead be a
+        `Node` of this window: its box is rendered offscreen at scale 1 (the `Window.snapshot` path,
+        so it needs a GPU adapter, a software one will do), cut out of the window and, if over 256
+        by 256, shrunk to fit with a box filter, the aspect kept (nothing is refused for size).
+        With a node, `hotspot` is in the node's own pixels (scaled with the icon; a rotated or mirrored node is its bounding box, counted from that corner) and defaults to
+        where the pointer is inside the node; what other nodes cover or clip is part of the image. `ValueError` for arguments of
         the wrong shape: a `payload` that is not a dict of `str` to `bytes`, a bad or empty
-        `actions` (or `"link"`: Wayland has none), a bad `image` or `hotspot`. A drag that starts takes
+        `actions` (or `"link"`: Wayland has none), a bad `image` (or a node of another window, or one with no area in the window) or `hotspot`. A drag that starts takes
         the press: the pressed node hears `pointer_cancel`, and the release reaches no listener.
         The types are announced to every window the pointer passes over; the bytes are sent only
         after the drop (a target that reads while hovering gets nothing), so do not put a secret in
