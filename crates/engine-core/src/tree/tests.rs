@@ -3826,6 +3826,134 @@ fn build_access_update_reports_the_real_value_role_and_focus_action_for_a_text_f
     );
 }
 
+/// A text field with `content` and the access data of a Python `text_input`, laid out.
+fn access_field(content: &str, obscured: bool) -> (Tree, NodeId) {
+    use crate::access::{Action, Role};
+
+    let mut tree = Tree::new();
+    let (_, style, paint) = leaf(120.0, 32.0);
+    let mut state = TextFieldState::new(content, "Roboto", 400.0, 16.0);
+    state.obscured = obscured;
+    let field = tree.insert(NodeKind::TextField(Box::new(state)), style, paint);
+    tree.set_access(
+        field,
+        AccessNodeData::new(Role::TextInput).with_action(Action::Focus),
+    );
+    tree.compute_layout(
+        field,
+        Size {
+            width: AvailableSpace::Definite(120.0),
+            height: AvailableSpace::Definite(32.0),
+        },
+    );
+    (tree, field)
+}
+
+/// Every string the update carries, in one: a node's `Debug` lists its label, description, value
+/// and children, so a secret anywhere in the update is in this text.
+fn everything_said(update: &accesskit::TreeUpdate) -> String {
+    format!("{update:?}")
+}
+
+/// An obscured (password) field is a password input with no value (no text, no length), anywhere in
+/// the update.
+#[test]
+fn an_obscured_field_exposes_no_plaintext_and_is_a_password_input() {
+    use crate::access::Role;
+
+    let (tree, field) = access_field("hunter2", true);
+    let update = tree.build_access_update(field);
+    let (_, node) = &update.nodes[0];
+    assert_eq!(node.role(), Role::PasswordInput);
+    assert_eq!(node.value(), None, "no value, so no length either");
+    assert!(
+        node.supports_action(crate::access::Action::Focus),
+        "an obscured field stays a Focus target"
+    );
+    let said = everything_said(&update);
+    assert!(!said.contains("hunter2"), "plaintext in the update: {said}");
+}
+
+/// What an app set as the node's `value` or `value_text` cannot put the text back.
+#[test]
+fn an_obscured_field_keeps_an_app_set_value_out_of_the_update() {
+    use crate::access::{AccessExtra, AccessValue};
+
+    let (mut tree, field) = access_field("hunter2", true);
+    let mut access = tree.get(field).unwrap().access.clone();
+    access.value = Some(AccessValue::Text("hunter2".into()));
+    access.extra = Some(Box::new(AccessExtra {
+        value_text: Some("hunter2".into()),
+        ..AccessExtra::default()
+    }));
+    tree.set_access(field, access);
+    let update = tree.build_access_update(field);
+    assert_eq!(update.nodes[0].1.value(), None);
+    let said = everything_said(&update);
+    assert!(!said.contains("hunter2"), "plaintext in the update: {said}");
+}
+
+/// A role the app chose that is not a plain text input is kept; the value is still hidden.
+#[test]
+fn an_obscured_field_keeps_a_role_that_is_not_a_text_input() {
+    use crate::access::Role;
+
+    let (mut tree, field) = access_field("hunter2", true);
+    tree.set_access(field, AccessNodeData::new(Role::ComboBox));
+    let update = tree.build_access_update(field);
+    assert_eq!(update.nodes[0].1.role(), Role::ComboBox);
+    assert!(!everything_said(&update).contains("hunter2"));
+}
+
+/// A field that is not obscured is as it was: a text input with its real value.
+#[test]
+fn a_field_that_is_not_obscured_still_says_its_text_and_is_a_text_input() {
+    use crate::access::Role;
+
+    let (tree, field) = access_field("hunter2", false);
+    let update = tree.build_access_update(field);
+    assert_eq!(update.nodes[0].1.role(), Role::TextInput);
+    assert_eq!(update.nodes[0].1.value(), Some("hunter2"));
+    assert!(
+        everything_said(&update).contains("hunter2"),
+        "the leak check sees a value when there is one"
+    );
+}
+
+/// Turning `obscured` on or off changes the next update: the role and the value follow it.
+#[test]
+fn toggling_obscured_at_runtime_changes_the_next_access_update() {
+    use crate::access::Role;
+
+    let (mut tree, field) = access_field("hunter2", false);
+    assert_eq!(
+        tree.build_access_update(field).nodes[0].1.value(),
+        Some("hunter2")
+    );
+    let _ = tree.take_dirty();
+    let set = |tree: &mut Tree, on: bool| {
+        let Some(node) = tree.get_mut(field) else {
+            unreachable!("the field is in the tree")
+        };
+        let NodeKind::TextField(state) = &mut node.kind else {
+            unreachable!("the node is a text field")
+        };
+        state.obscured = on;
+    };
+    set(&mut tree, true);
+    assert!(
+        tree.take_dirty(),
+        "the change owes a frame, and so an update"
+    );
+    let update = tree.build_access_update(field);
+    assert_eq!(update.nodes[0].1.role(), Role::PasswordInput);
+    assert!(!everything_said(&update).contains("hunter2"));
+    set(&mut tree, false);
+    let update = tree.build_access_update(field);
+    assert_eq!(update.nodes[0].1.role(), Role::TextInput);
+    assert_eq!(update.nodes[0].1.value(), Some("hunter2"));
+}
+
 /// M15 Phase 2 (§8, §10): a real `TextField`, already the `Tree`'s own real focused node
 /// (every real editing test needs that, so seeding it here avoids
 /// repeating a `set_focus_to` call in every single test below).

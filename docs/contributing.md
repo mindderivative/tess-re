@@ -407,7 +407,8 @@ they write, and the ones that change something (`pr_chain.py`, `board.py move`/`
 When a key does not arrive the way it should (a chord with no modifier, a key that turned into
 text), set `TESS_RE_KEYLOG=/path/to/file` before starting the app. Every raw keyboard event and
 modifiers change of a `winit` window is then appended to that file as one JSON line, flushed at
-once (unset, nothing is formatted or written). A key line is
+once (unset, nothing is formatted or written). It is a debugging aid that records everything typed, passwords included (it
+knows nothing about `obscured` fields): never leave it on, and treat its file as a secret. A key line is
 `{"mono": 12.5, "ev": "key", "state": "pressed", "repeat": false, "logical": "Named(Backspace)",
 "physical": "Code(Backspace)", "text": null, "text_all_mods": null, "key_no_mods": "Named(Backspace)",
 "mods": {"shift": false, "ctrl": true, "alt": false, "meta": false}, "sent": ["Key", "KeyPressed"]}`:

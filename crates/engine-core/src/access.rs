@@ -7,6 +7,10 @@
 
 pub use accesskit::{Action, ActionData, AriaCurrent, HasPopup, Live, Orientation, Role, Toggled};
 
+/// The character an obscured (password) text input paints for every character of its content. The
+/// accessibility tree says nothing of an obscured input's text, not even its length.
+pub const OBSCURED_GLYPH: char = '\u{2022}';
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AccessStates {
     pub disabled: bool,

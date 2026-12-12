@@ -20,6 +20,9 @@ pub struct AccessSummary {
     pub set_size: Option<usize>,
     pub position_in_set: Option<usize>,
     pub level: Option<usize>,
+    /// The node is exposed as a password input (an obscured `text_input`), whatever role the app
+    /// set: the one role the app's `role` property cannot say.
+    pub password: bool,
 }
 
 impl Tree {
@@ -104,6 +107,7 @@ fn summarize(node: &accesskit::Node) -> AccessSummary {
         set_size: node.size_of_set(),
         position_in_set: node.position_in_set().map(|p| p + 1),
         level: node.level().map(|l| l + 1),
+        password: node.role() == accesskit::Role::PasswordInput,
     }
 }
 
@@ -257,6 +261,25 @@ mod tests {
         assert!(tree.access_summaries(outer).is_empty());
         assert!(tree.access_summaries(inner).is_empty());
         assert!(tree.access_summaries(root).contains_key(&root));
+    }
+
+    #[test]
+    fn an_obscured_field_summary_is_a_password_without_a_value() {
+        use crate::TextFieldState;
+        let (mut tree, root) = scene();
+        let mut state = TextFieldState::new("hunter2", "Roboto", 400.0, 16.0);
+        state.obscured = true;
+        let field = tree.insert(
+            NodeKind::TextField(Box::new(state)),
+            placed(0.0, 0.0, 20.0, 20.0),
+            PaintProperties::new(Color::from_rgba8(0, 0, 0, 0), 0.0, 1.0),
+        );
+        tree.add_child(root, field);
+        tree.set_access(field, AccessNodeData::new(Role::TextInput));
+        lay_out(&mut tree, root);
+        let s = &tree.access_summaries(root)[&field];
+        assert!(s.password);
+        assert_eq!(s.value, None);
     }
 
     #[test]

@@ -190,7 +190,12 @@ impl<'py> Dump<'_, 'py> {
             let a11y = match self.access.get(&id) {
                 Some(summary) => {
                     let a = PyDict::new(py);
-                    a.set_item("role", handle.get("role", py)?)?;
+                    // An obscured field is a password input to a reader whatever role the app set.
+                    if summary.password {
+                        a.set_item("role", "password")?;
+                    } else {
+                        a.set_item("role", handle.get("role", py)?)?;
+                    }
                     a.set_item("name", &summary.label)?;
                     a.set_item("description", &summary.description)?;
                     a.set_item("value", &summary.value)?;
@@ -278,13 +283,24 @@ impl<'py> Dump<'_, 'py> {
         }
         let out = PyDict::new(py);
         let fresh = self.defaults.get(kind).and_then(Option::as_ref);
+        // An obscured field's text is a secret: a dump shows a fixed marker, not the text and not its length.
+        let obscured = kind == "text_input"
+            && handle
+                .get("obscured", py)
+                .is_ok_and(|v| v.bind(py).is_truthy().unwrap_or(false));
         for name in &self.props {
             let Ok(value) = handle.get(name, py) else {
                 continue;
             };
-            let Some(value) = plain(value.bind(py)) else {
+            let Some(mut value) = plain(value.bind(py)) else {
                 continue;
             };
+            if obscured
+                && matches!(*name, "text" | "value" | "value_text")
+                && value.is_instance_of::<PyString>()
+            {
+                value = PyString::new(py, "[hidden]").into_any();
+            }
             if let Some(fresh) = fresh
                 && let Ok(base) = fresh.get(name, py)
                 && let Some(base) = plain(base.bind(py))

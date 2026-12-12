@@ -230,7 +230,23 @@ impl Tree {
         let w = f64::from(layout.size.width);
         let h = f64::from(layout.size.height);
 
-        let mut access_node = accesskit::Node::new(node.access.role);
+        // An obscured (password) field is a password input to assistive technology, whatever
+        // text-input role the app gave it, and never says its content (below).
+        let obscured_field = match &node.kind {
+            NodeKind::TextField(state) if state.obscured => Some(state),
+            _ => None,
+        };
+        let role = match node.access.role {
+            accesskit::Role::TextInput
+            | accesskit::Role::MultilineTextInput
+            | accesskit::Role::SearchInput
+                if obscured_field.is_some() =>
+            {
+                accesskit::Role::PasswordInput
+            }
+            other => other,
+        };
+        let mut access_node = accesskit::Node::new(role);
         if let Some(label) = &node.access.label {
             access_node.set_label(label.clone());
         }
@@ -246,7 +262,9 @@ impl Tree {
         // M15 Phase 1 (§5, §16.7): the same real, automatic derivation
         // -- `content` is the one real source of truth, never mirrored
         // into a second copy here.
-        if let NodeKind::TextField(state) = &node.kind {
+        if let NodeKind::TextField(state) = &node.kind
+            && !state.obscured
+        {
             access_node.set_value(state.content.clone());
         }
         // M94: what a framework set explicitly -- applied last, so it
@@ -287,6 +305,12 @@ impl Tree {
         }
         if let Some(text) = access.extra.as_ref().and_then(|x| x.value_text.as_ref()) {
             access_node.set_value(text.clone());
+        }
+        // An obscured field has NO value at all: neither its text nor one bullet per character
+        // (that would give an assistive-technology client the password's length), and nothing an
+        // app set as its `value` or `value_text` can put the text back.
+        if obscured_field.is_some() {
+            access_node.clear_value();
         }
         // A relation points only at a node that is in the update: this tree's,
         // alive, and not left out as invisible.

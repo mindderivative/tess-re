@@ -49,7 +49,7 @@ mod tree;
 
 pub use access::{
     AccessExtra, AccessNodeData, AccessStates, AccessValue, Action, ActionData, AriaCurrent,
-    HasPopup, Live, Orientation, Role, Toggled,
+    HasPopup, Live, OBSCURED_GLYPH, Orientation, Role, Toggled,
 };
 pub use animation::{
     ActiveAnimation, Animated, CompletionHandle, Interpolate, MotionCurve, animations_started,

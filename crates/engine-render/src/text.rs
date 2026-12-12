@@ -4180,7 +4180,7 @@ fn whitespace_glyph(c: char) -> char {
 
 /// M95: the bullet an obscured (password) field shows for every
 /// character.
-const OBSCURED_GLYPH: char = '\u{2022}';
+const OBSCURED_GLYPH: char = engine_core::OBSCURED_GLYPH;
 
 /// M95: which paint-only character substitution a field shows --
 /// whitespace markers, password bullets (which win), or none. Every

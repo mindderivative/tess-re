@@ -118,6 +118,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `set_size` | `Option<usize>` |  |
 | `position_in_set` | `Option<usize>` |  |
 | `level` | `Option<usize>` |  |
+| `password` | `bool` | The node is exposed as a password input (an obscured `text_input`), whatever role the app set: the one role the app's `role` property cannot say. |
 
 ### ActiveAnimation { #activeanimation }
 
@@ -3429,6 +3430,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `KEY_LINE` | `f64` | How far an arrow key, or a click on an arrow button, scrolls: `key_line`, `scrollbar_arrow_step`. |
 | `KEY_SCROLL_LINE` | `f64` | How far an arrow key scrolls a scroll view, in pixels. |
 | `MAX_SCROLL_MILLIS` | `f64` | The most a time property takes: an hour, in milliseconds. |
+| `OBSCURED_GLYPH` | `char` | The character an obscured (password) text input paints for every character of its content. |
 | `OUTLINE_ROLE` | `SchemeRole` | The role an outline with no color of its own takes from its window's scheme: the focus ring of the UX specification (`Focus Ring`, "Color: role… |
 | `PAGE_DELAY` | `Duration` | A press on the lane pages again after this long, then every `PAGE_REPEAT`: `page_repeat_delay_ms`, `page_repeat_ms`. |
 | `PAGE_FRACTION` | `f64` | How much of the viewport a page (Page Up/Down, a click on the lane) scrolls: the viewport less a tenth, so a line of context stays: `page_fraction`. |

@@ -936,6 +936,14 @@ New: `Window.read_clipboard()`, `Window.write_clipboard(text)` and the copy, cut
   tre moved its focus on Tab but an AT-SPI client never heard `object:state-changed:focused`. A redraw still unanswered
   after 100 ms now sends the accessibility tree by itself; a window whose frames come as usual builds nothing extra.
   Layer surfaces and popups are not covered yet. Nothing to change in an app.
+- **New: an `obscured` text input no longer puts its text in the accessibility tree.** The tree that goes to a screen
+  reader (and to UIA or NSAccessibility on the platforms that read a text input's value) carried the real content of a
+  password field as its value. An obscured input is now a password input (AccessKit `PasswordInput`, AT-SPI
+  `password text`) with no value at all: no text and no length, not even a bullet per character. That holds whatever
+  `value` or `value_text` the app set on it. The inspector follows: `dump_tree` says `"password"` as the `a11y` role with
+  no `value`, and the `text`, `value` and `value_text` props of an obscured input read `"[hidden]"`. Turning `obscured`
+  on or off changes the next update. A role other than a plain text input (`textbox`, `searchbox`) that you set on the
+  node is kept. Nothing to change in an app; `node.get("text")` still returns the text to the app.
 
 ## New: layout direction
 

@@ -62,6 +62,13 @@ save = window.create("box", width=96, height=40, corner_radius=20,
 A text input and a terminal are `"textbox"` from the start, and a text
 input's value is its text.
 
+An `obscured` text input (a password field) has no value in the accessibility tree: no text and no length, not even a
+bullet per character. A reader hears a password input and nothing of what is in it. This holds for any `value` or
+`value_text` you set on the node. `Window.dump_tree(include="a11y")` shows the role `"password"` and no `value`, and the
+dump's `text`, `value` and `value_text` props of the input read `"[hidden]"`. A `role` you set other than `"textbox"` or `"searchbox"` is kept. Turning
+`obscured` on or off takes effect in the next update. `node.get("text")` is the app's own read and still returns the
+text.
+
 ## Roles
 
 Every `role` name, the AccessKit role it becomes, and what a screen reader on
