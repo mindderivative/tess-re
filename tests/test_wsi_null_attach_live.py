@@ -22,6 +22,7 @@ being matched to a configure; not attempted), so the ack-versus-buffer-size chec
 """
 
 import logging
+import warnings
 import os
 import re
 import subprocess
@@ -167,11 +168,15 @@ def test_wsi_null_attach(kind, tmp_path):
     )
     print(result)
     log.warning(result)
+    # A passing test's output is not shown: a warning is, in pytest's warnings summary (the CI log).
+    warnings.warn(result, stacklevel=1)
     # On a failure keep the evidence in the log: every null attach with its neighbors.
     lines = text.splitlines()
     for i, line in enumerate(lines):
         if ATTACH_NULL.search(line) and " -> " in line:
-            log.warning("SPIKE_NULL_ATTACH %s", " | ".join(s.strip()[:120] for s in lines[max(0, i - 1) : i + 2]))
+            note = "SPIKE_NULL_ATTACH " + " | ".join(s.strip()[:120] for s in lines[max(0, i - 1) : i + 2])
+            log.warning(note)
+            warnings.warn(note, stacklevel=1)
     assert text.strip(), "no WAYLAND_DEBUG trace was captured"
     assert code == 0, f"the child exited {code}"
     assert got["pairs"] >= 1, "no attach(buffer)+commit pair in the trace"
