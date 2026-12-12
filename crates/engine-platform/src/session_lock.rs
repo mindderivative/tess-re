@@ -1,10 +1,7 @@
 //! New: the Wayland side of a session lock (`ext_session_lock_v1`): [`LockSink`] over the real
-//! objects, and the dispatch handler for their events. The rules (what may be sent, when) are
-//! in `session_lock_state.rs`; this file only sends what the machine, through a token, asks for.
-//!
-//! Nothing here is started yet: no thread connects to a compositor and no app can reach it (the
-//! surfaces and the app API are later changes), so the module is compiled and unit-tested
-//! through the fake sink only.
+//! objects, the dispatch handlers for their events, and [`LockDriver`], the one value the layer
+//! thread owns. The rules (what may be sent, when) are in `session_lock_state.rs`; this file
+//! only sends what the machine, through a token, asks for.
 //!
 //! **Raw bindings, no toolkit wrapper.** `smithay-client-toolkit`'s `session_lock` destroys the
 //! lock object when it is dropped, which after `locked` is the protocol error `invalid_destroy`
@@ -17,33 +14,59 @@
 //! (`unlock_and_destroy`, reachable only with a `SendUnlock` token) and
 //! [`WaylandLockSink::send_destroy`] (`destroy`, only with a `SendDestroy` token, which exists
 //! only after `finished` came before `locked`). `tools/check_session_lock_unlock.py` checks both.
-//! Lock surfaces and their `wl_surface`s are destroyed in [`WaylandLockSink::destroy_surface`],
-//! which is legal in every state.
+//!
+//! **Who owns what.** The layer thread owns the [`LockDriver`] (the machine and the sink) and
+//! the Wayland queue; nothing else touches either. The loop thread is the sole committer of
+//! every lock surface (its wgpu swapchain presents through the Vulkan WSI) and asks the layer
+//! thread, through commands with a reply, for the two things only the machine may do: ack the
+//! newest configure ([`LockDriver::ack_if`], which also sets the viewport destination) and
+//! unlock. `LockSurfaceData`'s recorder only records a `configure`; the dispatch handler
+//! cannot ack.
 //!
 //! **No commit.** This file never calls `wl_surface.commit`: the lock role has no bufferless
-//! commit anywhere (`null_buffer` and `commit_before_first_ack` are protocol errors).
+//! commit anywhere (`null_buffer` and `commit_before_first_ack` are protocol errors). The
+//! sink's viewport and fractional-scale objects change double-buffered state only; the next
+//! commit is the swapchain's present, with a buffer.
+//!
+//! **Teardown.** [`WaylandLockSink::destroy_surface`] destroys the viewport, the fractional
+//! scale object and the lock surface, and *retires* the `wl_surface`: it is destroyed only by
+//! [`WaylandLockSink::release_retired`], which the layer thread calls when the loop thread has
+//! dropped its wgpu surface (the loop's `destroy` of that surface). A lock surface is never
+//! destroyed by a layer-surface path, and nothing here destroys on drop or at thread end.
 //!
 //! **Sealed events.** The rules are the private child module `state`; what it makes
 //! `pub(super)` (the [`WireEvent`] constructors, the machine's `generation`) is visible here
 //! and nowhere else in the crate. The dispatch handler below is the only code that makes a
 //! [`WireEvent`], from the generation its lock object was created with.
 //!
-//! **PR 2 wiring.** The lock thread runs its body inside `guard_lock_thread(&mirror,
-//! &ProcessExit, body)`; on an abandonment the process ends in [`ProcessExit::exit_now`], which
-//! never returns. After `SessionLock::unlock` the thread runs `wl_display.sync` on its own queue
-//! and reports the result to `SessionLock::confirm_unlock`.
-#![allow(dead_code)] // started by the next change; until then only the tests reach it
+//! **The process's lock phase.** One lock per process: [`process_phase`] is the mirror the
+//! machine writes and the exit guards read from any thread. The lock thread's body runs inside
+//! `guard_lock_thread`, and the loop thread's exit in `exit_if_lock_held`: both end the
+//! process with [`ProcessExit::exit_now`] (status 70 while a lock may be held, sticky 0 after a
+//! confirmed unlock) and run no destructor.
+#![allow(dead_code)] // some accessors are only used by the example and by a later change
 
 use std::collections::{BTreeMap, VecDeque};
 use std::os::fd::AsRawFd;
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use smithay_client_toolkit::compositor::SurfaceData;
 use smithay_client_toolkit::reexports::client::backend::WaylandError;
+use smithay_client_toolkit::reexports::client::globals::GlobalList;
 use smithay_client_toolkit::reexports::client::protocol::wl_compositor::WlCompositor;
 use smithay_client_toolkit::reexports::client::protocol::wl_output::WlOutput;
 use smithay_client_toolkit::reexports::client::protocol::wl_surface::WlSurface;
 use smithay_client_toolkit::reexports::client::{Connection, Dispatch, QueueHandle};
+use smithay_client_toolkit::reexports::protocols::wp::fractional_scale::v1::client::{
+    wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+    wp_fractional_scale_v1::WpFractionalScaleV1,
+};
+use smithay_client_toolkit::reexports::protocols::wp::viewporter::client::{
+    wp_viewport::WpViewport, wp_viewporter::WpViewporter,
+};
 use wayland_protocols::ext::session_lock::v1::client::{
-    ext_session_lock_manager_v1::{self, ExtSessionLockManagerV1},
+    ext_session_lock_manager_v1::ExtSessionLockManagerV1,
     ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1},
     ext_session_lock_v1::{self, ExtSessionLockV1},
 };
@@ -51,24 +74,76 @@ use wayland_protocols::ext::session_lock::v1::client::{
 #[path = "session_lock_state.rs"]
 mod state;
 
-use state::{
-    Configure, ConfigureRecorder, LockGeneration, LockSink, SendDestroy, SendUnlock, SinkError,
-    SurfaceHandle, WireEvent,
+pub use state::{
+    AckIf, LockState, OutputName, Prepared, SurfaceHandle, UnlockError, exit_status, forced_exit,
+    prepare_lock_frame,
 };
-#[allow(unused_imports)] // the driver of the next change uses these
+use state::{
+    Configure, ConfigureRecorder, LockSink, Recorded, SendDestroy, SendUnlock, SinkError, WireEvent,
+};
+#[allow(unused_imports)] // the thread driver and the tests use these
 pub(crate) use state::{
-    Exit, GuardOutcome, Handled, LockState, OutputName, PhaseMirror, SessionLock, UnlockError,
+    EXIT_ABANDONED, Exit, GuardOutcome, Handled, LockGeneration, PhaseMirror, SessionLock,
     UnlockSent, guard_lock_thread,
 };
+
+/// The protocol types the dispatch macro names (so no other file has to).
+pub(crate) mod wire {
+    pub(crate) use smithay_client_toolkit::reexports::protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1;
+    pub(crate) use smithay_client_toolkit::reexports::protocols::wp::viewporter::client::wp_viewport;
+    pub(crate) use wayland_protocols::ext::session_lock::v1::client::{
+        ext_session_lock_manager_v1, ext_session_lock_surface_v1, ext_session_lock_v1,
+    };
+}
+
+/// The global the layer thread binds, under a name the other files can use.
+pub(crate) type LockManager = ExtSessionLockManagerV1;
 
 /// How often a flush that would block is tried again, and how long each wait for the socket is.
 const FLUSH_TRIES: u32 = 50;
 const FLUSH_WAIT_MS: libc::c_int = 20;
 
-/// A lock surface and the `wl_surface` it gives a role to.
+/// What a lock surface's events are dispatched with: the recorder that only records, and the
+/// output the surface belongs to.
+pub(crate) struct LockSurfaceData {
+    recorder: ConfigureRecorder,
+    name: OutputName,
+}
+
+/// What a lock surface's viewport and fractional-scale objects are dispatched with.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LockScaleData(pub(crate) OutputName);
+
+/// Everything the dispatching state must implement for the sink; the layer thread's `State`
+/// does, through [`delegate_lock_dispatch`] and the compositor delegate.
+pub(crate) trait LockDispatch:
+    Dispatch<ExtSessionLockV1, LockGeneration>
+    + Dispatch<ExtSessionLockSurfaceV1, LockSurfaceData>
+    + Dispatch<WlSurface, SurfaceData>
+    + Dispatch<WpViewport, LockScaleData>
+    + Dispatch<WpFractionalScaleV1, LockScaleData>
+    + 'static
+{
+}
+
+impl<D> LockDispatch for D where
+    D: Dispatch<ExtSessionLockV1, LockGeneration>
+        + Dispatch<ExtSessionLockSurfaceV1, LockSurfaceData>
+        + Dispatch<WlSurface, SurfaceData>
+        + Dispatch<WpViewport, LockScaleData>
+        + Dispatch<WpFractionalScaleV1, LockScaleData>
+        + 'static
+{
+}
+
+/// A lock surface, the `wl_surface` it gives a role to, and the objects on that surface.
 struct WaylandLockSurface {
     lock_surface: ExtSessionLockSurfaceV1,
     wl_surface: WlSurface,
+    /// Required: without it a buffer cannot be made to match the acked size at a fractional
+    /// scale. Destroyed before the lock surface.
+    viewport: WpViewport,
+    fractional: Option<WpFractionalScaleV1>,
 }
 
 /// [`LockSink`] over the real objects. `D` is the dispatching state (the lock thread's).
@@ -77,34 +152,38 @@ pub(crate) struct WaylandLockSink<D: 'static> {
     qh: QueueHandle<D>,
     manager: ExtSessionLockManagerV1,
     compositor: WlCompositor,
+    viewporter: WpViewporter,
+    fractional_manager: Option<WpFractionalScaleManagerV1>,
     lock: Option<ExtSessionLockV1>,
     /// One proxy per registry global name, filled by the registry owner.
     outputs: BTreeMap<OutputName, WlOutput>,
     surfaces: BTreeMap<SurfaceHandle, WaylandLockSurface>,
+    /// Surfaces whose lock surface is gone and whose `wl_surface` waits for the loop thread to
+    /// drop its wgpu surface (see the module doc).
+    retired: BTreeMap<SurfaceHandle, WlSurface>,
     next_handle: u64,
 }
 
-impl<D> WaylandLockSink<D>
-where
-    D: Dispatch<ExtSessionLockV1, LockGeneration>
-        + Dispatch<ExtSessionLockSurfaceV1, ConfigureRecorder>
-        + Dispatch<WlSurface, ()>
-        + 'static,
-{
+impl<D: LockDispatch> WaylandLockSink<D> {
     pub(crate) fn new(
         conn: Connection,
         qh: QueueHandle<D>,
         manager: ExtSessionLockManagerV1,
         compositor: WlCompositor,
+        viewporter: WpViewporter,
+        fractional_manager: Option<WpFractionalScaleManagerV1>,
     ) -> Self {
         Self {
             conn,
             qh,
             manager,
             compositor,
+            viewporter,
+            fractional_manager,
             lock: None,
             outputs: BTreeMap::new(),
             surfaces: BTreeMap::new(),
+            retired: BTreeMap::new(),
             next_handle: 0,
         }
     }
@@ -133,15 +212,49 @@ where
         }
         Err(SinkError::Disconnected)
     }
+
+    /// The surface's `wl_surface` (live, with its role), for the layer thread's bookkeeping.
+    pub(crate) fn wl_surface(&self, handle: SurfaceHandle) -> Option<&WlSurface> {
+        self.surfaces
+            .get(&handle)
+            .map(|surface| &surface.wl_surface)
+    }
+
+    /// Sets the viewport destination (the acked logical size). Double buffered: it applies with
+    /// the next commit, which is the swapchain's present, never a commit of this code.
+    pub(crate) fn set_destination(
+        &self,
+        handle: SurfaceHandle,
+        width: u32,
+        height: u32,
+    ) -> Result<(), SinkError> {
+        let surface = self.surfaces.get(&handle).ok_or(SinkError::NoLockObject)?;
+        surface.viewport.set_destination(
+            width.min(i32::MAX as u32) as i32,
+            height.min(i32::MAX as u32) as i32,
+        );
+        self.flush()
+    }
+
+    /// Destroys the `wl_surface` of a surface that was retired by [`LockSink::destroy_surface`],
+    /// once the loop thread has dropped its wgpu surface. `false`: nothing was retired under
+    /// the handle.
+    pub(crate) fn release_retired(&mut self, handle: SurfaceHandle) -> bool {
+        let Some(wl_surface) = self.retired.remove(&handle) else {
+            return false;
+        };
+        wl_surface.destroy();
+        let _ = self.flush();
+        true
+    }
+
+    /// Whether the handle's `wl_surface` is retired and waits for [`Self::release_retired`].
+    pub(crate) fn is_retired(&self, handle: SurfaceHandle) -> bool {
+        self.retired.contains_key(&handle)
+    }
 }
 
-impl<D> LockSink for WaylandLockSink<D>
-where
-    D: Dispatch<ExtSessionLockV1, LockGeneration>
-        + Dispatch<ExtSessionLockSurfaceV1, ConfigureRecorder>
-        + Dispatch<WlSurface, ()>
-        + 'static,
-{
+impl<D: LockDispatch> LockSink for WaylandLockSink<D> {
     type Output = WlOutput;
 
     fn send_lock(&mut self, generation: LockGeneration) -> Result<(), SinkError> {
@@ -184,9 +297,26 @@ where
         // Checked now, at the moment of sending, not when the global was announced.
         let wl_output = self.outputs.get(&output).ok_or(SinkError::OutputGone)?;
         let lock = self.lock.as_ref().ok_or(SinkError::NoLockObject)?;
-        // Fresh: no role, no buffer, nothing between creating it and giving it the role.
-        let wl_surface = self.compositor.create_surface(&self.qh, ());
-        let lock_surface = lock.get_lock_surface(&wl_surface, wl_output, &self.qh, recorder);
+        // Fresh: no role, no buffer, nothing between creating it and giving it the role (the
+        // viewport and the scale object are made after, and are not requests of the surface).
+        let wl_surface = self
+            .compositor
+            .create_surface(&self.qh, SurfaceData::new(None, 1));
+        let lock_surface = lock.get_lock_surface(
+            &wl_surface,
+            wl_output,
+            &self.qh,
+            LockSurfaceData {
+                recorder,
+                name: output,
+            },
+        );
+        let viewport = self
+            .viewporter
+            .get_viewport(&wl_surface, &self.qh, LockScaleData(output));
+        let fractional = self.fractional_manager.as_ref().map(|manager| {
+            manager.get_fractional_scale(&wl_surface, &self.qh, LockScaleData(output))
+        });
         let handle = SurfaceHandle(self.next_handle);
         self.next_handle += 1;
         self.surfaces.insert(
@@ -194,12 +324,18 @@ where
             WaylandLockSurface {
                 lock_surface,
                 wl_surface,
+                viewport,
+                fractional,
             },
         );
         if let Err(error) = self.flush() {
             // No surface may stay behind that the machine does not know: it would make a later
             // surface for the same output `duplicate_output`. Destroying is legal at any time.
             if let Some(surface) = self.surfaces.remove(&handle) {
+                surface.viewport.destroy();
+                if let Some(fractional) = surface.fractional {
+                    fractional.destroy();
+                }
                 surface.lock_surface.destroy();
                 surface.wl_surface.destroy();
             }
@@ -215,10 +351,15 @@ where
     }
 
     fn destroy_surface(&mut self, surface: SurfaceHandle) {
-        if let Some(surface) = self.surfaces.remove(&surface) {
-            // The role object first, then its surface.
-            surface.lock_surface.destroy();
-            surface.wl_surface.destroy();
+        if let Some(surface_objects) = self.surfaces.remove(&surface) {
+            // The objects on the surface, then the role object. The `wl_surface` itself is
+            // retired, not destroyed: the loop thread's wgpu surface is still made from it.
+            surface_objects.viewport.destroy();
+            if let Some(fractional) = surface_objects.fractional {
+                fractional.destroy();
+            }
+            surface_objects.lock_surface.destroy();
+            self.retired.insert(surface, surface_objects.wl_surface);
             let _ = self.flush();
         }
     }
@@ -226,83 +367,421 @@ where
 
 /// The dispatch state: lock events queue here as sealed [`WireEvent`]s (the lock thread feeds
 /// them to the machine after each dispatch), and each surface's `configure` goes straight to
-/// its [`ConfigureRecorder`] (the user data), which only records: it cannot ack.
+/// its [`ConfigureRecorder`] (in the user data), which only records: it cannot ack.
 #[derive(Default)]
 pub(crate) struct LockProtocolHandler {
-    pub(crate) events: VecDeque<WireEvent>,
+    events: VecDeque<WireEvent>,
+    /// Outputs whose surface got a configure that was recorded as the newest, in order.
+    configured: Vec<OutputName>,
 }
 
-impl Dispatch<ExtSessionLockManagerV1, ()> for LockProtocolHandler {
-    fn event(
-        _: &mut Self,
-        _: &ExtSessionLockManagerV1,
-        _: ext_session_lock_manager_v1::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        // The manager has no events.
-    }
-}
-
-impl Dispatch<ExtSessionLockV1, LockGeneration> for LockProtocolHandler {
-    fn event(
-        state: &mut Self,
-        _: &ExtSessionLockV1,
+impl LockProtocolHandler {
+    /// An event of the lock object that was made with `generation`.
+    pub(crate) fn on_lock_event(
+        &mut self,
+        generation: LockGeneration,
         event: ext_session_lock_v1::Event,
-        generation: &LockGeneration,
-        _: &Connection,
-        _: &QueueHandle<Self>,
     ) {
         match event {
             ext_session_lock_v1::Event::Locked => {
-                state.events.push_back(WireEvent::locked(*generation));
+                self.events.push_back(WireEvent::locked(generation));
             }
             ext_session_lock_v1::Event::Finished => {
-                state.events.push_back(WireEvent::finished(*generation));
+                self.events.push_back(WireEvent::finished(generation));
             }
             _ => {}
         }
     }
-}
 
-impl Dispatch<ExtSessionLockSurfaceV1, ConfigureRecorder> for LockProtocolHandler {
-    fn event(
-        _: &mut Self,
-        _: &ExtSessionLockSurfaceV1,
+    /// An event of a lock surface: a `configure` is recorded, never acked here.
+    pub(crate) fn on_surface_event(
+        &mut self,
+        data: &LockSurfaceData,
         event: ext_session_lock_surface_v1::Event,
-        recorder: &ConfigureRecorder,
-        _: &Connection,
-        _: &QueueHandle<Self>,
     ) {
-        // Recorded only. The single owner of the machine acks the newest one, once.
         if let ext_session_lock_surface_v1::Event::Configure {
             serial,
             width,
             height,
         } = event
         {
-            recorder.record(Configure {
+            let recorded = data.recorder.record(Configure {
                 serial,
                 width,
                 height,
             });
+            if recorded == Recorded::Newest {
+                self.configured.push(data.name);
+            }
+        }
+    }
+
+    /// Drops what is queued (the lock is not being driven).
+    pub(crate) fn clear(&mut self) {
+        self.events.clear();
+        self.configured.clear();
+    }
+}
+
+/// What [`LockDriver::pump`] found after a dispatch.
+#[derive(Debug, Default)]
+pub(crate) struct Pumped {
+    /// The lock's states after each event that changed it, in order.
+    pub(crate) states: Vec<LockState>,
+    /// The outputs that have a newer unacked configure.
+    pub(crate) configured: Vec<OutputName>,
+}
+
+/// Why the compositor was not asked for a lock, or was asked and the lock may not be held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LockRefusal {
+    /// Not a Wayland session, or the connection to the compositor could not be used.
+    NotWayland(String),
+    /// The compositor has no `ext_session_lock_manager_v1` (KWin has none).
+    NoLockManager,
+    /// The compositor has no `wp_viewporter`: a buffer could not be made to match the acked
+    /// size at every scale. Reported, never a fallback.
+    NoViewporter,
+    /// A lock was requested already, and is not over (or ended with `Ended`, `Unlocked`).
+    AlreadyRequested(LockState),
+    /// Ordinary windows, layer surfaces or popups are open or queued: a locker process draws
+    /// lock surfaces only.
+    WindowsOpen,
+    /// The `lock` request could not be sent. The compositor may have it: the state is still
+    /// pending, and the process leaves with status 70.
+    SendFailed,
+}
+
+impl LockRefusal {
+    /// The status a locker leaves with: 64 for a precondition, 70 when a lock may be held.
+    pub fn exit_status(&self) -> i32 {
+        match self {
+            Self::SendFailed => state::EXIT_ABANDONED,
+            _ => state::EXIT_REFUSED,
         }
     }
 }
 
-impl Dispatch<WlSurface, ()> for LockProtocolHandler {
-    fn event(
-        _: &mut Self,
-        _: &WlSurface,
-        _: <WlSurface as smithay_client_toolkit::reexports::client::Proxy>::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        // Enter/leave and scale hints are not used on a lock surface.
+impl std::fmt::Display for LockRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotWayland(why) => write!(f, "no Wayland compositor to lock: {why}"),
+            Self::NoLockManager => f.write_str(
+                "this compositor has no ext_session_lock_v1 (KWin has none; sway, niri, Hyprland and river do)",
+            ),
+            Self::NoViewporter => f.write_str("this compositor has no wp_viewporter, which a lock surface needs"),
+            Self::AlreadyRequested(state) => write!(f, "a session lock was requested already ({state:?})"),
+            Self::WindowsOpen => f.write_str(
+                "ordinary windows, layer surfaces or popups are open: a session lock needs a process that has lock windows only",
+            ),
+            Self::SendFailed => f.write_str("the lock request could not be sent; the session may be locked"),
+        }
     }
 }
+
+impl std::error::Error for LockRefusal {}
+
+/// How [`LockDriver`]'s unlock ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnlockOutcome {
+    /// `unlock_and_destroy` was sent and the compositor answered a `wl_display.sync` after it:
+    /// the session is unlocked. The process then leaves with status 0 (sticky).
+    Confirmed,
+    /// The request could not be sent, or the round trip failed or timed out: the session may
+    /// still be locked. There is no retry (the lock object is gone on this side) and the
+    /// process leaves with status 70.
+    Unconfirmed,
+    /// Nothing was sent: the lock was not in the `Locked` state (the state it was in).
+    NotLocked(LockState),
+}
+
+/// The layer thread's lock: the machine over the real sink.
+pub(crate) struct LockDriver<D: LockDispatch> {
+    machine: SessionLock<WaylandLockSink<D>>,
+}
+
+/// The one lock phase of the process, written by the machine and read by the exit guards.
+pub(crate) fn process_phase() -> PhaseMirror {
+    static PHASE: LazyLock<PhaseMirror> = LazyLock::new(PhaseMirror::new);
+    PHASE.clone()
+}
+
+static UNLOCK_REPORTED_UNCONFIRMED: AtomicBool = AtomicBool::new(false);
+
+/// The app was told the unlock is unconfirmed: from here the process leaves with status 70
+/// whatever the layer thread learns later.
+pub(crate) fn mark_unlock_unconfirmed() {
+    UNLOCK_REPORTED_UNCONFIRMED.store(true, Ordering::SeqCst);
+}
+
+pub(crate) fn unlock_was_unconfirmed() -> bool {
+    UNLOCK_REPORTED_UNCONFIRMED.load(Ordering::SeqCst)
+}
+
+/// Whether a lock surface may be drawn on: the lock is pending (the compositor waits for the
+/// first frames) or held. After an unlock was sent, or the compositor ended or refused the
+/// lock, the lock surfaces are destroyed or dead, and a commit on one has no role object.
+pub(crate) fn lock_drawable() -> bool {
+    matches!(
+        process_phase().get(),
+        LockState::Pending | LockState::Locked
+    )
+}
+
+/// Whether a lock is pending or held: the loop must not end for lack of windows, and the
+/// process must not leave through teardown.
+pub(crate) fn lock_may_be_held() -> bool {
+    process_phase().get().may_hold_lock()
+}
+
+/// The loop thread's exit rule, run first when the loop ends (any reason) and when it unwinds:
+/// a lock that may be held ends the process with status 70, a confirmed unlock with 0, both
+/// through `_exit` with no destructor and no request. Returns when neither applies.
+pub(crate) fn exit_if_lock_held() {
+    if let Some(code) = forced_exit(process_phase().get(), unlock_was_unconfirmed()) {
+        ProcessExit::exit_now(code);
+    }
+}
+
+/// How the process's lock ended, as the status a locker exits with: see [`exit_status`].
+pub fn lock_exit_status() -> Option<i32> {
+    exit_status(process_phase().get(), unlock_was_unconfirmed())
+}
+
+/// The process's current lock state.
+pub fn lock_state() -> LockState {
+    process_phase().get()
+}
+
+/// Binds the global, if the compositor has it.
+pub(crate) fn bind_lock_manager<D>(globals: &GlobalList, qh: &QueueHandle<D>) -> Option<LockManager>
+where
+    D: Dispatch<ExtSessionLockManagerV1, ()> + 'static,
+{
+    globals.bind(qh, 1..=1, ()).ok()
+}
+
+impl<D: LockDispatch> LockDriver<D> {
+    /// Sends `lock`. Refuses, sending nothing, when a lock is not over yet (or ended in a state
+    /// that must not be repeated), and requires the viewporter. The process's phase is
+    /// `Pending` before the request goes out.
+    pub(crate) fn request(
+        conn: Connection,
+        qh: QueueHandle<D>,
+        manager: Option<LockManager>,
+        compositor: WlCompositor,
+        viewporter: Option<WpViewporter>,
+        fractional_manager: Option<WpFractionalScaleManagerV1>,
+    ) -> Result<Self, LockRefusal> {
+        let phase = process_phase();
+        match phase.get() {
+            LockState::NotRequested | LockState::Refused => {}
+            other => return Err(LockRefusal::AlreadyRequested(other)),
+        }
+        let manager = manager.ok_or(LockRefusal::NoLockManager)?;
+        let viewporter = viewporter.ok_or(LockRefusal::NoViewporter)?;
+        let sink = WaylandLockSink::new(
+            conn,
+            qh,
+            manager,
+            compositor,
+            viewporter,
+            fractional_manager,
+        );
+        let machine = SessionLock::request(sink, phase).map_err(|_| LockRefusal::SendFailed)?;
+        Ok(Self { machine })
+    }
+
+    pub(crate) fn state(&self) -> LockState {
+        self.machine.state()
+    }
+
+    /// Feeds the queued lock events to the machine, and reports the states it went through and
+    /// the outputs with a newer configure.
+    pub(crate) fn pump(&mut self, proto: &mut LockProtocolHandler) -> Pumped {
+        let mut pumped = Pumped::default();
+        while let Some(event) = proto.events.pop_front() {
+            let before = self.machine.state();
+            self.machine.on_wire_event(event);
+            let after = self.machine.state();
+            if after != before {
+                pumped.states.push(after);
+            }
+        }
+        pumped.configured = std::mem::take(&mut proto.configured);
+        pumped
+    }
+
+    /// An output appeared: gives it a lock surface. The surface's handle and `wl_surface` when
+    /// it was made; `None` when the machine ignored it (a duplicate, the lock over) or the
+    /// request failed (the output stays blank, which is safe).
+    pub(crate) fn add_output(
+        &mut self,
+        name: OutputName,
+        output: WlOutput,
+    ) -> Option<(SurfaceHandle, WlSurface)> {
+        if self.machine.output_added(name, output) != Handled::Applied {
+            return None;
+        }
+        let handle = self.machine.surface_handle(name)?;
+        let wl_surface = self.machine.sink().wl_surface(handle)?.clone();
+        Some((handle, wl_surface))
+    }
+
+    /// An output went away: its surface is destroyed (legal in any state) and its `wl_surface`
+    /// retired. The handle of the surface that was removed.
+    pub(crate) fn remove_output(&mut self, name: OutputName) -> Option<SurfaceHandle> {
+        let handle = self.machine.surface_handle(name);
+        match self.machine.output_removed(name) {
+            Handled::Applied => handle,
+            Handled::Ignored(_) => None,
+        }
+    }
+
+    /// The logical size of the newest configure that was not acked.
+    pub(crate) fn pending_size(&self, name: OutputName) -> Option<(u32, u32)> {
+        self.machine
+            .pending_configure(name)
+            .map(|configure| (configure.width, configure.height))
+    }
+
+    /// Acks the newest configure if it has the size `expect`, and sets the viewport destination
+    /// to it: the loop thread calls this after reconfiguring its swapchain for `expect`.
+    pub(crate) fn ack_if(&mut self, name: OutputName, expect: (u32, u32)) -> AckIf {
+        let result = self.machine.ack_latest_if(name, expect);
+        if let AckIf::Acked(configure) = result {
+            let destination_set = self.machine.surface_handle(name).is_some_and(|handle| {
+                self.machine
+                    .sink()
+                    .set_destination(handle, configure.width, configure.height)
+                    .is_ok()
+            });
+            if !destination_set {
+                return AckIf::Failed;
+            }
+        }
+        result
+    }
+
+    /// Sends `unlock_and_destroy` if, and only if, the lock is `Locked`. Follow with a
+    /// `wl_display.sync` on this thread's queue and [`Self::confirm_unlock`].
+    pub(crate) fn send_unlock(&mut self) -> Result<UnlockSent, UnlockError> {
+        self.machine.unlock()
+    }
+
+    pub(crate) fn confirm_unlock(&mut self, sent: UnlockSent, sync_ok: bool) {
+        let _ = self.machine.confirm_unlock(sent, sync_ok);
+    }
+
+    /// Destroys the `wl_surface` of a retired lock surface (the loop dropped its wgpu surface).
+    pub(crate) fn release_retired(&mut self, handle: SurfaceHandle) -> bool {
+        self.machine.sink_mut().release_retired(handle)
+    }
+
+    pub(crate) fn is_retired(&self, handle: SurfaceHandle) -> bool {
+        self.machine.sink().is_retired(handle)
+    }
+}
+
+/// Implements the dispatch traits the lock objects need for the dispatching state `$state`,
+/// which holds a [`LockProtocolHandler`] in the field `$proto` and has a method
+/// `lock_preferred_scale(&mut self, OutputName, u32)` (the fractional scale of a lock
+/// surface, in 120ths). Impls cannot be forwarded from the handler itself (the queue handle is
+/// the state's), so this expands them in the state's own file.
+macro_rules! delegate_lock_dispatch {
+    ($state:ty, $proto:ident) => {
+        impl ::smithay_client_toolkit::reexports::client::Dispatch<
+            $crate::session_lock::wire::ext_session_lock_manager_v1::ExtSessionLockManagerV1,
+            (),
+        > for $state
+        {
+            fn event(
+                _: &mut Self,
+                _: &$crate::session_lock::wire::ext_session_lock_manager_v1::ExtSessionLockManagerV1,
+                _: $crate::session_lock::wire::ext_session_lock_manager_v1::Event,
+                _: &(),
+                _: &::smithay_client_toolkit::reexports::client::Connection,
+                _: &::smithay_client_toolkit::reexports::client::QueueHandle<Self>,
+            ) {
+                // The manager has no events.
+            }
+        }
+
+        impl ::smithay_client_toolkit::reexports::client::Dispatch<
+            $crate::session_lock::wire::ext_session_lock_v1::ExtSessionLockV1,
+            $crate::session_lock::LockGeneration,
+        > for $state
+        {
+            fn event(
+                state: &mut Self,
+                _: &$crate::session_lock::wire::ext_session_lock_v1::ExtSessionLockV1,
+                event: $crate::session_lock::wire::ext_session_lock_v1::Event,
+                generation: &$crate::session_lock::LockGeneration,
+                _: &::smithay_client_toolkit::reexports::client::Connection,
+                _: &::smithay_client_toolkit::reexports::client::QueueHandle<Self>,
+            ) {
+                state.$proto.on_lock_event(*generation, event);
+            }
+        }
+
+        impl ::smithay_client_toolkit::reexports::client::Dispatch<
+            $crate::session_lock::wire::ext_session_lock_surface_v1::ExtSessionLockSurfaceV1,
+            $crate::session_lock::LockSurfaceData,
+        > for $state
+        {
+            fn event(
+                state: &mut Self,
+                _: &$crate::session_lock::wire::ext_session_lock_surface_v1::ExtSessionLockSurfaceV1,
+                event: $crate::session_lock::wire::ext_session_lock_surface_v1::Event,
+                data: &$crate::session_lock::LockSurfaceData,
+                _: &::smithay_client_toolkit::reexports::client::Connection,
+                _: &::smithay_client_toolkit::reexports::client::QueueHandle<Self>,
+            ) {
+                // Recorded only: the loop thread acks, through the layer thread's command.
+                state.$proto.on_surface_event(data, event);
+            }
+        }
+
+        impl ::smithay_client_toolkit::reexports::client::Dispatch<
+            $crate::session_lock::wire::wp_viewport::WpViewport,
+            $crate::session_lock::LockScaleData,
+        > for $state
+        {
+            fn event(
+                _: &mut Self,
+                _: &$crate::session_lock::wire::wp_viewport::WpViewport,
+                _: $crate::session_lock::wire::wp_viewport::Event,
+                _: &$crate::session_lock::LockScaleData,
+                _: &::smithay_client_toolkit::reexports::client::Connection,
+                _: &::smithay_client_toolkit::reexports::client::QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl ::smithay_client_toolkit::reexports::client::Dispatch<
+            $crate::session_lock::wire::wp_fractional_scale_v1::WpFractionalScaleV1,
+            $crate::session_lock::LockScaleData,
+        > for $state
+        {
+            fn event(
+                state: &mut Self,
+                _: &$crate::session_lock::wire::wp_fractional_scale_v1::WpFractionalScaleV1,
+                event: $crate::session_lock::wire::wp_fractional_scale_v1::Event,
+                data: &$crate::session_lock::LockScaleData,
+                _: &::smithay_client_toolkit::reexports::client::Connection,
+                _: &::smithay_client_toolkit::reexports::client::QueueHandle<Self>,
+            ) {
+                if let $crate::session_lock::wire::wp_fractional_scale_v1::Event::PreferredScale {
+                    scale,
+                } = event
+                {
+                    state.lock_preferred_scale(data.0, scale);
+                }
+            }
+        }
+    };
+}
+pub(crate) use delegate_lock_dispatch;
 
 /// The real [`Exit`]: ends the process at once with `_exit`, so no destructor, atexit handler or
 /// interpreter teardown runs and no request is sent.

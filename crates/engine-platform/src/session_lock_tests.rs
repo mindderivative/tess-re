@@ -1229,3 +1229,278 @@ fn each_privileged_value_and_request_has_one_place() {
     assert_eq!(count(WIRE_SRC, ".unlock_and_destroy()", "fn "), 1);
     assert_eq!(count(WIRE_SRC, "lock.destroy()", "surface.destroy()"), 1);
 }
+
+// ---- the lock surface's sole committer: reconfigure, ack, set the destination, present --------
+
+fn size_of(configure: Configure) -> (u32, u32) {
+    (configure.width, configure.height)
+}
+
+/// What the loop thread does for one frame of an output's lock surface (see
+/// `prepare_lock_frame`): the sizes the swapchain was reconfigured to, in order, and the outcome.
+fn prepare(
+    h: &mut Harness,
+    name: OutputName,
+    known: (u32, u32),
+    was_ready: bool,
+) -> (Prepared, (u32, u32), Vec<(u32, u32)>) {
+    let mut resized = Vec::new();
+    let lock = &mut h.lock;
+    let (prepared, size) = prepare_lock_frame(
+        known,
+        was_ready,
+        &mut |size| {
+            resized.push(size);
+            true
+        },
+        &mut |expect| lock.ack_latest_if(name, expect),
+    );
+    (prepared, size, resized)
+}
+
+/// The present that follows a prepared frame: a buffer of the swapchain's size.
+fn present(h: &Harness, name: OutputName, size: (u32, u32)) {
+    let handle = h.fake.borrow().handle_of(name).expect("live surface");
+    h.fake.borrow_mut().commit_buffer(handle, size.0, size.1);
+}
+
+fn acked_serials(h: &Harness) -> Vec<u32> {
+    h.requests()
+        .iter()
+        .filter_map(|r| match r {
+            Request::Ack(_, serial) => Some(*serial),
+            _ => None,
+        })
+        .collect()
+}
+
+fn pending(h: &Harness, name: OutputName) -> Configure {
+    h.lock
+        .pending_configure(name)
+        .expect("an unacked configure")
+}
+
+#[test]
+fn ack_if_acks_only_the_expected_size_and_only_once() {
+    let mut h = Harness::new();
+    h.run(&[Ev::Add(A), Ev::Configure(A)]);
+    let first = pending(&h, A);
+    let wrong = (first.width + 1, first.height);
+    assert_eq!(h.lock.ack_latest_if(A, wrong), AckIf::Stale(first));
+    assert!(acked_serials(&h).is_empty(), "a wrong size acks nothing");
+    assert_eq!(h.lock.commit_size(A), None);
+    assert_eq!(h.lock.ack_latest_if(A, size_of(first)), AckIf::Acked(first));
+    assert_eq!(h.lock.ack_latest_if(A, size_of(first)), AckIf::Nothing);
+    assert_eq!(acked_serials(&h), vec![first.serial]);
+    assert_eq!(h.lock.pending_configure(A), None);
+    assert_eq!(h.lock.commit_size(A), Some(size_of(first)));
+    assert_eq!(h.lock.ack_latest_if(B, (1, 1)), AckIf::Failed);
+    h.assert_clean();
+}
+
+#[test]
+fn a_configure_with_a_frame_queued_is_prepared_for_before_it_is_acked() {
+    let mut h = Harness::new();
+    h.run(&[Ev::Add(A), Ev::Configure(A)]);
+    let c1 = pending(&h, A);
+    let (prepared, size, resized) = prepare(&mut h, A, size_of(c1), false);
+    assert_eq!((prepared, size), (Prepared::Ready, size_of(c1)));
+    assert_eq!(resized, vec![size_of(c1)]);
+    present(&h, A, size);
+    // A frame is queued; a configure of another size arrives. The queued frame is not
+    // presented at the old size: the swapchain is reconfigured first, then the ack.
+    h.run(&[Ev::Configure(A)]);
+    let c2 = pending(&h, A);
+    assert_ne!(size_of(c1), size_of(c2));
+    let (prepared, size, resized) = prepare(&mut h, A, size_of(c2), true);
+    assert_eq!((prepared, size), (Prepared::Ready, size_of(c2)));
+    assert_eq!(resized, vec![size_of(c2)]);
+    present(&h, A, size);
+    assert_eq!(acked_serials(&h), vec![c1.serial, c2.serial]);
+    h.assert_clean();
+}
+
+#[test]
+fn two_configures_with_a_frame_queued_ack_only_the_newest_after_reconfiguring_for_it() {
+    let mut h = Harness::new();
+    h.run(&[Ev::Add(A), Ev::Configure(A)]);
+    let c1 = pending(&h, A);
+    let (prepared, size, _) = prepare(&mut h, A, size_of(c1), false);
+    assert_eq!(prepared, Prepared::Ready);
+    present(&h, A, size);
+    // Two configures arrive before the queued frame is drawn; the loop heard of the first.
+    h.run(&[Ev::Configure(A)]);
+    let c2 = pending(&h, A);
+    h.run(&[Ev::Configure(A)]);
+    let c3 = pending(&h, A);
+    assert_ne!(size_of(c2), size_of(c3));
+    // A commit at the acked size stays valid while the newer configures wait.
+    present(&h, A, size);
+    let (prepared, size, resized) = prepare(&mut h, A, size_of(c2), true);
+    assert_eq!((prepared, size), (Prepared::Ready, size_of(c3)));
+    assert_eq!(
+        resized,
+        vec![size_of(c2), size_of(c3)],
+        "reconfigured for the newer size before the ack"
+    );
+    present(&h, A, size);
+    assert_eq!(
+        acked_serials(&h),
+        vec![c1.serial, c3.serial],
+        "the middle configure was never acked, the newest once"
+    );
+    h.assert_clean();
+}
+
+#[test]
+fn a_commit_at_the_old_size_after_a_newer_ack_is_what_the_fake_compositor_rejects() {
+    // The order the sole committer must never produce: ack the newest, commit the old size.
+    let mut h = Harness::new();
+    h.run(&[Ev::Add(A), Ev::Configure(A)]);
+    let c1 = pending(&h, A);
+    assert_eq!(h.lock.ack_latest_if(A, size_of(c1)), AckIf::Acked(c1));
+    h.run(&[Ev::Configure(A)]);
+    let c2 = pending(&h, A);
+    assert_eq!(h.lock.ack_latest_if(A, size_of(c2)), AckIf::Acked(c2));
+    present(&h, A, size_of(c1));
+    assert_eq!(h.errors(), vec![ProtocolError::DimensionsMismatch]);
+}
+
+#[test]
+fn a_frame_is_not_ready_when_the_resize_or_the_ack_fails() {
+    let mut h = Harness::new();
+    h.run(&[Ev::Add(A), Ev::Configure(A)]);
+    let c1 = pending(&h, A);
+    let mut acks = 0;
+    let (prepared, _) = prepare_lock_frame(size_of(c1), false, &mut |_| false, &mut |_| {
+        acks += 1;
+        AckIf::Failed
+    });
+    assert_eq!(
+        (prepared, acks),
+        (Prepared::NotReady, 0),
+        "no ack without a swapchain"
+    );
+    h.fake.borrow_mut().fail_ack = true;
+    let (prepared, _, _) = prepare(&mut h, A, size_of(c1), false);
+    assert_eq!(prepared, Prepared::NotReady);
+    assert_eq!(
+        h.lock.commit_size(A),
+        None,
+        "nothing may be committed after a failed ack"
+    );
+    h.assert_clean();
+}
+
+#[test]
+fn nothing_to_ack_is_ready_only_after_an_ack_happened() {
+    let size = (10, 10);
+    let mut ok = |_: (u32, u32)| true;
+    let (first, _) = prepare_lock_frame(size, false, &mut ok, &mut |_| AckIf::Nothing);
+    assert_eq!(
+        first,
+        Prepared::NotReady,
+        "a rescale before the first ack presents nothing"
+    );
+    let (rescale, _) = prepare_lock_frame(size, true, &mut ok, &mut |_| AckIf::Nothing);
+    assert_eq!(rescale, Prepared::Ready);
+}
+
+#[test]
+fn preparing_gives_up_after_a_bounded_number_of_newer_configures() {
+    let mut resizes = 0;
+    let mut serial = 0;
+    let (prepared, _) = prepare_lock_frame(
+        (10, 10),
+        true,
+        &mut |_| {
+            resizes += 1;
+            true
+        },
+        &mut |_| {
+            serial += 1;
+            AckIf::Stale(Configure {
+                serial,
+                width: 10 + serial,
+                height: 10,
+            })
+        },
+    );
+    assert_eq!(prepared, Prepared::NotReady);
+    assert_eq!(resizes, 8);
+}
+
+#[test]
+fn the_exit_status_follows_the_lock_state() {
+    let all = [
+        (LockState::NotRequested, None, None),
+        (LockState::Pending, Some(70), Some(70)),
+        (LockState::Locked, Some(70), Some(70)),
+        (LockState::UnlockSent, Some(70), Some(70)),
+        (LockState::UnlockUnconfirmed, Some(70), Some(70)),
+        (LockState::Unlocked, Some(0), Some(0)),
+        (LockState::Ended, None, Some(65)),
+        (LockState::Refused, None, Some(64)),
+    ];
+    for (state, forced, status) in all {
+        assert_eq!(forced_exit(state, false), forced, "{state:?}");
+        assert_eq!(exit_status(state, false), status, "{state:?}");
+    }
+    // The app was told the unlock is unconfirmed (the wait timed out): sticky 70, even if the
+    // lock thread confirmed it a moment later.
+    assert_eq!(forced_exit(LockState::Unlocked, true), Some(70));
+    assert_eq!(forced_exit(LockState::NotRequested, true), Some(70));
+    assert_eq!(super::super::LockRefusal::NoViewporter.exit_status(), 64);
+    assert_eq!(super::super::LockRefusal::WindowsOpen.exit_status(), 64);
+    assert_eq!(super::super::LockRefusal::SendFailed.exit_status(), 70);
+}
+
+#[test]
+fn the_unlock_outcome_decides_the_exit_status() {
+    for (confirmed, status) in [(true, Some(0)), (false, Some(70))] {
+        let mut h = Harness::new();
+        h.run(&[Ev::Add(A), Ev::Configure(A), Ev::Ack(A), Ev::Locked]);
+        assert_eq!(
+            forced_exit(h.mirror.get(), false),
+            Some(70),
+            "locked: leaving is 70"
+        );
+        let sent = h.lock.unlock().unwrap();
+        assert_eq!(
+            forced_exit(h.mirror.get(), false),
+            Some(70),
+            "sent, not confirmed: 70"
+        );
+        h.lock.confirm_unlock(sent, confirmed);
+        assert_eq!(forced_exit(h.mirror.get(), false), status);
+        h.assert_clean();
+    }
+}
+
+#[test]
+fn the_layer_thread_commits_no_lock_surface_bare() {
+    const LAYER_SRC: &str = include_str!("layer.rs");
+    let commits = LAYER_SRC
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .filter(|line| line.contains(".commit();") && !line.contains("text_input"))
+        .count();
+    // apply, create_popup, apply_drag, and the three commands of the loop thread's requests;
+    // `tools/check_session_lock_unlock.py` pins which function each is in.
+    assert_eq!(
+        commits, 6,
+        "a new commit in layer.rs needs a look: is it reachable for a lock surface?"
+    );
+    assert!(
+        LAYER_SRC.contains("&& surf.may_commit_bare()"),
+        "the input region command commits a surface of any role and must be guarded"
+    );
+    for source in [WIRE_SRC, STATE_SRC] {
+        assert!(
+            !code_lines(source)
+                .iter()
+                .any(|line| line.contains(".commit(")),
+            "the session lock code commits nothing"
+        );
+    }
+}

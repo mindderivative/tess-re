@@ -77,6 +77,10 @@ objc2-foundation = { version = "0.2.2", features = ["NSGeometry", "NSString", "N
 
 [dev-dependencies]
 taffy = "0.14.0"
+# `examples/session_lock_probe.rs` draws a lock surface through the real wgpu present path (the
+# same crates `engine-py` and `engine-render` use; nothing new is built).
+wgpu = { workspace = true }
+pollster = "1.0.1"
 
 # Lives in tests/, not examples/, matching TRE v1's own precedent
 # (archive/crates/tre-rhi-vulkan) exactly, same as engine-render's own

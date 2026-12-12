@@ -3124,6 +3124,8 @@ impl App {
                         run_without_drawing(&runtimes_for_wake, py);
                     });
                 })),
+                // No session lock from Python yet: the lock windows come with the Python API.
+                ..LoopOptions::default()
             },
         );
 

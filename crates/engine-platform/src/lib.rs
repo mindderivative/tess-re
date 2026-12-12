@@ -118,6 +118,13 @@ pub use clipboard_host::{ClipboardError, ClipboardHost};
 pub use idle_host::IdleHost;
 #[cfg(target_os = "linux")]
 pub use layer_loop::window_id as layer_window_id;
+#[cfg(target_os = "linux")]
+pub use layer_loop::{LockHandle, LockHooks, LockNotice};
+#[cfg(target_os = "linux")]
+pub use session_lock::{
+    AckIf, LockRefusal, LockState, Prepared, UnlockOutcome, lock_exit_status, lock_state,
+    prepare_lock_frame,
+};
 pub mod titlebar;
 
 /// 0.5.8 (#198): what a host hands the loop to run layer surfaces; only Linux has them.
@@ -125,12 +132,37 @@ pub mod titlebar;
 pub use layer::LayerHooks;
 #[cfg(not(target_os = "linux"))]
 pub struct LayerHooks;
+/// What a host hands the loop to draw session-lock surfaces; only Linux has them.
+#[cfg(not(target_os = "linux"))]
+pub struct LockHooks;
 #[cfg(target_os = "linux")]
 use layer_loop::PerLayer;
 #[cfg(not(target_os = "linux"))]
 #[allow(dead_code)]
 struct PerLayer;
 
+/// Whether a session lock is pending or held (never, off Linux): then the loop does not end for
+/// lack of windows, and no other window opens.
+#[cfg(target_os = "linux")]
+fn lock_held() -> bool {
+    session_lock::lock_may_be_held()
+}
+#[cfg(not(target_os = "linux"))]
+fn lock_held() -> bool {
+    false
+}
+
+/// Held by the event loop's runner: when the loop ends for any reason, including a panic that
+/// unwinds through it, a session lock that may be held ends the process with status 70 (and a
+/// confirmed unlock with 0) through `_exit`, before any teardown runs. It sends no request.
+struct LoopExit;
+
+impl Drop for LoopExit {
+    fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        session_lock::exit_if_lock_held();
+    }
+}
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -546,6 +578,9 @@ enum PlatformEvent {
     /// 0.5.8 (#198): something the layer thread has to say.
     #[cfg(target_os = "linux")]
     Layer(layer::LayerEvent),
+    /// Asks the compositor for the session lock (`EventLoopWaker::lock_session`).
+    #[cfg(target_os = "linux")]
+    LockSession,
     /// 0.5.8 (#200): a screen reader connected to, or acted on, a layer surface.
     #[cfg(target_os = "linux")]
     LayerAccess(WindowId, layer_access::LayerAccessEvent),
@@ -645,6 +680,14 @@ impl EventLoopWaker {
     #[cfg(target_os = "linux")]
     pub fn watch_outputs(&self) {
         let _ = self.proxy.send_event(PlatformEvent::WatchOutputs);
+    }
+
+    /// Asks the compositor for the session lock, on the loop's next turn. The answer reaches
+    /// the host's `LockHooks::on_notice` (a `LockHandle` to unlock with, or why not). Only a
+    /// process with no other window may lock: see `LockRefusal::WindowsOpen`.
+    #[cfg(target_os = "linux")]
+    pub fn lock_session(&self) {
+        let _ = self.proxy.send_event(PlatformEvent::LockSession);
     }
 
     /// 0.5.0 M2 (issue #28): asks the loop to close window `id` as if the
@@ -786,6 +829,8 @@ pub struct LoopOptions {
     /// frame will run what a host queued (`LoopHandle.call_soon`, timers), so it runs here.
     /// It draws nothing.
     pub on_wake: Option<Box<dyn FnMut()>>,
+    /// Draws session-lock surfaces (see [`LockHooks`]); `None`: this host cannot lock.
+    pub lock: Option<LockHooks>,
 }
 
 /// 0.5.1 (#92): what a host that holds a lock the loop's *waiting* shouldn't
@@ -822,6 +867,7 @@ where
     S: FnOnce(&WindowOpener, &EventLoopWaker),
 {
     let event_loop = EventLoop::<PlatformEvent>::with_user_event().build()?;
+    let _loop_exit = LoopExit;
     event_loop.set_control_flow(ControlFlow::Poll);
     let proxy = event_loop.create_proxy();
 
@@ -864,6 +910,7 @@ where
         wake_pending: false,
         frame_ran: false,
         layer_hooks: layers,
+        lock_hooks: options.lock,
         layers: HashMap::new(),
         #[cfg(target_os = "linux")]
         layer_host: None,
@@ -1047,6 +1094,9 @@ struct MultiWindowApp<C, F, A, N, X, L> {
     /// open now, keyed by the id minted for each (see `layer_loop`).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     layer_hooks: Option<LayerHooks>,
+    /// The host's callbacks for session-lock surfaces (see `layer_loop`).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    lock_hooks: Option<LockHooks>,
     layers: HashMap<WindowId, PerLayer>,
     #[cfg(target_os = "linux")]
     layer_host: Option<layer::LayerHost>,
@@ -1123,7 +1173,7 @@ impl<C, F, A, N, X, L> MultiWindowApp<C, F, A, N, X, L> {
     /// Starts the loop's exit when nothing is left open, unless the host asked for a loop that
     /// waits for something to open again (0.5.9, #238).
     pub(crate) fn exit_if_empty(&self, event_loop: &ActiveEventLoop) {
-        if self.windows.is_empty() && self.layers.is_empty() && !self.keep_alive {
+        if self.windows.is_empty() && self.layers.is_empty() && !self.keep_alive && !lock_held() {
             event_loop.exit();
         }
     }
@@ -1180,6 +1230,10 @@ where
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        // First, before any teardown: a lock that may be held ends the process here (status
+        // 70, or 0 after a confirmed unlock) without destroying or unlocking anything.
+        #[cfg(target_os = "linux")]
+        session_lock::exit_if_lock_held();
         self.attach();
         // The drop-target thread goes before `winit`'s connection does.
         self.stop_dnd();
@@ -1228,6 +1282,14 @@ where
         self.flush_moves();
         match event {
             PlatformEvent::OpenWindow(request, optional) => {
+                if lock_held() {
+                    // A session lock is pending or held: this process has lock windows only.
+                    let _ = std::io::Write::write_all(
+                        &mut std::io::stderr(),
+                        b"tess_re: a window was not opened: a session lock is pending or held\n",
+                    );
+                    return;
+                }
                 // accesskit_winit's own hard requirement: the adapter
                 // must be created before the window is ever shown,
                 // which means creating the window invisible first.
@@ -1496,6 +1558,8 @@ where
             #[cfg(target_os = "linux")]
             PlatformEvent::Dnd(event) => self.dnd_event(event),
             #[cfg(target_os = "linux")]
+            PlatformEvent::LockSession => self.lock_session(event_loop),
+            #[cfg(target_os = "linux")]
             PlatformEvent::WatchOutputs => {
                 if let Some(hooks) = &mut self.layer_hooks {
                     hooks.watch_outputs = true;
@@ -1544,7 +1608,7 @@ where
                 if on_lifecycle(window_id, WindowLifecycle::CloseRequested) {
                     on_lifecycle(window_id, WindowLifecycle::Closed);
                     windows.remove(&window_id);
-                    if windows.is_empty() && layers.is_empty() && !*keep_alive {
+                    if windows.is_empty() && layers.is_empty() && !*keep_alive && !lock_held() {
                         event_loop.exit();
                     }
                 }
@@ -1577,7 +1641,7 @@ where
                 {
                     on_lifecycle(window_id, WindowLifecycle::Closed);
                     windows.remove(&window_id);
-                    if windows.is_empty() && layers.is_empty() && !*keep_alive {
+                    if windows.is_empty() && layers.is_empty() && !*keep_alive && !lock_held() {
                         event_loop.exit();
                     }
                     return;

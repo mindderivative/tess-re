@@ -17,7 +17,12 @@ use winit::window::{Window, WindowId};
 
 use crate::layer::{
     CloseReason, LayerController, LayerEvent, LayerHost, LayerNotice, LayerRequest,
-    LayerSurfaceInfo, RawPtr,
+    LayerSurfaceInfo, LockEvent, RawPtr,
+};
+use crate::outputs::OutputInfo;
+use crate::session_lock::{
+    LockRefusal, LockState, Prepared, UnlockOutcome, lock_drawable, lock_may_be_held,
+    mark_unlock_unconfirmed, prepare_lock_frame,
 };
 use crate::{MultiWindowApp, PerWindow, PlatformEvent, WindowLifecycle};
 
@@ -47,6 +52,74 @@ pub(crate) struct PerLayer {
     max_frames: Option<u32>,
     /// The accessibility adapter for this surface (see `layer_access`).
     access: accesskit_unix::Adapter,
+    /// Set for a session-lock surface: the loop is its sole committer (see [`LockSide`]).
+    lock: Option<LockSide>,
+}
+
+/// What the loop thread keeps for a session-lock surface to commit on it in the one safe
+/// order: reconfigure the swapchain, ack, then present (see `prepare_lock_frame`).
+pub(crate) struct LockSide {
+    /// The logical size of the newest configure the loop heard of.
+    logical: (u32, u32),
+    /// A configure or a rescale arrived that no preparation has handled yet.
+    dirty: bool,
+    /// An ack was sent: a frame may be presented once nothing is dirty.
+    ready: bool,
+}
+
+/// What the host gives the loop to draw session-lock surfaces (see `layer_loop`). Everything
+/// runs on the loop thread.
+pub struct LockHooks {
+    /// An output has no lock surface: the token of the window to draw on it, or `None` to
+    /// leave the output blank (which is safe: the compositor shows a solid color there).
+    pub on_output: Box<dyn FnMut(&OutputInfo) -> Option<u64>>,
+    /// The lock was requested, refused, or changed state.
+    pub on_notice: Box<dyn FnMut(LockNotice)>,
+    /// Reconfigure the GPU surface of the lock window to this physical size, now. It must
+    /// leave no present in flight (wait for the device to be idle) before it returns `true`:
+    /// the loop acks the configure right after, and a present committed between the ack and
+    /// the viewport destination would be a protocol error. `false`: no frame is presented.
+    pub on_resize: Box<dyn FnMut(WindowId, u32, u32) -> bool>,
+}
+
+/// What the loop tells the host about the session lock.
+#[derive(Debug)]
+pub enum LockNotice {
+    /// The `lock` request was sent: the handle unlocks. The state follows as `State`.
+    Requested(LockHandle),
+    /// The lock was not requested (nothing was sent), except [`LockRefusal::SendFailed`].
+    Refused(LockRefusal),
+    /// The lock is in this state now.
+    State(LockState),
+}
+
+/// A handle to the process's session lock, valid from any thread.
+#[derive(Clone)]
+pub struct LockHandle {
+    controller: LayerController,
+}
+
+impl std::fmt::Debug for LockHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LockHandle")
+    }
+}
+
+impl LockHandle {
+    /// Unlocks the session: `unlock_and_destroy`, then a round trip to the compositor, which
+    /// blocks for at most a few seconds and never takes the loop. [`UnlockOutcome::Confirmed`]
+    /// is the only success; the process then leaves with status 0 whatever else happens. Call
+    /// it only after authenticating the user, and from the loop thread (a host callback): the
+    /// loop thread is the only committer of a lock surface, so no frame is being drawn while it
+    /// runs. Once `unlock_and_destroy` is sent the loop draws no more lock frames.
+    pub fn unlock(&self) -> UnlockOutcome {
+        let outcome = self.controller.lock_unlock();
+        if outcome == UnlockOutcome::Unconfirmed {
+            // From here the process leaves with status 70, whatever the layer thread learns.
+            mark_unlock_unconfirmed();
+        }
+        outcome
+    }
 }
 
 /// A logical size at `scale`, in physical pixels.
@@ -128,6 +201,16 @@ where
         let n = self.next_layer;
         self.next_layer += 1;
         let id = window_id(n);
+        if lock_may_be_held() {
+            self.notice(
+                id,
+                request.token,
+                LayerNotice::Failed(
+                    "a session lock is pending or held: no other window can be opened".into(),
+                ),
+            );
+            return;
+        }
         if let Err(message) = self.ensure_layer_host(event_loop) {
             self.notice(id, request.token, LayerNotice::Failed(message));
             return;
@@ -158,6 +241,7 @@ where
                 frame: 0,
                 max_frames: request.max_frames,
                 access: crate::layer_access::adapter(self.proxy.clone(), id),
+                lock: None,
             },
         );
     }
@@ -221,6 +305,10 @@ where
                     return;
                 };
                 layer.scale = scale;
+                if let Some(lock) = &mut layer.lock {
+                    lock.logical = (width, height);
+                    lock.dirty = true;
+                }
                 if layer.opened {
                     layer.needs_frame = true;
                     (self.on_input)(
@@ -276,6 +364,7 @@ where
                     self.exit_if_empty(event_loop);
                 }
             }
+            LayerEvent::Lock(event) => self.lock_event(event),
             LayerEvent::Closed { id, reason } => {
                 let wid = window_id(id);
                 self.dismiss_popups_of(id);
@@ -379,6 +468,9 @@ where
                 }
                 None => continue,
             };
+            if !self.lock_ready_to_draw(wid) {
+                continue;
+            }
             // `false`: this loop asked for the frame (input, an animation, a wake), not
             // the compositor; a frame with nothing changed is then skipped, as a window's.
             self.frame_ran = true;
@@ -417,7 +509,8 @@ where
     /// The app closes a layer surface (`close()`): `close_requested` first, which may
     /// keep it open.
     pub(crate) fn close_layer(&mut self, event_loop: &ActiveEventLoop, wid: WindowId) {
-        if !self.layers.contains_key(&wid) {
+        // A lock window is not closed by the app: it ends with the unlock, or with the process.
+        if self.layers.get(&wid).is_none_or(|l| l.lock.is_some()) {
             return;
         }
         if (self.on_lifecycle)(wid, WindowLifecycle::CloseRequested)
@@ -447,7 +540,14 @@ where
     /// 0.5.9 (#238): closes every layer surface for good (a stop): the host hears `closed` for
     /// each that was open, the surface is destroyed, and no `close_requested` is asked.
     pub(crate) fn stop_layers(&mut self) {
-        let ids: Vec<WindowId> = self.layers.keys().copied().collect();
+        // A lock surface is never closed by a stop: the loop ends, and the process leaves with
+        // the lock's own status.
+        let ids: Vec<WindowId> = self
+            .layers
+            .iter()
+            .filter(|(_, layer)| layer.lock.is_none())
+            .map(|(wid, _)| *wid)
+            .collect();
         for wid in ids {
             if let Some(layer) = self.layers.remove(&wid) {
                 if layer.opened {
@@ -479,5 +579,122 @@ where
                 layer.needs_frame = true;
             }
         }
+    }
+
+    /// `PlatformEvent::LockSession`: asks the compositor for the session lock. Only a process
+    /// that has no other window may: another window's accessibility tree would stay on the
+    /// bus under the lock, and any module could reach the unlock. What happens is reported to
+    /// the host's `LockHooks::on_notice`.
+    pub(crate) fn lock_session(&mut self, event_loop: &ActiveEventLoop) {
+        if self.lock_hooks.is_none() {
+            let _ = std::io::Write::write_all(
+                &mut std::io::stderr(),
+                b"tess_re: a session lock was asked for but the host gave the loop no lock hooks\n",
+            );
+            return;
+        }
+        if !self.windows.is_empty() || self.layers.values().any(|l| l.lock.is_none()) {
+            return self.lock_notice(LockNotice::Refused(LockRefusal::WindowsOpen));
+        }
+        if let Err(message) = self.ensure_layer_host(event_loop) {
+            return self.lock_notice(LockNotice::Refused(LockRefusal::NotWayland(message)));
+        }
+        let Some(controller) = self.layer_host.as_ref().map(LayerHost::controller) else {
+            return;
+        };
+        match controller.lock_request() {
+            Ok(()) => self.lock_notice(LockNotice::Requested(LockHandle { controller })),
+            Err(refusal) => self.lock_notice(LockNotice::Refused(refusal)),
+        }
+    }
+
+    fn lock_notice(&mut self, notice: LockNotice) {
+        if let Some(hooks) = &mut self.lock_hooks {
+            (hooks.on_notice)(notice);
+        }
+    }
+
+    /// One thing the layer thread reports about the lock.
+    fn lock_event(&mut self, event: LockEvent) {
+        match event {
+            LockEvent::State(state) => self.lock_notice(LockNotice::State(state)),
+            LockEvent::Output { name, info } => {
+                let Some(hooks) = &mut self.lock_hooks else {
+                    return;
+                };
+                // No window for the output: it stays blank.
+                let Some(token) = (hooks.on_output)(&info) else {
+                    return;
+                };
+                let Some(controller) = self.layer_host.as_ref().map(LayerHost::controller) else {
+                    return;
+                };
+                let n = self.next_layer;
+                self.next_layer += 1;
+                let id = window_id(n);
+                controller.lock_surface(n, name);
+                self.layers.insert(
+                    id,
+                    PerLayer {
+                        token,
+                        id: n,
+                        parent: None,
+                        controller,
+                        surface: None,
+                        scale: 1.0,
+                        opened: false,
+                        needs_frame: false,
+                        animating: false,
+                        frame: 0,
+                        max_frames: None,
+                        access: crate::layer_access::adapter(self.proxy.clone(), id),
+                        lock: Some(LockSide {
+                            logical: (0, 0),
+                            dirty: false,
+                            ready: false,
+                        }),
+                    },
+                );
+            }
+        }
+    }
+
+    /// Whether a frame of the surface may be presented now. For a lock surface this runs the
+    /// sole committer's sequence when a configure or a rescale is waiting: reconfigure the
+    /// swapchain (the host's `on_resize`, no present in flight), ack the configure with that
+    /// size (which sets the viewport destination), and only then draw. A newer configure that
+    /// arrived meanwhile is followed first, so no buffer is committed at a size other than
+    /// the acked one. A frame that cannot be prepared is not drawn.
+    fn lock_ready_to_draw(&mut self, wid: WindowId) -> bool {
+        let Some(layer) = self.layers.get(&wid) else {
+            return false;
+        };
+        let Some(lock) = &layer.lock else {
+            return true;
+        };
+        if !lock_drawable() {
+            return false;
+        }
+        if lock.ready && !lock.dirty {
+            return true;
+        }
+        let (id, scale, logical, was_ready) = (layer.id, layer.scale, lock.logical, lock.ready);
+        let controller = layer.controller.clone();
+        let Some(hooks) = self.lock_hooks.as_mut() else {
+            return false;
+        };
+        let mut resize = |size: (u32, u32)| {
+            (hooks.on_resize)(wid, physical(size.0, scale), physical(size.1, scale))
+        };
+        let mut ack = |expect: (u32, u32)| controller.lock_ack(id, expect);
+        let (prepared, size) = prepare_lock_frame(logical, was_ready, &mut resize, &mut ack);
+        if let Some(lock) = self.layers.get_mut(&wid).and_then(|l| l.lock.as_mut()) {
+            lock.logical = size;
+            if prepared == Prepared::Ready {
+                lock.ready = true;
+                lock.dirty = false;
+            }
+        }
+        prepared == Prepared::Ready
     }
 }
