@@ -67,12 +67,15 @@ pub(crate) struct LockSide {
     ready: bool,
 }
 
+/// The host's answer to a new output: the token of the window that draws on it, or `None`.
+pub type OnOutput = Box<dyn FnMut(&OutputInfo) -> Option<u64>>;
+
 /// What the host gives the loop to draw session-lock surfaces (see `layer_loop`). Everything
 /// runs on the loop thread.
 pub struct LockHooks {
     /// An output has no lock surface: the token of the window to draw on it, or `None` to
     /// leave the output blank (which is safe: the compositor shows a solid color there).
-    pub on_output: Box<dyn FnMut(&OutputInfo) -> Option<u64>>,
+    pub on_output: OnOutput,
     /// The lock was requested, refused, or changed state.
     pub on_notice: Box<dyn FnMut(LockNotice)>,
     /// Reconfigure the GPU surface of the lock window to this physical size, now. It must

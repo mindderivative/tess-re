@@ -4048,6 +4048,7 @@ The `winit` event loop, window creation, platform input translation and the acce
 | Method | Description |
 | --- | --- |
 | `fn close_window(&self, id: WindowId)` | Asks the loop to close a window as if the user had, letting the app veto it. |
+| `fn lock_session(&self)` | Asks the compositor for the session lock, on the loop's next turn. |
 | `fn open_layer(&self, request: LayerRequest)` | Asks the loop to open a layer surface while it runs, or before (`WindowOpener`); the result reaches the `LayerHooks`. |
 | `fn open_window(&self, request: WindowRequest)` | Asks the loop to open another window while it runs. |
 | `fn report_size(&self, id: WindowId)` | Asks the loop to report a window's current size as a resize event on its next turn. |
@@ -4182,6 +4183,27 @@ The `winit` event loop, window creation, platform input translation and the acce
 | `height` | `u32` |  |
 | `scale` | `f64` |  |
 | `controller` | `LayerController` | For `update`, `set_cursor` and `destroy`. |
+| `lock` | `bool` | A session-lock surface. |
+
+### LockHandle { #lockhandle }
+
+*struct.* A handle to the process's session lock, valid from any thread.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html)
+
+| Method | Description |
+| --- | --- |
+| `fn unlock(&self) -> UnlockOutcome` | Unlocks the session: `unlock_and_destroy`, then a round trip to the compositor (up to 5 s on the layer thread; the caller waits 7 s), which never… |
+
+### LockHooks { #lockhooks }
+
+*struct.* What the host gives the loop to draw session-lock surfaces (see `layer_loop`).
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `on_output` | `Box<dyn FnMut(&OutputInfo) -> Option<u64>>` | An output has no lock surface: the token of the window to draw on it, or `None` to leave the output blank (which is safe: the compositor shows a… |
+| `on_notice` | `Box<dyn FnMut(LockNotice)>` | The lock was requested, refused, or changed state. |
+| `on_resize` | `Box<dyn FnMut(WindowId, u32, u32) -> bool>` | Reconfigure the GPU surface of the lock window to this physical size, now. |
 
 ### LoopOptions { #loopoptions }
 
@@ -4193,6 +4215,7 @@ The `winit` event loop, window creation, platform input translation and the acce
 | --- | --- | --- |
 | `keep_alive` | `bool` | Keep running when no window and no layer surface is open: a desktop shell that waits for an output to come back. |
 | `on_wake` | `Option<Box<dyn FnMut()>>` | Runs on a `EventLoopWaker::wake` that no window answers with a frame (not once the loop is exiting). |
+| `lock` | `Option<LockHooks>` | Draws session-lock surfaces (see `LockHooks`); `None`: this host cannot lock. |
 
 ### OutputInfo { #outputinfo }
 
@@ -4301,6 +4324,19 @@ The `winit` event loop, window creation, platform input translation and the acce
 | `config` | `WindowConfig` | The configuration for the window to open. |
 | `token` | `u64` | A caller-chosen number passed back when the window is created. |
 
+### AckIf { #ackif }
+
+*enum.* What `SessionLock::ack_latest_if` did.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `Acked` | `(Configure)` | The newest configure had the expected size and was acked, once: this one. |
+| `Stale` | `(Configure)` | A configure of another size than expected is the newest: nothing was acked. |
+| `Nothing` |  | Nothing is waiting to be acked (no configure yet, or it was acked already). |
+| `Failed` |  | No such surface, the lock is over, or the ack could not be sent: nothing may be committed on it. |
+
 ### Availability { #availability }
 
 *enum.* Whether layer surfaces can be made here.
@@ -4386,6 +4422,7 @@ The `winit` event loop, window creation, platform input translation and the acce
 | `PopupPlaced` | `{ id: u64, x: i32, y: i32 }` | Where the compositor placed a popup, in its parent's surface coordinates (logical px). |
 | `Warning` | `{ id: u64, key: &'static str, message: String }` | A setting this compositor cannot take (an older layer shell): the surface opens anyway. |
 | `ActivationToken` | `{ id: u64, request: u64, token: Option<String> }` | T-051: the answer to `LayerController::request_activation_token`: the token, or `None` when the compositor has no `xdg_activation_v1`. |
+| `Lock` | `(LockEvent)` | A session lock event (see `LockEvent`). |
 
 ### LayerKind { #layerkind }
 
@@ -4420,6 +4457,69 @@ The `winit` event loop, window creation, platform input translation and the acce
 | `PopupPlaced` | `(i32, i32)` | Where the compositor placed a popup (parent coordinates, logical px). |
 | `Warning` | `(&'static str, String)` | A setting the compositor cannot take: `(key, message)`. |
 | `ActivationToken` | `(u64, Option<String>)` | T-051: the answer to an activation-token request: `(request, token)`, `None` when the compositor has no `xdg_activation_v1`. |
+
+### LockEvent { #lockevent }
+
+*enum.* What the layer thread tells the loop about the session lock.
+
+**Implements:** [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `State` | `(LockState)` | The lock's state changed (once for each state it went through, in order). |
+| `Output` | `{ name: u32, info: OutputInfo }` | An output could have a lock surface. |
+
+### LockNotice { #locknotice }
+
+*enum.* What the loop tells the host about the session lock.
+
+**Implements:** [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `Requested` | `(LockHandle)` | The `lock` request was sent: the handle unlocks. |
+| `Refused` | `(LockRefusal)` | The lock was not requested (nothing was sent), except `LockRefusal::SendFailed`. |
+| `State` | `(LockState)` | The lock is in this state now. |
+
+### LockRefusal { #lockrefusal }
+
+*enum.* Why the compositor was not asked for a lock, or was asked and the lock may not be held.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html), [`Display`](https://doc.rust-lang.org/std/fmt/trait.Display.html), [`Error`](https://doc.rust-lang.org/std/error/trait.Error.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `NotWayland` | `(String)` | Not a Wayland session, or the connection to the compositor could not be used. |
+| `NoLockManager` |  | The compositor has no `ext_session_lock_manager_v1` (KWin has none). |
+| `NoViewporter` |  | The compositor has no `wp_viewporter`: a buffer could not be made to match the acked size at every scale. |
+| `AlreadyRequested` | `(LockState)` | A lock was requested already, and is not over (or ended with `Ended`, `Unlocked`). |
+| `WindowsOpen` |  | Ordinary windows, layer surfaces or popups are open or queued: a locker process draws lock surfaces only. |
+| `SendFailed` |  | The `lock` request could not be sent. |
+
+| Method | Description |
+| --- | --- |
+| `fn exit_status(&self) -> i32` | The status a locker leaves with: 64 for a precondition that failed with no lock held, 70 whenever a lock may be held (a refusal that arrives while… |
+
+### LockState { #lockstate }
+
+*enum.* Where a lock is.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `NotRequested` |  | No `lock` request has been made. |
+| `Pending` |  | `lock` is sent, neither `locked` nor `finished` has come. |
+| `Locked` |  | The compositor said `locked`: the session is locked and this client holds it. |
+| `UnlockSent` |  | `unlock_and_destroy` was sent and flushed; the server may not have processed it. |
+| `Unlocked` |  | The unlock was confirmed by a round trip. |
+| `Ended` |  | `finished` came after `locked`: nothing was sent, nobody authenticated. |
+| `Refused` |  | `finished` came before `locked`: the lock was refused, `destroy` was sent. |
+| `UnlockUnconfirmed` |  | `unlock_and_destroy` could not be sent, or its round trip failed. |
+
+| Method | Description |
+| --- | --- |
+| `fn may_hold_lock(self) -> bool` | Whether this client may have a session locked, or may be about to: the states in which leaving the process through normal teardown would be unsafe… |
 
 ### OutputEvent { #outputevent }
 
@@ -4456,6 +4556,30 @@ The `winit` event loop, window creation, platform input translation and the acce
 | `fn name(self) -> &'static str` |  |
 | `fn parse(name: &str) -> Option<Self>` |  |
 
+### Prepared { #prepared }
+
+*enum.* What a frame of a lock surface needs before it may be presented.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `Ready` |  |  |
+| `NotReady` |  |  |
+
+### UnlockOutcome { #unlockoutcome }
+
+*enum.* How `LockDriver`'s unlock ended.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `Confirmed` |  | `unlock_and_destroy` was sent and the compositor answered a `wl_display.sync` after it: the session is unlocked. |
+| `Unconfirmed` |  | The request could not be sent, or the round trip failed or timed out: the session may still be locked. |
+| `NotLocked` | `(LockState)` | Nothing was sent: the lock was not in the `Locked` state (the state it was in). |
+| `WrongThread` |  | Nothing was sent: `unlock` was called from a thread that is not the loop thread, the only committer of a lock surface (a present racing the unlock… |
+
 ### WindowLifecycle { #windowlifecycle }
 
 *enum.* A change in a window's life that the loop reports to the app.
@@ -4479,9 +4603,13 @@ The `winit` event loop, window creation, platform input translation and the acce
 | `fn double_click_time() -> Duration` | Returns the longest gap between two presses that still counts as a double-click. |
 | `fn effective_scale(mode: Option<(i32, i32)>, logical: Option<(i32, i32)>, transform: &str, integer_scale: i32) -> f64` | The effective scale: the current mode's physical size over the logical size, rounded to 1/120 (the unit the fractional-scale protocol speaks), so… |
 | `fn layer_window_id(n: u64) -> WindowId` | The `WindowId` the loop uses for layer surface number `n`. |
+| `fn lock_exit_now(code: i32) -> never` | Ends the process now with `code`, unless the lock decides otherwise first: a lock that may be held gives 70 and a confirmed unlock 0 (see… |
+| `fn lock_exit_status() -> Option<i32>` | How the process's lock ended, as the status a locker exits with: see `exit_status`. |
+| `fn lock_state() -> LockState` | The process's current lock state. |
 | `fn outputs() -> Vec<OutputInfo>` | The outputs this session's compositor has, read now on a connection of its own, in order of position (top to bottom, left to right). |
 | `fn parse_anchor<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<Anchors, ConfigError>` | The edge names the Python layer accepts for `anchor` and `exclusive_edge`. |
 | `fn platform_name(window: Option<&Window>) -> &'static str` | Returns the windowing system the window runs on, such as wayland, x11, windows or macos. |
+| `fn prepare_lock_frame(size: (u32, u32), was_ready: bool, resize: &mut dyn FnMut((u32, u32)) -> bool, ack: &mut dyn FnMut((u32, u32)) -> AckIf) -> (Prepared, (u32, u32))` | See `Prepared`. |
 | `fn region_from_floats(rects: &[(f64, f64, f64, f64)]) -> Result<Vec<Rect>, ConfigError>` | Explicit rectangles as given (floats, logical pixels) to whole-pixel ones, rounded outward so a rectangle never shrinks: a click on a pixel the app… |
 | `fn run_windowed<F, A>(config: WindowConfig, on_frame: F, build_access_update: A) -> Result<(), EventLoopError>` | Runs an event loop for a single window that calls a per-frame callback. |
 | `fn run_windowed_multi<C, F, A, S, N, X, L>(on_window_created: C, on_frame: F, build_access_update: A, on_input: N, on_access_action: X, on_lifecycle: L, setup: S) -> Result<(), EventLoopError>` | Runs an event loop that manages any number of windows through callbacks. |
