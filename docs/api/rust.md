@@ -4062,6 +4062,20 @@ The `winit` event loop, window creation, platform input translation and the acce
 | `release` | `Box<dyn FnMut()>` | Called just before the loop goes to wait, to release the host's lock. |
 | `reacquire` | `Box<dyn FnMut()>` | Called right after the loop wakes, to take the host's lock back. |
 
+### IdleHost { #idlehost }
+
+*struct.* The app's handle to the idle thread.
+
+**Implements:** [`Drop`](https://doc.rust-lang.org/std/ops/trait.Drop.html)
+
+| Method | Description |
+| --- | --- |
+| `fn add(&self, id: u64, ms: u32, respect_inhibitors: bool) -> Result<(), IdleError>` | Starts watching: `on_change` gets an `IdleChange` with `id` when the seat has been idle for `ms` milliseconds, and when it resumes. |
+| `fn alive(&self) -> bool` | Whether the thread is still running (the compositor has not gone away). |
+| `fn input_idle_supported(&self) -> bool` | Whether the compositor offers `get_input_idle_notification` (protocol version 2). |
+| `fn remove(&self, id: u64)` | Stops watching `id`. |
+| `fn start(on_change: impl Fn(IdleChange) + Send + 'static) -> Result<Self, IdleError>` | Starts the thread. |
+
 ### ImeInfo { #imeinfo }
 
 *struct.* What the input method needs to know about the focused text input of a layer surface.

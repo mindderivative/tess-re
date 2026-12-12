@@ -36,6 +36,7 @@ from typing_extensions import disjoint_base
 __all__ = [
     "App",
     "Window",
+    "IdleWatch",
     "LayerWindow",
     "PopupWindow",
     "Output",
@@ -1779,6 +1780,50 @@ class Clipboard:
         """Empties the clipboard (`primary`: the primary selection), whoever set it."""
         ...
 
+@final
+class IdleWatch:
+    """A watch on the user's activity, made by `App.idle_watch`: `"idle"` fires once the first
+    seat has had no input for `seconds`, `"resume"` on its next input. Handlers run on the loop's
+    thread while `run()` is going, and take the watch or nothing. A repeated report of the state
+    the watch already has is ignored.
+
+    **Privacy.** Whether the user is idle is an activity signal. The protocol
+    (`ext_idle_notifier_v1`) lets any client on the compositor observe it; the only thing a
+    handler learns is which watch changed. Nothing is logged."""
+
+    @property
+    def idle(self) -> bool:
+        """Whether the seat is idle, as far as the handlers have been told; `False` after
+        `close()`."""
+        ...
+    @property
+    def closed(self) -> bool:
+        """Whether `close()` was called."""
+        ...
+    @property
+    def seconds(self) -> float:
+        """The idle time the watch was made with."""
+        ...
+    @property
+    def respect_inhibitors(self) -> bool:
+        """Whether an idle inhibitor keeps the compositor from reporting idle. This is what the
+        compositor does, not always what was asked: a watch made with `respect_inhibitors=False`
+        on a compositor with only version 1 of the protocol has no input-only request and reports
+        `True` here."""
+        ...
+    def on(self, event: Literal["idle", "resume"], handler: Callable[..., object]) -> None:
+        """Registers `handler(watch)` (or `handler()`) for `"idle"` or `"resume"`; a second
+        replaces the first. `ValueError` for another event name, `TypeError` for something that
+        is not callable."""
+        ...
+    def off(self, event: Literal["idle", "resume"]) -> None:
+        """Removes the handler for `"idle"` or `"resume"`."""
+        ...
+    def close(self) -> None:
+        """Stops the watch: no more events, its handlers are dropped and its slot (8 per app) is
+        free. Calling it again does nothing."""
+        ...
+
 class UnsupportedPlatform(RuntimeError):
     """A feature this platform does not have: `LayerWindow` needs a Wayland compositor with
     the layer-shell protocol."""
@@ -1893,7 +1938,33 @@ class App:
         """(0.5.8) Removes the handler for an output event, for `"connection_lost"` or for
         `"clipboard_changed"`."""
         ...
-    def simulate(self, event: Literal["output_added", "output_removed", "output_updated", "clipboard_changed"], **fields: Any) -> None:
+    def idle_watch(self, seconds: float, *, respect_inhibitors: bool = True, on_idle: Callable[..., object] | None = None, on_resume: Callable[..., object] | None = None) -> IdleWatch | None:
+        """Watches for the user going idle (Wayland `ext_idle_notifier_v1`; no window needed):
+        `"idle"` fires once the first seat has had no input for `seconds`, `"resume"` on the next
+        input. Returns `None` where there is nothing to ask: no Wayland display, a compositor
+        without the protocol (an X11 session, headless), or the connection is gone. The first
+        call connects (usually a few milliseconds). The app keeps the watch until `close()`, so
+        it needs no variable.
+
+        `respect_inhibitors=True` (the default) is `get_idle_notification`: the compositor does
+        not report idle while an idle inhibitor (a video player, a presentation) is active, so it
+        is "the session is unused". `False` is `get_input_idle_notification` (protocol version 2):
+        input only, inhibitors ignored; a compositor that only has version 1 uses
+        `get_idle_notification` for it instead, and the watch's `respect_inhibitors` then reads `True`.
+        `on_idle` and `on_resume` are shortcuts for
+        `watch.on(...)`.
+
+        Raises `ValueError` when `seconds` is not a finite number above 0 and at most 24 days
+        (2073600), `TypeError` for a handler that is not callable and `RuntimeError` with 8
+        watches already open. An event carries nothing but the watch. See `IdleWatch` for the
+        privacy note."""
+        ...
+    def simulate_idle_watch(self, seconds: float = 1.0, *, respect_inhibitors: bool = True, on_idle: Callable[..., object] | None = None, on_resume: Callable[..., object] | None = None) -> IdleWatch:
+        """For tests with no display: an `IdleWatch` that no compositor is asked about (same
+        checks and the same limit of 8 as `idle_watch`). Move it with
+        `app.simulate("idle", watch=w)` and `app.simulate("resume", watch=w)`."""
+        ...
+    def simulate(self, event: Literal["output_added", "output_removed", "output_updated", "clipboard_changed", "idle", "resume"], **fields: Any) -> None:
         """(0.5.8) Delivers an output event as the compositor would, for tests with no
         display: `app.simulate("output_added", name="DP-2", width=2560, height=1440)`.
         Fields: `name` (required), `description`, `x`, `y`, `width`, `height`,
@@ -1901,7 +1972,11 @@ class App:
 
         `"clipboard_changed"` takes `mimes` (a list of `str`, default empty), `primary` and
         `own` (`bool`, default `False`) and `serial` (`int`, default 0) and calls the handler at
-        once with a `ClipboardEvent`; nothing is read from or written to any clipboard."""
+        once with a `ClipboardEvent`; nothing is read from or written to any clipboard.
+
+        `"idle"` and `"resume"` take `watch` (an `IdleWatch` of this app, from `idle_watch` or
+        `simulate_idle_watch`) and move it as the compositor would: the handler is called once,
+        and a repeat of the state it already has does nothing."""
         ...
 
 @final

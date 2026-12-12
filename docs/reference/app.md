@@ -169,6 +169,15 @@ changes, with the types on offer (`event.mimes`), `event.primary` and `event.own
 without a compositor. A handler runs on the loop's thread in `run()`. The full API, the write allowlist, the
 64 MiB and 0.5 s limits and the privacy rules are in the [Clipboard guide](../guide/clipboard.md).
 
+## `idle_watch`
+
+`app.idle_watch(seconds, *, respect_inhibitors=True, on_idle=None, on_resume=None)` returns an `IdleWatch`
+(or `None` where the compositor has no `ext_idle_notifier_v1`): `"idle"` fires after `seconds` without input,
+`"resume"` on the next input, with no window needed. `app.simulate_idle_watch(seconds)` and
+`app.simulate("idle" | "resume", watch=w)` test it without a compositor. Limits (finite, above 0, at most 24
+days; 8 open watches), the inhibitor rule and the privacy note are in
+[Idle watch](../guide/events-and-input.md#idle-watch).
+
 ## GPU memory
 
 Windows share one GPU device (0.5.9, #220), and a device asks the driver's allocator for memory in

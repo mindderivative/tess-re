@@ -18,6 +18,7 @@ A quick reference to everything `import tess_re` gives you: each class with its 
 | [`Output`](#output) | A screen the compositor has: its connector name, position, size, scale and rotation. |
 | [`Clipboard`](#clipboard) | The compositor's clipboard and primary selection: any format, read and write, with limits (`app.clipboard`). |
 | [`ClipboardEvent`](#clipboardevent) | What an `App.on("clipboard_changed", ...)` handler receives: the formats on offer, never the data. |
+| [`IdleWatch`](#idlewatch) | A watch on the user's activity: `idle` after a time without input, `resume` on the next input (`app.idle_watch`). |
 | [`Node`](#node) | A handle to one node in a window's tree: properties, animation, events, structure. |
 | [`Event`](#event) | What a listener receives when it takes one argument; never constructed directly. |
 | [`Painter`](#painter) | The drawing surface a canvas node's `draw` callback receives. |
@@ -49,6 +50,7 @@ Opens and drives one or more windows together in one blocking `run()`.
 | `clear_defaults(kind: str \| None=None) -> None` | Removes the app's defaults for `kind`, or all of them. |
 | `get(name: Literal['scheme']) -> Literal['light', 'dark', 'auto']` | Reads `scheme`. |
 | `get_defaults(kind: str \| None=None) -> dict[str, Any]` | The app's defaults: `{property: value}` for `kind`, or `{kind: {property: value}}` for all. |
+| `idle_watch(seconds, *, respect_inhibitors, on_idle, on_resume) -> IdleWatch \| None` | Watches for the user going idle (Wayland `ext_idle_notifier_v1`; no window needed): `"idle"` fires once the first seat has had… |
 | `off(event) -> None` | Removes the handler for an output event, for `"connection_lost"` or for `"clipboard_changed"`. |
 | `on(event, handler) -> None` | Registers `handler(output)` for a screen being plugged in, removed, or moved, resized, rescaled or rotated. |
 | `outputs() -> list[Output]` | The screens the compositor has, top to bottom and left to right, read now (so it works before `run()`). |
@@ -56,6 +58,7 @@ Opens and drives one or more windows together in one blocking `run()`.
 | `set(*, scheme: Literal['light', 'dark', 'auto']=...) -> None` | Sets `scheme`, live: every window that sets none of its own repaints in it. |
 | `set_defaults(kind: str \| Mapping[str, Mapping[str, Any]], **props: Any) -> None` | `Window.set_defaults` for every window of this app: the baseline look of the nodes its windows create afterwards, unless the… |
 | `simulate(event, **fields) -> None` | Delivers an output event as the compositor would, for tests with no display: `app.simulate("output_added", name="DP-2"… |
+| `simulate_idle_watch(seconds, *, respect_inhibitors, on_idle, on_resume) -> IdleWatch` | For tests with no display: an `IdleWatch` that no compositor is asked about (same checks and the same limit of 8 as `idle_watch`). |
 | `thread_handle() -> LoopHandle` | A thread-safe handle to this `App`'s event loop. |
 
 **Events:** none.
@@ -310,6 +313,31 @@ What an `App.on("clipboard_changed", ...)` handler receives: the formats on offe
 | `primary` | `bool` | `True` for the primary selection (select to copy, middle-click to paste), `False` for the clipboard. |
 | `own` | `bool` | `True` when this app called `Clipboard.write` or `clear` for it. |
 | `serial` | `int` | Names this selection: `Clipboard.read_event(event, mime)` binds to it, so the read is refused if the selection has changed since… |
+
+**Events:** none.
+
+## IdleWatch { #idlewatch }
+
+A watch on the user's activity: `idle` after a time without input, `resume` on the next input (`app.idle_watch`).
+
+**Inherits:** [`object`](https://docs.python.org/3/library/functions.html#object)  ·  **Details:** [IdleWatch reference](../guide/events-and-input.md#idle-watch)
+
+**Properties:**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `idle` | `bool` | Whether the seat is idle, as far as the handlers have been told; `False` after `close()`. |
+| `closed` | `bool` | Whether `close()` was called. |
+| `seconds` | `float` | The idle time the watch was made with. |
+| `respect_inhibitors` | `bool` | Whether an idle inhibitor keeps the compositor from reporting idle. |
+
+**Methods:**
+
+| Method | Description |
+| --- | --- |
+| `close() -> None` | Stops the watch: no more events, its handlers are dropped and its slot (8 per app) is free. |
+| `off(event: Literal['idle', 'resume']) -> None` | Removes the handler for `"idle"` or `"resume"`. |
+| `on(event: Literal['idle', 'resume'], handler: Callable[..., object]) -> None` | Registers `handler(watch)` (or `handler()`) for `"idle"` or `"resume"`; a second replaces the first. |
 
 **Events:** none.
 

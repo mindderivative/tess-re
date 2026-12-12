@@ -1031,3 +1031,18 @@ What an app should know:
 ### Internal (Rust)
 
 `engine_core::InputEvent` has a new variant, `DragEnded { action: Option<DropAction> }`; an exhaustive `match` on `InputEvent` needs it. `engine_platform` has a new public module `dnd_source` (`DragSpec`, `DragIcon`, `DragSpecError`, `start_drag`) and its `clipboard_host` writer threads can stop on a cancel flag.
+
+## Idle watch (branch `feat/idle-notify`; New, not yet released)
+
+New: `app.idle_watch(seconds, *, respect_inhibitors=True, on_idle=None, on_resume=None)` returns an `IdleWatch` that fires `"idle"` after `seconds` without input and `"resume"` on the next input, from the compositor's `ext_idle_notifier_v1`; it needs no window. It returns `None` where there is no such protocol (no Wayland, X11, headless). It adds to the API and changes nothing that exists; see [Idle watch](guide/events-and-input.md#idle-watch).
+
+What an app should know:
+
+* **An activity signal.** Whether the user is idle is observable by any client of the compositor by protocol design; an event carries only the watch, nothing is logged.
+* **Limits.** `seconds` is finite, above 0 and at most 24 days (`ValueError` otherwise); at most 8 open watches (`RuntimeError`); the first seat only.
+* **Inhibitors.** `respect_inhibitors=False` ignores idle inhibitors (input only) on a compositor with `ext_idle_notifier_v1` version 2; with version 1 only it behaves as `True`, and `watch.respect_inhibitors` reports that effective value.
+* **Tests.** `app.simulate_idle_watch(seconds)` and `app.simulate("idle" | "resume", watch=w)` work without a compositor.
+
+### Internal (Rust)
+
+`engine_platform` has a new public module `idle` (`timeout_ms`, `WatchSet`, `IdleChange`, `IdleError`, `MAX_WATCHES`, `MAX_SECONDS`) and, on Linux, `IdleHost`: a thread with its own Wayland connection, shaped like `ClipboardHost`.

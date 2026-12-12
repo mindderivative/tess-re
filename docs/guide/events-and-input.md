@@ -395,6 +395,42 @@ or cuts.
 For images and other formats, the primary selection, and a change event, use
 [`app.clipboard`](clipboard.md).
 
+## Idle watch
+
+`app.idle_watch(seconds)` tells the app when the user has stopped using the computer, and when they come
+back, with no window and no keyboard focus. It uses the compositor's `ext_idle_notifier_v1` (sway, KWin and
+other Wayland compositors with the protocol) and returns `None` where there is nothing to ask: no Wayland
+display, an X11 session, headless, or a compositor without the protocol.
+
+```python
+def going_idle(watch):
+    print("idle: dim the bar")
+
+def back(watch):
+    print("resumed")
+
+watch = app.idle_watch(300, on_idle=going_idle, on_resume=back)
+if watch is None:
+    print("no idle protocol here")
+# later: watch.close()
+```
+
+* **Events.** `"idle"` fires once the first seat has had no input for `seconds`; `"resume"` fires on its next
+  input. A handler takes the watch or nothing and runs on the loop's thread in `run()`. Register with
+  `on_idle=` / `on_resume=` or `watch.on("idle", handler)`; `watch.off(...)` removes one. A repeated report of
+  the state the watch already has is ignored. `watch.idle` is the state the handlers have been told.
+* **Inhibitors.** With the default `respect_inhibitors=True` the compositor does not report idle while an idle
+  inhibitor (a video player, a presentation) is active: the watch means "the session is unused". With
+  `respect_inhibitors=False` the watch looks at input only (`get_input_idle_notification`, protocol version
+  2; a compositor with version 1 only answers as if it were `True`, and `watch.respect_inhibitors` then reads `True`, the effective value).
+* **Limits.** `seconds` must be a finite number above 0 and at most 24 days (2073600); otherwise `ValueError`.
+  At most 8 watches are open at once (`RuntimeError`); `watch.close()` frees a slot and may be called twice.
+  The first seat is used.
+* **Privacy.** Whether the user is idle is an activity signal. The protocol lets any client on the compositor
+  observe it, and tre adds nothing to it: an event carries only the watch, and nothing is logged.
+* **Tests.** `app.simulate_idle_watch(seconds)` makes a watch no compositor is asked about, and
+  `app.simulate("idle", watch=w)` / `app.simulate("resume", watch=w)` move it.
+
 ## Window events
 
 `window.on(event, handler)` listens to the window itself:

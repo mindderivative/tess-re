@@ -84,6 +84,10 @@ pub struct AppState {
     clipboard: Arc<crate::clipboard::ClipboardShared>,
     /// `on("clipboard_changed", fn)`.
     clipboard_listener: crate::clipboard::ClipboardListener,
+    /// The idle thread's handle, shared with every `IdleWatch` (`idle.rs`); started on first use.
+    idle: Arc<crate::idle::IdleShared>,
+    /// The watches `idle_watch` opened and nobody has closed.
+    idle_watches: crate::idle::IdleWatches,
     /// 0.6.11: the color scheme a window follows when it sets none (`App(scheme=...)`).
     scheme: Cell<crate::scheme::Setting>,
     /// 0.6.11 (P12): `App.set_defaults`, shared with every window added to the app.
@@ -899,6 +903,7 @@ impl App {
             None => crate::scheme::Setting::Auto,
         };
         let calls = CallQueue::default();
+        let idle = crate::idle::IdleShared::new(calls.clone());
         Ok(Self(ThreadBound::new(AppState {
             windows: RefCell::new(Vec::new()),
             live: Rc::new(RefCell::new(None)),
@@ -907,6 +912,8 @@ impl App {
             connection_lost: RefCell::new(None),
             clipboard: crate::clipboard::ClipboardShared::new(calls),
             clipboard_listener: Default::default(),
+            idle,
+            idle_watches: Default::default(),
             scheme: Cell::new(scheme),
             defaults: Default::default(),
         })))
@@ -973,6 +980,44 @@ impl App {
     #[getter]
     fn clipboard(&self) -> crate::clipboard::PyClipboard {
         crate::clipboard::PyClipboard::new(self.clipboard.clone())
+    }
+
+    /// Watches for the user going idle (Wayland `ext_idle_notifier_v1`): `"idle"` fires once the
+    /// seat has had no input for `seconds`, `"resume"` on the next input. No window is needed.
+    /// Returns `None` where there is nothing to ask: no Wayland, or a compositor without the
+    /// protocol. `respect_inhibitors=True` (the default) reports idle only when no idle inhibitor
+    /// is active; `False` watches input alone. `on_idle` / `on_resume` are shortcuts for
+    /// `watch.on(...)`. Raises `ValueError` for `seconds` that is not a finite number above 0 and
+    /// at most 24 days, and `RuntimeError` with 8 watches already open.
+    #[pyo3(signature = (seconds, *, respect_inhibitors=true, on_idle=None, on_resume=None))]
+    fn idle_watch(
+        &self,
+        py: Python<'_>,
+        seconds: f64,
+        respect_inhibitors: bool,
+        on_idle: Option<Py<PyAny>>,
+        on_resume: Option<Py<PyAny>>,
+    ) -> PyResult<Option<Py<crate::idle::PyIdleWatch>>> {
+        let request =
+            crate::idle::Request::new(py, seconds, respect_inhibitors, on_idle, on_resume)?;
+        crate::idle::open(py, &self.idle_watches, &self.idle, request)
+    }
+
+    /// For tests with no display: an `IdleWatch` no compositor is asked about (same checks and
+    /// limit as `idle_watch`), moved with `simulate("idle", watch=w)` and
+    /// `simulate("resume", watch=w)`.
+    #[pyo3(signature = (seconds=1.0, *, respect_inhibitors=true, on_idle=None, on_resume=None))]
+    fn simulate_idle_watch(
+        &self,
+        py: Python<'_>,
+        seconds: f64,
+        respect_inhibitors: bool,
+        on_idle: Option<Py<PyAny>>,
+        on_resume: Option<Py<PyAny>>,
+    ) -> PyResult<Py<crate::idle::PyIdleWatch>> {
+        let request =
+            crate::idle::Request::new(py, seconds, respect_inhibitors, on_idle, on_resume)?;
+        crate::idle::open_simulated(py, &self.idle_watches, &self.idle, request)
     }
 
     /// 0.5.8 (#202): the screens the compositor has, top to bottom and left to right: name,
@@ -1062,6 +1107,9 @@ impl App {
             crate::clipboard::deliver(&self.clipboard_listener, py, change);
             return Ok(());
         }
+        if event == "idle" || event == "resume" {
+            return crate::idle::simulate(py, &self.idle_watches, event == "idle", fields);
+        }
         let name = crate::outputs::EVENTS
             .iter()
             .copied()
@@ -1085,6 +1133,9 @@ impl App {
         if let Some((handler, _)) = self.clipboard_listener.borrow().as_ref() {
             visit.call(handler)?;
         }
+        for watch in self.idle_watches.borrow().iter() {
+            visit.call(watch)?;
+        }
         for dict in self.defaults.borrow().dicts() {
             visit.call(dict)?;
         }
@@ -1101,6 +1152,7 @@ impl App {
         self.output_listeners.borrow_mut().clear();
         *self.connection_lost.borrow_mut() = None;
         *self.clipboard_listener.borrow_mut() = None;
+        self.idle_watches.borrow_mut().clear();
         // Clearing cannot fail for `None`.
         let _ = self.defaults.borrow_mut().clear(None);
     }
@@ -1308,6 +1360,8 @@ impl App {
         let calls_for_setup = self.calls.clone();
         let clipboard_for_frame = (self.clipboard.clone(), self.clipboard_listener.clone());
         let clipboard_for_wake = clipboard_for_frame.clone();
+        let idle_for_frame = (self.idle.clone(), self.idle_watches.clone());
+        let idle_for_wake = idle_for_frame.clone();
 
         // 0.4.0: why a window's GPU setup failed, raised once the loop
         // has stopped.
@@ -1727,6 +1781,7 @@ impl App {
                     &clipboard_for_frame.1,
                     py,
                 );
+                crate::idle::deliver_pending(&idle_for_frame.0, &idle_for_frame.1, py);
                 // #264: after this frame, a wake if it left another window's tree changed.
                 // Declared before `runtimes` below so it drops after that borrow is released.
                 let _cross_window = CrossWindowWake {
@@ -3064,6 +3119,7 @@ impl App {
                             &clipboard_for_wake.1,
                             py,
                         );
+                        crate::idle::deliver_pending(&idle_for_wake.0, &idle_for_wake.1, py);
                         crate::node_handles::reclaim();
                         run_without_drawing(&runtimes_for_wake, py);
                     });

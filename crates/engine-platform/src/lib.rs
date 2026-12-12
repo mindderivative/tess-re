@@ -88,6 +88,9 @@ pub mod cursors;
 pub mod dnd_source;
 #[cfg(target_os = "linux")]
 mod dnd_wayland;
+pub mod idle;
+#[cfg(target_os = "linux")]
+mod idle_host;
 mod keylog;
 #[cfg(target_os = "linux")]
 pub mod layer;
@@ -105,6 +108,8 @@ mod layer_surface;
 pub mod outputs;
 #[cfg(target_os = "linux")]
 pub use clipboard_host::{ClipboardError, ClipboardHost};
+#[cfg(target_os = "linux")]
+pub use idle_host::IdleHost;
 #[cfg(target_os = "linux")]
 pub use layer_loop::window_id as layer_window_id;
 pub mod titlebar;

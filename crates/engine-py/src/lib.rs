@@ -30,6 +30,7 @@ mod gpu_message;
 mod gpu_share;
 mod gradient;
 mod grid;
+mod idle;
 mod inspector;
 mod layer_policy;
 mod layer_window;
@@ -94,6 +95,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyOutput>()?;
     m.add_class::<clipboard::PyClipboard>()?;
     m.add_class::<clipboard::PyClipboardEvent>()?;
+    m.add_class::<idle::PyIdleWatch>()?;
     m.add(
         "UnsupportedPlatform",
         m.py().get_type::<layer_window::UnsupportedPlatform>(),
