@@ -107,6 +107,8 @@ mod layer_loop;
 mod layer_surface;
 pub mod outputs;
 #[cfg(target_os = "linux")]
+mod session_lock;
+#[cfg(target_os = "linux")]
 pub use clipboard_host::{ClipboardError, ClipboardHost};
 #[cfg(target_os = "linux")]
 pub use idle_host::IdleHost;

@@ -37,10 +37,11 @@ jobs:
         run: chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
       - name: cargo fmt --check
         run: cargo fmt --check
-      - name: Agent instructions and version consistency
+      - name: Agent instructions, version consistency, session lock unlock path
         run: |
           python3 tools/check_agent_docs.py
           python3 tools/check_version.py
+          python3 tools/check_session_lock_unlock.py
       - name: Type-check the package (mypy --strict, stubs only, no extension needed)
         run: |
           uv venv --python 3.12 .venv
