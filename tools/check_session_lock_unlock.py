@@ -30,6 +30,11 @@ So the lock code has exactly these places, and this script fails when any of the
   commit without a buffer (`null_buffer`), so the one commit that is not tied to a layer role
   (`InputRegion`) is guarded by `may_commit_bare()`, and the lock files call no `.commit(`.
 * No `Drop` impl in the lock files, tests included.
+* The Python bindings (`crates/engine-py/src/lock_api.rs`, the one engine-py file that may name the
+  lock, and `app_lock.rs`): `LockHandle::unlock` is called once, in `fn unlock` of `lock_api.rs`;
+  the process is ended only in `fn lock_exit` and `fn lock_at_exit` (the interpreter-exit guard, which
+  `atexit` registers once, in `fn register_exit_guard`); neither file has a `Drop` impl, `__del__` or
+  `__exit__`.
 * `session_lock_state.rs` has exactly one `#[cfg(test)]`, the explicit mount of the tests
   (`#[path = "session_lock_tests.rs"]`), at the end; `session_lock.rs` has none. Everything before
   the mount is production code and is checked.
@@ -50,6 +55,12 @@ LIB = SRC + "lib.rs"
 LAYER = SRC + "layer.rs"
 LAYER_LOOP = SRC + "layer_loop.rs"
 MODULE_PATH_USERS = (LIB, LAYER, LAYER_LOOP)
+# The Python bindings: `lock_api.rs` is the one engine-py file that names the lock (its Python
+# classes), and `app_lock.rs` wires its hooks into `App.run`. Neither may release the lock or end
+# the process anywhere but the one function each rule below names.
+PY_SRC = "crates/engine-py/src/"
+PY_API = PY_SRC + "lock_api.rs"
+PY_WIRING = PY_SRC + "app_lock.rs"
 LOCK_FILES = (WIRE, STATE, TESTS)
 
 TEST_MOUNT = '#[cfg(test)]\n#[path = "session_lock_tests.rs"]\nmod tests;'
@@ -155,7 +166,7 @@ def problems_of(root: pathlib.Path) -> list[str]:
     # The lock objects and the toolkit's session_lock are named only in the lock files; a few
     # files may name the crate's own module path (see the docstring), and nothing else of it.
     for relative, text in crate_files.items():
-        if relative in LOCK_FILES:
+        if relative in LOCK_FILES or relative == PY_API:
             continue
         for match in LOCK_NAMES.finditer(text):
             line = text.splitlines()[line_of(text, match.start()) - 1].strip()
@@ -219,6 +230,53 @@ def problems_of(root: pathlib.Path) -> list[str]:
         layer,
     ):
         problems.append(f"{LAYER}: the thread's final surface loop must skip Role::Lock surfaces")
+
+    # The Python bindings: `LockHandle::unlock` is called once in the crate, in `fn unlock` of the
+    # `SessionLock` class; the process is ended by the lock's own exit helper once, in `fn lock_exit`;
+    # and no `Drop` impl, `__del__` or `__exit__` of the binding files can release the lock.
+    py_unlocks = []
+    py_exits = []
+    for relative, text in crate_files.items():
+        if not relative.startswith(PY_SRC):
+            continue
+        # Messages are not calls: string literals are blanked (line breaks kept).
+        text = re.sub(r'"(?:[^"\\]|\\.)*"', lambda m: '""' + "\n" * m.group(0).count("\n"), text, flags=re.S)
+        # Method, path and bare calls alike (`h.unlock(`, `LockHandle::unlock(&h)`, `unlock(h)`);
+        # a definition (`fn unlock(`) is not a call.
+        for m in re.finditer(r"\bunlock\s*\(", text):
+            if re.search(r"\bfn\s+$", text[: m.start()]):
+                continue
+            py_unlocks.append((relative, enclosing_fn(text, m.start())))
+        for m in re.finditer(r"\block_exit_now\b|\bexit_now\b|process::exit|\bexit\s*\(|\babort\s*\(|libc::(?:_exit|exit|abort)\b|\b_exit\b", text):
+            py_exits.append((relative, enclosing_fn(text, m.start())))
+    if py_unlocks != [(PY_API, "unlock")]:
+        problems.append(f"LockHandle::unlock must be called once in engine-py, in fn unlock of {PY_API}; found {py_unlocks}")
+    if py_exits != [(PY_API, "lock_exit"), (PY_API, "lock_at_exit")]:
+        problems.append(f"engine-py must end the process in fn lock_exit and fn lock_at_exit of {PY_API} only; found {py_exits}")
+    for relative in (PY_API, PY_WIRING):
+        text = crate_files.get(relative)
+        if text is None:
+            problems.append(f"{relative}: missing")
+            continue
+        for match in DROP.finditer(text):
+            problems.append(f"{relative}:{line_of(text, match.start())}: a Drop impl in the session lock bindings")
+        for match in re.finditer(r"__del__|__exit__", text):
+            problems.append(f"{relative}:{line_of(text, match.start())}: {match.group(0)} in the session lock bindings")
+    # `lock_session` of `App` registers the exit guard, once.
+    app_text = crate_files.get(PY_SRC + "app.rs", "")
+    guards = [enclosing_fn(app_text, m.start()) for m in re.finditer(r"\bregister_exit_guard\s*\(", app_text)]
+    if guards != ["lock_session"]:
+        problems.append(f"{PY_SRC}app.rs: register_exit_guard must be called once, in fn lock_session; found {guards}")
+    # `atexit` is only the exit guard, registered once: it can end the process with the lock's own
+    # status (`lock_at_exit`) and has no way to the unlock.
+    py_atexit = [
+        (relative, enclosing_fn(text, m.start()))
+        for relative, text in crate_files.items()
+        if relative.startswith(PY_SRC)
+        for m in re.finditer(r"\batexit\b", text)
+    ]
+    if py_atexit != [(PY_API, "register_exit_guard")]:
+        problems.append(f"atexit must appear once in engine-py, in fn register_exit_guard of {PY_API}; found {py_atexit}")
 
     # No Drop impl in the lock files (tests included: strip their comments too).
     for relative in LOCK_FILES:

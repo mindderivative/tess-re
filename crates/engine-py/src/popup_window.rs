@@ -128,6 +128,13 @@ fn parent_state(parent: &Bound<'_, PyAny>) -> PyResult<Rc<LayerState>> {
         .cast::<PyWindow>()
         .map_err(|_| bad("parent", "must be a LayerWindow or a PopupWindow"))?;
     let state = window.borrow().handles.layer.clone();
+    // A lock surface has no `get_popup`: menus on a lock window are overlays inside it.
+    if state.as_ref().is_some_and(|state| state.lock) {
+        return Err(bad(
+            "parent",
+            "a LockWindow cannot have popups; show menus as layers inside the window",
+        ));
+    }
     state.ok_or_else(|| {
         bad(
             "parent",

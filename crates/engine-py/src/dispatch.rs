@@ -1280,6 +1280,19 @@ fn shortcuts(
     event: &InputEvent,
     py: Python<'_>,
 ) {
+    // A lock window refuses every clipboard shortcut: nothing is copied out of it, and nothing
+    // from the clipboard (which any user process can set) is typed into it.
+    if io.window.is_lock()
+        && matches!(
+            event,
+            InputEvent::Copy
+                | InputEvent::Cut
+                | InputEvent::PasteRequested
+                | InputEvent::TerminalCopyRequested
+        )
+    {
+        return;
+    }
     match event {
         InputEvent::Copy => {
             copy_focused_selection_to_clipboard(ctx.tree);

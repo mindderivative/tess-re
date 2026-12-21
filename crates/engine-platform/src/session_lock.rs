@@ -49,14 +49,17 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, OnceLock};
+use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
 use std::thread::ThreadId;
 
 use smithay_client_toolkit::compositor::SurfaceData;
 use smithay_client_toolkit::reexports::client::backend::WaylandError;
-use smithay_client_toolkit::reexports::client::globals::GlobalList;
+use smithay_client_toolkit::reexports::client::globals::{
+    GlobalList, GlobalListContents, registry_queue_init,
+};
 use smithay_client_toolkit::reexports::client::protocol::wl_compositor::WlCompositor;
 use smithay_client_toolkit::reexports::client::protocol::wl_output::WlOutput;
+use smithay_client_toolkit::reexports::client::protocol::wl_registry::WlRegistry;
 use smithay_client_toolkit::reexports::client::protocol::wl_surface::WlSurface;
 use smithay_client_toolkit::reexports::client::{Connection, Dispatch, QueueHandle};
 use smithay_client_toolkit::reexports::protocols::wp::fractional_scale::v1::client::{
@@ -907,4 +910,58 @@ impl Exit for ProcessExit {
     fn exit(&self, code: i32) {
         Self::exit_now(code)
     }
+}
+
+/// Whether a session lock can be asked for in this session: `Ok` when a Wayland compositor is
+/// there and offers the lock manager and `wp_viewporter`, else the [`LockRefusal`] that
+/// `lock_request` would answer with (`NotWayland`, `NoLockManager`, `NoViewporter`). Found out
+/// on a connection of its own that sends nothing to the lock protocol, so a host can refuse
+/// before it starts a lock. The first answer is remembered; `refresh` asks the compositor again.
+pub fn lock_available(refresh: bool) -> Result<(), LockRefusal> {
+    static ANSWER: Mutex<Option<Result<(), LockRefusal>>> = Mutex::new(None);
+    let mut remembered = ANSWER.lock().unwrap_or_else(PoisonError::into_inner);
+    if !refresh && let Some(answer) = remembered.as_ref() {
+        return answer.clone();
+    }
+    let answer = probe_lock();
+    *remembered = Some(answer.clone());
+    answer
+}
+
+struct ProbeState;
+
+impl Dispatch<WlRegistry, GlobalListContents> for ProbeState {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: <WlRegistry as smithay_client_toolkit::reexports::client::Proxy>::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+fn probe_lock() -> Result<(), LockRefusal> {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return Err(LockRefusal::NotWayland(
+            "WAYLAND_DISPLAY is not set".to_string(),
+        ));
+    }
+    let conn =
+        Connection::connect_to_env().map_err(|error| LockRefusal::NotWayland(error.to_string()))?;
+    let (globals, _queue) = registry_queue_init::<ProbeState>(&conn)
+        .map_err(|error| LockRefusal::NotWayland(error.to_string()))?;
+    let has = |interface: &str| {
+        globals
+            .contents()
+            .with_list(|list| list.iter().any(|global| global.interface == interface))
+    };
+    if !has("ext_session_lock_manager_v1") {
+        return Err(LockRefusal::NoLockManager);
+    }
+    if !has("wp_viewporter") {
+        return Err(LockRefusal::NoViewporter);
+    }
+    Ok(())
 }

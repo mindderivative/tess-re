@@ -1075,3 +1075,19 @@ What an app should know:
 ### Internal (Rust)
 
 `engine_platform` has a new public module `idle` (`timeout_ms`, `WatchSet`, `IdleChange`, `IdleError`, `MAX_WATCHES`, `MAX_SECONDS`) and, on Linux, `IdleHost`: a thread with its own Wayland connection, shaped like `ClipboardHost`.
+
+## New: locking the session (`App.lock_session`, `LockWindow`, `SessionLock`)
+
+New: `app.lock_session(make_window, *, recover=False)` locks the session through the compositor's `ext_session_lock_v1` (sway, niri, Hyprland, river; not KWin or GNOME) and draws a `LockWindow` on every output. It returns a `SessionLock` with `state`, `on("locked" | "finished", fn)` and `unlock()`. New errors `LockError`, `LockStateError` and `UnlockUnconfirmed`, `tess_re.supports("session_lock")`, and `tess_re.lock_exit(code)` / `tess_re.lock_exit_status()` for the locker's exit status. It adds to the API and changes nothing that exists; see [Locking the session](guide/session-lock.md).
+
+What an app should know:
+
+* **A dedicated process.** `lock_session` raises `LockError` when the app has any window, and `add_window` raises while the lock is pending or held; both before anything is sent. Run the locker as its own process, not inside a shell.
+* **Fail-closed.** Nothing unlocks except `SessionLock.unlock()`, called on the loop thread after the user authenticated. A dropped object, an exception in a callback, `LoopHandle.stop()`, a crash or the interpreter shutting down leaves the session locked; the process then exits with 70, and only a confirmed unlock exits 0.
+* **Not a barrier against same-user code.** A process of the same user can replace the locker on wlroots compositors.
+* **Tests.** A `LockWindow` works headless (`simulate`, `advance`, `snapshot`); `lock_session` raises `UnsupportedPlatform` without a Wayland session.
+
+### Internal (Rust)
+
+`engine_platform` has a new function `lock_available(refresh)` (whether a lock can be asked for in this session, without sending anything). `engine-py` has three new modules: `lock_api` (the Python classes, errors and exit helpers), `app_lock` (the lock hooks of `App.run`) and, in `layer_window`, a `lock` flag on `LayerState`.
+

@@ -120,6 +120,9 @@ pub(crate) struct LayerState {
     /// A new size has been asked for and the compositor has not answered yet: no frame is
     /// drawn meanwhile, so the new content is never shown at the old size.
     pub(crate) awaiting_since: Cell<Option<Instant>>,
+    /// A `LockWindow`'s state: the surface is a session-lock surface the compositor sizes, which
+    /// has no placement, no popups and no clipboard, drag or paste (`lock_api.rs`).
+    pub(crate) lock: bool,
 }
 
 /// A `PopupWindow`'s placement, and the parent it hangs off.
@@ -383,8 +386,23 @@ impl LayerState {
         }
     }
 
+    /// The state of a `LockWindow`: the layer settings are unused, `lock` is set.
+    pub(crate) fn new_lock() -> Self {
+        Self {
+            lock: true,
+            ..Self::new(
+                LayerConfig {
+                    namespace: "lock".into(),
+                    ..LayerConfig::default()
+                },
+                Vec::new(),
+            )
+        }
+    }
+
     pub(crate) fn new(config: LayerConfig, warnings: Vec<(String, String)>) -> Self {
         Self {
+            lock: false,
             config: RefCell::new(config),
             scale: Cell::new(1.0),
             id: Cell::new(None),
@@ -1147,7 +1165,7 @@ impl PyLayerWindow {
 }
 
 /// `tess_re.supports(feature, refresh=False)`: whether this process can use an optional feature.
-/// Only `"layer_shell"` so far; an unknown name is `False`. The first answer is remembered, a
+/// `"layer_shell"`, and the lock feature (see `lock_api`); an unknown name is `False`. The first answer is remembered, a
 /// "no" included; `refresh=True` asks the compositor again (TRE-REQ-026), so a program started
 /// before its compositor can poll until it is there.
 #[pyfunction]
@@ -1155,6 +1173,6 @@ impl PyLayerWindow {
 pub(crate) fn supports(feature: &str, refresh: bool) -> bool {
     match feature {
         "layer_shell" => availability_with(refresh) == Availability::Supported,
-        _ => false,
+        other => crate::lock_api::supports(other, refresh),
     }
 }

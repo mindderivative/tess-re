@@ -36,6 +36,7 @@ mod layer_policy;
 mod layer_window;
 mod list_selection;
 mod listeners;
+mod lock_api;
 mod node;
 mod node_callbacks;
 mod node_events;
@@ -76,6 +77,7 @@ pub use canvas::Painter;
 pub use error::EngineError;
 pub use event::Event;
 pub use layer_window::PyLayerWindow;
+pub use lock_api::{PyLockWindow, PySessionLock};
 pub use node::Node;
 pub use outputs::PyOutput;
 pub use popup_window::PyPopupWindow;
@@ -92,6 +94,19 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyWindow>()?;
     m.add_class::<PyLayerWindow>()?;
     m.add_class::<PyPopupWindow>()?;
+    m.add_class::<PyLockWindow>()?;
+    m.add_class::<PySessionLock>()?;
+    m.add("LockError", m.py().get_type::<lock_api::LockError>())?;
+    m.add(
+        "LockStateError",
+        m.py().get_type::<lock_api::LockStateError>(),
+    )?;
+    m.add(
+        "UnlockUnconfirmed",
+        m.py().get_type::<lock_api::UnlockUnconfirmed>(),
+    )?;
+    m.add_function(wrap_pyfunction!(lock_api::lock_exit_status, m)?)?;
+    m.add_function(wrap_pyfunction!(lock_api::lock_exit, m)?)?;
     m.add_class::<PyOutput>()?;
     m.add_class::<clipboard::PyClipboard>()?;
     m.add_class::<clipboard::PyClipboardEvent>()?;

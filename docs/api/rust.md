@@ -4603,6 +4603,7 @@ The `winit` event loop, window creation, platform input translation and the acce
 | `fn double_click_time() -> Duration` | Returns the longest gap between two presses that still counts as a double-click. |
 | `fn effective_scale(mode: Option<(i32, i32)>, logical: Option<(i32, i32)>, transform: &str, integer_scale: i32) -> f64` | The effective scale: the current mode's physical size over the logical size, rounded to 1/120 (the unit the fractional-scale protocol speaks), so… |
 | `fn layer_window_id(n: u64) -> WindowId` | The `WindowId` the loop uses for layer surface number `n`. |
+| `fn lock_available(refresh: bool) -> Result<(), LockRefusal>` | Whether a session lock can be asked for in this session: `Ok` when a Wayland compositor is there and offers the lock manager and `wp_viewporter`… |
 | `fn lock_exit_now(code: i32) -> never` | Ends the process now with `code`, unless the lock decides otherwise first: a lock that may be held gives 70 and a confirmed unlock 0 (see… |
 | `fn lock_exit_status() -> Option<i32>` | How the process's lock ended, as the status a locker exits with: see `exit_status`. |
 | `fn lock_state() -> LockState` | The process's current lock state. |

@@ -29,7 +29,7 @@ take what their own docs say.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, Literal, final, overload
+from typing import Any, Literal, NoReturn, final, overload
 
 from typing_extensions import disjoint_base
 
@@ -38,6 +38,8 @@ __all__ = [
     "Window",
     "IdleWatch",
     "LayerWindow",
+    "LockWindow",
+    "SessionLock",
     "PopupWindow",
     "Output",
     "Clipboard",
@@ -53,6 +55,11 @@ __all__ = [
     "Shader",
     "ShaderError",
     "UnsupportedPlatform",
+    "LockError",
+    "LockStateError",
+    "UnlockUnconfirmed",
+    "lock_exit",
+    "lock_exit_status",
     "register_font",
     "scheme_colors",
     "set_system_fonts",
@@ -1557,6 +1564,97 @@ class LayerWindow(Window):
         ...
 
 @final
+class LockWindow(Window):
+    """(New) One output's lock screen: a `Window` whose Wayland role is a session-lock surface.
+    Made by the `make_window(output)` function `App.lock_session` calls on the loop's thread,
+    once per output; never added to an app. The compositor sizes it to the output. The tree,
+    `simulate`, `advance` and `snapshot` work headless, as for a `LayerWindow`.
+
+    It has no position, anchor, layer, margin, keyboard mode or exclusive zone, no popups
+    (`PopupWindow` refuses it as a parent; show menus with `show_layer`), and it refuses the
+    clipboard (`read_clipboard` returns `None`, `write_clipboard` returns `False`, and the copy,
+    cut and paste shortcuts do nothing), drag-out and file drops. `output` is the `Output` the
+    factory was given (or a connector name, or `None` headless).
+    """
+
+    def __new__(
+        cls,
+        output: str | Output | None = ...,
+        *,
+        scheme: Literal["light", "dark", "auto"] | None = ...,
+    ) -> LockWindow: ...
+    def set(self, **props: Any) -> None:
+        """As `Window.set` for the keys that mean something to a lock surface. Raises
+        `ValueError`, changing nothing, for a window key that means nothing here, for any layer
+        setting (`layer`, `anchor`, `size`, `exclusive_zone`, `margin`, `keyboard`,
+        `input_region`, `click_through`), and for `transparent`, `namespace` and `output`."""
+        ...
+    def get(self, name: str) -> Any:
+        """Reads `output` (the connector name, or `None`) or anything `Window.get` reads."""
+        ...
+    def close(self) -> None:
+        """Always raises `LockStateError`: a lock window ends with the unlock, or with the
+        process."""
+        ...
+
+@final
+class SessionLock:
+    """(New) The session lock an `App` asked for with `App.lock_session`: its state, its events
+    and the one way to release it. Dropping it, the app or the windows never unlocks: a
+    process that dies or exits leaves the session locked.
+    """
+
+    @property
+    def state(self) -> Literal["pending", "locked", "unlocking", "unlocked", "finished", "ended", "unlock_unconfirmed"]:
+        """`"pending"` until the compositor says `locked`; `"locked"`; `"unlocked"` after a
+        confirmed unlock; `"finished"` when the compositor refused before `locked`;
+        `"ended"` when it ended a held lock (nobody authenticated); `"unlocking"` while an unlock is sent
+        and not confirmed; `"unlock_unconfirmed"`."""
+        ...
+    def on(self, event: Literal["locked", "finished"], handler: Callable[..., object]) -> None:
+        """`on("locked", fn)`: `fn()` once the session is locked and this client's frames are
+        on every output: the only safe point to suspend or proceed. `on("finished", fn)`:
+        `fn(reason)` (or `fn()`) once, when the lock is over without being held: `"refused"`
+        (before `locked`; after the retries of recovery mode) or `"ended"`. The loop ends right
+        after it. One handler per event; register before `run()`. An exception a handler raises
+        is logged and changes nothing. Raises `ValueError` for another event and `TypeError` for
+        a handler that is not callable."""
+        ...
+    def unlock(self) -> None:
+        """Unlocks the session: call it only after authenticating the user, from the loop's
+        thread, while `state` is `"locked"`. Blocks until the compositor confirmed (a few
+        seconds at most, GIL released). Raises `LockStateError` (nothing sent) in any other
+        state or thread and `UnlockUnconfirmed` when the compositor did not confirm: the
+        session may be locked, and the process leaves with status 70 so a supervisor locks
+        again. After a confirmed unlock the process leaves with status 0 as soon as the loop
+        turns, with no Python finalization: flush what you must write first."""
+        ...
+
+class LockError(RuntimeError):
+    """The session lock cannot be asked for, or was refused: this app has windows, or the
+    compositor has no `wp_viewporter`. Nothing was sent to the compositor."""
+
+class LockStateError(LockError):
+    """An operation the lock's state does not allow (`unlock()` before `locked`, or from
+    another thread). Nothing was sent."""
+
+class UnlockUnconfirmed(LockError):
+    """`unlock()` was sent and the compositor did not confirm: the session may be locked."""
+
+def lock_exit_status() -> int | None:
+    """The status a locker leaves with, per the sysexits table: `0` after a confirmed unlock,
+    `64` a refusal or failed precondition, `65` the compositor ended the lock, `70` anything
+    that may have left the session locked. `None` while no lock was requested."""
+    ...
+
+def lock_exit(code: int = 70) -> NoReturn:
+    """Ends the process now with `code`, unless the lock decides first: a lock that may be
+    held gives 70 and a confirmed unlock 0, whatever `code` says. `_exit`: no Python
+    finalization, no atexit, no request to the compositor (stdout and stderr are flushed
+    first). The way for a locker to leave; `sys.exit` is not."""
+    ...
+
+@final
 class PopupWindow(Window):
     """(0.5.8) A menu or flyout the compositor places next to a rectangle of its parent: a window whose
     Wayland role is `xdg_popup`, parented to a `LayerWindow` (a tray menu off a 32 px bar) or to another
@@ -1839,8 +1937,10 @@ class UnsupportedPlatform(RuntimeError):
     the layer-shell protocol."""
 
 def supports(feature: str, refresh: bool = False) -> bool:
-    """Whether this process can use an optional feature. Only `"layer_shell"` so far
-    (a Wayland compositor with `zwlr_layer_shell_v1`); an unknown name is `False`. The first
+    """Whether this process can use an optional feature: `"layer_shell"` (a Wayland compositor
+    with `zwlr_layer_shell_v1`) and `"session_lock"` (a Wayland compositor with
+    `ext_session_lock_v1` and `wp_viewporter`: sway, niri, Hyprland, river; not KWin); an
+    unknown name is `False`. The first
     answer is remembered, a "no" included; `refresh=True` asks the compositor again (0.6.10),
     so a program started before its compositor can poll until it is there."""
     ...
@@ -1870,6 +1970,22 @@ class App:
         `LoopHandle.call_soon`): the window opens on the loop's next turn.
         Raises `ValueError` for a window that is already open.
         """
+        ...
+    def lock_session(self, make_window: Callable[[Output], LockWindow], *, recover: bool = False) -> SessionLock:
+        """(New) Locks the session (Wayland `ext_session_lock_v1`: sway, niri, Hyprland, river;
+        KWin has none) and draws a lock screen: `make_window(output)` is called on the loop's
+        thread once per output, now and for each output plugged in later, and returns a
+        `LockWindow` (one per output; a function that raises leaves that output blank, which is
+        safe). Returns a `SessionLock` at once; the request goes out when `run()` is going.
+
+        Only a dedicated locker process may lock. Raises `LockError` when this app has any
+        window or the compositor has no `wp_viewporter`, and `UnsupportedPlatform` where this
+        is not a Wayland session with the lock protocol; in each case nothing was sent. While
+        the lock is pending or held `add_window` raises `LockError`. `recover=True` (a locker
+        a supervisor restarted after a crash) asks again, 0.2 s doubling, for about five
+        seconds when the compositor refuses because it has not cleaned up the dead locker's
+        lock, before it reports `finished("refused")`. `run()` ends the loop when the lock is
+        over without being held; leave with `lock_exit`."""
         ...
     def set_defaults(self, kind: str | Mapping[str, Mapping[str, Any]], **props: Any) -> None:
         """(0.6.11) `Window.set_defaults` for every window of this app: the baseline look of the

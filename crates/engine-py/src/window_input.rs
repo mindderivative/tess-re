@@ -68,12 +68,20 @@ impl PyWindow {
     /// can't be reached -- a headless environment may have no clipboard
     /// service (logged, never raised).
     fn read_clipboard(&self) -> Option<String> {
+        // A lock window never reads the clipboard: any user process can set it.
+        if self.handles.is_lock() {
+            return None;
+        }
         crate::dispatch::read_clipboard()
     }
 
     /// M100: puts `text` on the OS clipboard. `False` when the clipboard
     /// can't be reached (logged, never raised).
     fn write_clipboard(&self, text: &str) -> bool {
+        // Nor writes it: whatever a lock window holds stays in the window.
+        if self.handles.is_lock() {
+            return false;
+        }
         crate::dispatch::write_clipboard(text)
     }
 }

@@ -126,8 +126,7 @@ opens and keeps it until it closes: for a launcher or a panel that must take key
 An exclusive keyboard does **not** make a lock screen: the compositor keeps running, and if
 the surface or the app dies the desktop is revealed. A screen that really locks the session
 needs the compositor's own lock protocol (`ext_session_lock_v1`), which a tre locker process
-uses through lock surfaces (see `docs/design/session-lock.md`; there is no Python API for it
-yet).
+uses through lock windows: see [Locking the session](session-lock.md).
 
 ## Launching an app and giving it focus
 

@@ -259,6 +259,11 @@ pub(crate) type IconPixels = (Vec<u8>, u32, u32);
 pub(crate) type SharedOsWindow = Rc<RefCell<Option<std::sync::Arc<winit::window::Window>>>>;
 
 impl WindowHandles {
+    /// Whether this is a `LockWindow`: the clipboard, drags and drops are refused on it.
+    pub(crate) fn is_lock(&self) -> bool {
+        self.layer.as_ref().is_some_and(|layer| layer.lock)
+    }
+
     /// 0.5.4 (#102): the scale in effect right now, from `dpi_scaling` and the
     /// open window; updates `scale` and says whether it changed.
     pub(crate) fn refresh_scale(&self) -> bool {

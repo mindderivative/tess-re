@@ -1,4 +1,4 @@
-"""The session lock on a private sway: `ext_session_lock_v1` end to end (PR 2a, engine-platform only).
+"""The session lock on a private sway: `ext_session_lock_v1` end to end (the Rust probe, and the Python locker).
 
 A lock blocks every other client of the compositor it is held on, so each scenario runs in a sway of
 its own: the test starts `tools/sway_live.sh` as a child (a fresh headless sway, its own runtime
@@ -21,6 +21,25 @@ Scenarios (each a fresh sway):
                            the lock object.
   resize_while_locked      the output is resized twice, back to back, while locked: every configure is
                            acked, and the same rules hold on the trace.
+
+The `py_` scenarios run the Python locker, `tests/tess_lock_test_locker.py` (the template
+`examples/tess_lock.py` plus stdin commands; it refuses to run without `TESS_LOCK_ALLOW_TEST_UNLOCK=1`), through the
+installed `tess_re`, so they need the wheel and not the probe:
+
+  py_lock_and_unlock       `locked` is reported on stdout, the lock surface shows the locker's color, `unlock`
+                           through the Python API confirms, the status is 0, the desktop is back, and the
+                           protocol trace keeps every rule of the lock (no `attach(nil`, one unlock request).
+  py_sigkill_stays_locked  SIGKILL leaves the output locked.
+  py_sigterm_stays_locked  SIGTERM: the same.
+  py_stop_while_locked     `LoopHandle.stop()` while locked: status 70, locked, no unlock.
+  py_finalize_stays_locked the interpreter is shut down (`Py_Exit`) from a callback while locked: status 70,
+                           still locked, no unlock request on the trace.
+  py_callbacks_may_raise   a callback that raises, and one that raises `SystemExit`, do not end the lock;
+                           the lock is still unlockable afterwards (status 0).
+  py_unlock_off_thread     `unlock()` from a thread other than the loop's raises `LockStateError` and sends
+                           nothing; the lock stays unlockable.
+  py_second_locker_refused a second locker while the first lives is refused: `finished refused`, status 64.
+  py_recovery_retries      the same in recovery mode asks again for about five seconds first.
 
 KWin has no `ext_session_lock_v1`: sway only. The probe must be built first
 (`cargo build -p engine-platform --example session_lock_probe`; `TESS_RE_LOCK_PROBE` names another).
@@ -51,7 +70,18 @@ SCENARIOS = [
     "stop_while_locked",
     "trace_rules",
     "resize_while_locked",
+    "py_lock_and_unlock",
+    "py_sigkill_stays_locked",
+    "py_sigterm_stays_locked",
+    "py_stop_while_locked",
+    "py_finalize_stays_locked",
+    "py_callbacks_may_raise",
+    "py_unlock_off_thread",
+    "py_second_locker_refused",
+    "py_recovery_retries",
+    "py_template_dev_unlock",
 ]
+LOCKER = ROOT / "tests" / "tess_lock_test_locker.py"
 COLOR = (0x1A, 0x73, 0xE8)
 
 # -- the protocol trace (WAYLAND_DEBUG=1: requests are the lines with ` -> `) -------------------------
@@ -190,14 +220,20 @@ def test_the_trace_analysis_counts_a_plain_destroy_of_the_lock_object():
 class Probe:
     """The Rust probe as a child: a line reader on its stdout, commands on its stdin."""
 
-    def __init__(self, path: str, trace: Path | None = None, color: str = "1a73e8") -> None:
-        env = dict(os.environ, PROBE_COLOR=color)
+    def __init__(
+        self,
+        path: str,
+        trace: Path | None = None,
+        color: str = "1a73e8",
+        argv: list[str] | None = None,
+    ) -> None:
+        env = dict(os.environ, PROBE_COLOR=color, TESS_LOCK_COLOR=color, TESS_LOCK_ALLOW_TEST_UNLOCK="1")
         self.stderr_path = trace or Path(tempfile.mkstemp(prefix="probe-stderr-")[1])
         if trace is not None:
             env["WAYLAND_DEBUG"] = "1"
         self.stderr_file = open(self.stderr_path, "wb")
         self.process = subprocess.Popen(
-            [path],
+            argv if argv is not None else [path],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=self.stderr_file,
@@ -408,6 +444,209 @@ def scenario_resize_while_locked(path: str, work: Path) -> None:
     warnings.warn(f"SESSION_LOCK resize trace {got}", stacklevel=1)
 
 
+# -- the Python locker (tests/tess_lock_test_locker.py through the installed tess_re) -------------------
+
+
+def py_locker(trace: Path | None = None, color: str = "1a73e8", *extra: str) -> Probe:
+    return Probe("", trace=trace, color=color, argv=[sys.executable, str(LOCKER), *extra])
+
+
+def corner() -> tuple[int, int, int]:
+    """A pixel near the output's corner: the template centers a label, so the middle is not the color."""
+    import live_compositor
+
+    x, y, _width, _height = live_compositor.output_rect()
+    return live_compositor.pixel(x + 8, y + 8)
+
+
+def py_locked_and_drawn(locker: Probe) -> tuple[int, int, int]:
+    locker.wait_for("locked", timeout=60)
+    time.sleep(1.5)  # sway composites the frame
+    return corner()
+
+
+def py_assert_still_locked(before: tuple[int, int, int], where: str, alive: bool = False) -> None:
+    """The session is still locked. With the locker dead (`alive` False) sway shows its own abandoned-lock
+    color, never the locker's frame; with the locker alive its own frame is what is on screen."""
+    time.sleep(1.0)
+    shown = corner()
+    if alive:
+        assert close(shown, COLOR), f"{where}: the locker's frame is not on screen: {shown}"
+    else:
+        assert not close(shown, COLOR), f"{where}: the locker's color is still on screen: {shown}"
+    assert not close(shown, before, 2), f"{where}: the desktop is back ({shown}): the session is unlocked"
+
+
+def scenario_py_lock_and_unlock(path: str, work: Path) -> None:
+    trace = work / "trace.txt"
+    before = corner()
+    locker = py_locker(trace)
+    try:
+        shown = py_locked_and_drawn(locker)
+        assert close(shown, COLOR), f"the lock surface is not the locker's color: {shown}"
+        locker.send("status")
+        locker.wait_for("status locked")
+        locker.send("unlock")
+        locker.wait_for("unlocked")
+        assert locker.wait_exit() == 0, f"the status after a confirmed unlock is not 0; {locker.lines}"
+        time.sleep(1.0)
+        assert close(corner(), before, 2), f"the desktop did not come back: {corner()} vs {before}"
+    finally:
+        locker.finish()
+    got = check_trace(trace, unlocked=True)
+    warnings.warn(f"SESSION_LOCK python trace {got}", stacklevel=1)
+
+
+def scenario_py_template_dev_unlock(path: str, work: Path) -> None:
+    """The shipped template (not the test locker) with the private-compositor variable that
+    `tools/sway_live.sh` sets: it locks, then unlocks itself within a few seconds and exits 0."""
+    template = ROOT / "examples" / "tess_lock.py"
+    assert os.environ.get("TESS_RE_PRIVATE_COMPOSITOR") == "1", "the harness must set the private marker"
+    before = corner()
+    locker = Probe("", argv=[sys.executable, str(template), "--lock", "--dev-unlock-after", "3"])
+    try:
+        locker.wait_for("locked", timeout=60)
+        locked_at = time.monotonic()
+        time.sleep(1.5)
+        assert not close(corner(), before, 2), "the session is not locked while the template holds it"
+        locker.wait_for("unlocked", timeout=8)
+        took = time.monotonic() - locked_at
+        assert 2.0 <= took <= 7.0, f"the auto-unlock came {took:.1f} s after locked (asked for 3 s)"
+        assert locker.wait_exit() == 0, f"after the auto-unlock the status must be 0; {locker.lines}"
+        time.sleep(1.0)
+        assert close(corner(), before, 2), f"the desktop did not come back: {corner()} vs {before}"
+    finally:
+        locker.finish()
+
+
+def scenario_py_sigkill_stays_locked(path: str, work: Path) -> None:
+    before = corner()
+    locker = py_locker()
+    try:
+        py_locked_and_drawn(locker)
+        locker.process.send_signal(signal.SIGKILL)
+        assert locker.wait_exit() == -signal.SIGKILL
+        py_assert_still_locked(before, "after SIGKILL")
+    finally:
+        locker.finish()
+
+
+def scenario_py_sigterm_stays_locked(path: str, work: Path) -> None:
+    before = corner()
+    locker = py_locker()
+    try:
+        py_locked_and_drawn(locker)
+        locker.process.send_signal(signal.SIGTERM)
+        assert locker.wait_exit() == -signal.SIGTERM
+        py_assert_still_locked(before, "after SIGTERM")
+    finally:
+        locker.finish()
+
+
+def scenario_py_stop_while_locked(path: str, work: Path) -> None:
+    before = corner()
+    locker = py_locker()
+    try:
+        py_locked_and_drawn(locker)
+        locker.send("stop")
+        code = locker.wait_exit()
+        assert code == 70, f"the loop ended while locked: the status must be 70, got {code}; {locker.lines}"
+        assert not any(line.startswith("unlocked") for line in locker.lines), locker.lines
+        py_assert_still_locked(before, "after the loop ended")
+    finally:
+        locker.finish()
+
+
+def scenario_py_finalize_stays_locked(path: str, work: Path) -> None:
+    trace = work / "trace.txt"
+    before = corner()
+    locker = py_locker(trace)
+    try:
+        py_locked_and_drawn(locker)
+        locker.send("finalize")
+        code = locker.wait_exit()
+        assert code == 70, f"the interpreter shut down while locked: the status must be 70, got {code}; {locker.lines}"
+        assert not any(line.startswith("unlocked") for line in locker.lines), locker.lines
+        py_assert_still_locked(before, "after the interpreter shut down")
+    finally:
+        locker.finish()
+    got = check_trace(trace, unlocked=False)
+    warnings.warn(f"SESSION_LOCK python finalize trace {got}", stacklevel=1)
+
+
+def scenario_py_callbacks_may_raise(path: str, work: Path) -> None:
+    before = corner()
+    locker = py_locker()
+    try:
+        py_locked_and_drawn(locker)
+        locker.send("raise")
+        locker.send("exit")
+        locker.send("status")
+        locker.wait_for("status locked")
+        assert locker.process.poll() is None, "a raising callback ended the locker"
+        py_assert_still_locked(before, "after callbacks raised", alive=True)
+        locker.send("unlock")
+        locker.wait_for("unlocked")
+        assert locker.wait_exit() == 0, locker.lines
+    finally:
+        locker.finish()
+
+
+def scenario_py_unlock_off_thread(path: str, work: Path) -> None:
+    before = corner()
+    locker = py_locker()
+    try:
+        py_locked_and_drawn(locker)
+        locker.send("thread_unlock")
+        assert locker.wait_for("thread_unlock") == "thread_unlock LockStateError", locker.lines
+        py_assert_still_locked(before, "after an unlock from another thread", alive=True)
+        locker.send("unlock")
+        locker.wait_for("unlocked")
+        assert locker.wait_exit() == 0, locker.lines
+    finally:
+        locker.finish()
+
+
+def scenario_py_second_locker_refused(path: str, work: Path) -> None:
+    first = py_locker()
+    second = None
+    try:
+        py_locked_and_drawn(first)
+        second = py_locker(None, "e8731a")
+        second.wait_for("finished refused", timeout=60)
+        assert second.wait_exit() == 64, f"a refused lock leaves with 64; {second.lines}"
+        assert first.process.poll() is None, "the first locker ended"
+        first.send("unlock")
+        first.wait_for("unlocked")
+        assert first.wait_exit() == 0
+    finally:
+        if second is not None:
+            second.finish()
+        first.finish()
+
+
+def scenario_py_recovery_retries(path: str, work: Path) -> None:
+    first = py_locker()
+    second = None
+    try:
+        py_locked_and_drawn(first)
+        second = py_locker(None, "e8731a", "--recover")
+        started = time.monotonic()
+        second.wait_for("finished refused", timeout=60)
+        # Recovery asks again at 0.2, 0.6, 1.4, 3.0 and 5.0 seconds before it reports the refusal; the
+        # interpreter's own start-up adds to that, so only the lower bound is asserted.
+        waited = time.monotonic() - started
+        assert waited >= 3.5, f"recovery mode reported the refusal after {waited:.1f} s: it did not retry"
+        assert second.wait_exit() == 64, second.lines
+        first.send("unlock")
+        first.wait_for("unlocked")
+        assert first.wait_exit() == 0
+    finally:
+        if second is not None:
+            second.finish()
+        first.finish()
+
+
 def run_scenario(name: str, path: str) -> int:
     with tempfile.TemporaryDirectory(prefix="lock-scenario-") as tmp:
         try:
@@ -434,7 +673,7 @@ def probe_path() -> str | None:
     return None
 
 
-def skip_reason() -> str | None:
+def skip_reason(scenario: str = "") -> str | None:
     if not sys.platform.startswith("linux"):
         return "Linux only"
     import live_compositor
@@ -444,6 +683,12 @@ def skip_reason() -> str | None:
     for tool in ("sway", "swaymsg", "grim"):
         if not shutil.which(tool):
             return f"needs {tool}"
+    if scenario.startswith("py_"):
+        try:
+            import tess_re  # noqa: F401
+        except ImportError:
+            return "needs the tess_re wheel (maturin develop)"
+        return None
     if probe_path() is None:
         return "build the probe first: cargo build -p engine-platform --example session_lock_probe"
     return None
@@ -451,14 +696,14 @@ def skip_reason() -> str | None:
 
 @pytest.mark.parametrize("scenario", SCENARIOS)
 def test_session_lock_on_sway(scenario):
-    reason = skip_reason()
+    reason = skip_reason(scenario)
     if reason is not None:
         # CI sets TESS_RE_CI: a lane that cannot run this must fail, not skip.
         if os.environ.get("TESS_RE_CI"):
             pytest.fail(reason)
         pytest.skip(reason)
-    probe = probe_path()
-    assert probe is not None
+    probe = probe_path() or ""
+    assert probe or scenario.startswith("py_")
     result = subprocess.run(
         [
             str(ROOT / "tools" / "sway_live.sh"),

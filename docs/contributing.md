@@ -368,6 +368,18 @@ focused, then without the token and see that KWin holds it back.
 These 13 are an explicit exception to "every test runs somewhere automatically": run them by hand and
 say in the release notes that you did, with the machine's GPU and compositor.
 
+## Known gaps
+
+Behavior CI does **not** cover, so a change there is checked by hand:
+
+* **Escape cancels an X11 drag (`tests/test_x11_drag_out_live.py::test_escape_cancels_the_drag`).** The test is
+  **skipped** in CI: the private sway has no keyboard on its seat, so Xwayland has no keymap with an Escape key
+  and the test cannot press one. The Escape-cancel of an X11 drag-out is therefore *not* covered by CI; run the
+  test by hand on a desktop with an X11 session (or Xwayland with a keyboard) before changing `xdnd_x11.rs`.
+* **Session lock on a real GPU and a real keyboard.** The lock tests (`test_session_lock_live.py`) run on lavapipe in a private
+  sway with no keyboard, so they never type a password; a screen reader on a lock surface and the secret input are
+  not covered either.
+
 ## Runners
 
 The Linux CI jobs run on `ubuntu-24.04`, not `ubuntu-latest`: on 26.04 the `engine-render` GPU tests

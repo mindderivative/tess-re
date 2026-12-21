@@ -15,6 +15,8 @@ A quick reference to everything `import tess_re` gives you: each class with its 
 | [`Window`](#window) | Owns a node tree and its size and title; creates nodes, shows layers, docks panels. |
 | [`LayerWindow`](#layerwindow) | A window the compositor places: a bar, panel, dock or OSD (a Wayland layer surface). |
 | [`PopupWindow`](#popupwindow) | A menu or flyout the compositor places beside a rectangle of its parent (a Wayland xdg_popup). |
+| [`LockWindow`](#lockwindow) | One output's lock screen: a window whose surface the compositor sizes to the output, made by `App.lock_session`'s factory. |
+| [`SessionLock`](#sessionlock) | The session lock an app asked for: its state, its events, and the one way to unlock it. |
 | [`Output`](#output) | A screen the compositor has: its connector name, position, size, scale and rotation. |
 | [`Clipboard`](#clipboard) | The compositor's clipboard and primary selection: any format, read and write, with limits (`app.clipboard`). |
 | [`ClipboardEvent`](#clipboardevent) | What an `App.on("clipboard_changed", ...)` handler receives: the formats on offer, never the data. |
@@ -27,6 +29,9 @@ A quick reference to everything `import tess_re` gives you: each class with its 
 | [`Shader`](#shader) | WGSL that paints a node (a fill) or transforms its rendered content (an effect). |
 | [`ShaderError`](#shadererror) | A shader's source or names are wrong, positioned in the WGSL you gave. |
 | [`UnsupportedPlatform`](#unsupportedplatform) | Raised where a feature needs a platform this process is not on (a `LayerWindow` without a layer shell). |
+| [`LockError`](#lockerror) | The session lock cannot be asked for, or was refused (nothing was sent). |
+| [`LockStateError`](#lockstateerror) | An operation the lock's state does not allow, such as `unlock()` before `locked` (nothing was sent). |
+| [`UnlockUnconfirmed`](#unlockunconfirmed) | `unlock()` was sent and the compositor did not confirm: the session may still be locked. |
 
 ## App { #app }
 
@@ -51,6 +56,7 @@ Opens and drives one or more windows together in one blocking `run()`.
 | `get(name: Literal['scheme']) -> Literal['light', 'dark', 'auto']` | Reads `scheme`. |
 | `get_defaults(kind: str \| None=None) -> dict[str, Any]` | The app's defaults: `{property: value}` for `kind`, or `{kind: {property: value}}` for all. |
 | `idle_watch(seconds, *, respect_inhibitors, on_idle, on_resume) -> IdleWatch \| None` | Watches for the user going idle (Wayland `ext_idle_notifier_v1`; no window needed): `"idle"` fires once the first seat has had… |
+| `lock_session(make_window: Callable[[Output], LockWindow], *, recover: bool=False) -> SessionLock` | (New) Locks the session (Wayland `ext_session_lock_v1`: sway, niri, Hyprland, river; KWin has none) and draws a lock screen… |
 | `off(event) -> None` | Removes the handler for an output event, for `"connection_lost"` or for `"clipboard_changed"`. |
 | `on(event, handler) -> None` | Registers `handler(output)` for a screen being plugged in, removed, or moved, resized, rescaled or rotated. |
 | `outputs() -> list[Output]` | The screens the compositor has, top to bottom and left to right, read now (so it works before `run()`). |
@@ -255,6 +261,45 @@ A menu or flyout the compositor places beside a rectangle of its parent (a Wayla
 | `close() -> None` | Closes the popup on the loop's next turn: `close_requested` first, then `closed` with reason `"app"`. |
 | `get(name: str) -> Any` | Reads `size`, `anchor_rect`, `anchor`, `gravity`, `constraint_adjustment`, `offset`, `grab`, `geometry` (the body; the whole… |
 | `set(**props: Any) -> None` | Sets `input_region` and the window keys a popup shares (`touch_slop`, `partial_redraw`, ...). |
+
+**Events:** none.
+
+## LockWindow { #lockwindow }
+
+One output's lock screen: a window whose surface the compositor sizes to the output, made by `App.lock_session`'s factory.
+
+**Inherits:** [`Window`](#window) → [`object`](https://docs.python.org/3/library/functions.html#object)  ·  **Details:** [LockWindow reference](../guide/session-lock.md)
+
+**Constructor:** `LockWindow(output: str | Output | None=..., *, scheme: Literal['light', 'dark', 'auto'] | None=...)`
+
+**Methods:**
+
+| Method | Description |
+| --- | --- |
+| `close() -> None` | Always raises `LockStateError`: a lock window ends with the unlock, or with the process. |
+| `get(name: str) -> Any` | Reads `output` (the connector name, or `None`) or anything `Window.get` reads. |
+| `set(**props: Any) -> None` | As `Window.set` for the keys that mean something to a lock surface. |
+
+**Events:** none.
+
+## SessionLock { #sessionlock }
+
+The session lock an app asked for: its state, its events, and the one way to unlock it.
+
+**Inherits:** [`object`](https://docs.python.org/3/library/functions.html#object)  ·  **Details:** [SessionLock reference](../guide/session-lock.md)
+
+**Properties:**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `state` | `Literal['pending', 'locked', 'unlocking', 'unlocked', 'finished', 'ended', 'unlock_unconfirmed']` | `"pending"` until the compositor says `locked`; `"locked"`; `"unlocked"` after a confirmed unlock; `"finished"` when the… |
+
+**Methods:**
+
+| Method | Description |
+| --- | --- |
+| `on(event: Literal['locked', 'finished'], handler: Callable[..., object]) -> None` | `on("locked", fn)`: `fn()` once the session is locked and this client's frames are on every output: the only safe point to… |
+| `unlock() -> None` | Unlocks the session: call it only after authenticating the user, from the loop's thread, while `state` is `"locked"`. |
 
 **Events:** none.
 
@@ -754,11 +799,37 @@ Raised where a feature needs a platform this process is not on (a `LayerWindow` 
 
 **Events:** none.
 
+## LockError { #lockerror }
+
+The session lock cannot be asked for, or was refused (nothing was sent).
+
+**Inherits:** [`RuntimeError`](https://docs.python.org/3/library/exceptions.html#RuntimeError) → [`Exception`](https://docs.python.org/3/library/exceptions.html#Exception) → [`BaseException`](https://docs.python.org/3/library/exceptions.html#BaseException) → [`object`](https://docs.python.org/3/library/functions.html#object)  ·  **Details:** [LockError reference](../guide/session-lock.md#errors)
+
+**Events:** none.
+
+## LockStateError { #lockstateerror }
+
+An operation the lock's state does not allow, such as `unlock()` before `locked` (nothing was sent).
+
+**Inherits:** [`LockError`](#lockerror) → [`RuntimeError`](https://docs.python.org/3/library/exceptions.html#RuntimeError) → [`Exception`](https://docs.python.org/3/library/exceptions.html#Exception) → [`BaseException`](https://docs.python.org/3/library/exceptions.html#BaseException) → [`object`](https://docs.python.org/3/library/functions.html#object)  ·  **Details:** [LockStateError reference](../guide/session-lock.md#errors)
+
+**Events:** none.
+
+## UnlockUnconfirmed { #unlockunconfirmed }
+
+`unlock()` was sent and the compositor did not confirm: the session may still be locked.
+
+**Inherits:** [`LockError`](#lockerror) → [`RuntimeError`](https://docs.python.org/3/library/exceptions.html#RuntimeError) → [`Exception`](https://docs.python.org/3/library/exceptions.html#Exception) → [`BaseException`](https://docs.python.org/3/library/exceptions.html#BaseException) → [`object`](https://docs.python.org/3/library/functions.html#object)  ·  **Details:** [UnlockUnconfirmed reference](../guide/session-lock.md#errors)
+
+**Events:** none.
+
 ## Module functions and constants { #module }
 
 | Name | Description |
 | --- | --- |
-| `supports(feature: str, refresh: bool=False) -> bool` | Whether this process can use an optional feature. |
+| `lock_exit_status() -> int \| None` | The status a locker leaves with, per the sysexits table: `0` after a confirmed unlock, `64` a refusal or failed precondition… |
+| `lock_exit(code: int=70) -> NoReturn` | Ends the process now with `code`, unless the lock decides first: a lock that may be held gives 70 and a confirmed unlock 0… |
+| `supports(feature: str, refresh: bool=False) -> bool` | Whether this process can use an optional feature: `"layer_shell"` (a Wayland compositor with `zwlr_layer_shell_v1`) and… |
 | `register_font(data: bytes) -> list[str]` | Registers a font the caller already loaded. |
 | `set_system_fonts(enabled: bool) -> None` | Lets text use the fonts installed on this machine: for the glyphs the bundled and registered fonts lack (CJK, Hebrew, Indic… |
 | `system_fonts() -> bool` | Whether system fonts are on (`set_system_fonts`). |

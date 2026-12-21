@@ -50,6 +50,10 @@ use crate::thread_bound::{ThreadBound, thread_bound_shell};
 use crate::thread_handle::{CallQueue, LoopHandle};
 use crate::window::{PyWindow, WindowHandles};
 
+#[cfg(target_os = "linux")]
+#[path = "app_lock.rs"]
+mod lock;
+
 /// A window extent as the renderer takes it (`u16`), clamped -- no real
 /// window reaches 65,535 pixels, but a bad size must not wrap around.
 fn render_extent(pixels: u32) -> u16 {
@@ -92,6 +96,9 @@ pub struct AppState {
     scheme: Cell<crate::scheme::Setting>,
     /// 0.6.11 (P12): `App.set_defaults`, shared with every window added to the app.
     defaults: crate::defaults::SharedDefaults,
+    /// The session lock this app asked for (`lock_session`): at most one per app.
+    #[cfg(target_os = "linux")]
+    lock: Rc<RefCell<Option<crate::lock_api::LockRun>>>,
 }
 
 /// One registered window's data, extracted once (up front, while the
@@ -916,6 +923,8 @@ impl App {
             idle_watches: Default::default(),
             scheme: Cell::new(scheme),
             defaults: Default::default(),
+            #[cfg(target_os = "linux")]
+            lock: Rc::default(),
         })))
     }
 
@@ -1142,6 +1151,10 @@ impl App {
         for window in self.windows.borrow().iter() {
             visit.call(window)?;
         }
+        #[cfg(target_os = "linux")]
+        if let Some(run) = self.lock.borrow().as_ref() {
+            visit.call(&run.make_window)?;
+        }
         Ok(())
     }
 
@@ -1189,6 +1202,79 @@ impl App {
         self.defaults.borrow_mut().clear(kind)
     }
 
+    /// New: locks the session (Wayland `ext_session_lock_v1`: sway, niri, Hyprland and river; KWin
+    /// has none) and draws a lock screen: `make_window(output)` is called on the loop's thread,
+    /// once per output now and per output plugged in later, and must return a `LockWindow` (one
+    /// per output; a function that raises leaves that output blank, which is safe). Returns a
+    /// `SessionLock` at once; the request goes out when `run()` is going, and `lock.on("locked",
+    /// fn)` says when the session is locked. Only a dedicated locker process may lock: it raises
+    /// `LockError` when this app has any window (so no other window's tree stays on the
+    /// accessibility bus under the lock) or the compositor has no `wp_viewporter`, and
+    /// `UnsupportedPlatform` when this is not a Wayland session with the lock protocol; in each
+    /// case nothing was sent. `recover=True` (a locker a supervisor restarted after a crash) asks
+    /// again for about five seconds when the compositor refuses because it has not yet cleaned up
+    /// the dead locker's lock, before it reports `finished("refused")`. `run()` then ends the
+    /// loop when the lock is over without being held (`finished`), and the process leaves with
+    /// `tess_re.lock_exit(...)`.
+    #[pyo3(signature = (make_window, *, recover=false))]
+    fn lock_session(
+        &self,
+        py: Python<'_>,
+        make_window: Py<PyAny>,
+        recover: bool,
+    ) -> PyResult<crate::lock_api::PySessionLock> {
+        #[cfg(target_os = "linux")]
+        {
+            use crate::lock_api::{LockError, LockRun, LockShared, PySessionLock};
+            use engine_platform::LockRefusal;
+            if !make_window.bind(py).is_callable() {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "App.lock_session: make_window must be callable",
+                ));
+            }
+            if self.lock.borrow().is_some() {
+                return Err(LockError::new_err(
+                    "this app asked for a session lock already: one lock per app",
+                ));
+            }
+            if !self.windows.borrow().is_empty() {
+                return Err(LockError::new_err(
+                    "this app has windows: a session lock needs an app that has lock windows \
+                     only (use a separate locker process)",
+                ));
+            }
+            match engine_platform::lock_available(true) {
+                Ok(()) => {}
+                Err(why @ (LockRefusal::NotWayland(_) | LockRefusal::NoLockManager)) => {
+                    return Err(crate::layer_window::UnsupportedPlatform::new_err(
+                        why.to_string(),
+                    ));
+                }
+                Err(why) => return Err(LockError::new_err(why.to_string())),
+            }
+            // A locker's interpreter must never exit as if all were well while the lock is held.
+            crate::lock_api::register_exit_guard(py)?;
+            let shared = LockShared::new(recover);
+            *self.lock.borrow_mut() = Some(LockRun {
+                shared: shared.clone(),
+                make_window,
+            });
+            // While the loop runs the request goes out on its next turn; otherwise `run()` asks.
+            if let Some(live) = self.live.borrow().as_ref() {
+                shared.set_waker(live.waker.clone());
+                live.waker.lock_session();
+            }
+            Ok(PySessionLock { shared })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (py, make_window, recover);
+            Err(crate::layer_window::UnsupportedPlatform::new_err(
+                "a session lock is Linux (Wayland) only",
+            ))
+        }
+    }
+
     /// Registers `window` to be opened the next time `run()` is called
     /// -- §14 step 14's own "a second `PyWindow`" is exactly a second
     /// call to this before `run()`.
@@ -1201,6 +1287,30 @@ impl App {
     /// new window's GPU can't be set up it closes by itself and the error is
     /// logged, since the call has returned by then.
     fn add_window(&self, py: Python<'_>, window: Py<PyWindow>) -> PyResult<()> {
+        // A lock window is made per output by the `lock_session` factory, never added.
+        if window
+            .bind(py)
+            .is_instance_of::<crate::lock_api::PyLockWindow>()
+        {
+            return Err(crate::lock_api::LockError::new_err(
+                "a LockWindow is made by the make_window function that App.lock_session calls, \
+                 once per output: it cannot be added",
+            ));
+        }
+        // Another window would keep its accessibility tree on the bus under the lock, and any
+        // module of its could reach the unlock: a locker process draws lock windows only.
+        #[cfg(target_os = "linux")]
+        if self
+            .lock
+            .borrow()
+            .as_ref()
+            .is_some_and(|run| run.shared.holds_app())
+        {
+            return Err(crate::lock_api::LockError::new_err(
+                "an ordinary window cannot be added while a session lock is pending or held: \
+                 a locker process draws lock windows only",
+            ));
+        }
         {
             // 0.6.11: the window follows this app's scheme unless it sets its own.
             let borrowed = window.borrow(py);
@@ -1303,7 +1413,11 @@ impl App {
             })
             .collect();
 
-        if setups.is_empty() && !keep_alive {
+        #[cfg(target_os = "linux")]
+        let locking = self.lock.borrow().is_some();
+        #[cfg(not(target_os = "linux"))]
+        let locking = false;
+        if setups.is_empty() && !keep_alive && !locking {
             return Err(pyo3::exceptions::PyRuntimeError::new_err(
                 "App.run() called with no windows -- call add_window() at least once first",
             ));
@@ -1335,6 +1449,20 @@ impl App {
         let setups = Rc::new(RefCell::new(setups));
         let runtimes: Rc<RefCell<HashMap<WindowId, WindowRuntime>>> =
             Rc::new(RefCell::new(HashMap::new()));
+
+        #[cfg(target_os = "linux")]
+        let lock_hooks = Some(lock::hooks(
+            self.lock.clone(),
+            setups.clone(),
+            runtimes.clone(),
+            self.live.clone(),
+            self.scheme.get(),
+            self.defaults.clone(),
+        ));
+        #[cfg(not(target_os = "linux"))]
+        let lock_hooks: Option<engine_platform::LockHooks> = None;
+        #[cfg(target_os = "linux")]
+        let lock_for_setup = self.lock.clone();
 
         let setups_for_created = setups.clone();
         let runtimes_for_created = runtimes.clone();
@@ -2275,12 +2403,29 @@ impl App {
                         .borrow()
                         .scheme_colors()
                         .get(engine_core::SchemeRole::Surface);
-                    let see_through =
-                        runtime.gpu.transparent_active || runtime.handles.layer.is_some();
+                    // (A lock window is opaque: nothing of the desktop shows through it.)
+                    let see_through = runtime.gpu.transparent_active
+                        || runtime
+                            .handles
+                            .layer
+                            .as_ref()
+                            .is_some_and(|layer| !layer.lock);
                     runtime
                         .gpu
                         .renderer
                         .set_backdrop(runtime.handles.first_present.backdrop(see_through, surface));
+                }
+                // A lock surface is drawn only while the lock is pending or held. Once the unlock
+                // was sent (a handler of this very frame may have sent it) or the compositor ended
+                // the lock, its role object is gone and a commit on it would be a protocol error.
+                #[cfg(target_os = "linux")]
+                if runtime.handles.is_lock()
+                    && !matches!(
+                        engine_platform::lock_state(),
+                        engine_platform::LockState::Pending | engine_platform::LockState::Locked
+                    )
+                {
+                    return false;
                 }
                 // 0.6.10 (#248): a resizing window presents without a vsync barrier, which
                 // never waits, so on KWin with RADV it committed ~10,000 times a second for
@@ -3105,11 +3250,18 @@ impl App {
                     alarm,
                     max_frames,
                 });
+                // `lock_session` before `run()`: the request goes out as the loop starts.
+                #[cfg(target_os = "linux")]
+                if let Some(run) = lock_for_setup.borrow().as_ref() {
+                    run.shared.set_waker(waker.clone());
+                    waker.lock_session();
+                }
             },
             Some(idle),
             layer_hooks,
             LoopOptions {
-                keep_alive,
+                // A lock keeps the loop up: it ends by `finished`, by an unlock or by `stop()`.
+                keep_alive: keep_alive || locking,
                 // With nothing open there is no frame to run what other threads queued.
                 on_wake: Some(Box::new(move || {
                     Python::attach(|py| {
@@ -3124,8 +3276,7 @@ impl App {
                         run_without_drawing(&runtimes_for_wake, py);
                     });
                 })),
-                // No session lock from Python yet: the lock windows come with the Python API.
-                ..LoopOptions::default()
+                lock: lock_hooks,
             },
         );
 

@@ -122,8 +122,8 @@ pub use layer_loop::window_id as layer_window_id;
 pub use layer_loop::{LockHandle, LockHooks, LockNotice};
 #[cfg(target_os = "linux")]
 pub use session_lock::{
-    AckIf, LockRefusal, LockState, Prepared, UnlockOutcome, lock_exit_now, lock_exit_status,
-    lock_state, prepare_lock_frame,
+    AckIf, LockRefusal, LockState, Prepared, UnlockOutcome, lock_available, lock_exit_now,
+    lock_exit_status, lock_state, prepare_lock_frame,
 };
 pub mod titlebar;
 

@@ -61,6 +61,7 @@ nav:
       - Layers: guide/layers.md
       - Docking: guide/docking.md
       - Bars and Panels: guide/bars-and-panels.md
+      - Locking the Session: guide/session-lock.md
       - Menus from a Bar: guide/menus-from-a-bar.md
       - Threading: guide/threading.md
       - Inspector Data: guide/inspector-data.md
@@ -99,7 +100,7 @@ nav:
       - Layer surface spike: design/layer-surface-spike.md
       - LayerWindow design: design/layer-window.md
       - LayerWindow hand-off to the shell: design/layer-window-shell-handoff.md
-      - Session lock protocol layer: design/session-lock.md
+      - Session lock, protocol layer and surfaces: design/session-lock.md
       - GPU memory per window: design/vram-per-window.md
       - Performance baseline: design/performance-baseline.md
       - Occlusion: design/occlusion.md
