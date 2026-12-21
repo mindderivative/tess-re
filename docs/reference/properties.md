@@ -125,7 +125,7 @@ Every node.
 | `inset` | (0.5.7) All four insets at once; reads back as one value, or `(top, right, bottom, left)` when they differ |
 | `inset_start`, `inset_end` | New: the inset from the start or end edge of the node's `direction`: `left` and `right` in `"ltr"`, `right` and `left` in `"rtl"` |
 | `anchor` | (0.5.7) A node of the same window to place this node against, or `None` (the default). While set the node is absolute and the tree places it after each layout. See [Anchored layout](../guide/nodes-and-layout.md#anchored-layout) |
-| `placement` | (0.5.7) With an `anchor`: `"below"` (default), `"above"`, `"start"`, `"end"`, or a point of the anchor to center on: `"top_start"`, `"top_end"`, `"bottom_start"`, `"bottom_end"`, `"center"`. Reads back `None` with no anchor |
+| `placement` | (0.5.7) With an `anchor`: `"below"` (default), `"above"`, `"start"`, `"end"`, or a point of the anchor to center on: `"top_start"`, `"top_end"`, `"bottom_start"`, `"bottom_end"`, `"center"`. `"start"`, `"end"` and the start and end corners follow the anchor's resolved `direction` (right side for `"start"` in `"rtl"`; offset +x goes left); the physical `"left"`, `"right"`, `"top_left"`, `"top_right"`, `"bottom_left"`, `"bottom_right"` never do. Reads back `None` with no anchor |
 | `offset` | (0.5.7) With an `anchor`: `(dx, dy)` moves the point the node attaches to, in the anchor's own coordinates |
 
 ## Flex layout
@@ -701,7 +701,7 @@ accessibility properties (`role`, `label`, `checked`, ...) is on [Node](node.md#
 | --- | --- |
 | `kind` | The node's kind, by the name `create` takes — `"box"`, `"text"`, `"text_input"`, ... |
 | `focused` | Whether the node has keyboard focus |
-| `layer_placement` | A shown [layer](layers.md)'s side or point of its anchor — `"below"`, `"above"`, `"start"`, `"end"`, or (0.5.7) `"top_start"`, `"top_end"`, `"bottom_start"`, `"bottom_end"`, `"center"` — or `None` |
+| `layer_placement` | A shown [layer](layers.md)'s side or point of its anchor — `"below"`, `"above"`, `"start"`, `"end"`, or (0.5.7) `"top_start"`, `"top_end"`, `"bottom_start"`, `"bottom_end"`, `"center"`, or a physical `"left"`, `"right"`, `"top_left"`, `"top_right"`, `"bottom_left"`, `"bottom_right"` — or `None` |
 | `layer_viewport_margin`, `layer_flip_threshold`, `layer_align`, `layer_flip`, `layer_shift` | (0.6.12) A shown layer's placement policy as in force (also settable on the layer: [Layer placement policy](#layer-placement-policy-0612)); `None` on a node that is not a layer |
 | `layout_x`, `layout_y` | The node's position in the window, as drawn — its own and its ancestors' transforms included |
 | `layout_width`, `layout_height` | Its computed size, before any `scale` |

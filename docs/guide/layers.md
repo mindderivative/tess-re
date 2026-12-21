@@ -42,7 +42,9 @@ more_button.on("click", lambda: window.show_layer(menu, anchor=more_button))
 ```
 
 `placement` picks the anchor's side: `"below"`, `"above"`, `"start"`, or
-`"end"`. When that side is short of room and the opposite side has more,
+`"end"`. `"start"` and `"end"` are logical: they follow the anchor's resolved
+[`direction`](nodes-and-layout.md#right-to-left-layout), so in `"rtl"` `"start"` is the
+anchor's right side. `"left"` and `"right"` always mean the physical side. When that side is short of room and the opposite side has more,
 the layer flips; then it shifts to stay inside the window. It re-places
 itself at every layout, so it follows its anchor.
 `menu.get("layer_placement")` says which side it landed on — for a menu
@@ -61,9 +63,12 @@ for that much room beyond the layer's size before it stays. One layer can differ
 *point* of the anchor: `"top_start"`, `"top_end"`, `"bottom_start"`,
 `"bottom_end"` or `"center"` put the layer's **center** on that point, for a badge
 or a marker on a corner. A point is never flipped or shifted to fit: it stays on
-the corner, even half off the window. `offset=(dx, dy)` moves the point the layer
+the corner, even half off the window. The start and end corners are logical like the
+sides (in `"rtl"` `"top_start"` is the top-right corner); `"top_left"`, `"top_right"`,
+`"bottom_left"` and `"bottom_right"` name the physical corners. `offset=(dx, dy)` moves the point the layer
 attaches to, **in the anchor's own coordinates** (so a scaled anchor scales it;
-+x is toward the end, +y is down): `placement="top_end", offset=(-4, 4)` sits a
++x is toward the end, which is left in `"rtl"`, +y is down; a physical placement's offset
+stays physical): `placement="top_end", offset=(-4, 4)` sits a
 badge 4 pixels in from the corner. `flip=False` keeps a side placement from
 flipping or shifting too.
 

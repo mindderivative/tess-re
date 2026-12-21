@@ -18,7 +18,7 @@ use crate::node::Node;
 use crate::node_handles;
 use crate::window::PyWindow;
 
-pub(crate) const PLACEMENT: [(&str, Placement); 9] = [
+pub(crate) const PLACEMENT: [(&str, Placement); 15] = [
     ("below", Placement::Below),
     ("above", Placement::Above),
     ("start", Placement::Start),
@@ -29,6 +29,13 @@ pub(crate) const PLACEMENT: [(&str, Placement); 9] = [
     ("bottom_start", Placement::BottomStart),
     ("bottom_end", Placement::BottomEnd),
     ("center", Placement::Center),
+    // Physical sides and corners: the same whatever the anchor's direction.
+    ("left", Placement::Left),
+    ("right", Placement::Right),
+    ("top_left", Placement::TopLeft),
+    ("top_right", Placement::TopRight),
+    ("bottom_left", Placement::BottomLeft),
+    ("bottom_right", Placement::BottomRight),
 ];
 
 type FocusTransition = Option<(Option<NodeId>, Option<NodeId>)>;
@@ -45,6 +52,10 @@ impl PyWindow {
     /// that point of the anchor, never flipped or shifted. `offset=(dx, dy)`
     /// moves the attachment point, in the anchor's own coordinates; `flip=False`
     /// keeps a side placement from flipping or shifting too.
+    /// (Logical placement) `"start"`, `"end"` and the start and end corners follow the
+    /// anchor's resolved `direction` (in right to left, `"start"` is its right side and
+    /// +x of `offset` goes left); `"left"`, `"right"`, `"top_left"`, `"top_right"`,
+    /// `"bottom_left"` and `"bottom_right"` are the physical names.
     /// `modal` blocks input beneath it and moves focus into it;
     /// `dismissible` delivers `dismiss` to it on an outside press or Escape.
     /// (0.6.12, P10) `viewport_margin` (a number, or `(top, right, bottom, left)`) is the

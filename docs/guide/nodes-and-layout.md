@@ -179,6 +179,12 @@ What follows the direction:
   the physical one for the same side, the later `set` wins, as `padding` against `padding_left` does; a logical value
   is kept, so changing the direction later moves it to the other side. Reading `padding_left` or `padding_start`
   gives what the layout uses.
+- **Anchored placement.** For a [layer](layers.md) or an anchored node, `placement` `"start"`, `"end"` and the
+  start and end corners (`"top_start"`, ...) follow the *anchor's* resolved direction, and an `offset`'s +x is toward
+  the end (left in `"rtl"`). The physical names `"left"`, `"right"`, `"top_left"`, `"top_right"`, `"bottom_left"`
+  and `"bottom_right"` never change. `layer_placement` reads back the logical name for a logical request. The
+  layer's `align` (`"start"` is the anchor's left edge for `"below"` and `"above"`) is still physical. A layer
+  *window*'s `anchor` edges and the dock sides stay physical too.
 - **Scrollbars.** `scrollbar_side_v="end"` (the default) is the left edge in `"rtl"` and `"start"` the right; `"left"`
   and `"right"` stay where they say.
 - **Horizontal scrolling.** A scroll view that resolves to `"rtl"` and scrolls sideways (`"horizontal"` or
@@ -201,6 +207,13 @@ What follows the direction:
     Content narrower than the view stays where layout puts it (at the left); only an overflowing view is anchored
     to the right.
   - A `text_input` scrolls on its own: its caret-follow and scroll offset are the text's, unchanged.
+
+**Arrow keys in widgets.** The engine's own keys are checked, and the app's are not mirrored for it: the Left and
+Right keys of a scroll view are visual (above), of a text field they move the caret by what is drawn (see
+[Text](text.md)), and the engine has no tree, tab strip, radio group, slider or stepper of its own to flip. Those are
+built in Python from `key_down` listeners (`examples/slider.py` steps up on `arrow_right`), so an app that wants Left
+to expand a tree row, or a slider whose value runs right to left, reads `resolved_direction` and chooses the key itself.
+Unverified: whether any shipped example is correct in `"rtl"`; they are physical (`arrow_right` always increases).
 
 ### Mirroring an icon
 
@@ -294,6 +307,9 @@ the anchor, aligned to its start edge), or `"top_start"`, `"top_end"`,
 `"bottom_start"`, `"bottom_end"` or `"center"`: the node's **center** on that point
 of the anchor. `offset=(dx, dy)` moves the point the node attaches to, in the
 anchor's own coordinates (+x toward the end, +y down; a scaled anchor scales it).
+The start and end names follow the anchor's resolved `direction` (in `"rtl"` `"start"` is
+the anchor's right side and +x goes left); `"left"`, `"right"`, `"top_left"`, `"top_right"`,
+`"bottom_left"` and `"bottom_right"` are the physical names, with a physical offset.
 `anchor=None` puts the node back in the flow.
 
 Rules: setting an anchor makes the node absolute, and the tree writes its insets

@@ -463,10 +463,19 @@ impl Tree {
             let target = self.anchor_box(anchored.anchor);
             let (dx, dy) = self.anchor_offset(anchored.anchor, anchored.offset);
             let size = self.layout(id).size;
-            let (x, y) =
-                anchored
-                    .placement
-                    .origin(target, f64::from(size.width), f64::from(size.height));
+            // Start and end follow the anchor's direction; an offset's +x is toward the end
+            // (mirrored in right to left) unless the placement is a physical one.
+            let rtl = self.resolved_direction(anchored.anchor).is_rtl();
+            let dx = if rtl && !anchored.placement.is_physical() {
+                -dx
+            } else {
+                dx
+            };
+            let (x, y) = anchored.placement.physical(rtl).origin(
+                target,
+                f64::from(size.width),
+                f64::from(size.height),
+            );
             // The window-space point, in the parent's own space: that is what an
             // inset is, whatever scrolling or transforms sit above the parent.
             let local = self.composed_transform(parent).inverse() * Point::new(x + dx, y + dy);

@@ -923,6 +923,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `size` | `(f64, f64)` | The layer's size. |
 | `offset` | `(f64, f64)` | The anchor offset, already in window space. |
 | `preferred` | `Placement` |  |
+| `rtl` | `bool` | The anchor resolves right to left: `Start` and the other logical placements mean the right side, and the layer lands on the logical side it was… |
 | `align` | `Align` |  |
 | `flip` | `bool` | The layer may go to the opposite side when the preferred one lacks room. |
 | `shift` | `bool` | The layer is moved to keep inside the window (less the margin). |
@@ -2850,14 +2851,22 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `TopEnd` |  |  |
 | `BottomStart` |  |  |
 | `BottomEnd` |  |  |
+| `Left` |  | Physical sides and corners, whatever the anchor's direction: the plain `Start` / `End` family in a left-to-right anchor. |
+| `Right` |  |  |
+| `TopLeft` |  |  |
+| `TopRight` |  |  |
+| `BottomLeft` |  |  |
+| `BottomRight` |  |  |
 | `Center` |  | The node's center on the anchor's center. |
 
 | Method | Description |
 | --- | --- |
+| `fn is_physical(self) -> bool` | Whether this is a physical (left/right) name, which ignores the anchor's direction. |
 | `fn is_point(self) -> bool` | Whether this names a point of the anchor (a corner or its center) rather than a side of it. |
 | `fn opposite(self) -> Self` | Returns the placement on the opposite side of the anchor. |
 | `fn origin(self, anchor: AnchorBox, w: f64, h: f64) -> (f64, f64)` | Where a node `w` x `h` goes against `anchor`, as its top-left corner, before any offset. |
 | `fn origin_aligned(self, anchor: AnchorBox, w: f64, h: f64, align: Align) -> (f64, f64)` | `origin` with the node aligned to the anchor's `align` edge (or its middle) on the axis along the anchor's side; a point ignores it. |
+| `fn physical(self, rtl: bool) -> Self` | The physical placement a logical one means in an anchor of the given direction (`rtl`); every other placement is returned as is. |
 
 ### PointerButton { #pointerbutton }
 

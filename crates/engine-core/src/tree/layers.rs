@@ -401,6 +401,7 @@ impl Tree {
             }
             let target = self.anchor_box(anchor);
             let (dx, dy) = self.anchor_offset(anchor, meta.offset);
+            let rtl = self.resolved_direction(anchor).is_rtl();
             let size = self.layout(layer).size;
             let (w, h) = (f64::from(size.width), f64::from(size.height));
             let (x, y, side) = crate::overlay::place(&PlaceInput {
@@ -409,6 +410,7 @@ impl Tree {
                 size: (w, h),
                 offset: (dx, dy),
                 preferred,
+                rtl,
                 align: meta.align,
                 flip: !meta.no_flip,
                 shift: !meta.no_shift,

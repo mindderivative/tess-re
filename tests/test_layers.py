@@ -211,6 +211,6 @@ def test_proof_anchored_menu() -> None:
 def test_show_layer_rejects_bad_arguments() -> None:
     w = window()
     with pytest.raises(ValueError, match="`placement` must be one of: below, above"):
-        w.show_layer(box(w), placement="left")
+        w.show_layer(box(w), placement="sideways")
     with pytest.raises(ValueError, match="isn't a shown layer"):
         w.hide_layer(box(w))

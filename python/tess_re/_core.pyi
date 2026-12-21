@@ -1201,7 +1201,10 @@ class Window:
         layer's center on that point of the anchor, never flipped or shifted.
         `offset=(dx, dy)` moves the point it attaches to, in the anchor's own
         coordinates (a scaled anchor scales it); `flip=False` keeps a side
-        placement from flipping or shifting too. (0.6.12) `viewport_margin` (a number of pixels, or
+        placement from flipping or shifting too. `"start"`, `"end"` and the start and end
+        corners follow the anchor's resolved `direction` (in right to left, `"start"` is its right side and
+        +x of `offset` goes left); `"left"`, `"right"`, `"top_left"`, `"top_right"`, `"bottom_left"` and
+        `"bottom_right"` are the physical names. (0.6.12) `viewport_margin` (a number of pixels, or
         `(top, right, bottom, left)`) is the distance a flipped or shifted layer keeps from the window's
         edges and `flip_threshold` the free space beyond its size the preferred side needs to keep it;
         `None` (the default) follows `Window.set(layer_viewport_margin=, layer_flip_threshold=)` (both 0).

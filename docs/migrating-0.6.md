@@ -1122,6 +1122,11 @@ What an app should know:
 
 New crate `lock-auth` (library `lock_auth`, binary `tess-lock-auth`; dependency `libc` only, libpam loaded with `dlopen`; the test-only Cargo feature `confdir-tests` adds `pam_start_confdir`). `engine-platform`'s `Keymap::secret_text` takes `&mut self` and the repeat flag (it composes); `Keymap::reset_compose` runs on keyboard enter and leave. `engine-py` has `dispatch::type_into_secret`.
 
+
+## New: logical layer placement (right to left)
+
+Changed (right to left only): a layer's or anchored node's `placement` `"start"`, `"end"`, `"top_start"`, `"top_end"`, `"bottom_start"` and `"bottom_end"` follow the **anchor's** resolved `direction`, as the guide always said: in `"rtl"` `"start"` is the anchor's right side, `"top_start"` its top-right corner, and `offset`'s +x goes left. Left to right is unchanged, byte for byte. New: the physical names `"left"`, `"right"`, `"top_left"`, `"top_right"`, `"bottom_left"` and `"bottom_right"` (also for `layer_placement`), which ignore the direction, offset included; use them where a layer must stay on a screen side. `layer_placement` still reads back the logical name you asked for (`"end"` after a flip from `"start"`). `align`, a layer window's `anchor` edges and dock sides stay physical.
+
 ## New: text follows the node's direction (text-follows-direction; not yet released)
 
 New: in a node whose `direction` is `"rtl"`, text with no strong character (digits, punctuation, an empty or all-neutral `text_input`) is placed from the right: `text_align="start"` is the right edge, `"end"` the left, `"center"` unchanged, and an empty input's caret sits at the right edge. Before, such text was aligned and its caret placed as if the node were left to right, because the shaper takes a paragraph's direction from its first strong letter. Text with a strong character (Latin or Arabic first) and every left-to-right node lay out exactly as before. No property or API was added. Neutral text keeps its left-to-right order (a forced base direction needs a patch to the shaper); see [Text](guide/text.md).

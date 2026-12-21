@@ -22,17 +22,27 @@ pub enum Placement {
     #[default]
     Below,
     Above,
-    /// Before the anchor on the horizontal axis (left, in left-to-right).
+    /// Before the anchor on the horizontal axis: its left in a left-to-right anchor, its right
+    /// in a right-to-left one. Logical: the anchor's resolved direction picks the side.
     Start,
-    /// After the anchor on the horizontal axis.
+    /// After the anchor on the horizontal axis (logical, like `Start`).
     End,
     /// 0.5.7 (#179): the node's center on the anchor's top-start corner, for
     /// a badge or a marker. This and the three below, and `Center`, name a
-    /// *point* of the anchor and never flip or shift to fit.
+    /// *point* of the anchor and never flip or shift to fit. The start and end
+    /// corners are logical: in a right-to-left anchor the start is the right.
     TopStart,
     TopEnd,
     BottomStart,
     BottomEnd,
+    /// Physical sides and corners, whatever the anchor's direction: the plain `Start` / `End`
+    /// family in a left-to-right anchor.
+    Left,
+    Right,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
     /// The node's center on the anchor's center.
     Center,
 }
@@ -44,6 +54,8 @@ impl Placement {
             Self::Above => Self::Below,
             Self::Start => Self::End,
             Self::End => Self::Start,
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
             // A point has no other side.
             point => point,
         }
@@ -54,8 +66,57 @@ impl Placement {
     pub fn is_point(self) -> bool {
         matches!(
             self,
-            Self::TopStart | Self::TopEnd | Self::BottomStart | Self::BottomEnd | Self::Center
+            Self::TopStart
+                | Self::TopEnd
+                | Self::BottomStart
+                | Self::BottomEnd
+                | Self::TopLeft
+                | Self::TopRight
+                | Self::BottomLeft
+                | Self::BottomRight
+                | Self::Center
         )
+    }
+
+    /// Whether this is a physical (left/right) name, which ignores the anchor's direction.
+    pub fn is_physical(self) -> bool {
+        matches!(
+            self,
+            Self::Left
+                | Self::Right
+                | Self::TopLeft
+                | Self::TopRight
+                | Self::BottomLeft
+                | Self::BottomRight
+        )
+    }
+
+    /// The physical placement a logical one means in an anchor of the given direction
+    /// (`rtl`); every other placement is returned as is. Left to right: `Start` is `Left`.
+    pub fn physical(self, rtl: bool) -> Self {
+        match (self, rtl) {
+            (Self::Start, false) | (Self::End, true) => Self::Left,
+            (Self::End, false) | (Self::Start, true) => Self::Right,
+            (Self::TopStart, false) | (Self::TopEnd, true) => Self::TopLeft,
+            (Self::TopEnd, false) | (Self::TopStart, true) => Self::TopRight,
+            (Self::BottomStart, false) | (Self::BottomEnd, true) => Self::BottomLeft,
+            (Self::BottomEnd, false) | (Self::BottomStart, true) => Self::BottomRight,
+            (other, _) => other,
+        }
+    }
+
+    /// The inverse of [`physical`](Self::physical) for the logical placement `self` was
+    /// resolved from: names the side `physical` landed on in the logical vocabulary.
+    fn logical(self, rtl: bool) -> Self {
+        match (self, rtl) {
+            (Self::Left, false) | (Self::Right, true) => Self::Start,
+            (Self::Right, false) | (Self::Left, true) => Self::End,
+            (Self::TopLeft, false) | (Self::TopRight, true) => Self::TopStart,
+            (Self::TopRight, false) | (Self::TopLeft, true) => Self::TopEnd,
+            (Self::BottomLeft, false) | (Self::BottomRight, true) => Self::BottomStart,
+            (Self::BottomRight, false) | (Self::BottomLeft, true) => Self::BottomEnd,
+            (other, _) => other,
+        }
     }
 
     /// 0.5.7 (#179): where a node `w` x `h` goes against `anchor`, as its
@@ -74,12 +135,13 @@ impl Placement {
         match self {
             Self::Below => (align.along(x, aw, w), y + ah),
             Self::Above => (align.along(x, aw, w), y - h),
-            Self::Start => (x - w, align.along(y, ah, h)),
-            Self::End => (x + aw, align.along(y, ah, h)),
-            Self::TopStart => centered(x, y),
-            Self::TopEnd => centered(x + aw, y),
-            Self::BottomStart => centered(x, y + ah),
-            Self::BottomEnd => centered(x + aw, y + ah),
+            // Without a direction the logical names read left to right.
+            Self::Start | Self::Left => (x - w, align.along(y, ah, h)),
+            Self::End | Self::Right => (x + aw, align.along(y, ah, h)),
+            Self::TopStart | Self::TopLeft => centered(x, y),
+            Self::TopEnd | Self::TopRight => centered(x + aw, y),
+            Self::BottomStart | Self::BottomLeft => centered(x, y + ah),
+            Self::BottomEnd | Self::BottomRight => centered(x + aw, y + ah),
             Self::Center => centered(x + aw / 2.0, y + ah / 2.0),
         }
     }
@@ -150,6 +212,9 @@ pub struct PlaceInput {
     /// The anchor offset, already in window space.
     pub offset: (f64, f64),
     pub preferred: Placement,
+    /// The anchor resolves right to left: `Start` and the other logical placements mean the
+    /// right side, and the layer lands on the logical side it was placed on.
+    pub rtl: bool,
     pub align: Align,
     /// The layer may go to the opposite side when the preferred one lacks room.
     pub flip: bool,
@@ -173,18 +238,20 @@ pub fn place(input: &PlaceInput) -> (f64, f64, Placement) {
         target,
         size: (w, h),
         offset: (dx, dy),
-        preferred,
+        preferred: requested,
+        rtl,
         align,
         flip,
         shift,
         margin,
         flip_threshold,
     } = *input;
+    let preferred = requested.physical(rtl);
     let room = |side: Placement| match side {
         Placement::Below => window.1 - margin.bottom - (target.y + target.h),
         Placement::Above => target.y - margin.top,
-        Placement::Start => target.x - margin.left,
-        Placement::End => window.0 - margin.right - (target.x + target.w),
+        Placement::Left => target.x - margin.left,
+        Placement::Right => window.0 - margin.right - (target.x + target.w),
         _ => f64::INFINITY,
     };
     let needed = |side: Placement| match side {
@@ -202,7 +269,19 @@ pub fn place(input: &PlaceInput) -> (f64, f64, Placement) {
         preferred
     };
     let (x, y) = side.origin_aligned(target, w, h, align);
+    // An offset's +x is toward the end: mirrored in a right-to-left anchor, except for a
+    // physical placement, which is physical throughout.
+    let dx = if rtl && !requested.is_physical() {
+        -dx
+    } else {
+        dx
+    };
     let (x, y) = (x + dx, y + dy);
+    let side = if requested.is_physical() {
+        side
+    } else {
+        side.logical(rtl)
+    };
     if shift && side_placed {
         let fit = |at: f64, extent: f64, limit: f64, low: f64, high: f64| {
             at.min(limit - extent - high).max(low)
@@ -294,6 +373,7 @@ mod tests {
             size: (50.0, 40.0),
             offset: (0.0, 0.0),
             preferred,
+            rtl: false,
             align: Align::Start,
             flip: true,
             shift: true,
@@ -401,6 +481,139 @@ mod tests {
     fn the_offset_is_added_before_the_shift() {
         let mut i = input(10.0, 10.0, Placement::Below);
         i.offset = (-30.0, 0.0);
+        i.margin = Edges::all(4.0);
+        assert_eq!(place(&i), (4.0, 20.0, Placement::Below));
+    }
+
+    fn at(
+        ax: f64,
+        ay: f64,
+        preferred: Placement,
+        rtl: bool,
+        offset: (f64, f64),
+    ) -> (f64, f64, Placement) {
+        let mut i = input(ax, ay, preferred);
+        i.rtl = rtl;
+        i.offset = offset;
+        place(&i)
+    }
+
+    #[test]
+    fn left_to_right_names_start_and_end_as_left_and_right() {
+        // The logical names equal the physical ones, offset and landed side included.
+        for (logical, physical) in [
+            (Placement::Start, Placement::Left),
+            (Placement::End, Placement::Right),
+            (Placement::TopStart, Placement::TopLeft),
+            (Placement::TopEnd, Placement::TopRight),
+            (Placement::BottomStart, Placement::BottomLeft),
+            (Placement::BottomEnd, Placement::BottomRight),
+        ] {
+            let (lx, ly, lside) = at(100.0, 20.0, logical, false, (5.0, 3.0));
+            let (px, py, pside) = at(100.0, 20.0, physical, false, (5.0, 3.0));
+            assert_eq!((lx, ly), (px, py));
+            assert_eq!((lside, pside), (logical, physical));
+        }
+        assert_eq!(
+            at(100.0, 20.0, Placement::Start, false, (0.0, 0.0)),
+            (50.0, 20.0, Placement::Start)
+        );
+        assert_eq!(
+            at(100.0, 20.0, Placement::End, false, (0.0, 0.0)),
+            (120.0, 20.0, Placement::End)
+        );
+    }
+
+    #[test]
+    fn right_to_left_mirrors_start_end_and_the_offset() {
+        let zero = (0.0, 0.0);
+        assert_eq!(
+            at(100.0, 20.0, Placement::Start, true, zero),
+            (120.0, 20.0, Placement::Start)
+        );
+        assert_eq!(
+            at(100.0, 20.0, Placement::End, true, zero),
+            (50.0, 20.0, Placement::End)
+        );
+        // The offset's +x is toward the end: left in right to left; +y is still down.
+        assert_eq!(
+            at(100.0, 20.0, Placement::End, true, (5.0, 3.0)),
+            (45.0, 23.0, Placement::End)
+        );
+        // Corners are points: the node's center (25 x 20 from its corner) on the corner.
+        assert_eq!(
+            at(100.0, 20.0, Placement::TopStart, true, zero),
+            (95.0, 0.0, Placement::TopStart)
+        );
+        assert_eq!(
+            at(100.0, 20.0, Placement::TopEnd, true, zero),
+            (75.0, 0.0, Placement::TopEnd)
+        );
+        assert_eq!(
+            at(100.0, 20.0, Placement::BottomStart, true, zero),
+            (95.0, 10.0, Placement::BottomStart)
+        );
+        assert_eq!(
+            at(100.0, 20.0, Placement::BottomEnd, true, (4.0, 0.0)),
+            (71.0, 10.0, Placement::BottomEnd)
+        );
+        // Below, above and the center have no side to mirror (their offset still does).
+        assert_eq!(
+            at(100.0, 20.0, Placement::Below, true, (5.0, 0.0)),
+            (95.0, 30.0, Placement::Below)
+        );
+    }
+
+    #[test]
+    fn physical_names_ignore_the_direction() {
+        let zero = (0.0, 0.0);
+        for rtl in [false, true] {
+            assert_eq!(
+                at(100.0, 20.0, Placement::Left, rtl, (5.0, 0.0)),
+                (55.0, 20.0, Placement::Left)
+            );
+            assert_eq!(
+                at(100.0, 20.0, Placement::Right, rtl, zero),
+                (120.0, 20.0, Placement::Right)
+            );
+            assert_eq!(
+                at(100.0, 20.0, Placement::TopRight, rtl, zero),
+                (95.0, 0.0, Placement::TopRight)
+            );
+        }
+    }
+
+    #[test]
+    fn right_to_left_still_flips_and_shifts_near_the_edges() {
+        // Start is the right side in rtl: an anchor at the right edge has no room there, so it
+        // flips to the left and reports the logical side it landed on (End).
+        assert_eq!(
+            at(170.0, 40.0, Placement::Start, true, (0.0, 0.0)),
+            (120.0, 40.0, Placement::End)
+        );
+        // The same anchor in ltr has room on its left.
+        assert_eq!(
+            at(170.0, 40.0, Placement::Start, false, (0.0, 0.0)),
+            (120.0, 40.0, Placement::Start)
+        );
+        // Near the left edge the roles swap: ltr flips, rtl stays.
+        assert_eq!(
+            at(10.0, 40.0, Placement::Start, false, (0.0, 0.0)),
+            (30.0, 40.0, Placement::End)
+        );
+        assert_eq!(
+            at(10.0, 40.0, Placement::Start, true, (0.0, 0.0)),
+            (30.0, 40.0, Placement::Start)
+        );
+        // A physical side flips the same way and names the physical side it landed on.
+        assert_eq!(
+            at(10.0, 40.0, Placement::Left, true, (0.0, 0.0)),
+            (30.0, 40.0, Placement::Right)
+        );
+        // The shift keeps a mirrored offset inside the window.
+        let mut i = input(10.0, 10.0, Placement::Below);
+        i.rtl = true;
+        i.offset = (30.0, 0.0);
         i.margin = Edges::all(4.0);
         assert_eq!(place(&i), (4.0, 20.0, Placement::Below));
     }
