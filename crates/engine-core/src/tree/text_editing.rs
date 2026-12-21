@@ -45,10 +45,27 @@ pub struct RowAnswer {
     pub upstream: bool,
 }
 
-/// #288: answers a [`RowQuery`] for a text input whose content box is `viewport` (width, height);
-/// `None` when it cannot (a composition is in progress), and the key falls back to the old move.
+/// What a [`RowQuery`] is about: a text input, or the moving end of a selection in static text.
+#[derive(Clone, Copy)]
+pub enum RowSubject<'a> {
+    /// A text input: the caret and the text are its state's.
+    Field(&'a TextFieldState),
+    /// New: static text `text` (node `node`), asked about its selection's moving end at byte
+    /// `focus` (`upstream`: its side where a left-to-right and a right-to-left run meet). Only
+    /// `RowQuery::Visual` is asked of it.
+    Static {
+        node: NodeId,
+        text: &'a crate::TextState,
+        focus: usize,
+        upstream: bool,
+    },
+}
+
+/// #288: answers a [`RowQuery`] for a text input whose content box is `viewport` (width, height),
+/// or (New) for the selection in a static text; `None` when it cannot (a composition is in
+/// progress), and the key falls back to the old move.
 pub type FieldRows =
-    Box<dyn FnMut(&TextFieldState, (f32, f32), RowQuery) -> Option<RowAnswer> + Send>;
+    Box<dyn FnMut(RowSubject<'_>, (f32, f32), RowQuery) -> Option<RowAnswer> + Send>;
 
 impl Tree {
     /// M38 Phase 7 (§5, §8): real caret-follow -- if `field`'s own real
@@ -888,7 +905,7 @@ impl Tree {
                 goal_x: state.goal_x,
             },
         };
-        let answer = rows(state, viewport, query)?;
+        let answer = rows(RowSubject::Field(state), viewport, query)?;
         if shift {
             state.selection_anchor.get_or_insert(state.cursor);
         } else {
@@ -916,7 +933,7 @@ impl Tree {
             word,
             extend: shift,
         };
-        let answer = rows(state, viewport, query)?;
+        let answer = rows(RowSubject::Field(state), viewport, query)?;
         if shift {
             state.selection_anchor.get_or_insert(state.cursor);
         } else {
@@ -1442,6 +1459,9 @@ pub(super) struct StaticSelection {
     /// Where the selection started, and where its moving end is.
     anchor: Option<(NodeId, usize)>,
     focus: Option<(NodeId, usize)>,
+    /// The moving end sits on the upstream side of its offset (a visual arrow key put it there
+    /// at a run boundary); only while `focus` is still that very place.
+    pub(super) focus_upstream: Option<(NodeId, usize)>,
     /// The nodes holding a range of it, in document order.
     nodes: Vec<NodeId>,
 }
@@ -1570,6 +1590,7 @@ impl Tree {
         self.static_selection = StaticSelection {
             anchor: Some(anchor),
             focus: Some(focus),
+            focus_upstream: None,
             nodes: ranges.iter().map(|(id, _)| *id).collect(),
         };
         if changed {
@@ -1591,6 +1612,7 @@ impl Tree {
             anchor: Some(old_anchor),
             focus: Some(old_focus),
             nodes,
+            ..
         } = &self.static_selection
         else {
             return None;
@@ -1657,6 +1679,7 @@ impl Tree {
                 self.static_selection = StaticSelection {
                     anchor: Some((id, a)),
                     focus: Some((id, f)),
+                    focus_upstream: None,
                     nodes: vec![id],
                 };
             }
@@ -1738,8 +1761,71 @@ impl Tree {
         let Some(NodeKind::Text(state)) = self.nodes.get(owner).map(|n| &n.kind) else {
             return false;
         };
+        let focus = Self::char_boundary(&state.content, focus);
+        // The content box, for the question about the layout.
+        let viewport = {
+            let layout = self.layout(owner);
+            let pad = layout.padding;
+            (
+                (layout.size.width - pad.left - pad.right).max(0.0),
+                (layout.size.height - pad.top - pad.bottom).max(0.0),
+            )
+        };
+        // New: in text with a right-to-left character Left and Right go by what is on screen,
+        // asked of the layout the node paints (`RowQuery::Visual`, as for a text input). Text
+        // with none keeps the byte moves below, and so does a layout that cannot answer.
+        if matches!(key, crate::Key::ArrowLeft | crate::Key::ArrowRight)
+            && state.content.chars().any(crate::node::may_be_rtl)
+            && let Some(rows) = self.field_rows.as_mut()
+        {
+            let upstream = self.static_selection.focus_upstream == Some((owner, focus));
+            let right = key == crate::Key::ArrowRight;
+            if let Some(answer) = rows(
+                RowSubject::Static {
+                    node: owner,
+                    text: state,
+                    focus,
+                    upstream,
+                },
+                viewport,
+                RowQuery::Visual {
+                    right,
+                    word: by_word,
+                    extend: true,
+                },
+            ) {
+                let target = if answer.moved {
+                    (owner, Self::char_boundary(&state.content, answer.offset))
+                } else {
+                    // The visual end of the text: on into the neighboring text by which logical
+                    // end the focus is at (as the byte moves do), whatever the key's direction.
+                    if focus == 0 {
+                        match self.adjacent_selectable_text(owner, false) {
+                            Some(prev) => (prev, self.text_len(prev).unwrap_or(0)),
+                            None => (owner, focus),
+                        }
+                    } else if focus == state.content.len() {
+                        match self.adjacent_selectable_text(owner, true) {
+                            Some(next) => (next, 0),
+                            None => (owner, focus),
+                        }
+                    } else {
+                        (owner, focus)
+                    }
+                };
+                // A press that goes nowhere leaves the selection, and the side, as they are.
+                if target == (owner, focus) {
+                    return true;
+                }
+                let done = self.select_across(anchor, target);
+                if done {
+                    self.static_selection.focus_upstream =
+                        (answer.moved && answer.upstream).then_some(target);
+                }
+                return done;
+            }
+        }
         let content = &state.content;
-        let focus = Self::char_boundary(content, focus);
         let target = match key {
             crate::Key::ArrowLeft if focus == 0 => {
                 match self.adjacent_selectable_text(owner, false) {

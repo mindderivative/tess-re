@@ -52,7 +52,7 @@ mod layout_direction;
 mod list_selection;
 pub use layout::{FIT_CONTENT_SLACK, LayoutChange, TextMeasure};
 pub use list_selection::{ListKey, SelectionChange};
-pub use text_editing::{FieldRows, RowAnswer, RowQuery, TextScrollChange};
+pub use text_editing::{FieldRows, RowAnswer, RowQuery, RowSubject, TextScrollChange};
 mod nodes;
 mod region;
 mod scroll;

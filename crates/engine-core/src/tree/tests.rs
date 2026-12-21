@@ -13258,6 +13258,157 @@ mod bidi_caret {
         assert_eq!(log.lock().unwrap().len(), 2, "it was asked both times");
     }
 
+    fn text(tree: &mut Tree, content: &str) -> NodeId {
+        tree.insert(
+            NodeKind::Text(crate::TextState {
+                content: content.to_string(),
+                font_family: "Roboto".to_string(),
+                font_weight: 400.0,
+                font_size: 16.0,
+                align: crate::TextAlign::Start,
+                line_height: None,
+                options: Default::default(),
+            }),
+            Style::default(),
+            PaintProperties::new(Color::from_rgba8(0, 0, 0, 255), 0.0, 1.0),
+        )
+    }
+
+    /// Selectable static `content`, selection at 0, with a `FieldRows` that records each query
+    /// and answers `answer`.
+    fn static_rig(content: &str, answer: Option<RowAnswer>) -> (Tree, NodeId, Log) {
+        let mut tree = Tree::new();
+        let id = text(&mut tree, content);
+        if let NodeKind::Text(state) = &mut tree.get_mut(id).unwrap().kind {
+            state.options.selectable = true;
+        }
+        let log: Log = Arc::default();
+        let seen = log.clone();
+        tree.set_field_rows(Box::new(move |subject, _, query| {
+            assert!(matches!(subject, RowSubject::Static { .. }));
+            seen.lock().unwrap().push(query);
+            answer
+        }));
+        assert!(tree.set_text_selection(id, 0, 0));
+        (tree, id, log)
+    }
+
+    #[test]
+    fn bidi_static_selection_left_to_right_text_never_asks_the_layout() {
+        let (mut tree, _, log) = static_rig("abc \u{1F600} e\u{301}", answer(9, false));
+        for _ in 0..3 {
+            tree.extend_static_selection(Key::ArrowRight);
+        }
+        tree.extend_static_selection_by(Key::ArrowRight, true);
+        tree.extend_static_selection(Key::ArrowLeft);
+        assert!(log.lock().unwrap().is_empty());
+        assert_eq!(tree.static_selection_ends().unwrap().1.1, 3);
+    }
+
+    #[test]
+    fn bidi_static_selection_in_text_with_rtl_takes_the_layouts_place_and_side() {
+        let content = format!("ab{HEBREW}");
+        let (mut tree, id, log) = static_rig(&content, answer(4, true));
+        assert!(tree.extend_static_selection(Key::ArrowRight));
+        assert_eq!(tree.static_selection_ends().unwrap(), ((id, 0), (id, 4)));
+        assert_eq!(tree.static_selection.focus_upstream, Some((id, 4)));
+        assert_eq!(tree.static_selected_text().as_deref(), Some("ab\u{5E9}"));
+        assert!(tree.extend_static_selection_by(Key::ArrowLeft, true));
+        assert_eq!(
+            *log.lock().unwrap(),
+            [
+                RowQuery::Visual {
+                    right: true,
+                    word: false,
+                    extend: true
+                },
+                RowQuery::Visual {
+                    right: false,
+                    word: true,
+                    extend: true
+                },
+            ]
+        );
+        // Home and End stay logical, and a selection put elsewhere forgets the side.
+        assert!(tree.extend_static_selection(Key::Home));
+        assert_eq!(tree.static_selection_ends().unwrap().1, (id, 0));
+        assert_eq!(log.lock().unwrap().len(), 2);
+        assert!(tree.set_text_selection(id, 0, 4));
+        assert_ne!(tree.static_selection.focus_upstream, Some((id, 4)));
+    }
+
+    #[test]
+    fn bidi_static_selection_a_layout_that_cannot_answer_leaves_the_byte_move() {
+        let content = format!("a{HEBREW}b");
+        let (mut tree, id, log) = static_rig(&content, None);
+        assert!(tree.set_text_selection(id, 0, 1));
+        tree.extend_static_selection(Key::ArrowRight);
+        assert_eq!(tree.static_selection_ends().unwrap().1.1, 3);
+        assert_eq!(log.lock().unwrap().len(), 1);
+    }
+
+    /// Two selectable texts, `first` then `second`, the callback saying it cannot move.
+    fn pair(first: &str, second: &str, upstream: bool) -> (Tree, NodeId, NodeId) {
+        let (mut tree, a, _) = static_rig(
+            first,
+            Some(RowAnswer {
+                offset: 0,
+                goal_x: 0.0,
+                moved: false,
+                upstream,
+            }),
+        );
+        let b = text(&mut tree, second);
+        if let NodeKind::Text(state) = &mut tree.get_mut(b).unwrap().kind {
+            state.options.selectable = true;
+        }
+        let root = tree.insert(
+            NodeKind::Container,
+            Style::default(),
+            PaintProperties::new(Color::from_rgba8(0, 0, 0, 0), 0.0, 1.0),
+        );
+        tree.add_child(root, a);
+        tree.add_child(root, b);
+        (tree, a, b)
+    }
+
+    #[test]
+    fn bidi_static_selection_at_a_visual_end_continues_by_the_logical_end() {
+        // The Hebrew text is second: its logical start is its visual right edge.
+        let (mut tree, a, b) = pair("first", HEBREW, false);
+        assert!(tree.set_text_selection(b, 0, 0));
+        tree.extend_static_selection(Key::ArrowRight);
+        assert_eq!(
+            tree.static_selection_ends().unwrap().1,
+            (a, 5),
+            "Right at the logical start goes back into the previous text"
+        );
+        // And at its logical end (the visual left edge), Left goes on into the next text.
+        let (mut tree, a, b) = pair(HEBREW, "next", false);
+        let end = HEBREW.len();
+        assert!(tree.set_text_selection(a, end, end));
+        tree.extend_static_selection(Key::ArrowLeft);
+        assert_eq!(tree.static_selection_ends().unwrap().1, (b, 0));
+        // In the middle of the text, or with no neighbor, it stays.
+        let (mut tree, a, _) = pair(HEBREW, "next", false);
+        assert!(tree.set_text_selection(a, 2, 2));
+        tree.extend_static_selection(Key::ArrowLeft);
+        assert_eq!(tree.static_selection_ends().unwrap().1, (a, 2));
+        assert!(tree.set_text_selection(a, 0, 0));
+        tree.extend_static_selection(Key::ArrowRight);
+        assert_eq!(tree.static_selection_ends().unwrap().1, (a, 0));
+    }
+
+    #[test]
+    fn bidi_static_selection_a_blocked_press_keeps_the_side() {
+        let (mut tree, a, _) = pair(HEBREW, "next", false);
+        // The moving end sits on the upstream side of offset 0, with nowhere to go.
+        assert!(tree.set_text_selection(a, 0, 0));
+        tree.static_selection.focus_upstream = Some((a, 0));
+        tree.extend_static_selection(Key::ArrowRight);
+        assert_eq!(tree.static_selection.focus_upstream, Some((a, 0)));
+    }
+
     /// A line of 12 characters, 10 wide each: `abc ` left to right, the four Hebrew letters
     /// (logical order ש ל ו ם) drawn right to left over x 40..80, then ` def`.
     fn mixed_line() -> AccessLine {

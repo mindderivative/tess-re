@@ -1139,3 +1139,11 @@ New: `direction` takes a third value, `"auto"`: the node is right to left when t
 
 `Node::direction` is `Option<DirectionSetting>` (`Fixed(Direction)` or `Auto`, new in `engine_core`) and `Tree::set_direction` takes it (`Direction` converts with `.into()`). New `Tree::first_strong_direction(id)`, `Tree::settle_directions()` (runs at the start of `compute_layout` and at the end of `dispatch`; free while no node is `"auto"`) and the free function `first_strong_direction(&str)`. `engine-core` depends on `icu_properties` (the dependency moved from `engine-render`, which now calls `engine_core::first_strong_direction`).
 
+
+## New: Shift+Arrow in static text follows the screen in right-to-left text (not yet released)
+
+New: in a selectable `text` node whose text has a right-to-left character, Shift+Left and Shift+Right (with Ctrl, by word) move the selection's moving end by what is on screen, as they move a `text_input`'s caret: in Hebrew or Arabic, Shift+Left grows the selection toward the left of the screen, which is the next character in the text. At a place where a left-to-right and a right-to-left run meet, the end keeps the side of the offset the key took it to. `selection` is still a range of the text order, so a selection extended across a run boundary can cover more than its two end places show. Home and End stay logical, and text with no right-to-left character moves by characters exactly as before. A terminal still moves through the text order. See [Text](guide/text.md).
+
+### Internal (Rust)
+
+`FieldRows` takes a `RowSubject` (new, `Field(&TextFieldState)` or `Static { node, text, focus, upstream }`) as its first argument, and `TextRenderer::rows` answers either; `TextRenderer::field_rows` is unchanged.

@@ -3250,6 +3250,67 @@ impl TextRenderer {
         })
     }
 
+    /// Answers a [`engine_core::RowQuery`] about `subject` (a text input, or static text whose
+    /// selection is moved by keys), the way the window installs it with `Tree::set_field_rows`.
+    pub fn rows(
+        &mut self,
+        subject: engine_core::RowSubject<'_>,
+        viewport: (f32, f32),
+        query: engine_core::RowQuery,
+    ) -> Option<engine_core::RowAnswer> {
+        match subject {
+            engine_core::RowSubject::Field(state) => self.field_rows(state, viewport, query),
+            engine_core::RowSubject::Static {
+                node,
+                text,
+                focus,
+                upstream,
+            } => self.static_rows(node, text, focus, upstream, viewport, query),
+        }
+    }
+
+    /// The `Visual` query for the moving end `focus` of a selection in static text `text`
+    /// (`upstream`: its side at a run boundary), answered from the layout the node paints
+    /// (`static_layout`: the effective alignment and the same width as `hit_test_text`). Other
+    /// queries are a text input's: `None`.
+    fn static_rows(
+        &mut self,
+        node: NodeId,
+        text: &TextState,
+        focus: usize,
+        upstream: bool,
+        viewport: (f32, f32),
+        query: engine_core::RowQuery,
+    ) -> Option<engine_core::RowAnswer> {
+        let engine_core::RowQuery::Visual { right, word, .. } = query else {
+            return None;
+        };
+        let at = TextPlacement {
+            x: 0.0,
+            y: 0.0,
+            max_width: viewport.0,
+            color: Color::TRANSPARENT,
+            box_height: Some(viewport.1),
+        };
+        let (layout, _) = self.static_layout(node, text, at);
+        if text.content.is_empty() || layout.is_empty() {
+            return None;
+        }
+        let affinity = if upstream {
+            Affinity::Upstream
+        } else {
+            Affinity::Downstream
+        };
+        let from = Cursor::from_byte_index(layout, focus, affinity);
+        let to = visual_step(layout, &text.content, from, right, word);
+        Some(engine_core::RowAnswer {
+            offset: to.index(),
+            goal_x: 0.0,
+            moved: to != from,
+            upstream: to.affinity() == Affinity::Upstream,
+        })
+    }
+
     /// #288: answers a [`engine_core::RowQuery`] about text input `state` shown in a content box
     /// of `viewport` (width, height), by the shaped rows (the same layout it paints from).
     pub fn field_rows(
@@ -3332,22 +3393,7 @@ impl TextRenderer {
                         Cursor::from_byte_index(layout, at, chosen.affinity())
                     }
                 } else {
-                    // A shaping cluster is not always a whole grapheme (a base letter and its
-                    // combining mark can be two): keep going until the caret is on a boundary.
-                    let step = |from: Cursor| match (right, word) {
-                        (true, false) => from.next_visual(layout),
-                        (false, false) => from.previous_visual(layout),
-                        (true, true) => from.next_visual_word(layout),
-                        (false, true) => from.previous_visual_word(layout),
-                    };
-                    let mut to = step(focus);
-                    while to != focus
-                        && !is_grapheme_boundary(&rows.display, to.index())
-                        && step(to) != to
-                    {
-                        to = step(to);
-                    }
-                    to
+                    visual_step(layout, &rows.display, focus, right, word)
                 };
                 Some(engine_core::RowAnswer {
                     offset: rows.content_offset(to.index()),
@@ -4299,6 +4345,30 @@ impl RowsLayout {
         };
         range.start + trimmed.len()
     }
+}
+
+/// `from` one step left or right *on screen* (`right`), by cluster or, `word`, by word. A shaping
+/// cluster is not always a whole grapheme (a base letter and its combining mark can be two): it
+/// goes on until the caret is on a boundary of `text`, the text that was shaped. Shared by text
+/// inputs and static text.
+fn visual_step(
+    layout: &parley::Layout<[u8; 4]>,
+    text: &str,
+    from: Cursor,
+    right: bool,
+    word: bool,
+) -> Cursor {
+    let step = |from: Cursor| match (right, word) {
+        (true, false) => from.next_visual(layout),
+        (false, false) => from.previous_visual(layout),
+        (true, true) => from.next_visual_word(layout),
+        (false, true) => from.previous_visual_word(layout),
+    };
+    let mut to = step(from);
+    while to != from && !is_grapheme_boundary(text, to.index()) && step(to) != to {
+        to = step(to);
+    }
+    to
 }
 
 /// Whether byte `offset` of `text` is between two grapheme clusters (or at an end).
@@ -9002,7 +9072,7 @@ mod bidi_caret_tests {
             );
             tree.set_field_rows(Box::new(|state, viewport, query| {
                 ASKED.with(|n| n.set(n.get() + 1));
-                SHAPER.with(|s| s.borrow_mut().field_rows(state, viewport, query))
+                SHAPER.with(|s| s.borrow_mut().rows(state, viewport, query))
             }));
             tree.set_focus_to(field);
             ASKED.with(|n| n.set(0));
@@ -9471,5 +9541,139 @@ mod bidi_caret_tests {
             run_directions(&tree, id),
             [(hebrew.to_string(), RightToLeft)]
         );
+    }
+
+    /// A selectable text node whose selection keys ask the same shaper the window installs.
+    fn static_rig(content: &str) -> (Tree, NodeId) {
+        let (mut tree, id) = text_node(content, 400.0);
+        tree.set_field_rows(Box::new(|subject, viewport, query| {
+            ASKED.with(|n| n.set(n.get() + 1));
+            SHAPER.with(|s| s.borrow_mut().rows(subject, viewport, query))
+        }));
+        ASKED.with(|n| n.set(0));
+        assert!(tree.set_text_selection(id, 0, 0));
+        (tree, id)
+    }
+
+    fn focus_of(tree: &Tree) -> (usize, usize) {
+        let ((_, anchor), (_, focus)) = tree.static_selection_ends().unwrap();
+        (anchor, focus)
+    }
+
+    /// Presses Shift+`key` (Ctrl too: `word`) until the moving end stops, giving each focus.
+    fn static_walk(tree: &mut Tree, key: Key, word: bool) -> Vec<usize> {
+        let mut seen = Vec::new();
+        for _ in 0..60 {
+            let before = tree.static_selection_ends();
+            assert!(tree.extend_static_selection_by(key, word));
+            if tree.static_selection_ends() == before {
+                return seen;
+            }
+            seen.push(focus_of(tree).1);
+        }
+        panic!("the selection did not stop: {seen:?}");
+    }
+
+    #[test]
+    fn static_selection_in_hebrew_follows_the_screen() {
+        let _guard = registry_lock();
+        let hebrew = "\u{5E9}\u{5DC}\u{5D5}\u{5DD}";
+        let (mut tree, id) = static_rig(hebrew);
+        // The text starts at the right edge: Shift+Left grows it to the next letter, on the left.
+        tree.extend_static_selection(Key::ArrowLeft);
+        assert_eq!(focus_of(&tree), (0, 2));
+        tree.extend_static_selection(Key::ArrowLeft);
+        assert_eq!(focus_of(&tree), (0, 4));
+        tree.extend_static_selection(Key::ArrowRight);
+        assert_eq!(focus_of(&tree), (0, 2), "Right takes it back");
+        assert_eq!(tree.static_selected_text().as_deref(), Some("\u{5E9}"));
+        // The range and the selection read by assistive technology are the same range.
+        let NodeKind::Text(state) = &tree.get(id).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(state.options.selection, Some((0, 2)));
+        // From the left end of the text Shift+Left has nowhere to go; Shift+Right at the start
+        // is the right edge on screen: also nowhere.
+        assert_eq!(static_walk(&mut tree, Key::ArrowLeft, false), [4, 6, 8]);
+        assert_eq!(static_walk(&mut tree, Key::ArrowRight, false), [6, 4, 2, 0]);
+        assert!(ASKED.with(Cell::get) > 0);
+    }
+
+    #[test]
+    fn static_selection_walks_a_run_boundary_by_places_and_keeps_its_side() {
+        let _guard = registry_lock();
+        let (mut tree, _) = static_rig(MIXED);
+        // The same places the caret of an input visits (offset 4 is two of them).
+        assert_eq!(
+            static_walk(&mut tree, Key::ArrowRight, false),
+            [1, 2, 3, 4, 10, 8, 6, 4, 13, 14, 15, 16]
+        );
+        let back = static_walk(&mut tree, Key::ArrowLeft, false);
+        assert_eq!(back.len(), 12, "the same places the other way: {back:?}");
+        assert_eq!(back.last(), Some(&0));
+        // The anchor never moved, and the range is in text order whatever the places show.
+        assert_eq!(focus_of(&tree).0, 0);
+    }
+
+    #[test]
+    fn static_selection_by_word_goes_by_words_on_the_screen() {
+        let _guard = registry_lock();
+        let (mut tree, _) = static_rig(MIXED);
+        let by_char = static_walk(&mut tree, Key::ArrowRight, false).len();
+        assert!(tree.set_text_selection(tree_text(&tree), 0, 0));
+        let words = static_walk(&mut tree, Key::ArrowRight, true);
+        assert!(words.len() >= 2 && words.len() < by_char, "{words:?}");
+        let back = static_walk(&mut tree, Key::ArrowLeft, true);
+        assert_eq!(back.last(), Some(&0), "{back:?}");
+    }
+
+    fn tree_text(tree: &Tree) -> NodeId {
+        tree.static_selection_ends().unwrap().0.0
+    }
+
+    #[test]
+    fn static_selection_without_rtl_never_asks_the_shaper() {
+        let _guard = registry_lock();
+        let (mut tree, _) = static_rig("plain latin \u{65E5}\u{672C} text");
+        let forward = static_walk(&mut tree, Key::ArrowRight, false);
+        assert_eq!(forward.first(), Some(&1));
+        static_walk(&mut tree, Key::ArrowLeft, true);
+        static_walk(&mut tree, Key::ArrowRight, true);
+        assert_eq!(ASKED.with(Cell::get), 0, "the shaper was never asked");
+    }
+
+    #[test]
+    fn static_selection_in_a_right_to_left_node_uses_the_painted_layout() {
+        let _guard = registry_lock();
+        let set = |tree: &mut Tree, id: NodeId, direction, align| {
+            if let NodeKind::Text(state) = &mut tree.get_mut(id).unwrap().kind {
+                state.options.direction = direction;
+                state.align = align;
+            }
+        };
+        // Neutral text (no strong character) in a right-to-left node is drawn on the right but
+        // still left to right, and has no right-to-left character: the byte moves, no query.
+        let (mut tree, id) = static_rig("12 34 56");
+        set(
+            &mut tree,
+            id,
+            engine_core::Direction::RightToLeft,
+            TextAlign::Start,
+        );
+        assert_eq!(
+            static_walk(&mut tree, Key::ArrowRight, false),
+            [1, 2, 3, 4, 5, 6, 7, 8]
+        );
+        assert_eq!(ASKED.with(Cell::get), 0);
+        // Text with a Hebrew letter has a strong direction: the node's direction and alignment
+        // move where it is drawn, not the order of its places.
+        let (mut plain, id) = static_rig(MIXED);
+        let places = static_walk(&mut plain, Key::ArrowRight, false);
+        for align in [TextAlign::Start, TextAlign::End, TextAlign::Center] {
+            let (mut tree, id) = static_rig(MIXED);
+            set(&mut tree, id, engine_core::Direction::RightToLeft, align);
+            assert_eq!(static_walk(&mut tree, Key::ArrowRight, false), places);
+        }
+        let _ = id;
     }
 }

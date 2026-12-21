@@ -293,8 +293,8 @@ that asks. What it does not do:
 **What is not done.** `direction` does not force a base direction on text: a paragraph's direction comes from its first
 strong character, so neutral text (digits, punctuation) in an `"rtl"` node is aligned and given its caret from the right
 but still laid out left to right, and forcing it needs a patch to the text shaper (see [Text](text.md)). A sticky node
-pins to the left edge of its scroll view in `"rtl"` too. Shift+Arrow in a static `text` node and a terminal still move
-through the text order, not by what is on screen. The arrow keys of a text input go by what is on screen in
+pins to the left edge of its scroll view in `"rtl"` too. A terminal still moves
+through the text order, not by what is on screen (Shift+Arrow in a static `text` node goes by what is on screen). The arrow keys of a text input go by what is on screen in
 right-to-left text whatever `direction` says (see
 [Text](text.md#keys-rows-and-clicks-in-a-text-input-067)), and a text node's accessibility runs take their direction
 from the shaped text, not from `direction`.

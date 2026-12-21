@@ -511,8 +511,10 @@ Ctrl+End stay the logical start and end of the line or text, and Up and Down are
 `direction` does not change any of this: visual is visual. Text with no right-to-left character moves by
 characters exactly as above, without asking the shaped text, so a left-to-right input costs what it did.
 `selection` is still a range of the text order, so a selection extended across a run boundary can cover more than
-its two caret places show on screen. A static text selection (Shift+Arrow in a `text` node) and a terminal
-still move through the text order.
+its two caret places show on screen. The same holds for a static `text` node: Shift+Left and Shift+Right (with
+Ctrl, by word) move the selection's moving end by what is on screen when its text has a right-to-left character,
+asked of the layout the node paints, and the end keeps its side of an offset at a run boundary. Home and End stay
+logical, and so does text with no right-to-left character. A terminal still moves through the text order.
 
 In a node whose `direction` is `"rtl"`, text with no strong character (digits, punctuation, an empty
 `text_input`) is placed on the right: `text_align="start"` is the right edge, `"end"` the left, and an
