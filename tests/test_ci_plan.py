@@ -18,6 +18,7 @@ GRAPH = {
     "engine-render": {"engine-core", "engine-platform"},  # engine-platform is a dev-dependency
     "engine-platform": {"engine-core"},
     "engine-py": {"engine-core", "engine-render", "engine-platform"},
+    "lock-auth": set(),
 }
 
 

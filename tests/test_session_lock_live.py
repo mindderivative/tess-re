@@ -44,6 +44,18 @@ installed `tess_re`, so they need the wheel and not the probe:
                            reaches the test's socket as exactly `u32 length + bytes` (no key-repeat duplicates),
                            and no handler of the locker saw a character: only named keys, `character`, and
                            lengths. Holding a key repeats through the same path.
+  py_auth_ok               the template's real `--auth` flow (the test locker with `--auth`: the password field
+                           on every output, `Authenticator`, `lockauth.Attempt`) with a TEST helper (a script at the
+                           monkeypatched `lockauth.HELPER_PATH`) that records the exact bytes it receives: a sentinel
+                           password typed on the virtual keyboard arrives as exactly `u32 length + bytes`, the helper
+                           has only descriptors 0-4 (3 a socket, 0-2 `/dev/null`) and an empty environment, the
+                           helper's answer unlocks (`unlocked by=auth`, status 0) and the desktop is back. The real
+                           helper and the real PAM stack are NOT used by any live test.
+  py_auth_denied_and_forged a wrong password keeps the lock and starts a backoff (keys typed during it go nowhere);
+                           a helper that writes the byte but exits with a failure status is not a grant; then the
+                           right password unlocks.
+  py_takeover              the locker is killed with SIGKILL; `tools/lock_takeover.py --yes` (public API only) takes
+                           the abandoned lock over, unlocks, exits 0, and the desktop is back.
 
 KWin has no `ext_session_lock_v1`: sway only. The probe must be built first
 (`cargo build -p engine-platform --example session_lock_probe`; `TESS_RE_LOCK_PROBE` names another).
@@ -85,6 +97,9 @@ SCENARIOS = [
     "py_recovery_retries",
     "py_template_dev_unlock",
     "py_secret_input",
+    "py_auth_ok",
+    "py_auth_denied_and_forged",
+    "py_takeover",
 ]
 LOCKER = ROOT / "tests" / "tess_lock_test_locker.py"
 COLOR = (0x1A, 0x73, 0xE8)
@@ -744,6 +759,198 @@ def scenario_py_secret_input(path: str, work: Path) -> None:
         locker.finish()
         mine.close()
         theirs.close()
+
+
+FAKE_HELPER = """#!{python}
+import json, os, select, sys
+
+RECORD = {record!r}
+RIGHT = {right!r}
+
+
+def is_open(fd):
+    try:
+        os.fstat(fd)
+    except OSError:
+        return False
+    return True
+
+
+def read_exact(count):
+    data = b""
+    while len(data) < count:
+        chunk = os.read(3, count - len(data))
+        if not chunk:
+            sys.exit(2)
+        data += chunk
+    return data
+
+
+fds = [fd for fd in range(64) if is_open(fd)]
+header = read_exact(4)
+body = read_exact(int.from_bytes(header, "little"))
+extra = b""
+if select.select([3], [], [], 0.7)[0]:
+    extra = os.read(3, 4096)
+info = dict(
+    frame=(header + body).hex(),
+    extra=extra.hex(),
+    env=sorted(os.environ),
+    fds=fds,
+    stdin=os.readlink("/proc/self/fd/0"),
+    stdout=os.readlink("/proc/self/fd/1"),
+)
+with open(RECORD, "a") as record:
+    record.write(json.dumps(info) + chr(10))
+if body == b"forge-pw":
+    os.write(4, b"\\xa5")
+    sys.exit(2)
+if body == RIGHT:
+    os.write(4, b"\\xa5")
+    sys.exit(0)
+sys.exit(1)
+"""
+
+
+def auth_locker(work: Path) -> tuple[Probe, Path]:
+    """The test locker in `--auth` mode with a TEST helper that answers `SENTINEL` with the byte and exit 0."""
+    record = work / "helper-records.jsonl"
+    helper = work / "tess-lock-auth-test"
+    helper.write_text(FAKE_HELPER.format(python=sys.executable, record=str(record), right=SENTINEL.encode()))
+    helper.chmod(0o755)
+    locker = Probe(
+        "",
+        argv=[sys.executable, str(LOCKER), "--auth"],
+        extra_env={"TESS_LOCK_TEST_HELPER": str(helper)},
+    )
+    return locker, record
+
+
+def read_records(record: Path) -> list[dict]:
+    if not record.exists():
+        return []
+    return [json.loads(line) for line in record.read_text().splitlines() if line.strip()]
+
+
+def wait_for_nth(locker: Probe, prefix: str, count: int, timeout: float = 30.0) -> None:
+    """The `count`th line starting with `prefix` has arrived."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if sum(line.startswith(prefix) for line in list(locker.lines)) >= count:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"no {count} x {prefix!r} in {timeout} s; the locker said {locker.lines}; {locker.tail()}")
+
+
+def frame_of(password: str) -> str:
+    return (len(password.encode()).to_bytes(4, "little") + password.encode()).hex()
+
+
+def assert_helper_plumbing(record: dict) -> None:
+    """What the TEST helper saw of its own process: the descriptors and environment the locker gave it."""
+    assert record["fds"] == [0, 1, 2, 3, 4], record["fds"]
+    assert record["stdin"] == "/dev/null" and record["stdout"] == "/dev/null", record
+    assert set(record["env"]) <= {"LC_CTYPE"}, record["env"]  # empty, bar the interpreter's own locale coercion
+    assert record["extra"] == "", "bytes after the frame"
+
+
+def scenario_py_auth_ok(path: str, work: Path) -> None:
+    import live_compositor
+
+    before = corner()
+    locker, record = auth_locker(work)
+    try:
+        py_locked_and_drawn(locker)
+        locker.wait_for("auth_armed", timeout=30)
+        keyboard = live_compositor.SwayInput()
+        time.sleep(1.0)  # the lock surface has the keyboard focus
+        keyboard.type_text(SENTINEL)
+        time.sleep(0.5)
+        keyboard.key("Enter")
+        locker.wait_for("auth_submitted", timeout=10)
+        locker.wait_for("unlocked by=auth", timeout=30)
+        assert locker.wait_exit() == 0, f"the status after the helper's ok must be 0; {locker.lines}"
+        time.sleep(1.0)
+        assert close(corner(), before, 2), f"the desktop did not come back: {corner()} vs {before}"
+    finally:
+        locker.finish()
+    records = read_records(record)
+    assert len(records) == 1, records
+    assert records[0]["frame"] == frame_of(SENTINEL), "the helper did not receive exactly the typed password"
+    assert_helper_plumbing(records[0])
+    assert not any("unlocked by=dev_timer" in line for line in locker.lines)
+    text = "\n".join(locker.lines) + Path(locker.stderr_path).read_text(errors="replace")
+    assert SENTINEL not in text, "the password reached the locker's stdout or stderr"
+
+
+def scenario_py_auth_denied_and_forged(path: str, work: Path) -> None:
+    import live_compositor
+
+    before = corner()
+    locker, record = auth_locker(work)
+    try:
+        py_locked_and_drawn(locker)
+        locker.wait_for("auth_armed", timeout=30)
+        keyboard = live_compositor.SwayInput()
+        time.sleep(1.0)
+        # A wrong password: refused, the lock stays, a backoff starts.
+        keyboard.type_text("wrong-pw")
+        time.sleep(0.3)
+        keyboard.key("Enter")
+        locker.wait_for("auth_outcome denied", timeout=30)
+        locker.wait_for("backoff 1", timeout=5)
+        # Keys during the wait go nowhere: nothing typed now reaches a helper (typed at once: the
+        # backoff is one second, and the screen check below takes longer than that).
+        keyboard.type_text("zzz")
+        keyboard.key("Enter")
+        py_assert_still_locked(before, "after a wrong password", alive=True)
+        wait_for_nth(locker, "auth_armed", 2)
+        time.sleep(1.0)  # the new helper is armed and the field is enabled
+        # A helper that writes the byte but fails is not a grant.
+        keyboard.type_text("forge-pw")
+        time.sleep(0.3)
+        keyboard.key("Enter")
+        # byte written but exit status 2: not a grant (an infrastructure error, not a denial)
+        locker.wait_for("auth_outcome unavailable", timeout=30)
+        locker.wait_for("backoff 2", timeout=5)
+        py_assert_still_locked(before, "after a forged byte", alive=True)
+        wait_for_nth(locker, "auth_armed", 3, timeout=30)
+        time.sleep(1.0)
+        keyboard.type_text(SENTINEL)
+        time.sleep(0.3)
+        keyboard.key("Enter")
+        locker.wait_for("unlocked by=auth", timeout=30)
+        assert locker.wait_exit() == 0, locker.lines
+        time.sleep(1.0)
+        assert close(corner(), before, 2), f"the desktop did not come back: {corner()} vs {before}"
+    finally:
+        locker.finish()
+    frames = [r["frame"] for r in read_records(record)]
+    assert frames == [frame_of("wrong-pw"), frame_of("forge-pw"), frame_of(SENTINEL)], frames
+    assert not any("unlocked by=dev_timer" in line for line in locker.lines)
+
+
+def scenario_py_takeover(path: str, work: Path) -> None:
+    before = corner()
+    locker = py_locker()
+    try:
+        py_locked_and_drawn(locker)
+        locker.process.kill()  # the pid this test started
+        locker.process.wait()
+    finally:
+        locker.finish()
+    py_assert_still_locked(before, "after SIGKILL", alive=False)
+    done = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "lock_takeover.py"), "--yes"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=ROOT,
+    )
+    assert done.returncode == 0, f"the takeover failed: {done.returncode}\n{done.stdout}\n{done.stderr}"
+    assert "takeover: unlocked" in done.stdout, done.stdout
+    time.sleep(1.5)
+    assert close(corner(), before, 2), f"the desktop did not come back: {corner()} vs {before}"
 
 
 def run_scenario(name: str, path: str) -> int:

@@ -2,7 +2,7 @@
 """Check that every place the tess_re version lives agrees, before a release.
 
 The version is in `Cargo.toml` ([workspace.package]), `pyproject.toml`, and the four `engine-*`
-entries of `Cargo.lock`; each crate must inherit it (`version.workspace = true`).
+entries and the `lock-auth` entry of `Cargo.lock`; each crate must inherit it (`version.workspace = true`).
 
     python3 tools/check_version.py                    # all places agree
     python3 tools/check_version.py --expect 0.5.8     # ... and equal the release you are cutting
@@ -22,7 +22,7 @@ import urllib.request
 from pathlib import Path
 
 DIST = "tesserae-engine"
-CRATES = ("engine-core", "engine-platform", "engine-py", "engine-render")
+CRATES = ("engine-core", "engine-platform", "engine-py", "engine-render", "lock-auth")
 
 
 def found_versions(root):

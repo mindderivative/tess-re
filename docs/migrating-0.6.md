@@ -1105,3 +1105,20 @@ What an app should know:
 ### Internal (Rust)
 
 `engine-core` has a new public module `secret` (`SecretText`, `SecretBuf`, `SecretField`, `SubmitSink`, `Submit`, `wipe`) and `TextFieldState::secret` (a `secret_input` is a text field whose `content` is only bullets; `splice` ignores every edit of it); `Tree` gained `secret_text`, `tick_secrets`, `wipe_secrets`, `clear_secret`, `secret_length` and `focused_secret_swallows`, and `DispatchOutcome` the variants `SecretEdited` and `SecretSubmitted`. `engine-platform` has `LayerEvent::SecretChar` and `LockHooks::on_secret`; the lock surface's keys go through `layer_keys::lock_key_events` and `Keymap::secret_text` (xkb writes into the carrier). `LockHooks` gained a required field.
+
+
+## New: the lock screen's authentication (session-lock PR 3b; not yet released)
+
+New: `tess_re.lockauth` (a module, not re-exported from `tess_re`) checks a password for a session locker without Python holding it: `lockauth.Attempt(loop, on_outcome, fields)` starts the helper `tess-lock-auth`, arms the `secret_input` fields with the socket to it and reports one outcome (`"ok"`, `"denied"` or `"unavailable"`) on the loop thread; `lockauth.check_install()` says why an install is not trustworthy (the locker leaves with 64 without locking); `lockauth.Throttle` is the 1, 2, 4, ... 30 second wait after a failure and the "authentication unavailable" rule. The helper is the new workspace crate `lock-auth` (not in the wheel), installed by `packaging/tess-lock/install.sh` with its own PAM service file; `examples/tess_lock.py` gained `--auth` (a password field on every output; unlock only on the helper's answer) and `--verify` (an ordinary window with the same field, helper and stack, no lock); `tools/lock_takeover.py` takes an abandoned lock over from a TTY. See [Authenticating the user](guide/session-lock.md#authenticating-the-user).
+
+What an app should know:
+
+* **Dead keys and compose sequences type on a lock surface** (the compose table of the locale, for the password field only); an input method still does not.
+* **A `secret_input` in an ordinary window takes keyboard text** (the platform's `String` is moved into the carrier and wiped), which is how `--verify` works. A lock surface remains the only place the character never exists as text.
+* **The template no longer sets `no_new_privs`.** It is inherited by the helper and stops PAM's setuid `unix_chkpwd`; a locker of your own must not set it either (`lockauth.check_install()`'s self-test fails when it is set).
+* **The template still has its development auto-unlock** (30 s, without a password, with a banner) and its real-session guard until the attended kit has passed; its stdout says `unlocked by=auth` or `unlocked by=dev_timer`.
+
+### Internal (Rust)
+
+New crate `lock-auth` (library `lock_auth`, binary `tess-lock-auth`; dependency `libc` only, libpam loaded with `dlopen`; the test-only Cargo feature `confdir-tests` adds `pam_start_confdir`). `engine-platform`'s `Keymap::secret_text` takes `&mut self` and the repeat flag (it composes); `Keymap::reset_compose` runs on keyboard enter and leave. `engine-py` has `dispatch::type_into_secret`.
+

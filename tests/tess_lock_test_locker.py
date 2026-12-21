@@ -15,6 +15,13 @@ Lines on stdout, one event per line: `locked`, `finished <reason>`, `unlocked`,
 `unlock_failed <Error>`, `thread_unlock <Error>`, `status <state>`, `raising`.
 `TESS_LOCK_COLOR` (hex `rrggbb`) sets the background; `--recover` is recovery mode.
 
+`--auth` runs the template's real `--auth` flow (the password field on every output, the
+`Authenticator`, `lockauth.Attempt`) with the helper replaced by the script named in
+`TESS_LOCK_TEST_HELPER` (the module constant `lockauth.HELPER_PATH`, which shipped code never
+assigns) and the install check skipped: the script records what it receives and answers. The unlock
+is the template's own (`unlocked by=auth`); the stdin `unlock` command still exists and is not used by
+the scenarios that assert it.
+
 `--secret` puts a `secret_input` on every lock window, focused, with `submit_sink` set to the socket
 whose number is in `TESS_LOCK_SECRET_FD` (the test keeps the other end and reads the exact bytes the
 engine writes). Handlers on the root and the field log every event they get, one line each:
@@ -128,4 +135,9 @@ def secret_window(output):
 if "--secret" in sys.argv:
     template.make_window = secret_window
 
-template.run_locker(setup, recover="--recover" in sys.argv, dev_unlock_after=None)
+if "--auth" in sys.argv:
+    lockauth = template.lockauth
+    lockauth.HELPER_PATH = os.environ["TESS_LOCK_TEST_HELPER"]
+    lockauth.check_install = lambda: None
+
+template.run_locker(setup, recover="--recover" in sys.argv, dev_unlock_after=None, auth="--auth" in sys.argv)

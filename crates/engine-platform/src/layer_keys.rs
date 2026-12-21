@@ -13,9 +13,11 @@ use std::os::fd::OwnedFd;
 use engine_core::Modifiers;
 use engine_core::secret::SecretText;
 use xkbcommon_dl::{
-    XKB_MOD_NAME_ALT, XKB_MOD_NAME_CTRL, XKB_MOD_NAME_LOGO, XKB_MOD_NAME_SHIFT, xkb_context,
-    xkb_context_flags, xkb_keymap, xkb_keymap_compile_flags, xkb_keymap_format, xkb_state,
-    xkb_state_component, xkbcommon_option,
+    XKB_MOD_NAME_ALT, XKB_MOD_NAME_CTRL, XKB_MOD_NAME_LOGO, XKB_MOD_NAME_SHIFT,
+    xkb_compose_compile_flags, xkb_compose_feed_result, xkb_compose_state, xkb_compose_state_flags,
+    xkb_compose_status, xkb_compose_table, xkb_context, xkb_context_flags, xkb_keymap,
+    xkb_keymap_compile_flags, xkb_keymap_format, xkb_state, xkb_state_component,
+    xkbcommon_compose_option, xkbcommon_option,
 };
 
 /// Wayland key codes are evdev's; xkb's are those plus 8.
@@ -26,6 +28,11 @@ pub(crate) struct Keymap {
     context: *mut xkb_context,
     keymap: *mut xkb_keymap,
     state: *mut xkb_state,
+    /// The compose table of the locale and a state over it, for a lock surface's password
+    /// field only (`secret_text`): dead keys and compose sequences. Null when libxkbcommon has no
+    /// compose support or no table for the locale; a lock surface then types plain keys only.
+    compose_table: *mut xkb_compose_table,
+    compose: *mut xkb_compose_state,
 }
 
 // The pointers are only used from the layer thread, which owns the `Keymap`.
@@ -68,11 +75,26 @@ impl Keymap {
                 (xkb.xkb_context_unref)(context);
                 return None;
             }
+            let (compose_table, compose) = compose_for_locale(context);
             Some(Self {
                 context,
                 keymap,
                 state,
+                compose_table,
+                compose,
             })
+        }
+    }
+
+    /// Forgets a compose sequence under way: a dead key pressed before the focus moved must not
+    /// combine with a key typed after it.
+    pub(crate) fn reset_compose(&mut self) {
+        if self.compose.is_null() {
+            return;
+        }
+        if let Some(compose) = xkbcommon_compose_option() {
+            // SAFETY: `compose` is a live compose state.
+            unsafe { (compose.xkb_compose_state_reset)(self.compose) };
         }
     }
 
@@ -125,11 +147,65 @@ impl Keymap {
     /// `String` and no 16-byte scratch buffer is made, so the only copy of the character this
     /// side holds is the carrier's own. Empty for a key that types nothing, or text that is not
     /// one clean UTF-8 string that fits.
-    pub(crate) fn secret_text(&self, code: u32) -> SecretText {
+    ///
+    /// Dead keys and compose sequences work as they do in a text field: a key that starts or
+    /// continues a sequence types nothing yet, the key that completes it types the composed
+    /// character, and one that breaks it is swallowed (libxkbcommon's own rule). A repeat of a key
+    /// while a sequence is under way types nothing and does not feed the sequence. `repeat` is
+    /// whether this is a key-repeat tick, not a press.
+    pub(crate) fn secret_text(&mut self, code: u32, repeat: bool) -> SecretText {
         let mut text = SecretText::new();
         let Some(xkb) = xkbcommon_option() else {
             return text;
         };
+        if !self.compose.is_null()
+            && let Some(compose) = xkbcommon_compose_option()
+        {
+            // SAFETY: `state` and `compose` are live; the status and feed calls take no other
+            // pointers.
+            let (accepted, status) = unsafe {
+                if repeat
+                    && (compose.xkb_compose_state_get_status)(self.compose)
+                        != xkb_compose_status::XKB_COMPOSE_NOTHING
+                {
+                    return text;
+                }
+                let keysym = (xkb.xkb_state_key_get_one_sym)(self.state, code + EVDEV_OFFSET);
+                let fed = (compose.xkb_compose_state_feed)(self.compose, keysym);
+                (
+                    fed == xkb_compose_feed_result::XKB_COMPOSE_FEED_ACCEPTED,
+                    (compose.xkb_compose_state_get_status)(self.compose),
+                )
+            };
+            if accepted {
+                match status {
+                    xkb_compose_status::XKB_COMPOSE_COMPOSING => return text,
+                    xkb_compose_status::XKB_COMPOSE_CANCELLED => {
+                        // SAFETY: `compose` is a live compose state.
+                        unsafe { (compose.xkb_compose_state_reset)(self.compose) };
+                        return text;
+                    }
+                    xkb_compose_status::XKB_COMPOSE_COMPOSED => {
+                        text.fill_with(|bytes| {
+                            // SAFETY: the state is live; the buffer's length is passed and xkb
+                            // writes at most that many bytes (a NUL included).
+                            let length = unsafe {
+                                (compose.xkb_compose_state_get_utf8)(
+                                    self.compose,
+                                    bytes.as_mut_ptr().cast::<c_char>(),
+                                    bytes.len(),
+                                )
+                            };
+                            usize::try_from(length).unwrap_or(0)
+                        });
+                        // SAFETY: `compose` is a live compose state.
+                        unsafe { (compose.xkb_compose_state_reset)(self.compose) };
+                        return text;
+                    }
+                    xkb_compose_status::XKB_COMPOSE_NOTHING => {}
+                }
+            }
+        }
         text.fill_with(|bytes| {
             // SAFETY: `state` is live; the buffer's length is passed, and xkb writes at most that
             // many bytes (a NUL included).
@@ -178,8 +254,59 @@ impl Keymap {
     }
 }
 
+/// The compose table for the user's locale (`LC_ALL`, `LC_CTYPE`, `LANG`, else `C`, the order
+/// libxkbcommon's own examples use) and a state over it; both null when there is none.
+///
+/// # Safety
+/// `context` is a live `xkb_context`.
+unsafe fn compose_for_locale(
+    context: *mut xkb_context,
+) -> (*mut xkb_compose_table, *mut xkb_compose_state) {
+    let none = (std::ptr::null_mut(), std::ptr::null_mut());
+    let Some(compose) = xkbcommon_compose_option() else {
+        return none;
+    };
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty())
+        .unwrap_or_else(|| "C".to_string());
+    let Ok(locale) = std::ffi::CString::new(locale) else {
+        return none;
+    };
+    // SAFETY: the context is live; the locale is NUL-terminated.
+    unsafe {
+        let table = (compose.xkb_compose_table_new_from_locale)(
+            context,
+            locale.as_ptr(),
+            xkb_compose_compile_flags::XKB_COMPOSE_COMPILE_NO_FLAGS,
+        );
+        if table.is_null() {
+            return none;
+        }
+        let state = (compose.xkb_compose_state_new)(
+            table,
+            xkb_compose_state_flags::XKB_COMPOSE_STATE_NO_FLAGS,
+        );
+        if state.is_null() {
+            (compose.xkb_compose_table_unref)(table);
+            return none;
+        }
+        (table, state)
+    }
+}
+
 impl Drop for Keymap {
     fn drop(&mut self) {
+        if !self.compose.is_null()
+            && let Some(compose) = xkbcommon_compose_option()
+        {
+            // SAFETY: each pointer was made by xkbcommon and is released once.
+            unsafe {
+                (compose.xkb_compose_state_unref)(self.compose);
+                (compose.xkb_compose_table_unref)(self.compose_table);
+            }
+        }
         if let Some(xkb) = xkbcommon_option() {
             // SAFETY: each pointer was made by xkbcommon and is released once.
             unsafe {
@@ -624,6 +751,78 @@ mod tests {
             let released = key_events(keysym, text, mods, false, false);
             assert!(!released.contains(&shortcut), "{name}: not on release");
         }
+    }
+
+    /// A keymap of four keys (a, e, a dead acute accent and the space bar) and a compose file with
+    /// two sequences, read through `XCOMPOSEFILE`: dead keys and compose sequences type on a lock
+    /// surface's carrier. Skips where libxkbcommon is not installed, unless `TESS_RE_CI` is set.
+    #[test]
+    fn dead_keys_and_compose_sequences_type_through_the_secret_carrier() {
+        use std::io::Write;
+        const KEYMAP: &str = r#"xkb_keymap {
+  xkb_keycodes "k" { minimum = 8; maximum = 255; <AE01> = 10; <AD03> = 26; <AC01> = 38; <SPCE> = 65; };
+  xkb_types "t" { virtual_modifiers NumLock; type "ONE_LEVEL" { modifiers = none; map[none] = Level1; }; };
+  xkb_compat "c" { };
+  xkb_symbols "s" {
+    key <AE01> { [ dead_acute ] };
+    key <AD03> { [ e ] };
+    key <AC01> { [ a ] };
+    key <SPCE> { [ space ] };
+  };
+};
+"#;
+        const COMPOSE: &str =
+            "<dead_acute> <e> : \"\u{e9}\" eacute\n<dead_acute> <space> : \"'\" apostrophe\n";
+        const DEAD: u32 = 2; // evdev codes: `1`, `e`, `a`, space
+        const E: u32 = 18;
+        const A: u32 = 30;
+        const SPACE: u32 = 57;
+        let dir = std::env::temp_dir().join(format!("tre-compose-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let compose_path = dir.join("Compose");
+        std::fs::write(&compose_path, COMPOSE).unwrap();
+        let keymap_path = dir.join("keymap.xkb");
+        let mut file = std::fs::File::create(&keymap_path).unwrap();
+        file.write_all(KEYMAP.as_bytes()).unwrap();
+        file.write_all(&[0]).unwrap();
+        drop(file);
+        // SAFETY: this is the only test that sets this variable, before the keymap reads it.
+        unsafe { std::env::set_var("XCOMPOSEFILE", &compose_path) };
+        let fd = std::os::fd::OwnedFd::from(std::fs::File::open(&keymap_path).unwrap());
+        let size = KEYMAP.len() + 1;
+        let Some(mut keymap) = Keymap::from_fd(fd, size) else {
+            assert!(
+                std::env::var_os("TESS_RE_CI").is_none(),
+                "TESS_RE_CI is set and libxkbcommon (or its keymap compiler) is missing"
+            );
+            eprintln!("SKIP: libxkbcommon is not available");
+            return;
+        };
+        let typed = |keymap: &mut Keymap, code: u32, repeat: bool| {
+            String::from_utf8_lossy(keymap.secret_text(code, repeat).as_bytes()).into_owned()
+        };
+        assert_eq!(typed(&mut keymap, A, false), "a");
+        // A dead key types nothing yet; the next key completes the sequence.
+        assert_eq!(typed(&mut keymap, DEAD, false), "");
+        assert_eq!(typed(&mut keymap, E, false), "\u{e9}");
+        // The sequence is over: the next key is plain again.
+        assert_eq!(typed(&mut keymap, E, false), "e");
+        // Dead key then space types the accent itself.
+        assert_eq!(typed(&mut keymap, DEAD, false), "");
+        assert_eq!(typed(&mut keymap, SPACE, false), "'");
+        // A repeat tick while a sequence is under way is ignored: it neither types nor cancels.
+        assert_eq!(typed(&mut keymap, DEAD, false), "");
+        assert_eq!(typed(&mut keymap, DEAD, true), "");
+        assert_eq!(typed(&mut keymap, E, false), "\u{e9}");
+        // A key that breaks a sequence is swallowed, and the next one is plain.
+        assert_eq!(typed(&mut keymap, DEAD, false), "");
+        assert_eq!(typed(&mut keymap, A, false), "");
+        assert_eq!(typed(&mut keymap, A, false), "a");
+        // Focus moving forgets a half-typed sequence.
+        assert_eq!(typed(&mut keymap, DEAD, false), "");
+        keymap.reset_compose();
+        assert_eq!(typed(&mut keymap, E, false), "e");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A key pressed on a session-lock surface is never named by what it types and never makes

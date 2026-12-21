@@ -1,13 +1,15 @@
 # Locking the session
 
 !!! danger "Do not run a locker on a real session yet"
-    **Do not run this on a real session: it cannot be unlocked until the PAM helper (a later
-    change) lands.** Nothing can authenticate a user today. `examples/tess_lock.py` therefore
-    refuses to lock unless it runs in a private test compositor (`TESS_RE_PRIVATE_COMPOSITOR=1`,
-    set by `tools/sway_live.sh`) or `TESS_LOCK_ALLOW_REAL_SESSION=1` is set on purpose, and it
-    unlocks itself after 30 seconds (`--dev-unlock-after N`, cannot be switched off). Your own code
-    that calls `App.lock_session` has neither guard: the session stays locked until you unlock it
-    from the code or take the lock over from a TTY.
+    `examples/tess_lock.py --lock --auth` authenticates with the `tess-lock-auth` helper and PAM, but
+    **that path has not passed the attended kit** (the owner's run on a real account and keyboard), so
+    the template keeps two guards: it refuses to lock unless it runs in a private test compositor
+    (`TESS_RE_PRIVATE_COMPOSITOR=1`, set by `tools/sway_live.sh`) or `TESS_LOCK_ALLOW_REAL_SESSION=1`
+    is set on purpose, and it unlocks itself after 30 seconds **without a password**
+    (`--dev-unlock-after N`, cannot be switched off; a banner on every screen and `dev_unlock_armed` on
+    stdout say so). Your own code that calls `App.lock_session` has neither guard: the session stays
+    locked until you unlock it from the code or take the lock over from a TTY
+    ([Recovery](#recovery)). Read [Authenticating the user](#authenticating-the-user) first.
 
 A **locker** is a program that locks the user's session and draws a lock screen: the
 compositor shows nothing but the locker's own surfaces until the locker says the session is
@@ -22,9 +24,12 @@ unlocked. tre can write one on the compositor's own lock protocol, `ext_session_
   accessibility bus, set the clipboard, and `ptrace` another process when `ptrace_scope` is 0.
   The lock keeps *someone at the keyboard, mouse or screen* out. It is not a sandbox for code that
   already runs as you.
-* **What exists today.** The lock, its lock windows, the exit statuses and a lock-only example
-  (`examples/tess_lock.py`). The secret input and the authentication helper a real locker needs
-  are a later change: the example only auto-unlocks after a development timeout (see the warning above).
+* **What exists.** The lock, its lock windows, the exit statuses, the password field
+  (`secret_input`), the authentication helper `tess-lock-auth` with its PAM service, the Python
+  side `tess_re.lockauth`, a template locker (`examples/tess_lock.py`, with `--auth` and `--verify`),
+  a takeover tool for an abandoned lock (`tools/lock_takeover.py`) and the packaging
+  (`packaging/tess-lock/`). What is not finished: the attended kit has not passed, so the template's
+  development auto-unlock and real-session guard stay.
 
 This is a keyboard-exclusive layer surface done right: `keyboard="exclusive"` on a
 [`LayerWindow`](bars-and-panels.md#the-keyboard) is *not* a lock screen, because the compositor
@@ -75,10 +80,12 @@ Why a separate process, and what the engine enforces on it:
   collection, not `atexit`, not interpreter shutdown, not a crash. A dead locker leaves the session
   locked (on sway, a solid color); start a new locker, from a TTY if you must, to take it over.
 
-`examples/tess_lock.py` is the template: it hardens the process first (`PR_SET_DUMPABLE=0`, no new
-privileges, no core dumps), builds one window per output with a label, reports `locked` on stdout
-and exits through `tess_re.lock_exit`. Run it with `--lock` only from a TTY or a throwaway
-session: it locks and cannot unlock.
+`examples/tess_lock.py` is the template: it hardens the process first (`PR_SET_DUMPABLE=0`, no core
+dumps; **not** `no_new_privs`, see [Authenticating the user](#authenticating-the-user)), scrubs
+`TESS_RE_KEYLOG` and `TESS_RE_A11Y_LOG` from its environment, builds one window per output with a
+label, reports `locked` on stdout and exits through `tess_re.lock_exit`. `--lock` locks and (without
+`--auth`) cannot unlock except by its development timer; `--lock --auth` adds the password field and
+unlocks only on the helper's answer; `--verify` opens an ordinary window and locks nothing.
 
 ## The lifecycle
 
@@ -193,10 +200,10 @@ What it does:
   non-blocking `send` (no signal, no wait). Anything short of all of it, or a closed reader, fails the attempt at
   once and closes the engine's end, so the reader sees EOF. Enter with nothing typed, or with no sink armed, sends
   nothing. Either way the field is wiped. Python hears a `submit` with `length` only.
-  The reader sees EOF after a failed attempt only when **every other copy of the engine's end is closed**: a locker
-  that keeps the socket's other descriptors open (its own copy of the engine's end, or one inherited by a child)
-  leaves the reader waiting. The locker of the next step (PR 3b) must hand the peer end **only** to the helper and
-  close its own copies, so that is a requirement of 3b, not something this step provides.
+  The reader sees EOF after a failed attempt only when **every other copy of the engine's end is closed**: a
+  locker that keeps the socket's other descriptors open (its own copy of the engine's end, or one inherited by a
+  child) leaves the reader waiting. `lockauth.Attempt` hands the peer end **only** to the helper and closes its
+  own copies as soon as the engine has duplicated its end.
 
 `field.clear()` wipes it now. Properties: `length` (read only), `bullet` (one character, default a bullet),
 `placeholder`, `disabled`, `submit_sink` (a socket's number or `None`; `get` says whether one is armed).
@@ -209,13 +216,182 @@ state, the layer thread's stack and the loop's event queue (the carrier is moved
 move does not wipe the slot it left; these slots are overwritten by later events, not wiped), the kernel's socket buffer, a swap device (`mlock` is best effort, and hibernation writes all memory) or the
 reader's memory. A process of the same user can read this process's memory or type into the field with a virtual
 keyboard. The number of bullets and the rhythm of typing are on the screen. The compositor's keymap is the one that types
-the password: a dead key or a compose sequence types nothing on a lock surface (there is no compose state), so a
-password that needs one cannot be typed there. `TESS_RE_KEYLOG` and `TESS_RE_A11Y_LOG` are for ordinary windows; neither
-is reachable from a lock surface (`tools/check_session_lock_unlock.py` checks it).
+the password, and it is the keymap in force when the lock surface gets the keyboard focus: a layout change
+before locking changes which password the keys type. Dead keys and compose sequences work on a lock surface
+(the carrier path composes with the compose table of the locale in `LC_ALL`, `LC_CTYPE` or `LANG`, else `C`):
+a dead key types nothing until the next key completes the sequence, one that breaks a sequence is swallowed,
+and a repeat tick during a sequence is ignored; a half-typed sequence is forgotten when the keyboard focus
+moves. An input method (CJK and the like) is never enabled there, so a password that needs one cannot be typed
+on a lock surface. `TESS_RE_KEYLOG` and `TESS_RE_A11Y_LOG` are for ordinary windows; neither is reachable from a
+lock surface (`tools/check_session_lock_unlock.py` checks it, and the template removes them from its
+environment).
 
-This is the engine's half. The helper that checks the password against PAM, and a locker that unlocks on its
-answer, come with the next step: until then no locker authenticates anyone, and the template keeps its
-development auto-unlock.
+**In an ordinary window** a `secret_input` takes the text the platform delivers (the window system builds a
+`String` per typed character, which the engine moves into the carrier and wipes, and the `key_down` events of
+that window carry the character as in any window). That is what `--verify` uses; it is not a lock surface's
+guarantee and a locker never runs there.
+
+## Authenticating the user
+
+A locker unlocks only when the user's password checks out. tre splits that into three pieces so
+Python never holds the password and nothing but one small program is trusted to say "yes":
+
+```
+keyboard -> compositor -> layer thread (xkb, compose) -> secret_input (the engine's page)
+   Enter: the engine writes  u32 length + bytes  to a socket  ->  tess-lock-auth (one process per attempt)
+   tess-lock-auth: PAM service "tess-lock"  ->  one byte 0xA5 on a pipe, exit status 0  (or no byte)
+   tess_re.lockauth: reads the pipe off the loop thread  ->  "ok" / "denied" / "unavailable"
+   the locker: "ok" and lock.state == "locked"  ->  the one SessionLock.unlock()
+```
+
+**The helper, `tess-lock-auth`** (`crates/lock-auth`; not part of the Python wheel, installed by
+root). It runs as the locker's own user and has no privilege: PAM's setuid `unix_chkpwd` reads the
+shadow file for it. It takes no argument but `--selftest` and no environment input: the user is
+`getuid()`, the PAM service is the constant `tess-lock`, and the library (`libpam.so.0`) is loaded at run
+time, so building it needs no PAM headers. One attempt per process:
+
+| | |
+| --- | --- |
+| input | descriptor 3, a socket: `u32` length (little endian) and the password. Length 0, over 1024 or a NUL byte is refused; once the first byte arrived the rest has 5 s. Nothing is read before the first byte, however long the user takes. |
+| output | descriptor 4, a pipe: exactly one byte `0xA5`, then exit status 0, **only** when `pam_authenticate` returned success **and** `pam_acct_mgmt` returned success or `PAM_NEW_AUTHTOK_REQD` (an expired password the user just typed right must not make the screen impossible to open) **and** no prompt had to be refused. |
+| exit status | `0` authenticated; `1` refused (wrong password, refused account) and no byte; `2` could not tell (a bad frame, no libpam, a prompt it cannot answer, any other PAM code) and no byte. |
+| conversation | the password goes to the first `PAM_PROMPT_ECHO_OFF` and nowhere else. Info and error messages are discarded (modules print password-aging warnings on success). An echoed prompt, a second password prompt, a radio or binary prompt is refused: a stack that wants a second factor is *unavailable*, never a grant. Responses are allocated by libc, as libpam frees them. |
+| process | descriptors other than 3, 4 and `/dev/null` on 0-2 are closed (it checks that 3 is a socket and 4 a pipe), 3 and 4 are close-on-exec so a PAM child cannot inherit the result pipe, the environment is cleared, not dumpable, no core dumps, only the password's page is locked in memory. `pam_end` runs on every path and the password is wiped before the answer leaves. **No `no_new_privs`**: it is inherited and would stop `unix_chkpwd` from reading the shadow file, so no password would ever be right (the self-test fails when it is set). |
+| environment | it refuses to run (status 2) when **any** environment variable is present at entry, before libpam is loaded: the locker, the installer and the check start it with an empty one, so a helper started by hand with `LD_PRELOAD` or `LD_LIBRARY_PATH` gives no answer a locker would trust (the dynamic loader reads those before `main`; clearing the environment later would be too late, so it is not claimed to help). |
+| `--selftest` | "configuration present and loadable": `/etc/pam.d/tess-lock` is a plain root-owned file nobody else can write, `NoNewPrivs` is 0, and `pam_start` plus `pam_acct_mgmt` for the current user succeed (which parses the whole stack and loads its modules). It never authenticates, so it counts no failure, and it proves nothing about the password; its output says what it did **not** check (the auth stack, `pam_faillock` and its tally directory, `unix_chkpwd`, any password). |
+
+**The PAM service** (`packaging/tess-lock/pam.d/tess-lock`) is self-contained on purpose: no
+`include system-auth`. A fingerprint reader, a security key, `pam_nologin` or `pam_access` in the system
+stacks must not make the lock screen impossible to open, and failed attempts at the screen must not
+count against your TTY login or `sudo`: its `pam_faillock` keeps its own counter directory,
+`/var/lib/tess-lock/faillock` (owned by your user, because the helper is unprivileged): five wrong
+passwords lock the *lock screen* for two minutes. It is password only; any other prompt makes every attempt
+"authentication unavailable".
+
+### Install
+
+```sh
+cargo build --release -p lock-auth                      # default features; never --features confdir-tests
+sudo packaging/tess-lock/install.sh --user "$USER" --helper target/release/tess-lock-auth
+```
+
+`install.sh` (root; `--destdir DIR` installs the same layout under `DIR` with no root and no ownership changes, for CI) installs `/usr/lib/tess-lock/tess-lock-auth` (0755), `/etc/pam.d/tess-lock` (0644) and
+the tally directory, never overwrites silently (`--force` keeps a `.bak-<time>` copy), runs the self-test as
+your user and prints how to uninstall. **Who may write the helper, the PAM file and every directory above them
+is part of the lock.** `lockauth.check_install()` refuses (and the locker leaves with 64, nothing locked) unless
+the helper and the PAM file are regular, root-owned, not writable by group or others, with every directory
+above them (and the real path, if a link is in the way) root-owned and not writable by group or others, and
+the tally directory (`/var/lib/tess-lock/faillock`) is a real directory (not a link) owned by the user the
+locker runs as, mode 0700, below root-owned directories nobody else can write (the self-test does not exercise
+`pam_faillock`, so a broken tally directory would make every password, the right one included,
+"authentication unavailable"), and the helper's `--selftest` passes. The CI step `tools/check_install_layout.py` runs `install.sh --destdir` as an ordinary user and
+checks the layout, the modes, the refusal to overwrite and every refusal of `check_install` with a fake-root predicate:
+it **cannot prove root ownership or the real PAM stack**, only the owner's kit can. A `pip install --user` or virtualenv copy of the helper is not the installed
+one and **voids the guarantee**: a helper that says "ok" unlocks the screen, so there is one absolute path
+(`lockauth.HELPER_PATH`), no argument or variable that changes it, and `tools/check_lock_auth.py` fails CI if
+shipped code assigns it. (The check is made before locking and the helper is started by that path later: a
+file replaced in between is a same-user attack, which is out of scope below.)
+
+### In the locker
+
+```python
+from tess_re import lockauth
+
+reason = lockauth.check_install()                  # before locking; a reason string or None
+attempt = lockauth.Attempt(loop, on_outcome, [field])   # spawns a helper, arms the field(s)
+field.on("submit", lambda e: attempt.submitted())  # starts the 20 s clock
+# on the loop thread, once: on_outcome("ok" | "denied" | "unavailable", detail)
+```
+
+An attempt is **single-shot**, a field whose window is gone is skipped when it is armed (it fails only if no field
+took the socket), a queued outcome is dropped if `abort()` ran first, and the template forgets the screens of an
+unplugged output (`app.on("output_removed")`). It has three states: *armed* (a helper is running and blocked on its socket;
+no timer, the user may take as long as they like), *submitted* (the engine wrote the password; the helper has
+`lockauth.RESULT_TIMEOUT` = 20 s) and *done*. The helper is started with `os.posix_spawn` by absolute path,
+an empty environment, the socket at descriptor 3, the pipe at 4 and `/dev/null` on 0-2 (the locker's
+descriptor numbers never matter), in a session of its own, and the locker keeps neither of its ends. A worker
+thread waits for the helper's exit on a pidfd (the loop never blocks), reads the pipe and reports through
+`call_soon`. `ok` needs the byte **and** status 0; status 1 with no byte is `denied`; **everything else** (an
+extra or other byte, status 2, a signal, no answer in time) is `unavailable`. After a timeout the helper is
+killed by its pidfd and waited for; `abort()` does the same without an outcome. Several fields (one per
+output) share one helper and the first to submit wins; the locker disables every field while an attempt is
+checking (which wipes it) and ignores Enter during a wait.
+
+`lockauth.Throttle` is the wait after a failure: 1, 2, 4, ... up to 30 seconds, shown on screen, with the field
+disabled; the stack's own `pam_faillock` counts on top. After three consecutive `unavailable` outcomes
+(missing helper, broken stack, as opposed to a wrong password) the screen says "Authentication unavailable".
+The template prints `auth_armed`, `auth_submitted`, `auth_outcome <outcome> (<detail>)`, `backoff <seconds>`
+and, when it unlocks, `unlocked by=auth` or `unlocked by=dev_timer`. The password is in none of them.
+
+`examples/tess_lock.py` has exactly one `.unlock()` call, in `release`, which refuses unless
+`lock.state == "locked"`; `release(..., "auth")` is called only in the `ok` branch of the authenticator and
+`release(..., "dev_timer")` only by the development timer (`tools/check_lock_auth.py` checks both).
+
+There is no caps-lock or keyboard-layout indicator: the engine reports neither. A wrong layout or Caps Lock is
+the commonest reason a right password fails; check them with `--verify` before you lock.
+
+### `--verify`
+
+```sh
+python examples/tess_lock.py --verify
+```
+
+opens an **ordinary window** (no lock request is sent, nothing is unlocked) with the same password field,
+the same helper and the same PAM stack. Run it with your real password, layout and keyboard after installing,
+and again after any password or layout change: it says "Password accepted" or "Not accepted". The window
+gets its text through the platform, not through a lock surface's key path, so it checks the password, the
+layout of the window system and the stack, not the lock surface's own keymap handling: the attended kit
+covers that.
+
+### Recovery
+
+If the locker dies the session stays locked (that is the point). From a TTY (Ctrl+Alt+F3, log in as the same
+user):
+
+```sh
+XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=wayland-1 python3 tools/lock_takeover.py
+```
+
+takes the abandoned lock over with a plain screen and unlocks it **without a password** (it asks you to type
+`UNLOCK`; `--yes` skips that for scripts). It uses only the public API and a live locker's lock is refused
+(`finished refused`). If the lock screen's failure counter is what locks you out, as root:
+`faillock --dir /var/lib/tess-lock/faillock --user NAME --reset` (this does not touch your TTY login's own
+counter, which the lock screen never shares). A supervisor that restarts a dead locker is in
+`packaging/tess-lock/tess-lock.service`.
+
+### Threat model
+
+| Threat | What prevents or limits it | Residual |
+| --- | --- | --- |
+| Password in logs, argv, environment, Python's heap | descriptors only; the helper has no argument and an empty environment and prints nothing; Python never receives bytes; redacting `Debug`; no tracing of lock-surface input | event strings, the channel hop and kernel buffers on the way (the carrier is wiped where the engine owns it) |
+| A forged success | the byte **and** status 0 from a process the locker spawned and holds by pidfd; one absolute helper path, root-owned chain, no override; the only `unlock()` is behind `ok` | code that already runs as you can replace the locker or its modules; a file replaced between check and spawn |
+| Auth bypass through configuration | the service name is a constant; no argument or environment variable reaches PAM; the self-test checks the PAM file's owner and mode | root can edit the PAM file (out of scope) |
+| Brute force at the screen | one attempt per process; the UI wait; `pam_faillock` with its own counter | a stack without `pam_faillock` (the shipped file has it) |
+| A hung or crashed helper | 20 s timeout, kill by pidfd, `unavailable`; the locker keeps the lock | none |
+| Lockout (the owner cannot unlock) | the install check and `--selftest` before locking (64, nothing locked); `no_new_privs` refused; a self-contained stack; `NEW_AUTHTOK_REQD` accepted; a takeover tool for a TTY; the development timer and real-session guard until the kit passes | a stack that rejects the right password: caught only by `--verify` and the kit, not CI |
+| Same-user attacker | out of scope: can kill or replace the locker, read the accessibility bus, type into the field with a virtual keyboard, ptrace where `ptrace_scope` allows, reset the failure counter (its directory is owned by the user the helper runs as) and ask the setuid `unix_chkpwd` for password answers directly. The stack's counter and the UI wait limit someone at the screen, not a process of yours | `dumpable=0` and no core dumps only |
+| Shoulder surfing | none beyond bullets | the bullet count and the typing rhythm are on screen and the caret rectangle goes to the compositor |
+| Input method, Orca key echo, clipboard | an input method is never enabled on a lock surface; no copy or paste; no accessibility value | Orca key echo on a screen reader is for the kit to check |
+| Several seats | one keyboard focus and one buffer serve all seats | a virtual keyboard of the same user types into the field |
+| Hibernation | none: the kernel writes RAM regardless of `mlock` | the password may reach the swap file only while it is typed and not yet wiped |
+
+### Before you remove the guards
+
+The template keeps the development auto-unlock and the real-session guard until the owner has run the
+attended kit and says to remove them. The kit runs against the exact shipped `tess-lock` file, with the
+owner's real account, and must show: `--verify` passes first (real password, layout, keyboard); `NoNewPrivs` is
+0 in the locker; a right password unlocks with `unlocked by=auth` (never `dev_timer`) and a wrong one does not;
+the right password works after four wrong ones (the tally directory is writable by the unprivileged helper);
+an expired or ageing account; a password with non-ASCII and dead-key characters; lengths 1024 and 1025; a
+password with trailing spaces; the helper killed mid-attempt; the helper replaced while locked; suspend and
+resume; and, with the timer effectively off (`--dev-unlock-after 3600`: the template needs no other flag), an
+external watchdog (`tools/lock_takeover.py` run after N minutes by a separate process) that never had to
+rescue it. What CI proves is narrower, and no CI test claims more: the
+helper's logic against a fake PAM and against the real libpam with a throwaway stack of stock modules
+(`pam_exec`, `pam_deny`, `pam_permit`, `pam_echo`, `pam_debug`; `cargo test -p lock-auth --features
+confdir-tests`, which needs no root and is never part of the installed binary), the Python attempt logic with
+fake helpers, and a live sway run in which a **test** helper at the monkeypatched path records the exact bytes
+it receives and answers. The real helper with the real PAM stack is only the owner's.
 
 ## Errors
 
@@ -237,7 +413,11 @@ screen's layout and behavior are testable without a compositor. `lock_session` r
 compositor does is in `tests/test_session_lock_live.py` (a private sway: lock, unlock, SIGKILL,
 SIGTERM, stop, interpreter shutdown, refusal, recovery) with `tests/tess_lock_test_locker.py`, the
 template plus stdin commands. That file refuses to run without `TESS_LOCK_ALLOW_TEST_UNLOCK=1` and
-its unlock hook is not for copying: a real locker unlocks only after it authenticated the user.
+its unlock hook is not for copying: a real locker unlocks only after it authenticated the user. With `--auth` it
+runs the template's own authentication with a **test** helper (a script at the monkeypatched
+`lockauth.HELPER_PATH`) that records what it receives; `tests/test_lockauth.py` and
+`tests/test_tess_lock_template.py` cover the attempt and the template headless, and `tools/lock_takeover.py`
+has its own live scenario.
 
 The protocol layer and the lock surfaces underneath are described in
 [the design note](../design/session-lock.md).

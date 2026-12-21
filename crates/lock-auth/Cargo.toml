@@ -1,0 +1,35 @@
+[package]
+name = "lock-auth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+description = "tess-lock-auth: the PAM helper of a tre session locker. One authentication attempt per process; not part of the Python wheel."
+
+[lib]
+name = "lock_auth"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tess-lock-auth"
+path = "src/main.rs"
+
+[features]
+# TEST ONLY, never a default and never in the installed binary (`cargo build --release -p
+# lock-auth` is the installed build). It adds a constructor that points libpam at a private
+# configuration directory (`pam_start_confdir`) so CI can run the real libpam with a throwaway
+# stack as an ordinary user. There is no runtime switch for it: `tools/check_lock_auth.py`
+# fails when `pam_start_confdir` appears outside code gated on this feature.
+confdir-tests = []
+
+[dependencies]
+# `dlopen` and the system calls the helper needs; libpam itself is loaded at run time, so the
+# build needs neither its headers nor its development symlink.
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

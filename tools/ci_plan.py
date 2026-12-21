@@ -75,7 +75,7 @@ SMOKE_EXAMPLES = ["examples/showcase.py", "examples/layout.py", "examples/animat
 ALL_IF_OVER = 0.40  # a partial pick bigger than this share of the suite runs the whole suite
 
 # The crates under engine-py: a change to one reaches Python only indirectly.
-LOWER_CRATES = {"engine-core", "engine-render", "engine-platform"}
+LOWER_CRATES = {"engine-core", "engine-render", "engine-platform", "lock-auth"}
 PY_CRATE = "engine-py"
 
 

@@ -5,6 +5,7 @@ members = [
     "crates/engine-render",
     "crates/engine-platform",
     "crates/engine-py",
+    "crates/lock-auth",
 ]
 # Vendored, patched copy of an upstream crate (see its PATCHED.md): not a member, so
 # workspace-wide test/clippy runs do not build or lint it.

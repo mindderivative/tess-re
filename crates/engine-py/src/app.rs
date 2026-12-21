@@ -2727,7 +2727,7 @@ impl App {
                     runtime.handles.width.set(*width as u32);
                     runtime.handles.height.set(*height as u32);
                 }
-                let event = crate::scale::to_logical(event, runtime.handles.scale.get());
+                let mut event = crate::scale::to_logical(event, runtime.handles.scale.get());
 
                 // New: the oldest input since the last frame, for `frame_stats()`'s `input`.
                 // Key, pointer, wheel, touch, text and IME events count; modifier changes,
@@ -2763,22 +2763,33 @@ impl App {
                 // `Window.simulate` (`dispatch::process_input`). `event`
                 // itself is still needed below, for the text-field and
                 // terminal pointer handling.
-                process_input(
-                    &NodeContext {
-                        tree: &runtime.handles.tree,
-                        handlers: &runtime.handles.handlers,
-                        completions: &runtime.handles.completions,
-                    },
-                    &WindowIo {
-                        dock: &runtime.handles.dock,
-                        listeners: &runtime.handles.window_listeners,
-                        terminals: &runtime.handles.terminals,
-                        window: &runtime.handles,
-                    },
-                    runtime.handles.root,
-                    &event,
-                    py,
-                );
+                let node_context = NodeContext {
+                    tree: &runtime.handles.tree,
+                    handlers: &runtime.handles.handlers,
+                    completions: &runtime.handles.completions,
+                };
+                // New: text the keyboard typed while a `secret_input` has focus goes into it
+                // through the same carrier as a lock surface's keys (the platform's `String` is
+                // wiped); nothing else sees it.
+                let typed_into_secret = if let InputEvent::TextInput(text) = &mut event {
+                    crate::dispatch::type_into_secret(&node_context, text, py)
+                } else {
+                    false
+                };
+                if !typed_into_secret {
+                    process_input(
+                        &node_context,
+                        &WindowIo {
+                            dock: &runtime.handles.dock,
+                            listeners: &runtime.handles.window_listeners,
+                            terminals: &runtime.handles.terminals,
+                            window: &runtime.handles,
+                        },
+                        runtime.handles.root,
+                        &event,
+                        py,
+                    );
+                }
                 // M94: the pointer shape follows the node under the
                 // pointer (or the capturing node).
                 if let InputEvent::PointerMoved { position }

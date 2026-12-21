@@ -42,6 +42,8 @@ jobs:
           python3 tools/check_agent_docs.py
           python3 tools/check_version.py
           python3 tools/check_session_lock_unlock.py
+          python3 tools/check_lock_auth.py
+          python3 tools/check_install_layout.py
       - name: Type-check the package (mypy --strict, stubs only, no extension needed)
         run: |
           uv venv --python 3.12 .venv
@@ -72,8 +74,14 @@ jobs:
         run: cargo build --workspace --all-targets
       - name: Test workspace
         run: cargo test --workspace
+      - name: "Session-lock helper against the real libpam (throwaway stack in a temp directory, no root; the feature is test-only)"
+        env:
+          TESS_RE_CI: "1"
+        run: cargo test -p lock-auth --features confdir-tests
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy -p lock-auth --all-targets --features confdir-tests -- -D warnings
       - name: "Frame-time benchmark (release, informational: software-rendered, not a real GPU)"
         continue-on-error: true
         run: cargo test -p engine-render --test frame_budget --release -- --ignored --nocapture

@@ -1386,16 +1386,18 @@ impl State {
         let Some(id) = self.keyboard_focus else {
             return;
         };
-        let Some(xkb) = &self.xkb else {
+        let lock = self.is_lock(id);
+        let Some(xkb) = &mut self.xkb else {
             return;
         };
         let keysym = xkb.keysym(code);
         let modifiers = xkb.modifiers();
-        // A lock surface never makes a `String` of what is typed: named keys only (a character
-        // key is the name `character`), and the character itself only in the zeroing carrier.
-        if self.is_lock(id) {
+        // A lock surface never turns what is typed into text: named keys only (a character key
+        // is the name `character`), and the character itself only in the zeroing carrier
+        // (which also composes dead keys and compose sequences).
+        if lock {
             let events = layer_keys::lock_key_events(keysym, modifiers, pressed, repeat);
-            let secret = (pressed && modifiers.types_text()).then(|| xkb.secret_text(code));
+            let secret = (pressed && modifiers.types_text()).then(|| xkb.secret_text(code, repeat));
             for event in events {
                 self.input(id, event);
             }
@@ -2459,6 +2461,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, Plain> for State {
             wl_keyboard::Event::Enter { surface, .. } => {
                 if let Some(id) = state.id_of(&surface) {
                     state.keyboard_focus = Some(id);
+                    if let Some(xkb) = &mut state.xkb {
+                        xkb.reset_compose();
+                    }
                     state.input(id, InputEvent::Focused { focused: true });
                 }
             }
@@ -2468,6 +2473,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, Plain> for State {
                         state.keyboard_focus = None;
                     }
                     state.repeat = None;
+                    if let Some(xkb) = &mut state.xkb {
+                        xkb.reset_compose();
+                    }
                     state.input(id, InputEvent::Focused { focused: false });
                 }
             }

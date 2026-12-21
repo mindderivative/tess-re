@@ -1,0 +1,26 @@
+#%PAM-1.0
+#
+# The PAM service of the tre session locker (tess-lock-auth asks for exactly this service, by this
+# name: it cannot be told another). Installed as /etc/pam.d/tess-lock, owned by root, mode 0644.
+# Anyone who can write this file can decide who unlocks the screen.
+#
+# SELF-CONTAINED ON PURPOSE. It does not `include system-auth` (or login, or sudo): a fingerprint
+# or security-key module, pam_nologin or pam_access in the system stacks must not be able to make
+# the lock screen impossible to open (it answers a password prompt and nothing else), and failed
+# unlock attempts at the screen must not count against your TTY login or sudo.
+#
+# The failure counter is a directory of its own (dir=...), owned by the user the locker runs as
+# (the helper runs unprivileged): five wrong passwords lock the *lock screen* for two minutes. It
+# does not touch /run/faillock, so it cannot lock you out of a TTY, where you recover. Clear it, as
+# root: faillock --dir /var/lib/tess-lock/faillock --user NAME --reset
+#
+# Password only. A stack that asks for anything else (a second factor, a second password prompt)
+# makes every attempt "authentication unavailable".
+
+auth      required                    pam_faillock.so preauth silent dir=/var/lib/tess-lock/faillock deny=5 fail_interval=900 unlock_time=120
+auth      [success=1 default=bad]     pam_unix.so try_first_pass
+auth      [default=die]               pam_faillock.so authfail dir=/var/lib/tess-lock/faillock deny=5 fail_interval=900 unlock_time=120
+auth      required                    pam_faillock.so authsucc dir=/var/lib/tess-lock/faillock deny=5 fail_interval=900 unlock_time=120
+auth      required                    pam_permit.so
+
+account   required                    pam_unix.so

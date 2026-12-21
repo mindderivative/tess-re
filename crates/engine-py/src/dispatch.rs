@@ -379,6 +379,30 @@ pub(crate) fn process_secret_text(
     outcome
 }
 
+/// Text a window's keyboard typed (the platform's `String`) while a `secret_input` has focus: each
+/// character goes in through the carrier, as `simulate("secret_char")` does, and the `String` is
+/// wiped. `false`, with nothing done, when the focused node is not a secret input. This is how a
+/// password is typed in an ordinary window (`examples/tess_lock.py --verify`); a lock surface
+/// never makes the `String` at all (its keys go through the carrier from the keymap).
+pub(crate) fn type_into_secret(ctx: &NodeContext<'_>, text: &mut String, py: Python<'_>) -> bool {
+    let focused_secret = {
+        let tree = ctx.tree.borrow();
+        tree.focused()
+            .and_then(|id| tree.get(id))
+            .is_some_and(|node| crate::secret_props::is_secret(&node.kind))
+    };
+    if !focused_secret {
+        return false;
+    }
+    for c in text.chars() {
+        process_secret_text(ctx, engine_core::secret::SecretText::from_char(c), py);
+    }
+    // SAFETY: the bytes are overwritten with zeros, which are valid UTF-8, then the string is cleared.
+    engine_core::secret::wipe(unsafe { text.as_bytes_mut() });
+    text.clear();
+    true
+}
+
 /// M94: `click`/`secondary_click` listeners, bubbling from `node`. A
 /// pointer activation carries its position and button; a keyboard or
 /// accessibility activation has neither.

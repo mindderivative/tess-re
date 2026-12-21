@@ -1,0 +1,32 @@
+# ~/.config/systemd/user/tess-lock.service  -- an EXAMPLE for a locker you have finished.
+#
+# Do not enable it for examples/tess_lock.py as it ships: that template still has its development
+# auto-unlock (it unlocks after 30 s without a password) and refuses a real session. Copy the
+# template, remove both only after the attended kit passed and the owner said so, and point
+# ExecStart at your copy. The locker is its own process and the only thing in its session that
+# draws a lock screen.
+# DO NOT add NoNewPrivileges=, ProtectSystem=, PrivateUsers=, SystemCallFilter= or any other
+# sandboxing option that implies no_new_privs: it is inherited by the helper and stops PAM's
+# setuid unix_chkpwd from reading the shadow file, so every password would be wrong (the helper's
+# --selftest and lockauth.check_install refuse it). To test the locker with the development timer
+# off, keep the template as it is and run it with `--dev-unlock-after 3600` under an external
+# watchdog (tools/lock_takeover.py after N minutes).
+[Unit]
+Description=tre session locker
+StartLimitIntervalSec=30
+StartLimitBurst=5
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/lib/tess-lock/locker.py --lock --auth --recover
+# Restart a dead locker (70, a signal, a crash) so the session is locked again within a second;
+# never restart a refusal (64: nothing was locked, for example because the install check failed) or
+# a lock the compositor ended (65).
+Restart=on-failure
+RestartSec=1
+RestartPreventExitStatus=64 65
+# systemd counts SIGTERM, SIGHUP, SIGINT and SIGPIPE as clean exits, so `on-failure` alone would not
+# restart a locker killed by one of them, and the session would stay locked with no locker.
+RestartForceExitStatus=SIGTERM SIGHUP SIGINT SIGPIPE
+
+[Install]
+WantedBy=default.target
