@@ -271,6 +271,8 @@ pub struct Tree {
     /// 0.6.18: the last key press was a row move (or a refusal to move past an end): it goes no
     /// further.
     reorder_key_taken: bool,
+    /// 0.6.18: when the drag's autoscroll last ticked (the time since is the step).
+    reorder_scroll_last: Option<Instant>,
     /// #288: answers a text input's questions about the rows its shaped text shows (a window
     /// installs its shaper here, as for `text_measure`). With none, the caret keys keep
     /// moving by logical line.
@@ -407,6 +409,7 @@ impl Tree {
             reorder_drag: None,
             reorder_events: Vec::new(),
             reorder_key_taken: false,
+            reorder_scroll_last: None,
             announce_waiting: Vec::new(),
             drag_start_px: 0.0,
             field_rows: None,
@@ -1319,6 +1322,8 @@ impl Tree {
         let settling = self.settle_snaps(now);
         let paging = self.repeat_pages(now);
         let edge_scrolling = self.edge_scroll_tick(now);
+        // 0.6.18: and the view around a list whose row is dragged by the pointer.
+        let reorder_scrolling = self.reorder_autoscroll_tick(now);
         for id in layout_changed {
             if let Some(node) = self.nodes.get(id) {
                 let style = node.layout_style.clone();
@@ -1336,6 +1341,7 @@ impl Tree {
             || settling
             || paging
             || edge_scrolling
+            || reorder_scrolling
             || !self.snap_pending.is_empty()
             || shader_active;
         // M29 Phase 1 (§5, §6): a mid-flight animation is itself a real

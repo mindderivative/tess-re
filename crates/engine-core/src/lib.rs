@@ -98,7 +98,8 @@ pub use overlay::{
 pub use path::{HitShape, MorphMode, PathData, PathState, StrokeStyle, fit_transform, trim};
 pub use path_template::PathTemplate;
 pub use reorder::{
-    ReorderAxis, ReorderCancel, ReorderEvent, ReorderItems, ReorderList, ReorderRow, ReorderWhat,
+    ReorderAxis, ReorderCancel, ReorderEvent, ReorderGhost, ReorderItems, ReorderList, ReorderRow,
+    ReorderVisuals, ReorderWhat,
 };
 pub use scheme::{Role as SchemeRole, Scheme, SchemeColors};
 pub use scrollbar::{

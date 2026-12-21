@@ -502,6 +502,8 @@ pub struct DamageTracker {
     scroll_blit_min_nodes: usize,
     shift: Option<Shift>,
     stats: DamageStats,
+    /// 0.6.18: the rects the last frame drew a row drag's ghost and line in (physical pixels).
+    shown: Vec<Rect>,
 }
 
 /// One frame's walk (`walk::Visitor`): the records it builds and what it
@@ -574,6 +576,7 @@ impl DamageTracker {
             scroll_blit_min_nodes: SCROLL_BLIT_MIN_NODES,
             shift: None,
             stats: DamageStats::default(),
+            shown: Vec::new(),
         }
     }
 
@@ -654,6 +657,7 @@ impl DamageTracker {
     pub fn reset(&mut self) {
         self.records.clear();
         self.size = None;
+        self.shown.clear();
         if let Some(shadow) = &mut self.verify {
             shadow.reset();
         }
@@ -759,10 +763,56 @@ impl DamageTracker {
             Ok(changes) => Some(changes),
             Err(Bail) => self.full_walk(tree, root, window, width, height, text),
         };
+        // 0.6.18: what a drag of a `reorderable` row draws over the tree is no node's paint:
+        // the frame that draws it, and the one that stops, redraw its rects, and a scroll is
+        // never carried by a copy under it (the copy would carry the ghost's pixels too).
+        let shown: Vec<Rect> = tree
+            .reorder_visuals()
+            .map(|visuals| {
+                let s = self.scale;
+                let scaled = |r: Rect| Rect::new(r.x0 * s, r.y0 * s, r.x1 * s, r.y1 * s);
+                let mut out = Vec::with_capacity(2);
+                if let Some((line, _)) = visuals.line {
+                    out.push(round_out(scaled(line.inflate(1.0, 1.0))));
+                }
+                if let Some(ghost) = &visuals.ghost {
+                    let bounds = scaled(ghost.bounds);
+                    // What the row's subtree painted last frame (shadows and overflowing
+                    // children included), moved to where the copy is; a row with no record yet
+                    // gets a margin instead.
+                    let reach = match self.records.get(ghost.row) {
+                        Some(record) if !record.extent.is_zero_area() => bounds
+                            .union(record.extent + ghost.offset * s)
+                            .inflate(2.0, 2.0),
+                        Some(_) => bounds.inflate(2.0, 2.0),
+                        None => bounds.inflate(
+                            engine_core::reorder::GHOST_REACH * s,
+                            engine_core::reorder::GHOST_REACH * s,
+                        ),
+                    };
+                    out.push(round_out(reach));
+                }
+                out
+            })
+            .unwrap_or_default();
+        let drawing = !shown.is_empty() || !self.shown.is_empty();
         let damage = match changes {
             None => Damage::Full,
-            Some(changes) => self.resolve(tree, changes, window),
+            Some(changes) => self.resolve(tree, changes, window, !drawing),
         };
+        let damage = if !drawing {
+            damage
+        } else {
+            match damage {
+                Damage::Full => Damage::Full,
+                Damage::None => merge(shown.iter().chain(&self.shown).copied().collect(), window),
+                Damage::Rects(mut rects) => {
+                    rects.extend(shown.iter().chain(&self.shown).copied());
+                    merge(rects, window)
+                }
+            }
+        };
+        self.shown = shown;
         self.layout_epoch = Some(epoch);
         self.focused = focused;
         self.fonts = fonts;
@@ -828,8 +878,9 @@ impl DamageTracker {
 
     /// The damage for `changes`: a scroll shift and the little it leaves, if
     /// the changes are one, else every changed node's old and new rect.
-    fn resolve(&mut self, tree: &Tree, changes: Vec<Change>, window: Rect) -> Damage {
+    fn resolve(&mut self, tree: &Tree, changes: Vec<Change>, window: Rect, blit: bool) -> Damage {
         if self.scroll_blit
+            && blit
             && !self.special
             && let Some((shift, rects)) = self.plan_shift(tree, &changes)
         {

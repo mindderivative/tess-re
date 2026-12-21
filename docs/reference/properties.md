@@ -669,7 +669,17 @@ a `virtual_list`, and not by touch (a finger pans the list instead).
 | `reorder_row` | a child | `bool`, default `False`; counts when the list's `reorder_items` is `"marked"` |
 | `reorder_exempt` | a row | `bool`, default `False`: a press on it starts no drag (it has a drag of its own, `start_drag`); Alt plus an arrow still moves it |
 | `reorder_handle` | a node in a row | `bool`, default `False`: once any node inside a row has it, only a press on such a node starts that row's drag |
+| `reorder_line_color` | the list | color `(r, g, b, a)` or `None` (default: the scheme's `primary`): the drop line drawn at the gap a release would use |
+| `reorder_line_thickness` | the list | number above 0 up to 100, default `2` (dp) |
+| `reorder_ghost` | the list | `bool`, default `True`: a copy of the dragged row follows the pointer, above the tree, not hit-testable and not in the accessibility tree |
+| `reorder_ghost_opacity` | the list | number `0`..`1`, default `0.92` |
+| `reorder_announce` | the list | string, default `"Moved to position {position} of {count}"` (`{position}` from 1): spoken politely when a row moves, by the pointer or the keyboard; `""` says nothing; a string of your own translates it. See [Announcing the move](../guide/nodes-and-layout.md#announcing-the-move) |
 | `dragged_layer`, `dragged_layer_ms`, `dragged_layer_easing` | the row | the [state layer](#state-layers-0611) of the row being dragged |
+
+The line is hidden when a drop would leave the row where it is and when the pointer is outside the drop zone; the view
+around the list scrolls while the pointer is within 24 dp of its edge (up to 16 dp per 16 ms). Both are described in
+[What shows while a row is dragged](../guide/nodes-and-layout.md#what-shows-while-a-row-is-dragged) and
+[Scrolling near the edge](../guide/nodes-and-layout.md#scrolling-near-the-edge).
 
 A list property on a node that is not a box, container or scroll view raises `ValueError`, on `set` and on `get`; the
 three row properties are on every node. See [Reordering rows](../guide/nodes-and-layout.md#reordering-rows) for the

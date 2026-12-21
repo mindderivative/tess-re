@@ -1220,3 +1220,309 @@ fn disabling_the_list_or_the_dragged_row_ends_the_drag() {
     up(&mut tree, list, 10.0, 50.0);
     assert_eq!(shapes_of(&mut tree), ["start 0", "cancel 0 tree_changed"]);
 }
+
+// --- the drop line, the ghost, autoscroll and the announcement (part 2) ----------------------
+
+fn line_of(tree: &Tree) -> Option<Rect> {
+    tree.reorder_visuals()
+        .and_then(|visuals| visuals.line)
+        .map(|(rect, _)| rect)
+}
+
+fn announced(tree: &Tree) -> Vec<String> {
+    tree.pending_announcements()
+        .into_iter()
+        .map(|(text, assertive)| {
+            assert!(!assertive, "a move is announced politely");
+            text
+        })
+        .collect()
+}
+
+#[test]
+fn the_line_marks_the_gap_a_release_would_use_and_hides_when_the_row_would_stay() {
+    let (mut tree, list, _) = column(4);
+    assert_eq!(tree.reorder_visuals(), None, "no drag, nothing to draw");
+    start(&mut tree, list, 10.0, 10.0, 6.0);
+    // Past row 0's middle and not row 1's: the gap right after the row, where it already is.
+    assert_eq!(line_of(&tree), None);
+    moved(&mut tree, list, 10.0, 2.0);
+    assert_eq!(line_of(&tree), None, "before itself is the same place");
+    // Past rows 0 and 1: the gap before row 2, a 2 dp line across the column.
+    moved(&mut tree, list, 10.0, 45.0);
+    let (rect, color) = tree.reorder_visuals().unwrap().line.unwrap();
+    assert_eq!(rect, Rect::new(0.0, 39.0, 200.0, 41.0));
+    assert_eq!(color, tree.scheme_colors().get(crate::SchemeRole::Primary));
+    // Below the last row.
+    moved(&mut tree, list, 10.0, 95.0);
+    assert_eq!(line_of(&tree), Some(Rect::new(0.0, 79.0, 200.0, 81.0)));
+    // Out of the drop zone (the list's box and 24 dp): no line, the ghost stays.
+    moved(&mut tree, list, 10.0, 200.0);
+    let visuals = tree.reorder_visuals().unwrap();
+    assert_eq!(visuals.line, None);
+    assert!(visuals.ghost.is_some());
+    // A release ends it all.
+    moved(&mut tree, list, 10.0, 45.0);
+    up(&mut tree, list, 10.0, 45.0);
+    assert_eq!(tree.reorder_visuals(), None);
+}
+
+#[test]
+fn the_line_takes_its_color_and_thickness_from_the_list() {
+    let (mut tree, list, _) = column(4);
+    let red = Color::from_rgba8(200, 0, 0, 255);
+    let options = tree.get_mut(list).unwrap().reorder.as_mut().unwrap();
+    options.line_color = Some(red);
+    options.line_thickness = 4.0;
+    start(&mut tree, list, 10.0, 10.0, 6.0);
+    moved(&mut tree, list, 10.0, 45.0);
+    let (rect, color) = tree.reorder_visuals().unwrap().line.unwrap();
+    assert_eq!(rect, Rect::new(0.0, 38.0, 200.0, 42.0));
+    assert_eq!(color, red);
+}
+
+#[test]
+fn a_horizontal_row_and_a_wrapped_one_draw_a_vertical_line_in_the_right_line() {
+    let (mut tree, list, _) = chips(3, false);
+    start(&mut tree, list, 10.0, 10.0, 6.0);
+    // Past chips 0 and 1 (middles 30 and 90): between chip 1 and chip 2, at x 120.
+    moved(&mut tree, list, 100.0, 12.0);
+    assert_eq!(line_of(&tree), Some(Rect::new(119.0, 0.0, 121.0, 20.0)));
+
+    // Wrapped: chip 0 over the second line, past chip 3's middle and not chip 4's: x 60, y 20..40.
+    let (mut tree, list, _) = chips(5, true);
+    start(&mut tree, list, 10.0, 10.0, 6.0);
+    moved(&mut tree, list, 70.0, 30.0);
+    assert_eq!(line_of(&tree), Some(Rect::new(59.0, 20.0, 61.0, 40.0)));
+
+    // Right to left: chip 0 is at the right end, and the gap past chips 0 and 1 is at x 80.
+    let (mut tree, list, _) = chips(3, false);
+    tree.set_direction(
+        list,
+        Some(DirectionSetting::Fixed(crate::Direction::RightToLeft)),
+    );
+    lay_out(&mut tree, list);
+    start(&mut tree, list, 170.0, 10.0, 6.0);
+    moved(&mut tree, list, 100.0, 12.0);
+    assert_eq!(line_of(&tree), Some(Rect::new(79.0, 0.0, 81.0, 20.0)));
+}
+
+#[test]
+fn the_ghost_keeps_the_grab_offset_and_follows_the_pointer() {
+    let (mut tree, list, rows) = column(4);
+    start(&mut tree, list, 10.0, 10.0, 6.0);
+    moved(&mut tree, list, 40.0, 55.0);
+    let ghost = tree.reorder_visuals().unwrap().ghost.unwrap();
+    assert_eq!(ghost.row, rows[0]);
+    // Taken 10 dp from the row's corner both ways: the copy's corner is 10 dp from the pointer.
+    assert_eq!(ghost.bounds, Rect::new(30.0, 45.0, 230.0, 65.0));
+    assert_eq!(ghost.offset, peniko::kurbo::Vec2::new(30.0, 45.0));
+    assert_eq!(ghost.opacity, 0.92);
+    // `reorder_ghost` off: the line stays, the copy goes.
+    let options = tree.get_mut(list).unwrap().reorder.as_mut().unwrap();
+    options.ghost = false;
+    let visuals = tree.reorder_visuals().unwrap();
+    assert!(visuals.ghost.is_none() && visuals.line.is_some());
+    // And with both gone nothing is drawn.
+    moved(&mut tree, list, 10.0, 2.0);
+    assert_eq!(tree.reorder_visuals(), None);
+}
+
+fn scrolled_by(tree: &Tree, view: NodeId) -> f64 {
+    tree.get(view)
+        .unwrap()
+        .kind
+        .scroller()
+        .unwrap()
+        .scroll_offsets()
+        .1
+}
+
+#[test]
+fn the_view_scrolls_near_its_edge_while_a_row_is_dragged_and_the_gap_follows() {
+    let (mut tree, view, _) = scroller(5);
+    let t0 = Instant::now();
+    start(&mut tree, view, 10.0, 10.0, 6.0);
+    // 5 dp from the bottom edge of the 100 dp view: 19/24 of 16 dp per 16 ms tick.
+    moved(&mut tree, view, 10.0, 95.0);
+    assert_eq!(line_of(&tree), Some(Rect::new(0.0, 79.0, 200.0, 81.0)));
+    let (active, _) = tree.tick_all(t0);
+    assert!(active, "the frames go on while the view moves");
+    let step = 16.0 * 19.0 / 24.0;
+    assert!((scrolled_by(&tree, view) - step).abs() < 1e-6);
+    // 32 ms later: two ticks' worth.
+    tree.tick_all(t0 + Duration::from_millis(32));
+    assert!((scrolled_by(&tree, view) - 3.0 * step).abs() < 1e-6);
+    // The rows moved up 38 dp under the pointer: the gap is now before row 3 (top 82).
+    let line = line_of(&tree).unwrap();
+    assert!((line.y0 - 81.0).abs() < 1e-3, "{line:?}");
+    // Away from the edges: still.
+    moved(&mut tree, view, 10.0, 50.0);
+    let before = scrolled_by(&tree, view);
+    tree.tick_all(t0 + Duration::from_millis(48));
+    assert_eq!(scrolled_by(&tree, view), before);
+    // Near the top edge: back, by 21/24 of 16 dp.
+    moved(&mut tree, view, 10.0, 3.0);
+    tree.tick_all(t0 + Duration::from_millis(64));
+    assert!((scrolled_by(&tree, view) - (before - 14.0)).abs() < 1e-6);
+    // The release ends it.
+    up(&mut tree, view, 10.0, 3.0);
+    let held = scrolled_by(&tree, view);
+    tree.tick_all(t0 + Duration::from_millis(80));
+    tree.tick_all(t0 + Duration::from_millis(96));
+    assert_eq!(scrolled_by(&tree, view), held);
+}
+
+#[test]
+fn a_press_that_is_not_a_drag_scrolls_nothing() {
+    let (mut tree, view, _) = scroller(5);
+    down(&mut tree, view, 10.0, 95.0);
+    // The press focuses the row, which scrolls it into view once: that is not the drag's doing,
+    // and nothing goes on scrolling after it.
+    let t0 = Instant::now();
+    tree.tick_all(t0);
+    let settled = scrolled_by(&tree, view);
+    tree.tick_all(t0 + Duration::from_millis(32));
+    tree.tick_all(t0 + Duration::from_millis(64));
+    assert_eq!(scrolled_by(&tree, view), settled);
+}
+
+#[test]
+fn a_move_is_announced_once_by_the_pointer_and_by_the_keyboard_and_a_stay_is_not() {
+    let (mut tree, list, rows) = column(4);
+    // The same place, and a drop outside: nothing to say.
+    start(&mut tree, list, 10.0, 10.0, 6.0);
+    up(&mut tree, list, 10.0, 12.0);
+    start(&mut tree, list, 10.0, 10.0, 6.0);
+    up(&mut tree, list, 10.0, 300.0);
+    assert!(announced(&tree).is_empty());
+    // Row 0 goes to the second place.
+    start(&mut tree, list, 10.0, 10.0, 6.0);
+    up(&mut tree, list, 10.0, 45.0);
+    assert_eq!(announced(&tree), ["Moved to position 2 of 4"]);
+    // Alt+Down on row 1: the third place.
+    tree.set_focus_to(rows[1]);
+    assert!(alt_key(&mut tree, list, Key::ArrowDown));
+    assert_eq!(
+        announced(&tree),
+        ["Moved to position 2 of 4", "Moved to position 3 of 4"]
+    );
+    // Alt+Up on the first row moves nothing, so says nothing.
+    tree.set_focus_to(rows[0]);
+    assert!(alt_key(&mut tree, list, Key::ArrowUp));
+    assert_eq!(announced(&tree).len(), 2);
+}
+
+#[test]
+fn the_announcement_is_the_apps_template_and_empty_means_none() {
+    let (mut tree, list, _) = column(4);
+    tree.get_mut(list)
+        .unwrap()
+        .reorder
+        .as_mut()
+        .unwrap()
+        .announce = "{position}/{count}".into();
+    start(&mut tree, list, 10.0, 10.0, 6.0);
+    up(&mut tree, list, 10.0, 75.0);
+    assert_eq!(announced(&tree), ["4/4"]);
+
+    let (mut tree, list, _) = column(4);
+    tree.get_mut(list)
+        .unwrap()
+        .reorder
+        .as_mut()
+        .unwrap()
+        .announce = String::new();
+    start(&mut tree, list, 10.0, 10.0, 6.0);
+    up(&mut tree, list, 10.0, 75.0);
+    assert_eq!(shapes_of(&mut tree), ["start 0", "move 0->3 of 4 pointer"]);
+    assert!(announced(&tree).is_empty());
+}
+
+/// A vertical scroll view (200x100) around a 200x200 reorderable list of three 60x20 chips in a
+/// row, wrapping or not.
+fn chips_in_view(wrap: bool) -> (Tree, NodeId) {
+    let mut tree = Tree::new();
+    let view = tree.insert(
+        NodeKind::ScrollView(crate::ScrollViewState::new(false)),
+        style(200.0, 100.0, taffy::FlexDirection::Column),
+        paint(),
+    );
+    let mut list_style = style(200.0, 200.0, taffy::FlexDirection::Row);
+    if wrap {
+        list_style.flex_wrap = taffy::FlexWrap::Wrap;
+        list_style.align_content = Some(taffy::AlignContent::FLEX_START);
+    }
+    let list = tree.insert(NodeKind::Rect, list_style, paint());
+    tree.add_child(view, list);
+    for _ in 0..3 {
+        let chip = tree.insert(
+            NodeKind::Rect,
+            style(60.0, 20.0, taffy::FlexDirection::Column),
+            paint(),
+        );
+        tree.add_child(list, chip);
+    }
+    reorderable(&mut tree, list, ReorderList::default());
+    lay_out(&mut tree, view);
+    (tree, view)
+}
+
+#[test]
+fn only_a_wrapping_row_scrolls_its_view_the_other_way() {
+    let t0 = Instant::now();
+    for (wrap, scrolls) in [(false, false), (true, true)] {
+        let (mut tree, view) = chips_in_view(wrap);
+        start(&mut tree, view, 10.0, 10.0, 6.0);
+        moved(&mut tree, view, 10.0, 95.0);
+        tree.tick_all(t0);
+        tree.tick_all(t0 + Duration::from_millis(16));
+        assert_eq!(scrolled_by(&tree, view) > 0.0, scrolls, "wrap {wrap}");
+    }
+}
+
+#[test]
+fn a_view_at_the_end_of_its_range_hands_over_to_the_next_one_out() {
+    // Outer view -> 300 tall content -> inner reorderable view (200x100) holding two 40 rows,
+    // which it shows whole and so cannot scroll.
+    let mut tree = Tree::new();
+    let outer = tree.insert(
+        NodeKind::ScrollView(crate::ScrollViewState::new(false)),
+        style(200.0, 100.0, taffy::FlexDirection::Column),
+        paint(),
+    );
+    let content = tree.insert(
+        NodeKind::Rect,
+        style(200.0, 300.0, taffy::FlexDirection::Column),
+        paint(),
+    );
+    tree.add_child(outer, content);
+    let inner = tree.insert(
+        NodeKind::ScrollView(crate::ScrollViewState::new(false)),
+        style(200.0, 100.0, taffy::FlexDirection::Column),
+        paint(),
+    );
+    tree.add_child(content, inner);
+    let inner_content = tree.insert(
+        NodeKind::Rect,
+        style(200.0, 80.0, taffy::FlexDirection::Column),
+        paint(),
+    );
+    tree.add_child(inner, inner_content);
+    for _ in 0..2 {
+        let row = tree.insert(
+            NodeKind::Rect,
+            style(200.0, 40.0, taffy::FlexDirection::Column),
+            paint(),
+        );
+        tree.add_child(inner_content, row);
+    }
+    reorderable(&mut tree, inner, ReorderList::default());
+    lay_out(&mut tree, outer);
+    start(&mut tree, outer, 10.0, 10.0, 6.0);
+    moved(&mut tree, outer, 10.0, 95.0);
+    let t0 = Instant::now();
+    tree.tick_all(t0);
+    assert_eq!(scrolled_by(&tree, inner), 0.0);
+    assert!(scrolled_by(&tree, outer) > 0.0, "the outer view took it");
+}

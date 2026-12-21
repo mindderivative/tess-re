@@ -628,7 +628,16 @@ class Node:
         being dragged (it wins over pressed, focus and hover). A primary-button press on a row
         that moves 4 dp (the window's `drag_start_px` when it is not 0) starts the drag; Alt
         and an arrow (Up and Down on a vertical list, Left and Right on a horizontal one,
-        mirrored in `"rtl"`) moves the focused row one place. See the guide "Reordering rows".
+        mirrored in `"rtl"`) moves the focused row one place. While the pointer drags a row the
+        engine draws, over the tree, a line at the gap a release would use (`reorder_line_color`,
+        a color or `None` for the scheme's `primary`; `reorder_line_thickness`, default `2` dp; hidden
+        when the drop would not move the row or the pointer is outside the list's drop zone) and a
+        ghost, a copy of the row that follows the pointer (`reorder_ghost`, bool, default `True`;
+        `reorder_ghost_opacity`, `0`..`1`, default `0.92`); the view around the list scrolls while
+        the pointer is within 24 dp of its edge. `reorder_announce` (string, default
+        `"Moved to position {position} of {count}"`, `{position}` counted from 1; `""` says nothing)
+        is spoken politely whenever a row moves, by the pointer or the keyboard. See the guide
+        "Reordering rows".
         """
         ...
     def redraw(self) -> None:

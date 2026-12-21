@@ -939,3 +939,211 @@ fn a_short_hover_fade_leaves_no_layer_pixel_behind() {
         );
     }
 }
+
+/// One input of a row drag in `drag_matches_full`.
+#[derive(Clone, Copy)]
+enum Drag {
+    Press(f64, f64),
+    Move(f64, f64),
+    /// A move far out of the drop zone, where the ghost may be off the window: partial and full
+    /// must still agree, but the pixels need not differ from the frame before the drag.
+    Away(f64, f64),
+    Release(f64, f64),
+    /// A frame with no input, `n` times: the clock runs (autoscroll).
+    Idle(u32),
+}
+
+/// A tree of the window's size whose root holds `list` (a reorderable box at 10, 10, 200 wide,
+/// `height` tall, a column of `count` focusable rows `row_height` tall).
+fn drag_scene(list: NodeKind, height: f32, count: u8, row_height: f32) -> (Tree, NodeId, NodeId) {
+    use engine_core::ReorderList;
+    let mut tree = Tree::new();
+    let root = tree.insert(
+        NodeKind::Rect,
+        Style {
+            size: Size {
+                width: length(f32::from(W)),
+                height: length(f32::from(H)),
+            },
+            ..Default::default()
+        },
+        PaintProperties::new(Color::from_rgba8(0x22, 0x22, 0x28, 0xFF), 0.0, 1.0),
+    );
+    let scrolls = matches!(list, NodeKind::ScrollView(_));
+    let host = add(
+        &mut tree,
+        root,
+        list,
+        Style {
+            flex_direction: taffy::style::FlexDirection::Column,
+            ..placed(10.0, 10.0, 200.0, height)
+        },
+        Color::from_rgba8(0x30, 0x30, 0x38, 0xFF),
+    );
+    let rows_in = if scrolls {
+        add(
+            &mut tree,
+            host,
+            NodeKind::Rect,
+            Style {
+                size: Size {
+                    width: length(200.0),
+                    height: length(row_height * f32::from(count)),
+                },
+                flex_direction: taffy::style::FlexDirection::Column,
+                ..Default::default()
+            },
+            Color::from_rgba8(0x30, 0x30, 0x38, 0xFF),
+        )
+    } else {
+        host
+    };
+    for i in 0..count {
+        let row = add(
+            &mut tree,
+            rows_in,
+            NodeKind::Rect,
+            Style {
+                size: Size {
+                    width: length(200.0),
+                    height: length(row_height),
+                },
+                flex_shrink: 0.0,
+                ..Default::default()
+            },
+            Color::from_rgba8(0x40 + 0x30 * i, 0x90, 0xC0 - 0x30 * i, 0xFF),
+        );
+        tree.get_mut(row).unwrap().access.focusable = Some(true);
+    }
+    tree.get_mut(host).unwrap().reorder = Some(Box::new(ReorderList {
+        enabled: true,
+        ..Default::default()
+    }));
+    tree.refresh_reorder_host(host);
+    layout(&mut tree, root);
+    (tree, root, host)
+}
+
+/// Plays `steps` on `tree`, one frame each, and checks every frame: the partial redraw has the
+/// pixels of a full render; once the drag has started it is on, the ghost (and, when the pointer
+/// is over a gap that moves the row, the line) is there and the pixels differ from the frame
+/// before the drag; at the end nothing of either is left behind (`restored`: the pixels are
+/// those from before the drag again).
+fn drag_matches_full(tree: &mut Tree, root: NodeId, steps: &[Drag], restored: bool) {
+    use engine_core::{InputEvent, PointerButton};
+    let gpu = Gpu::new();
+    let mut partial = Window::new(&gpu);
+    let mut now = Instant::now();
+    assert_eq!(partial.frame(&gpu, tree, root, true), Damage::Full);
+    let before = partial.pixels(&gpu);
+    let at = |x: f64, y: f64| peniko::kurbo::Point::new(x, y);
+    let mut seen_line = false;
+    for (i, step) in steps.iter().enumerate() {
+        let frames = if let Drag::Idle(n) = step { *n } else { 1 };
+        for _ in 0..frames {
+            now += Duration::from_millis(17);
+            let event = match *step {
+                Drag::Press(x, y) => Some(InputEvent::PointerPressed {
+                    position: at(x, y),
+                    button: PointerButton::Primary,
+                }),
+                Drag::Move(x, y) | Drag::Away(x, y) => {
+                    Some(InputEvent::PointerMoved { position: at(x, y) })
+                }
+                Drag::Release(x, y) => Some(InputEvent::PointerReleased {
+                    position: at(x, y),
+                    button: PointerButton::Primary,
+                }),
+                Drag::Idle(_) => None,
+            };
+            if let Some(event) = event {
+                tree.dispatch(root, event, now);
+            }
+            tree.tick_all(now);
+            layout(tree, root);
+            let damage = partial.frame(&gpu, tree, root, true);
+            let mut reference = Window::new(&gpu);
+            reference.frame(&gpu, tree, root, false);
+            let (shown, full) = (partial.pixels(&gpu), reference.pixels(&gpu));
+            let differing = shown.iter().zip(&full).filter(|(a, b)| a != b).count();
+            assert_eq!(
+                differing, 0,
+                "step {i}: {differing} bytes differ between partial and full redraw ({damage:?})"
+            );
+            if tree.reorder_dragging() {
+                let visuals = tree
+                    .reorder_visuals()
+                    .expect("a drag in progress has a ghost");
+                seen_line |= visuals.line.is_some();
+                if !matches!(step, Drag::Away(..)) {
+                    assert!(shown != before, "step {i}: the ghost is drawn");
+                }
+            }
+        }
+    }
+    assert!(!tree.reorder_dragging(), "the drag ended");
+    assert!(seen_line, "the line was drawn at some step");
+    if restored {
+        assert!(
+            partial.pixels(&gpu) == before,
+            "a ghost or line pixel was left behind"
+        );
+    }
+}
+
+/// 0.6.18: the ghost of a dragged row and the drop line are drawn over the whole tree, so a
+/// partial redraw (the damage of what moved, plus where they were and are) must give the pixels a
+/// full redraw gives, at every step of a drag and after its release.
+#[test]
+fn a_row_drag_ghost_and_line_redraw_like_a_full_render() {
+    let (mut tree, root, _) = drag_scene(NodeKind::Rect, 120.0, 4, 30.0);
+    drag_matches_full(
+        &mut tree,
+        root,
+        &[
+            Drag::Press(30.0, 25.0),
+            Drag::Move(30.0, 31.0),
+            // Past the middles of rows 0 and 1: the line is between rows 1 and 2.
+            Drag::Move(60.0, 75.0),
+            Drag::Move(70.0, 110.0),
+            // Out of the drop zone: the line goes, the ghost stays.
+            Drag::Away(70.0, 200.0),
+            Drag::Move(70.0, 20.0),
+            Drag::Release(70.0, 20.0),
+        ],
+        true,
+    );
+}
+
+/// The same in a scroll view whose content autoscroll moves under the ghost.
+#[test]
+fn a_row_drag_with_autoscroll_redraws_like_a_full_render() {
+    let (mut tree, root, view) = drag_scene(
+        NodeKind::ScrollView(ScrollViewState::new(false)),
+        80.0,
+        4,
+        50.0,
+    );
+    drag_matches_full(
+        &mut tree,
+        root,
+        &[
+            Drag::Press(30.0, 25.0),
+            Drag::Move(30.0, 31.0),
+            // The view shows y 10 to 90: this is in its bottom band.
+            Drag::Move(60.0, 80.0),
+            Drag::Idle(5),
+            Drag::Release(60.0, 80.0),
+        ],
+        false,
+    );
+    let offset = tree
+        .get(view)
+        .unwrap()
+        .kind
+        .scroller()
+        .unwrap()
+        .scroll_offsets()
+        .1;
+    assert!(offset > 0.0, "the content moved under the ghost");
+}

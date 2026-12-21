@@ -12,9 +12,12 @@
 
 use super::*;
 use crate::reorder::{
-    Axis, DRAG_START_PX, DROP_ZONE_PX, ReorderCancel, ReorderDrag, ReorderEvent, ReorderItems,
-    ReorderPress, ReorderWhat, contains, exceeds, gap_at, inflate, key_step, move_target,
+    AUTOSCROLL_MAX_PX, AUTOSCROLL_ZONE_PX, Axis, DRAG_START_PX, DROP_ZONE_PX, ReorderCancel,
+    ReorderDrag, ReorderEvent, ReorderGhost, ReorderItems, ReorderPress, ReorderVisuals,
+    ReorderWhat, contains, edge_step, exceeds, gap_at, inflate, key_step, move_target,
 };
+use crate::scrollbar::ScrollAxis;
+use peniko::kurbo::Vec2;
 
 impl Tree {
     /// Keeps `reorder_hosts` right about `id`, after a property of it changed: a box, container
@@ -51,6 +54,132 @@ impl Tree {
     /// Whether a row of a list is being dragged by the pointer.
     pub fn reorder_dragging(&self) -> bool {
         self.reorder_drag.is_some()
+    }
+
+    /// What a drag in progress draws over the tree, window space: the line at the gap a release
+    /// would use (not when that leaves the row where it is, or the pointer is out of the drop
+    /// zone) and the ghost of the row. `None` when no drag by the pointer is on, which is what a
+    /// tree with no `reorderable` node always answers, for the price of one test.
+    pub fn reorder_visuals(&self) -> Option<ReorderVisuals> {
+        let drag = self.reorder_drag?;
+        let rows = self.reorder_valid(&drag)?;
+        let pointer = self.pointer_at?;
+        let options = self.nodes.get(drag.list)?.reorder.as_deref()?;
+        let visible = self.reorder_visible(drag.list);
+        let line = contains(inflate(visible, DROP_ZONE_PX), pointer)
+            .then(|| {
+                let rects: Vec<Rect> = rows.iter().map(|&row| self.reorder_bounds(row)).collect();
+                let (axis, reversed) = self.reorder_axis(drag.list, &rows);
+                let list = self.reorder_bounds(drag.list);
+                let gap = gap_at(&rects, pointer, axis, reversed, (list.x0, list.width()));
+                if move_target(drag.from, gap.slot) == drag.from {
+                    return None;
+                }
+                let half = options.line_thickness / 2.0;
+                let rect = match axis {
+                    Axis::Vertical => {
+                        Rect::new(gap.x, gap.y - half, gap.x + gap.length, gap.y + half)
+                    }
+                    Axis::Horizontal => {
+                        Rect::new(gap.x - half, gap.y, gap.x + half, gap.y + gap.length)
+                    }
+                };
+                let rect = rect.intersect(visible.inflate(half, half));
+                let color = options
+                    .line_color
+                    .unwrap_or_else(|| self.scheme.get(crate::scheme::Role::Primary));
+                (rect.width() > 0.0 && rect.height() > 0.0).then_some((rect, color))
+            })
+            .flatten();
+        let ghost = options.ghost.then(|| {
+            let row = self.reorder_bounds(drag.row);
+            let at = Point::new(pointer.x - drag.grab.x, pointer.y - drag.grab.y);
+            ReorderGhost {
+                row: drag.row,
+                parent: self.nodes[drag.row]
+                    .parent
+                    .map_or(Affine::IDENTITY, |parent| self.composed_transform(parent)),
+                offset: Vec2::new(at.x - row.x0, at.y - row.y0),
+                opacity: options.ghost_opacity,
+                bounds: Rect::from_origin_size(at, row.size()),
+            }
+        });
+        (line.is_some() || ghost.is_some()).then_some(ReorderVisuals { line, ghost })
+    }
+
+    /// Says a row went to place `to` of `count` rows, politely, as the list's `reorder_announce`
+    /// has it (nothing when that is empty).
+    fn reorder_announce(&mut self, list: NodeId, to: usize, count: usize) {
+        let text = self
+            .nodes
+            .get(list)
+            .and_then(|n| n.reorder.as_deref())
+            .and_then(|r| r.announcement(to, count));
+        if let Some(text) = text {
+            self.announce(&text, false);
+        }
+    }
+
+    /// Scrolls the nearest view around a list being dragged by the pointer along the list's axis
+    /// (a wrapping row also vertically) while the pointer is in the 24 dp band at the edge of
+    /// the view's visible part or past it: up to 16 dp per 16 ms, the faster the nearer the
+    /// edge, by the time since the last tick (at most 0.1 s; the first tick counts as 16 ms).
+    /// The drop place is read from the rows as they are when it is needed, so it follows the
+    /// content. Whether a view moved, which keeps the frames coming.
+    pub(super) fn reorder_autoscroll_tick(&mut self, now: Instant) -> bool {
+        let Some(drag) = self.reorder_drag else {
+            self.reorder_scroll_last = None;
+            return false;
+        };
+        let dt = self.reorder_scroll_last.map_or(0.016, |last| {
+            now.saturating_duration_since(last).as_secs_f64().min(0.1)
+        });
+        self.reorder_scroll_last = Some(now);
+        let Some(pointer) = self.pointer_at else {
+            return false;
+        };
+        let Some(rows) = self.reorder_valid(&drag) else {
+            return false;
+        };
+        let (axis, _) = self.reorder_axis(drag.list, &rows);
+        // Only a row that wraps has a second direction to scroll in.
+        let wraps = self.item_parent(drag.list).is_some_and(|parent| {
+            self.nodes[parent].layout_style.flex_wrap != taffy::style::FlexWrap::NoWrap
+        });
+        let along: &[ScrollAxis] = match axis {
+            Axis::Vertical => &[ScrollAxis::Vertical],
+            Axis::Horizontal if wraps => &[ScrollAxis::Horizontal, ScrollAxis::Vertical],
+            Axis::Horizontal => &[ScrollAxis::Horizontal],
+        };
+        let chain: Vec<NodeId> = self.ancestors(drag.list).collect();
+        let mut moved = false;
+        for &scroll in along {
+            // The nearest view along this axis that can go the way the edge asks: one at the end
+            // of its range hands over to the next one out.
+            for &view in &chain {
+                let scrolls = self.nodes[view]
+                    .kind
+                    .scroller()
+                    .is_some_and(|s| s.scroll_axes().contains(&scroll));
+                if !scrolls {
+                    continue;
+                }
+                let shown = self.reorder_visible(view);
+                let (low, high, at) = match scroll {
+                    ScrollAxis::Vertical => (shown.y0, shown.y1, pointer.y),
+                    ScrollAxis::Horizontal => (shown.x0, shown.x1, pointer.x),
+                };
+                let step =
+                    edge_step(at, low, high, AUTOSCROLL_ZONE_PX, AUTOSCROLL_MAX_PX) * dt / 0.016;
+                let delta = step * self.physical_sign(view, scroll);
+                if delta != 0.0 && self.can_scroll_axis(view, scroll, delta) {
+                    self.scroll_axis_by(view, scroll, delta);
+                    moved = true;
+                    break;
+                }
+            }
+        }
+        moved
     }
 
     /// The rows of `host`, in order: the children of its content, or only the ones marked
@@ -103,9 +232,9 @@ impl Tree {
     /// drawn, not from the flags that put them there.
     fn reorder_axis(&self, host: NodeId, rows: &[NodeId]) -> (Axis, bool) {
         let node = &self.nodes[host];
-        let options = node.reorder.as_deref().copied().unwrap_or_default();
+        let option = node.reorder.as_deref().map(|r| r.axis).unwrap_or_default();
         let parent = self.item_parent(host).unwrap_or(host);
-        let axis = match options.axis {
+        let axis = match option {
             crate::reorder::ReorderAxis::Vertical => Axis::Vertical,
             crate::reorder::ReorderAxis::Horizontal => Axis::Horizontal,
             crate::reorder::ReorderAxis::Auto => match &node.kind {
@@ -259,10 +388,12 @@ impl Tree {
         // The press is the drag's now: the pressed row hears `pointer_cancel` and no click.
         let pressed = self.cancel_press();
         self.pointer_capture = Some(press.list);
+        let bounds = self.reorder_bounds(press.row);
         self.reorder_drag = Some(ReorderDrag {
             list: press.list,
             row: press.row,
             from,
+            grab: Vec2::new(press.origin.x - bounds.x0, press.origin.y - bounds.y0),
         });
         self.note_state_node(Some(press.row));
         self.dirty = true;
@@ -336,6 +467,7 @@ impl Tree {
                 count: rows.len(),
                 keyboard: false,
             }));
+            self.reorder_announce(drag.list, to, rows.len());
         }
     }
 
@@ -457,6 +589,7 @@ impl Tree {
                     keyboard: true,
                 },
             });
+            self.reorder_announce(list, to, rows.len());
             return true;
         }
         false

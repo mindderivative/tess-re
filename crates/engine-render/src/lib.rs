@@ -350,6 +350,11 @@ fn build_scene(
     } else {
         walk::walk(tree, root, base, visible, &mut painter);
     }
+    if effect_root.is_none()
+        && let Some(visuals) = tree.reorder_visuals()
+    {
+        painter.paint_reorder(&visuals, scale);
+    }
     if rects.is_some() {
         scene.pop_layer();
     }
@@ -597,6 +602,40 @@ struct Painter<'a> {
 }
 
 impl Painter<'_> {
+    /// 0.6.18: what a drag of a row of a `reorderable` list draws over the whole tree: a copy of
+    /// the row, moved to the pointer and faded (its subtree walked again from the row, under the
+    /// row's parent's transform, so it draws as the row does), then the line that marks the gap.
+    /// Drawn whole whatever the frame's damage: the scene's clip is the damage.
+    fn paint_reorder(&mut self, visuals: &engine_core::ReorderVisuals, scale: f64) {
+        self.rects = None;
+        self.extents = None;
+        let tree = self.tree;
+        if let Some(ghost) = &visuals.ghost {
+            let parent =
+                Affine::translate(ghost.offset * scale) * Affine::scale(scale) * ghost.parent;
+            let above = tree.get(ghost.row).and_then(|node| node.parent);
+            if let Some(here) =
+                walk::resolve(tree, ghost.row, parent, self.window, 1.0, above, 0, scale)
+            {
+                self.scene.set_transform(Affine::IDENTITY);
+                let faded = ghost.opacity < 1.0;
+                if faded {
+                    self.scene
+                        .push_layer(None, None, Some(ghost.opacity as f32), None, None);
+                }
+                walk::descend(tree, &here, self);
+                if faded {
+                    self.scene.pop_layer();
+                }
+            }
+        }
+        if let Some((rect, color)) = visuals.line {
+            self.scene.set_transform(Affine::scale(scale));
+            self.scene.set_paint(color);
+            self.scene.fill_rect(&rect);
+        }
+    }
+
     /// 0.6.11 (UXREQ-008): `v`'s outline, if it draws one now.
     fn paint_outline(&mut self, v: &walk::Visit<'_>) {
         if let Some(outline) = self.tree.outline_of(v.id) {

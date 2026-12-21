@@ -920,7 +920,78 @@ indicator or a text field among them stays out of it (and the `to_index` and `co
 [Properties reference](../reference/properties.md#reordering-rows-0618) has them all, and the
 [events](../reference/events.md) the fields.
 
-Not here yet: a ghost of the row that follows the pointer, the line that shows the gap, scrolling the view when the pointer
-is near its edge, and a screen-reader announcement of the move. Until they arrive, draw what you need from the events
-(`reorder_start` and the pointer's own `pointer_move`) and `dragged_layer`. A `virtual_list` is not reorderable, and a
-touch drags (pans) instead.
+### What shows while a row is dragged
+
+With the pointer, the engine draws two things over the tree, and nothing for the keyboard:
+
+- **The line** (`reorder_line_color`, default the scheme's `primary`; `reorder_line_thickness`, default 2 dp) is at the gap
+  a release would use: a horizontal line between rows of a column, a vertical one at the gap of a row (in the line the
+  pointer is nearest when the row wraps), across the rows it is between. It follows where the rows are drawn, so it is right
+  in a right-to-left list and under a reversed flex direction. It is **hidden** when the drop would leave the row where it is
+  and when the pointer is outside the drop zone.
+- **The ghost** (`reorder_ghost`, default `True`; `reorder_ghost_opacity`, default `0.92`) is a copy of the row, drawn again
+  from the row's own nodes, that follows the pointer and keeps the place on the row where it was taken. It is above the
+  list (and the rest of the tree), cannot be hit, and is not in the accessibility tree: it is a drawing, not a node. The
+  row itself stays where it is, and shows its `dragged_layer`; with `reorder_ghost=False` that layer (and the line) is all
+  there is, which is what you want when the app draws its own.
+
+Neither costs anything in a tree with no drag in progress.
+
+### Scrolling near the edge
+
+While a row is dragged by the pointer the nearest scroll view around the list (or the list itself, for a `scroll_view`)
+scrolls toward an edge when the pointer is within **24 dp** of it or past it: up to **16 dp per 16 ms**, the faster the
+nearer the edge, along the list's axis (a wrapping row also vertically). The step follows the time between frames, so a
+slow frame does not slow the scroll. The gap is worked out from where the rows are, so the line and the drop place follow
+the content as it moves. It stops when the drag ends. A view's own `edge_scroll` is not used by a row drag.
+
+### Announcing the move
+
+`reorder_announce` is what a screen reader hears when a row moves, by the pointer or the keyboard: the template
+`"Moved to position {position} of {count}"` by default, with `{position}` the new place counted from 1 and `{count}` the
+number of rows. It is spoken politely, like `window.announce(text)`, when the engine sends `reorder`, so it is said once
+for each move and never for a drop that leaves the row where it is. Put your own words in for another language or `""` for
+no announcement (say your own with `window.announce`, perhaps once the move is made).
+
+### Recipe: pinned launchers
+
+Your data is the list and the nodes follow it: on `reorder` change the data, then move the node, so the two cannot
+disagree. Here the launchers are rows and the "add" button is not (`reorder_items="marked"`), so it stays out of the
+counts; it is the last child, so a row's `to_index` is also its place among the children.
+
+<!-- doctest -->
+```python
+window = Window(width=400, height=300)
+window.root.set(padding=0, gap=0)
+apps = ["Mail", "Files", "Browser", "Terminal"]
+strip = window.create("box", flex_direction="horizontal", width=400, height=48, reorderable=True,
+                      reorder_items="marked", reorder_ghost_opacity=0.8,
+                      reorder_announce="{position} of {count}")   # your words, your language
+for name in apps:
+    strip.add_child(window.create("box", width=80, height=48, flex_shrink=0, focusable=True,
+                                  reorder_row=True, label=name, dragged_layer=(0, 0, 0, 41)))
+strip.add_child(window.create("box", width=48, height=48, flex_shrink=0, label="Add"))
+window.root.add_child(strip)
+window.advance(16)
+
+def on_reorder(e):
+    apps.insert(e.to_index, apps.pop(e.from_index))   # the data first
+    strip.insert_child(e.to_index, e.item)            # then the node, which keeps its focus and listeners
+
+strip.on("reorder", on_reorder)
+
+# Drag "Mail" (x 0 to 80) to between "Files" (80 to 160) and "Browser" (160 to 240).
+window.simulate("pointer_down", x=40, y=24)
+window.simulate("pointer_move", x=48, y=24)
+window.simulate("pointer_move", x=130, y=24)
+# (The engine draws the line and the ghost now; nothing here is needed for it.)
+window.simulate("pointer_up", x=130, y=24)
+assert apps == ["Files", "Mail", "Browser", "Terminal"]
+assert [n.get("label") for n in strip.children()] == ["Files", "Mail", "Browser", "Terminal", "Add"]
+```
+
+A list that is rebuilt from its data (a framework that creates the rows again on each change) does the same with the
+data alone: reorder the data in `on_reorder` and rebuild. A row that was moved by `insert_child` keeps its identity, so
+prefer it when rows hold state such as focus or a text input's content.
+
+A `virtual_list` is not reorderable, and a touch drags (pans) instead.

@@ -107,6 +107,52 @@ def test_the_dragged_layer_is_a_state_layer_property():
         row.set(dragged_layer_easing="wobble")
 
 
+def test_the_look_and_announcement_properties_default_set_get_and_validate():
+    window = Window(width=400, height=300)
+    box = window.create("box", width=10, height=10)
+    assert box.get("reorder_line_color") is None and box.get("reorder_line_thickness") == 2
+    assert box.get("reorder_ghost") is True and box.get("reorder_ghost_opacity") == 0.92
+    assert box.get("reorder_announce") == "Moved to position {position} of {count}"
+    for kind in ("box", "scroll_view"):
+        node = window.create(
+            kind,
+            reorder_line_color=(200, 0, 0, 255),
+            reorder_line_thickness=4,
+            reorder_ghost=False,
+            reorder_ghost_opacity=0.5,
+            reorder_announce="{position}/{count}",
+        )
+        assert node.get("reorder_line_color") == (200, 0, 0, 255)
+        assert node.get("reorder_line_thickness") == 4
+        assert node.get("reorder_ghost") is False and node.get("reorder_ghost_opacity") == 0.5
+        assert node.get("reorder_announce") == "{position}/{count}"
+        # They are looks, not the switch: the list is still not reorderable.
+        assert node.get("reorderable") is False
+        node.set(reorder_line_color=None, reorder_announce="")
+        assert node.get("reorder_line_color") is None and node.get("reorder_announce") == ""
+    for bad in ({"reorder_line_color": (1, 2)}, {"reorder_line_thickness": 0}, {"reorder_line_thickness": "2"},
+                {"reorder_line_thickness": True}, {"reorder_ghost": 1}, {"reorder_ghost_opacity": 1.5},
+                {"reorder_ghost_opacity": -0.1}, {"reorder_announce": None}, {"reorder_announce": 3}):
+        with pytest.raises(ValueError, match="must be"):
+            box.set(**bad)
+    assert box.get("reorder_line_thickness") == 2
+    row = window.create("text", text="x")
+    with pytest.raises(ValueError, match="applies only to a box, container or scroll_view"):
+        row.set(reorder_ghost=False)
+    with pytest.raises(ValueError, match="applies only to a box, container or scroll_view"):
+        row.get("reorder_announce")
+
+
+def test_a_drag_with_the_look_properties_changed_still_reports_the_same_events():
+    window = Window(width=400, height=300)
+    host, rows, log = make_list(
+        window, reorder_ghost=False, reorder_line_thickness=6, reorder_announce="", reorder_line_color=(0, 0, 255, 255)
+    )
+    drag(window, 10, 45)
+    assert names(log) == ["reorder_start", "reorder"]
+    assert log[1][1:5] == (0, 1, "pointer", 4)
+
+
 def test_the_three_events_are_node_events():
     window = Window(width=400, height=300)
     host = window.create("box")

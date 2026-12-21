@@ -65,6 +65,19 @@ impl Tree {
         self.announcements.borrow().pending.iter().any(|a| !a.sent)
     }
 
+    /// The text of each announcement not yet carried by an update, oldest first, and whether it
+    /// is assertive.
+    #[cfg(test)]
+    pub(super) fn pending_announcements(&self) -> Vec<(String, bool)> {
+        self.announcements
+            .borrow()
+            .pending
+            .iter()
+            .filter(|a| !a.sent)
+            .map(|a| (a.text.clone(), a.live == accesskit::Live::Assertive))
+            .collect()
+    }
+
     /// Builds a fresh `accesskit::TreeUpdate` from the current `Node`
     /// tree (§10: "built fresh... every frame, not maintained as a
     /// separate parallel structure that can drift out of sync"). `root`

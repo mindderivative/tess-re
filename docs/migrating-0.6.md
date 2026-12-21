@@ -1146,7 +1146,7 @@ New: a `box`, `container` or `scroll_view` with `reorderable=True` lets the poin
 
 Properties: `reorderable` (default `False`), `reorder_axis` (`"auto"`, `"vertical"`, `"horizontal"`) and `reorder_items` (`"all"` or `"marked"`) on the list; `reorder_row`, `reorder_exempt` and `reorder_handle` (all `False`) on a row; and the state-layer family `dragged_layer`, `dragged_layer_ms`, `dragged_layer_easing` for the row being dragged (it wins over pressed, focus and hover). New `Event` fields: `from_index`, `to_index`, `item` (`reason` and `count` are shared). Nodes have no name to match, so `reorder_items="marked"` plus `reorder_row` stands in for tess-ui's `Reorder_Items`. Without `reorderable` nothing changes, byte for byte.
 
-Not in this step: a ghost that follows the pointer, the line that marks the gap, scrolling near the edge of the view and the screen-reader announcement; a `virtual_list` and touch are not reorderable.
+A `virtual_list` and touch are not reorderable.
 
 ### Internal (Rust)
 
@@ -1159,3 +1159,18 @@ New: in a selectable `text` node whose text has a right-to-left character, Shift
 ### Internal (Rust)
 
 `FieldRows` takes a `RowSubject` (new, `Field(&TextFieldState)` or `Static { node, text, focus, upstream }`) as its first argument, and `TextRenderer::rows` answers either; `TextRenderer::field_rows` is unchanged.
+
+## New: what shows while a row is dragged (reorderable part 2; not yet released)
+
+New: a list with `reorderable=True` now draws, while the pointer drags one of its rows, a line at the gap a release would use and a ghost of the row, scrolls the view around it near the edge, and announces the move. Nothing changes for a list that is not reorderable, nor for the events and keys of part 1.
+
+- **Line.** `reorder_line_color` (a color, or `None`: the scheme's `primary`) and `reorder_line_thickness` (default `2` dp, above 0 up to 100). A horizontal line between the rows of a column, a vertical one at the gap of a row; it follows where the rows are drawn (right to left, reversed flex directions, wrapped lines). Hidden when the drop would not move the row and when the pointer is outside the drop zone.
+- **Ghost.** `reorder_ghost` (default `True`) and `reorder_ghost_opacity` (default `0.92`, `0` to `1`): a copy of the row follows the pointer, keeping the place where it was taken, above the tree. It is the row's own nodes drawn again, so it is not a node: it cannot be hit and is not in the accessibility tree. Set `reorder_ghost=False` to draw your own from the events.
+- **Scrolling.** While the pointer is within 24 dp of the edge of the nearest scroll view around the list (or of the list, a `scroll_view`), or past it, the view scrolls toward that edge by up to 16 dp per 16 ms, along the list's axis. The drop place follows the content.
+- **Announcement.** `reorder_announce` (string, default `"Moved to position {position} of {count}"`, `{position}` counted from 1) is spoken politely whenever a row moves, by the pointer or the keyboard, once for each `reorder`; `""` says nothing. Translate it by setting your own string.
+
+Without a drag nothing is drawn or computed. The guide has a recipe (pinned launchers) in [Reordering rows](guide/nodes-and-layout.md#recipe-pinned-launchers).
+
+### Internal (Rust)
+
+`engine_core::ReorderList` is no longer `Copy` or `Eq` (it holds the announcement text) and has `line_color`, `line_thickness`, `ghost`, `ghost_opacity` and `announce`; new `Tree::reorder_visuals()` (`ReorderVisuals { line, ghost }`, `ReorderGhost`) which `engine-render` reads to paint (`build_scene` walks the ghost row's subtree again under its parent's transform at the ghost's opacity, then fills the line) and `DamageTracker` reads to redraw the rects of the line and ghost in the frame that draws them and the one after (a scroll under them is never carried by a copy). The autoscroll step is `Tree::tick_all`'s, from the clock it is given; during a row drag `edge_scroll_tick` leaves the views to it.

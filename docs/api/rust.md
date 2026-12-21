@@ -969,17 +969,40 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `from` | `usize` | The row's index among the list's rows when the drag began (or the key was pressed). |
 | `what` | `ReorderWhat` |  |
 
+### ReorderGhost { #reorderghost }
+
+*struct.* The copy of the dragged row that follows the pointer: the row's subtree drawn again, moved by `offset`, at `opacity`, over everything.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `row` | `NodeId` |  |
+| `parent` | `Affine` | The transform of the row's parent: the copy is walked from the row under it. |
+| `offset` | `Vec2` | How far the copy is from the row. |
+| `opacity` | `f64` |  |
+| `bounds` | `Rect` | Where the copy is. |
+
 ### ReorderList { #reorderlist }
 
 *struct.* What a box, container or scroll view says about being reordered.
 
-**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html)
 
 | Field | Type | Description |
 | --- | --- | --- |
 | `enabled` | `bool` | `reorderable`. |
 | `axis` | `ReorderAxis` | `reorder_axis`. |
 | `items` | `ReorderItems` | `reorder_items`. |
+| `line_color` | `Option<Color>` | `reorder_line_color`: the drop line's color; `None` is the scheme's `primary`. |
+| `line_thickness` | `f64` | `reorder_line_thickness`, dp. |
+| `ghost` | `bool` | `reorder_ghost`: a copy of the row follows the pointer. |
+| `ghost_opacity` | `f64` | `reorder_ghost_opacity`, 0 to 1. |
+| `announce` | `String` | `reorder_announce`: what is announced when a row moves (`{position}`, `{count}`); empty announces nothing. |
+
+| Method | Description |
+| --- | --- |
+| `fn announcement(&self, to: usize, count: usize) -> Option<String>` | What is announced when a row goes to place `to` (0-based) of `count`: the template with `{position}` (1-based) and `{count}` filled in; `None` when… |
 
 ### ReorderRow { #reorderrow }
 
@@ -992,6 +1015,17 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `row` | `bool` | `reorder_row`: counts as a row when the list's `reorder_items` is `marked`. |
 | `exempt` | `bool` | `reorder_exempt`: a press on the row does not start a drag (it has its own). |
 | `handle` | `bool` | `reorder_handle`: marks a node inside a row that alone starts the row's drag, once any node in the row has it. |
+
+### ReorderVisuals { #reordervisuals }
+
+*struct.* What a drag in progress draws over the tree: the line that marks the gap a drop would use and a copy of the dragged row.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `line` | `Option<(Rect, Color)>` | The drop line and its color, cut to the list's visible part; `None` when the drop would not move the row or the pointer is outside the drop zone. |
+| `ghost` | `Option<ReorderGhost>` | The copy of the row, when the list asks for one. |
 
 ### ResolvedPalette { #resolvedpalette }
 
@@ -2033,6 +2067,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn remove(&mut self, id: NodeId) -> bool` | Removes a node and its whole subtree, detaching it from its parent. |
 | `fn reorder_dragging(&self) -> bool` | Whether a row of a list is being dragged by the pointer. |
 | `fn reorder_rows(&self, host: NodeId) -> Vec<NodeId>` | The rows of `host`, in order: the children of its content, or only the ones marked `reorder_row` when its `reorder_items` is `marked`. |
+| `fn reorder_visuals(&self) -> Option<ReorderVisuals>` | What a drag in progress draws over the tree, window space: the line at the gap a release would use (not when that leaves the row where it is, or the… |
 | `fn reparse_svgs(&mut self, fonts: &SvgFonts)` | Every SVG node whose document has text is parsed again with `fonts`. |
 | `fn resolve_list_focus(&mut self) -> Vec<(Option<NodeId>, Option<NodeId>)>` | Moves focus into the rows `focus_list_row` was waiting for and that are built now (call it after layout), as long as focus is still in their list or… |
 | `fn resolve_text_part(&self, id: NodeId) -> Option<TextPart>` | What the synthetic accessibility id `id` stands for, if it is the run or link of one of this tree's text nodes (0.5.4, #151). |

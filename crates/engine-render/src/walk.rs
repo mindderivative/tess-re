@@ -119,7 +119,7 @@ pub(crate) fn walk_root<'t>(
 
 /// A node the rules accepted: the visitor's `enter`, then the children in
 /// paint order, then `leave`.
-fn descend<'t>(tree: &'t Tree, here: &Visit<'t>, visitor: &mut impl Visitor<'t>) {
+pub(crate) fn descend<'t>(tree: &'t Tree, here: &Visit<'t>, visitor: &mut impl Visitor<'t>) {
     if !visitor.enter(here) {
         return;
     }

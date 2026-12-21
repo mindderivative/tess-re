@@ -684,7 +684,11 @@ impl Tree {
     /// moves wins. A thumb drag leaves its own view alone. Whether it moved
     /// one, which keeps the loop ticking.
     pub(super) fn edge_scroll_tick(&mut self, now: Instant) -> bool {
-        let Some(point) = self.pointer_at.filter(|_| self.gesture_active()) else {
+        // 0.6.18: a row drag scrolls its view itself (`reorder_autoscroll_tick`).
+        let Some(point) = self
+            .pointer_at
+            .filter(|_| self.gesture_active() && self.reorder_drag.is_none())
+        else {
             self.edge_scroll_last = None;
             return false;
         };

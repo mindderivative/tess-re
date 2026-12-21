@@ -9,7 +9,8 @@
 
 use std::ops::Range;
 
-use peniko::kurbo::{Point, Rect};
+use peniko::Color;
+use peniko::kurbo::{Affine, Point, Rect, Vec2};
 
 use crate::input::Key;
 use crate::node::NodeId;
@@ -65,7 +66,7 @@ impl ReorderItems {
 
 /// What a box, container or scroll view says about being reordered. Boxed on the node: most
 /// have none.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ReorderList {
     /// `reorderable`.
     pub enabled: bool,
@@ -73,6 +74,53 @@ pub struct ReorderList {
     pub axis: ReorderAxis,
     /// `reorder_items`.
     pub items: ReorderItems,
+    /// `reorder_line_color`: the drop line's color; `None` is the scheme's `primary`.
+    pub line_color: Option<Color>,
+    /// `reorder_line_thickness`, dp.
+    pub line_thickness: f64,
+    /// `reorder_ghost`: a copy of the row follows the pointer.
+    pub ghost: bool,
+    /// `reorder_ghost_opacity`, 0 to 1.
+    pub ghost_opacity: f64,
+    /// `reorder_announce`: what is announced when a row moves (`{position}`, `{count}`); empty
+    /// announces nothing.
+    pub announce: String,
+}
+
+/// The default of `reorder_line_thickness`, dp.
+pub const LINE_THICKNESS: f64 = 2.0;
+
+/// The default of `reorder_ghost_opacity`.
+pub const GHOST_OPACITY: f64 = 0.92;
+
+/// The default of `reorder_announce`.
+pub const ANNOUNCE: &str = "Moved to position {position} of {count}";
+
+impl Default for ReorderList {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            axis: ReorderAxis::default(),
+            items: ReorderItems::default(),
+            line_color: None,
+            line_thickness: LINE_THICKNESS,
+            ghost: true,
+            ghost_opacity: GHOST_OPACITY,
+            announce: ANNOUNCE.to_string(),
+        }
+    }
+}
+
+impl ReorderList {
+    /// What is announced when a row goes to place `to` (0-based) of `count`: the template with
+    /// `{position}` (1-based) and `{count}` filled in; `None` when the template is empty.
+    pub fn announcement(&self, to: usize, count: usize) -> Option<String> {
+        (!self.announce.trim().is_empty()).then(|| {
+            self.announce
+                .replace("{position}", &(to + 1).to_string())
+                .replace("{count}", &count.to_string())
+        })
+    }
 }
 
 /// What any node says about being a row of a reorderable list.
@@ -159,7 +207,39 @@ pub(crate) struct ReorderDrag {
     pub list: NodeId,
     pub row: NodeId,
     pub from: usize,
+    /// Where the pointer took the row, from the row's top left corner (window space): the ghost
+    /// keeps it.
+    pub grab: Vec2,
 }
+
+/// What a drag in progress draws over the tree: the line that marks the gap a drop would use and
+/// a copy of the dragged row. Window space, logical pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReorderVisuals {
+    /// The drop line and its color, cut to the list's visible part; `None` when the drop would
+    /// not move the row or the pointer is outside the drop zone.
+    pub line: Option<(Rect, Color)>,
+    /// The copy of the row, when the list asks for one.
+    pub ghost: Option<ReorderGhost>,
+}
+
+/// The copy of the dragged row that follows the pointer: the row's subtree drawn again, moved by
+/// `offset`, at `opacity`, over everything.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReorderGhost {
+    pub row: NodeId,
+    /// The transform of the row's parent: the copy is walked from the row under it.
+    pub parent: Affine,
+    /// How far the copy is from the row.
+    pub offset: Vec2,
+    pub opacity: f64,
+    /// Where the copy is.
+    pub bounds: Rect,
+}
+
+/// How far past its box a row's paint is assumed to reach (shadows) when nothing better is
+/// known, dp.
+pub const GHOST_REACH: f64 = 24.0;
 
 /// `rect` grown by `by` on every side.
 pub fn inflate(rect: Rect, by: f64) -> Rect {
