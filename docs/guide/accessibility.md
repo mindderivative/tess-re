@@ -1,5 +1,22 @@
 # Accessibility
 
+<!-- doctest-setup
+from tess_re import Window
+
+window = Window(width=400, height=300)
+window.root.set(padding=0, gap=0)
+bar = window                       # the examples announce from a bar's window
+parent_box = window.create("box", width=40, height=40)
+volume = window.create("box", width=100, height=20)
+sheet = window.create("box", width=100, height=100)
+slider = window.create("box", width=100, height=20, role="slider",
+                       value=0.5, value_min=0.0, value_max=1.0)
+field = window.create("text_input", width=200, height=30)
+rows = [window.create("box", width=200, height=24, role="listitem", label=f"Row {i}") for i in range(4)]
+for node in (parent_box, volume, sheet, slider, field, *rows):
+    window.root.add_child(node)
+-->
+
 Every frame, Tesserae Engine builds an [AccessKit](https://github.com/AccessKit/accesskit)
 tree from the node tree and hands it to the platform's screen reader. What
 a node tells assistive technology is what you set on it: Tesserae Engine knows boxes
@@ -21,10 +38,12 @@ the surface namespace (see [Hidden surfaces](#hidden-surfaces)).
 
 ## Role, name, and state
 
+<!-- doctest -->
 ```python
 save = window.create("box", width=96, height=40, corner_radius=20,
                      fill=(0x67, 0x50, 0xA4, 0xFF),
                      role="button", label="Save", focusable=True)
+assert save.get("role") == "button" and save.get("label") == "Save"
 ```
 
 - `role` — what the node is: `"button"`, `"checkbox"`, `"switch"`,
@@ -50,7 +69,7 @@ save = window.create("box", width=96, height=40, corner_radius=20,
   describe this one and the nodes it controls (a button and the panel it
   opens). A node that is hidden or removed is left out for assistive
   technology.
-- Active descendant (unreleased) — `active_descendant` names one node, or
+- Active descendant (0.6.10) — `active_descendant` names one node, or
   `None`: the current item of a node that keeps the keyboard, such as the
   row selected in a list under a search field. See
   [Active descendant](#active-descendant) below.
@@ -111,11 +130,14 @@ slider; the others offer what their state implies.
 
 ## Sets, mixed, orientation and modal (0.6.11)
 
+<!-- doctest -->
 ```python
 item = window.create("box", role="option", label="Mars", pos_in_set=3, set_size=12)
 parent_box.set(role="checkbox", checked="mixed")     # some children checked
 volume.set(role="slider", a11y_orientation="horizontal")
 sheet.set(role="dialog", label="Rename", modal=True)
+assert item.get("pos_in_set") == 3 and item.get("set_size") == 12
+assert parent_box.get("checked") == "mixed" and sheet.get("modal") is True
 ```
 
 - `set_size` and `pos_in_set` — positive `int` or `None`, default `None`;
@@ -167,6 +189,7 @@ The actions a node offers follow from its role and state:
 Activation arrives as an ordinary `click`, so a widget that handles clicks
 already handles it. The rest arrive as `a11y_action`:
 
+<!-- doctest -->
 ```python
 volume = 0.5
 
@@ -233,6 +256,7 @@ second time the same message comes, and two nodes with one message say it twice.
 `window.announce(text, politeness="polite")` raises one announcement for the window with
 no node of yours (0.6.9):
 
+<!-- doctest -->
 ```python
 bar.announce("Connected")                       # polite: waits for the reader to finish
 bar.announce("Battery critical", "assertive")   # assertive: interrupts
@@ -253,10 +277,12 @@ bus; it has not been tried with Orca, NVDA or VoiceOver.
 
 A text field with a list under it keeps the keyboard, and Up and Down move a selection in the list.
 A screen reader reads the field, not the row. `active_descendant` tells it which row is current
-(unreleased, TRE-REQ-023):
+(0.6.10, TRE-REQ-023):
 
+<!-- doctest -->
 ```python
 field.set(active_descendant=rows[2])   # the screen reader now reads this row as the current item
+assert field.get("active_descendant") == rows[2]
 field.set(active_descendant=None)      # back to the field
 ```
 
@@ -286,6 +312,7 @@ serves).
 assistive request through the same path a screen reader's does, and every
 property reads back with `get`:
 
+<!-- doctest -->
 ```python
 window.simulate("a11y_action", node=slider, action="set_value", value=0.75)
 assert slider.get("value") == 0.75

@@ -193,6 +193,39 @@ def test_docs_alone_run_no_examples_and_the_full_tier_leaves_them_to_the_workflo
     assert plan(["docs/guide/text.md"], version_changed=True).examples == []  # the full jobs glob examples/*.py
 
 
+@pytest.mark.parametrize(
+    "files",
+    [["docs/guide/text.md"], ["docs/guide/layers.md", "docs/reference/properties.md"], ["tools/doc_examples.py"]],
+)
+def test_a_guide_page_or_the_runner_of_its_examples_schedules_the_marked_examples(files):
+    result = plan(files)
+    assert result.doc_examples and result.build_ext, "the examples import tess_re, so the extension is built"
+    assert ci_plan.outputs(result)["doc_examples"] == "true"
+
+
+def test_a_guide_page_alone_stays_the_docs_tier_with_no_rust_and_no_pytest():
+    result = plan(["docs/guide/text.md"])
+    assert result.tier == "docs" and result.doc_examples and result.build_ext
+    assert not result.rust and result.pytest_scope == "none" and result.examples == []
+
+
+@pytest.mark.parametrize("files", [["docs/reference/properties.md"], ["README.md", "docs/index.md"], ["mkdocs.yml"]])
+def test_documentation_outside_the_guide_runs_no_marked_examples_and_builds_nothing(files):
+    result = plan(files)
+    assert result.tier == "docs" and not result.doc_examples and not result.build_ext
+    assert ci_plan.outputs(result)["doc_examples"] == "false"
+
+
+def test_a_change_that_reaches_the_python_surface_runs_the_guide_examples_again():
+    assert plan(["crates/engine-py/src/app.rs"]).doc_examples
+    assert plan(["crates/engine-core/src/lib.rs"]).doc_examples, "a lower crate reaches Python through engine-py"
+    assert plan(["python/tess_re/snapshot.py"]).doc_examples
+    assert plan(["Cargo.lock"]).doc_examples and plan(None).doc_examples and plan([], forced="full").doc_examples
+    assert not plan(["tests/test_layers.py"]).doc_examples
+    assert not plan(["examples/popup_menu.py"]).doc_examples
+    assert not plan(["tools/gen_rust_api.py"]).doc_examples
+
+
 def test_a_docs_page_beside_code_also_builds_the_site():
     assert plan(["crates/engine-py/src/app.rs", "docs/reference/app.md"]).run_docs
     assert not plan(["crates/engine-py/src/app.rs"]).run_docs

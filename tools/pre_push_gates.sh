@@ -8,10 +8,10 @@
 # extension is rebuilt from THIS checkout first. Every heavy step runs through the machine's CPU cap and the shared heavy-job
 # lock when they exist (/home/phil/.orca/bots/orchestrator/bin/capped, /home/phil/.cache/tre-heavy.lock).
 #
-# Why the touch and the unset: ~/.cargo/config.toml may share ONE target dir between all worktrees, and cargo's workspace-crate
+# Why the touch and the unset: the CPU-cap wrapper may share ONE target dir between all worktrees, and cargo's workspace-crate
 # fingerprints are the same in each (same relative paths, freshness by mtime), so a build or rustdoc here can silently reuse another
 # branch's artifacts: docs/api/rust.md then lists items this branch does not have. A stale exported CARGO_TARGET_DIR does the same
-# (it overrides the config). So: unset it, touch crates/*.rs, delete the old rustdoc JSON, and only then build.
+# (it overrides the setting). So: unset it, touch crates/*.rs, delete the old rustdoc JSON, and only then build.
 # The regenerated pages must leave no diff: commit them, then run this again.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

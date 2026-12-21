@@ -1,5 +1,14 @@
 # Docking
 
+<!-- doctest-setup
+from tess_re import Window
+
+window = Window(width=800, height=500)
+window.root.set(flex_direction="horizontal", padding=0, gap=0)
+handle = window.create("box", width=20, height=20)
+window.root.add_child(handle)
+-->
+
 Docking arranges panels in zones around a window's content — a file tree on
 the left, an inspector on the right, a terminal at the bottom — and lets the
 user drag a panel from one zone to another. Tesserae Engine docks panels, drags them,
@@ -11,6 +20,7 @@ and the highlight over the target zone — is yours to draw.
 A zone is an ordinary node you build and register for a side. Docking a
 panel attaches it under that node and makes it the zone's shown panel.
 
+<!-- doctest -->
 ```python
 left_zone = window.create("box", fill=(0xF5, 0xF5, 0xF5, 0xFF), width=200, height=400)
 window.root.add_child(left_zone)
@@ -22,6 +32,7 @@ window.add_dock_zone("right", right_zone, size=200.0)
 
 panel = window.create("box", fill=(0xFF, 0xFF, 0xFF, 0xFF), width=180, height=380)
 window.dock_panel("left", panel)
+assert left_zone.children() == [panel]
 ```
 
 Accepted `side` values: `"left"`, `"right"`, `"top"`, `"bottom"`,
@@ -45,8 +56,10 @@ a drop would: the old zone stops listing it and shows another of its
 panels. That's how a "Move to" menu moves a panel for someone who can't
 drag:
 
+<!-- doctest -->
 ```python
 window.dock_panel("right", panel)   # from wherever it's docked now
+assert right_zone.children() == [panel] and left_zone.children() == []
 ```
 
 ## Closing a panel
@@ -57,10 +70,12 @@ it was the one shown, the zone shows the next panel, or else the previous,
 as closing a tab does — or nothing, if it was the last. A drag of it in
 progress is cancelled.
 
+<!-- doctest -->
 ```python
 window.undock_panel(panel)          # a closed tab, or a panel a hot-reloaded
                                     # layout no longer names
 window.dock_panel("left", panel)    # it can come back while you hold it
+assert left_zone.children() == [panel]
 ```
 
 Use it rather than `panel.remove()`, which takes the panel off the tree but
@@ -76,6 +91,7 @@ the `dock_target` window event reports the zone under it (`event.side`, or
 moves the panel into the zone there — nowhere, if it's over no zone — and
 reports `dock_drop` (`event.panel`, `event.side`).
 
+<!-- doctest -->
 ```python
 handle.on("pointer_down", lambda: window.start_panel_drag(panel))
 
@@ -103,6 +119,7 @@ window.on("dock_cancel", lambda: highlight.remove())
 The drag runs in the same input pipeline as every other pointer event, so a
 headless test drives it with `window.simulate`:
 
+<!-- doctest -->
 ```python
 window.start_panel_drag(panel)
 window.simulate("pointer_move", node=right_zone)

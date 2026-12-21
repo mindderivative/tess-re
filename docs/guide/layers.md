@@ -1,5 +1,26 @@
 # Layers
 
+<!-- doctest-setup
+from tess_re import Window
+
+window = Window(width=400, height=300)
+window.root.set(padding=0, gap=0)
+page = window.create("box", width=400, height=300)
+window.root.add_child(page)
+more_button = window.create("box", width=60, height=30, position="absolute", x=300, y=10,
+                            focusable=True, role="button")
+button = window.create("box", width=60, height=30, position="absolute", x=100, y=100)
+page.add_child(more_button)
+page.add_child(button)
+badge = window.create("box", width=16, height=16)
+commands = []
+
+def run_command(name):
+    commands.append(name)
+
+window.advance(16)
+-->
+
 Menus, dialogs, tooltips, snackbars, and sheets all float over the window's
 content. Tesserae Engine has one mechanism for all of them: build the content from
 ordinary nodes and show it as a layer. Tesserae Engine stacks it, places it against
@@ -9,7 +30,8 @@ there's a scrim — is yours.
 
 ```python
 window.show_layer(node, anchor=None, placement="below", modal=False, dismissible=True,
-                  offset=(0, 0), flip=True)
+                  offset=(0, 0), flip=True, viewport_margin=None, flip_threshold=None,
+                  align=None, shift=None)
 window.hide_layer(node)
 ```
 
@@ -20,6 +42,7 @@ The reference is [Layers](../reference/layers.md).
 A menu is anchored to the button that opened it. It closes on a press
 outside it, on Escape, or when an item is chosen:
 
+<!-- doctest -->
 ```python
 menu = window.create("box", width=200, padding_top=8, padding_bottom=8,
                      flex_direction="vertical", corner_radius=4,
@@ -39,6 +62,12 @@ def choose(name):
 
 menu.on("dismiss", lambda: window.hide_layer(menu))
 more_button.on("click", lambda: window.show_layer(menu, anchor=more_button))
+
+window.advance(16)
+window.simulate("click", node=more_button)
+assert menu.get("layer_placement") == "below"
+window.simulate("click", node=menu.children()[0])      # "Cut": the item hides the menu and runs it
+assert commands == ["Cut"]
 ```
 
 `placement` picks the anchor's side: `"below"`, `"above"`, `"start"`, or
@@ -72,8 +101,11 @@ stays physical): `placement="top_end", offset=(-4, 4)` sits a
 badge 4 pixels in from the corner. `flip=False` keeps a side placement from
 flipping or shifting too.
 
+<!-- doctest -->
 ```python
 window.show_layer(badge, anchor=button, placement="top_end", offset=(-4, 4))
+assert badge.get("layer_placement") == "top_end"
+window.hide_layer(badge)
 ```
 
 A layer is drawn above the whole window, escapes its ancestors' `clip_children`
@@ -91,6 +123,7 @@ just another layer, anchored to its item with `placement="end"`.
 its first focusable node; Tab stays inside it. The scrim is an ordinary
 window-sized box:
 
+<!-- doctest -->
 ```python
 scrim = window.create("box", width="100%", height="100%", fill=(0, 0, 0, 82),
                       align_items="center", justify_content="center")
@@ -102,6 +135,14 @@ scrim.add_child(dialog)
 # ... the dialog's text and buttons ...
 scrim.on("dismiss", lambda: window.hide_layer(scrim))
 window.show_layer(scrim, modal=True)
+
+seen = []
+page.on("click", lambda: seen.append("page"))
+window.simulate("click", x=5, y=5)
+assert seen == []                                    # the modal scrim blocks the page beneath
+window.simulate("key_down", key="escape")            # dismiss: the handler above hides it
+window.simulate("click", x=5, y=5)
+assert seen == ["page"]
 ```
 
 A layer without an anchor sits at its own `x`/`y`, `(0, 0)` by default, so

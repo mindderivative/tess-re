@@ -9,7 +9,9 @@ Three tiers (`.forgejo/workflows/ci.yml` is the CI; it runs the one this picks):
 
   docs     only documentation changed (docs/, *.md, mkdocs.yml, .claude/, ...): build the site with
            `mkdocs build --strict`, check the generated Python API page and the version and
-           agent-doc consistency checks. No Rust, no Python tests.
+           agent-doc consistency checks. No Rust, no Python tests. A change to a guide page
+           (docs/guide/*.md) or to tools/doc_examples.py also builds the extension and runs the
+           guide's marked examples (`tools/doc_examples.py`).
   partial  code changed: the standard run. Builds and tests what the change reaches: the changed
            crates and every crate that depends on them (dev-dependencies included), clippy for the
            same, the Python tests that cover the change (see below), and the examples that use what
@@ -19,8 +21,8 @@ Three tiers (`.forgejo/workflows/ci.yml` is the CI; it runs the one this picks):
            break another platform (Cargo.lock, rust-toolchain.toml, the root Cargo.toml, the CI
            workflow itself), a change to the cfg-heavy platform files (engine-platform's lib.rs, titlebar.rs,
            appearance.rs: Windows and macOS code Linux does not compile), the `full-ci` label, or a manual run: everything, on Linux, Windows and
-           macOS, plus the MSRV check, every example and the docs build. The docs tier runs no
-           examples.
+           macOS, plus the MSRV check, every example, the guide's marked examples and the docs build.
+           The docs tier runs no examples of examples/, only the guide's marked ones when a guide page changed.
 
 Which Python tests a partial run takes. The crates are layered (engine-core is under engine-render
 and engine-platform, which are under engine-py, the Python surface). A change to a lower crate reaches
@@ -103,6 +105,7 @@ class Plan:
     pytest_files: list[str] = field(default_factory=list)
     examples: list[str] = field(default_factory=list)
     why_pytest: str = ""
+    doc_examples: bool = False  # run tools/doc_examples.py (the marked examples of docs/guide/*.md)
 
 
 def git(*args: str) -> str:
@@ -170,7 +173,26 @@ def crate_of(path: str) -> str | None:
     return parts[1] if len(parts) > 2 and parts[0] == "crates" else None
 
 
-def decide(
+def touches_guide_examples(files: list[str]) -> bool:
+    """Whether a changed path is a guide page or the runner of its marked examples."""
+    return any(
+        (f.startswith("docs/guide/") and f.endswith(".md")) or f in ("tools/doc_examples.py", "tests/test_doc_examples.py")
+        for f in files
+    )
+
+
+def decide(files: list[str] | None, **kwargs) -> Plan:
+    """`_tier`, then whether the guide's marked examples (tools/doc_examples.py) have to run: on a full run, when
+    a guide page or their runner changed, and when the change reaches the Python surface (an API change can break
+    an example). They need the built extension, so the plan builds it."""
+    plan = _tier(files, **kwargs)
+    reaches_python = PY_CRATE in plan.affected or any(f.startswith("python/") or f == "pyproject.toml" for f in plan.files)
+    plan.doc_examples = plan.tier == "full" or touches_guide_examples(plan.files) or (plan.tier == "partial" and reaches_python)
+    plan.build_ext = plan.build_ext or plan.doc_examples
+    return plan
+
+
+def _tier(
     files: list[str] | None,
     *,
     version_changed: bool = False,
@@ -179,7 +201,7 @@ def decide(
     graph: dict[str, set[str]] | None = None,
     select_tests=None,
 ) -> Plan:
-    """The pure part: from the changed paths (None = unknown) to a plan."""
+    """The pure part: from the changed paths (None = unknown) to a tier and its jobs."""
     if forced:
         return Plan(forced, f"asked for by hand: {forced}", run_docs=True, rust=True, build_ext=True)
     if files is None:
@@ -274,6 +296,8 @@ def render(plan: Plan) -> str:
             lines.append("  " + " ".join(plan.pytest_files))
         lines.append(f"mypy + stubtest: {plan.typecheck}; docs build: {plan.run_docs}")
         lines.append(f"examples ({len(plan.examples)}): {' '.join(plan.examples) or 'none'}")
+    if plan.doc_examples:
+        lines.append("guide examples: run tools/doc_examples.py (needs the built extension)")
     return "\n".join(lines)
 
 
@@ -291,6 +315,7 @@ def outputs(plan: Plan) -> dict[str, str]:
         "pytest_scope": plan.pytest_scope,
         "pytest_files": " ".join(plan.pytest_files),
         "examples": " ".join(plan.examples),
+        "doc_examples": flag(plan.doc_examples),
     }
 
 

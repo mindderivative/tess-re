@@ -511,6 +511,12 @@ class Node:
         change a variable font only, and an explicit `wght` beats
         `font_weight` there.
 
+        (0.6.10) `active_descendant` (a `Node` of the same window, or `None`, the default) names the
+        node a screen reader treats as the current item while keyboard focus stays on this one,
+        such as the row chosen in a list under a search field. Focus does not move and no `focus`
+        or `unfocus` event fires; `get` reads it back (a destroyed target reads `None`). See the
+        accessibility guide, "Active descendant".
+
         (0.6.12) A path node takes `stroke_cap` (`"round"` by default, `"butt"`,
         `"square"`), `stroke_join` (`"round"` by default, `"miter"`, `"bevel"`),
         `stroke_miter_limit` (at least 1, default `4`), `stroke_dash` (a list of

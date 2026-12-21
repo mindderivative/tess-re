@@ -1,13 +1,36 @@
 # Events and Input
 
+<!-- doctest-setup
+from tess_re import App, Window
+
+window = Window(width=800, height=600)
+window.root.set(padding=0, gap=0)
+app = App()
+zone = window.create("box", width=200, height=100, position="absolute", x=0, y=0)
+button = window.create("box", width=100, height=40, focusable=True,
+                       position="absolute", x=300, y=300)
+label = window.create("text", text="-")
+for node in (button, zone, label):
+    window.root.add_child(node)
+saved = []
+def save():
+    saved.append("saved")
+
+def unsaved():
+    return False
+-->
+
 Input reaches your code through listeners. `node.on(event, handler)`
 registers one — replacing any earlier listener for that event on that node —
 and `node.off(event)` removes it. A handler takes no arguments, or one: the
 [`Event`](../reference/events.md#event).
 
+<!-- doctest -->
 ```python
 button.on("click", lambda: save())
 button.on("pointer_down", lambda e: print(e.x, e.y, e.button))
+window.simulate("click", node=button)
+assert saved == ["saved"]
 ```
 
 An exception in a handler is logged and doesn't stop the app. Every event,
@@ -126,6 +149,7 @@ every step, and `swipe` says it was a flick and which way.
 Two settings (0.5.8) make touch easier on imprecise fingers, both in layout pixels,
 which are device-independent (a scale factor of 2 does not halve them):
 
+<!-- doctest -->
 ```python
 window.set(touch_slop=14)         # how far a finger may wander and still be a tap
 window.set(touch_target_slop=10)  # a touch this near a button counts as on it
@@ -146,6 +170,7 @@ The rest of the recognizer's thresholds are properties too (0.6.12), each with i
 and `drag_start_px` (0, off) holds back `pointer_move` listeners until a held press has moved that far. See
 [Gesture, click and drag thresholds](../reference/window.md#gesture-click-and-drag-thresholds-0612).
 
+<!-- doctest -->
 ```python
 window.set(gesture_long_press_ms=400, multi_click_ms=400, drag_start_px=4)
 ```
@@ -180,7 +205,7 @@ is yours.
 Limits: the OS gives a file drag no position of its own while it is over the window,
 so the node is the one under the pointer's last known position, which on some
 platforms is where it was when the drag entered; for a full-window drop target,
-listen on the window. On X11 this was measured (0.5.8): the pointer does not move during a drag, so a drop whose pointer never entered the window reaches the window's listener and no node's. File drag and drop works on Windows, macOS and X11. On Wayland it **did not before this change** (a bug: `winit` 0.30 never binds the compositor's data device, so no drop of any kind reached a Wayland window and `file_drop` never fired); it now does, through the typed drop target below, with the differences listed there (a real position, but no `file_hover`, because the paths are not read before the drop).
+listen on the window. On X11 this was measured (0.5.8): the pointer does not move during a drag, so a drop whose pointer never entered the window reaches the window's listener and no node's. File drag and drop works on Windows, macOS and X11. On Wayland it works through the typed drop target below, with the differences listed there (a real position, but no `file_hover`, because the paths are not read before the drop).
 
 ### Typed drag and drop
 
@@ -190,6 +215,7 @@ Four node events carry any drag from another app, not only files: `drag_enter`, 
 `drag_leave` and the new one `drag_enter` first, and `drag_over` follows on the new one.
 `drag_enter` and `drag_leave` stay on their node; `drag_over` and `drop` bubble.
 
+<!-- doctest -->
 ```python
 def over(e):
     if "text/plain;charset=utf-8" in e.mimes:       # names only: the data comes with the drop
@@ -234,12 +260,14 @@ zone.on("drop", dropped)
 Testing: `simulate` starts a drag with the first event that names `mimes` and/or `data`; later
 events of the same drag need none.
 
+<!-- doctest -->
 ```python
-w.simulate("drag_enter", mimes=["text/plain;charset=utf-8"],
-           data={"text/plain;charset=utf-8": b"hello"}, position=(40, 40), actions=("copy",))
-w.simulate("drag_over", position=(41, 40))
-assert w.drag_accepted == ("text/plain;charset=utf-8", "copy")   # if a handler accepted
-w.simulate("drop", position=(41, 40))      # or w.simulate("drag_leave") to cancel
+window.simulate("drag_enter", mimes=["text/plain;charset=utf-8"],
+                data={"text/plain;charset=utf-8": b"hello"}, position=(40, 40), actions=("copy",))
+window.simulate("drag_over", position=(41, 40))
+assert window.drag_accepted == ("text/plain;charset=utf-8", "copy")   # `over` above accepted it
+window.simulate("drop", position=(41, 40))      # or window.simulate("drag_leave") to cancel
+assert label.get("text") == "hello"
 ```
 
 `data` values are `bytes` (not `str`, not `bytearray`), at most 64 MiB in all, and each key must be
@@ -249,9 +277,8 @@ the compositor decides that on a real drop.
 
 ### Typed drops on Wayland
 
-A Wayland session now delivers typed drops (and with them `file_drop`) to windows and to layer
-surfaces (new: before this, nothing dropped on a Wayland window reached it at all, `file_drop`
-included). How it differs from `simulate` and from X11:
+A Wayland session delivers typed drops (and with them `file_drop`) to windows and to layer
+surfaces. How it differs from `simulate` and from X11:
 
 * **Nothing is read before the drop.** While the drag is over the window the events carry the offered
   types, the actions the source allows (`"copy"` and `"move"`; Wayland has no `"link"`), and a real
@@ -281,7 +308,7 @@ included). How it differs from `simulate` and from X11:
   window's scale factor, then back to logical for the app.
 * **Layer surfaces** (bars, panels, popups) take drops too, by the same code; their position uses
   the surface's own scale. A layer surface with no input region (click-through) cannot.
-* **Not covered yet:** the `ask` action, and X11 typed drops beyond `text/uri-list` (X11 keeps
+* **Not supported:** the `ask` action, and X11 typed drops beyond `text/uri-list` (X11 keeps
   `winit`'s path-only `file_drop`). Dragging data *out* is below.
 
 ### Dragging data out of a window
@@ -289,7 +316,7 @@ included). How it differs from `simulate` and from X11:
 `window.start_drag(payload)` starts a drag that carries `payload`, a dict of MIME type to `bytes`,
 out of the window, so another app (or another window of yours) can take it. It works on a Wayland
 session whose compositor has a data device manager of version 3 (every current compositor does) and,
-with the differences listed under [On X11](#dragging-data-out-of-a-window) (the last bullet of that section), on an X11 session.
+with the differences in the "On X11" bullet below, on an X11 session.
 
 ```python
 def press(e):
@@ -315,7 +342,7 @@ window.on("drag_end", lambda e: forget(card) if e.action == "move" else None)
 * **`False` is a refusal, not an error.** It also means: the payload broke the clipboard's rules
   (only `image/png`, `text/plain;charset=utf-8`, `text/plain` and `text/uri-list` may be dragged, at
   most 8 types and 64 MiB in all, no type twice, at least one type), a drag of this process is already
-  running (one at a time), the window is headless or a `LayerWindow` (not supported yet), the
+  running (one at a time), the window is headless or a `LayerWindow` (a layer surface cannot start one), the
   compositor has no data device manager of version 3, or, on X11, a type of the payload is too big
   for one X request (see below). `ValueError` is for arguments of the
   wrong shape: `payload` not a dict of `str` to `bytes`, an empty or unknown `actions` (`"link"`
@@ -434,6 +461,11 @@ otherwise Page Up and Page Down are left alone, to scroll the view around it. Tw
 - `change` — the user changed the text (`event.old_value`,
   `event.new_value`). Setting `text` from code fires no `change`.
 
+With `history=True`, Ctrl+Z undoes and Ctrl+Shift+Z or Ctrl+Y redoes the engine's own edits. A `key_down`
+listener can call `event.prevent_default()` to take a key away from the input, and a cancelable `before_input`
+event can refuse an edit before it happens: see [Undo and redo](text.md#undo-and-redo) and
+[Cancelable key and edit hooks](text.md#cancelable-key-and-edit-hooks).
+
 ## Clipboard
 
 `window.read_clipboard()` returns the OS clipboard's text and
@@ -453,6 +485,7 @@ back, with no window and no keyboard focus. It uses the compositor's `ext_idle_n
 other Wayland compositors with the protocol) and returns `None` where there is nothing to ask: no Wayland
 display, an X11 session, headless, or a compositor without the protocol.
 
+<!-- doctest -->
 ```python
 def going_idle(watch):
     print("idle: dim the bar")
@@ -464,6 +497,7 @@ watch = app.idle_watch(300, on_idle=going_idle, on_resume=back)
 if watch is None:
     print("no idle protocol here")
 # later: watch.close()
+assert watch is None          # no Wayland display in a headless run
 ```
 
 * **Events.** `"idle"` fires once the first seat has had no input for `seconds`; `"resume"` fires on its next
@@ -495,6 +529,7 @@ if watch is None:
 | `closed` | it closed |
 | `dock_target`, `dock_drop`, `dock_cancel` | a [docking](docking.md) drag moved, ended or was cancelled with Escape |
 
+<!-- doctest -->
 ```python
 window.on("close_requested", lambda e: e.cancel() if unsaved() else None)
 ```

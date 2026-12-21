@@ -107,9 +107,9 @@ The plan is also printed in the run's summary, with the reason.
 
 | Tier | When | What runs |
 |---|---|---|
-| **docs** | Only documentation changed: `docs/`, any `*.md`, `mkdocs.yml`, `.claude/`. | `mkdocs build --strict`, the generated Python API page is current, `CLAUDE.md` still only imports `AGENTS.md`, the version agrees. No Rust, no Python tests, no examples. |
-| **partial** | Code changed: the standard run. | `cargo fmt --check`; clippy and `cargo test` for the **changed crates and every crate that depends on them** (a change to `engine-core` reaches all four, one to `engine-render` reaches `engine-render` and `engine-py`); then, when Python is reached, the extension is built, `mypy --strict`, stubtest and the API page are checked, and the **Python tests that cover the change** run, with **the examples that relate to it** (the ones that name what changed or share a word with the file's name, such as `gradient.rs` and `gradients.py`) and three broad ones (`showcase.py`, `layout.py`, `animation.py`). Linux only. |
-| **full** | A release (the workspace `version` in `Cargo.toml` moved, such as 0.5.7 to 0.5.8); a build-configuration change (`Cargo.lock`, `rust-toolchain.toml`, the root `Cargo.toml`, `ci.yml`); a change to the cfg-heavy platform files (`crates/engine-platform/src/lib.rs`, `titlebar.rs`, `appearance.rs`: Windows and macOS code Linux does not compile); the `full-ci` label on the PR; or a manual run (`Actions` > `CI` > `Run workflow`). | Everything: Linux (build, test, clippy, fmt, mypy, stubtest, the whole pytest suite, **every example**) and the MSRV check. (Windows and macOS: no jobs while paused.) |
+| **docs** | Only documentation changed: `docs/`, any `*.md`, `mkdocs.yml`, `.claude/`. | `mkdocs build --strict`, the generated Python API page is current, `CLAUDE.md` still only imports `AGENTS.md`, the version agrees. No Rust, no Python tests, no examples of `examples/`; but a change to a guide page (`docs/guide/*.md`) or to `tools/doc_examples.py` also builds the extension and runs the guide's [marked examples](#examples-in-the-guide-pages). |
+| **partial** | Code changed: the standard run. | `cargo fmt --check`; clippy and `cargo test` for the **changed crates and every crate that depends on them** (a change to `engine-core` reaches all four, one to `engine-render` reaches `engine-render` and `engine-py`); then, when Python is reached, the extension is built, `mypy --strict`, stubtest and the API page are checked, and the **Python tests that cover the change** run, with **the examples that relate to it** (the ones that name what changed or share a word with the file's name, such as `gradient.rs` and `gradients.py`) and three broad ones (`showcase.py`, `layout.py`, `animation.py`); a change that reaches the Python surface, a guide page or `tools/doc_examples.py` also runs the guide's [marked examples](#examples-in-the-guide-pages). Linux only. |
+| **full** | A release (the workspace `version` in `Cargo.toml` moved, such as 0.5.7 to 0.5.8); a build-configuration change (`Cargo.lock`, `rust-toolchain.toml`, the root `Cargo.toml`, `ci.yml`); a change to the cfg-heavy platform files (`crates/engine-platform/src/lib.rs`, `titlebar.rs`, `appearance.rs`: Windows and macOS code Linux does not compile); the `full-ci` label on the PR; or a manual run (`Actions` > `CI` > `Run workflow`). | Everything: Linux (build, test, clippy, fmt, mypy, stubtest, the whole pytest suite, **every example**, the guide's marked examples) and the MSRV check. (Windows and macOS: no jobs while paused.) |
 
 Which Python tests a partial run takes. The crates are layered: `engine-core` is under
 `engine-render` and `engine-platform`, which are under `engine-py`, the Python surface. A change to
@@ -414,6 +414,36 @@ they write, and the ones that change something (`pr_chain.py`, `board.py move`/`
 | `tools/check_agent_docs.py` | `AGENTS.md` is at most 150 lines and about 2,000 tokens, its backticked paths exist, no LAN address or home path; `CLAUDE.md` only imports it (`--fix` restores it); a `verify.sh` step and its own `agents-md.yml` workflow. |
 | `tools/graphify_agents.py`, `tools/graphify_refresh.sh` | Write the graphify section of `AGENTS.md` after a graphify upgrade; refresh the code graph when sources are newer (the `Stop` hook). |
 | `tools/gen_python_api.py`, `tools/gen_rust_api.py` | Regenerate `docs/api/python.md` (from `python/tess_re/_core.pyi`) and `docs/api/rust.md` (from rustdoc JSON); the CI docs job fails when either page is stale. |
+| `tools/doc_examples.py` | Runs the examples marked `<!-- doctest -->` in `docs/guide/*.md` headless against the built extension, one namespace per page; a failing block prints `page:line` and the error and the run exits 1 after every page ran. CI runs it after "Run every example"; [how to mark a block](#examples-in-the-guide-pages). Its logic is tested by `tests/test_doc_examples.py`, which needs no extension. |
+
+## Examples in the guide pages
+
+A guide page keeps its code from drifting away from the API by running it: `tools/doc_examples.py` runs the
+Python blocks a page marks, on the built extension and with no display (it removes `DISPLAY` and
+`WAYLAND_DISPLAY`, so `App.run()` returns `None` at once and nothing opens a window; a block that takes
+longer than a minute ends the run with a stack trace). The marks are Markdown comments, so the site shows
+ordinary `python` blocks:
+
+- `<!-- doctest -->` on the line directly above a ```` ```python ```` fence runs that block.
+- `<!-- doctest skip -->` the same, for a block that needs a compositor, a GPU or the network: it is counted
+  as skipped and never run.
+- `<!-- doctest-setup`, the code, then `-->` on a line of its own, anywhere on the page, is a hidden setup that
+  runs before every block of the page (a `Window`, the nodes the prose takes for granted). A page can have
+  several; they run in order. Do not write `-->` inside it.
+- All the blocks of a page share one namespace, so a later block sees the names an earlier one made, as the
+  prose does. The expected result is an `assert` in the block; a block that raises, or calls `sys.exit`,
+  fails and the report says `docs/guide/page.md:LINE` (the real line of the failing statement).
+- Unmarked `python` fences are prose and never run. A marker that is not directly above a ```` ```python ````
+  fence, or a fence or setup comment that is never closed, is an error.
+- The root of a window has a default padding and gap of 16: a block that asserts layout numbers needs
+  `window.root.set(padding=0, gap=0)` in the page's setup. `Event.position` does not exist (use `window_x` and
+  `window_y`), and `node.on(event, ...)` replaces an earlier listener for that event on the node.
+- A block that starts a shell (`terminal`), loads a file the reader supplies or changes process-wide state
+  (`set_system_fonts`) is left unmarked or marked `skip`.
+
+Run it where the wheel is installed: `python tools/doc_examples.py` for every page, or name one
+(`python tools/doc_examples.py docs/guide/layers.md`). `tools/ci_plan.py` schedules it for a change to a guide
+page, to the tool, or to anything that reaches the Python surface.
 
 ## Raw key log
 

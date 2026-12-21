@@ -1,5 +1,12 @@
 # Nodes and Layout
 
+<!-- doctest-setup
+from tess_re import Window
+
+window = Window(width=400, height=300)
+window.root.set(padding=0, gap=0)
+-->
+
 Everything on screen is a node in a window's tree. You create nodes, attach
 them under one another, and set their layout properties; Tesserae Engine lays the tree
 out with flexbox or CSS Grid ([taffy](https://github.com/DioxusLabs/taffy)) whenever it
@@ -154,16 +161,20 @@ way `align_items`/`align_self` do across its height. The full list is in
 
 ## Right-to-left layout
 
-New: `direction` says which way a node's content runs: `"ltr"` (the default), `"rtl"` or `"auto"` (from the text, below). It is inherited, so
+`direction` says which way a node's content runs: `"ltr"` (the default), `"rtl"` or `"auto"` (from the text, below). It is inherited, so
 setting it on the root (`window.root.set(direction="rtl")`) mirrors the window, and a subtree can set its own
 (a left-to-right code sample inside a right-to-left page). `None` goes back to inheriting, and `resolved_direction`
 reads the direction that applies. A tree that never sets it is laid out exactly as before.
 
+<!-- doctest -->
 ```python
 bar = window.create("box", direction="rtl", width=400, height=40, padding_start=20)
 for _ in range(3):
     bar.add_child(window.create("box", width=100, height=40))
 window.root.add_child(bar)
+window.advance(16)
+assert [kid.get("layout_x") for kid in bar.children()] == [280, 180, 80]
+assert bar.get("resolved_direction") == "rtl" and bar.children()[0].get("resolved_direction") == "rtl"
 # In "ltr" the boxes sit at x = 20, 120, 220. In "rtl" the row starts at the right:
 # x = 280, 180, 80 (the 20 px of padding_start is on the right).
 ```
@@ -234,7 +245,7 @@ What follows the direction:
   - The horizontal scrollbar thumb is at the right at offset `0` and grows leftward; dragging it right, a press on
     the lane left of the thumb and the arrow buttons all follow the picture. `scrollbar_side_v` is as above.
   - `scroll_into_view`, hit testing, `layout_x`, clipping use where the content is drawn. A sticky node (`position="sticky"`) still pins relative to the
-    LEFT edge of the scroll view in `"rtl"` too (sticky is physical-left only for now).
+    LEFT edge of the scroll view in `"rtl"` too: sticky has no logical side yet.
     `scroll_snap` aligns `"start"` to an item's right edge in `"rtl"` and `"end"` to its left.
   - Changing `direction` while scrolled keeps the offset from the start, so the content mirrors with the view.
     Content narrower than the view stays where layout puts it (at the left); only an overflowing view is anchored
@@ -250,13 +261,15 @@ Unverified: whether any shipped example is correct in `"rtl"`; they are physical
 
 ### Mirroring an icon
 
-New: a back arrow or a chevron points the way text runs, so in `"rtl"` it has to be drawn the other way round.
+A back arrow or a chevron points the way text runs, so in `"rtl"` it has to be drawn the other way round.
 `mirror_in_rtl=True` does that for one node: while its `resolved_direction` is `"rtl"` the node and its whole subtree are
 painted flipped left to right about the node's own center; in `"ltr"`, and with the default `False`, nothing changes.
 
+<!-- doctest -->
 ```python
 back = window.create("path", data="M10,2 L2,10 L10,18", stroke_color=(255, 255, 255, 255),
                      stroke_width=2, width=12, height=20, mirror_in_rtl=True)
+assert back.get("mirror_in_rtl") is True
 ```
 
 It is a paint transform on the same path as `scale` and `rotation_deg`, applied before them (so `rotation_deg` still
@@ -277,11 +290,14 @@ that asks. What it does not do:
   a mirrored subtree they land on the wrong side: they are not mirrored. Do not mirror a text input or a container that
   holds one.
 
-What does not (yet): the text inside a node already lays out by its own script (see [Text](text.md)), and
-`direction` does not force a base direction on text with no strong characters; a horizontal scroll view starts at
-its left edge in both directions; and `text_align` does not read it. The arrow keys of a text input go by what is on
-screen in right-to-left text whatever `direction` says (see [Text](text.md#keys-rows-and-clicks-in-a-text-input-067)),
-and a text node's accessibility runs take their direction from the shaped text, not from `direction`.
+**What is not done.** `direction` does not force a base direction on text: a paragraph's direction comes from its first
+strong character, so neutral text (digits, punctuation) in an `"rtl"` node is aligned and given its caret from the right
+but still laid out left to right, and forcing it needs a patch to the text shaper (see [Text](text.md)). A sticky node
+pins to the left edge of its scroll view in `"rtl"` too. Shift+Arrow in a static `text` node and a terminal still move
+through the text order, not by what is on screen. The arrow keys of a text input go by what is on screen in
+right-to-left text whatever `direction` says (see
+[Text](text.md#keys-rows-and-clicks-in-a-text-input-067)), and a text node's accessibility runs take their direction
+from the shaped text, not from `direction`.
 
 ## Absolute positioning
 

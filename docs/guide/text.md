@@ -1,5 +1,25 @@
 # Text
 
+<!-- doctest-setup
+import tess_re
+from tess_re import Window
+
+window = Window(width=640, height=480)
+window.root.set(padding=0, gap=0)
+source = "def f(x): pass\n" * 3
+long_text = "word " * 200
+BLUE = (0x1D, 0x4E, 0xD8, 0xFF)
+help_text = window.create("text", text="Some help text the user can select")
+window.root.add_child(help_text)
+numbers = [window.create("text", text="-") for _ in range(30)]
+
+def validate(value):
+    pass
+
+def open_page(href):
+    pass
+-->
+
 Text is shaped with [parley](https://github.com/linebender/parley):
 ligatures, kerning, bidirectional text, and fallback between faces are
 handled for you. Three kinds show it: `"text"` for labels,
@@ -17,12 +37,15 @@ The styling properties are `font_family`, `font_size` (pixels),
 `font_weight` (1–1000), `font_style` (`"normal"` or `"italic"`),
 `letter_spacing`, `line_height` (a multiple of the size), and `text_align`
 (`"start"`, `"center"`, `"end"`). `vertical_align` (0.6.11: `"start"`, `"center"`, `"end"`) places
-the lines in a box taller than they are; `letter_spacing`, `line_height` and `vertical_align`
+the lines in a box taller than they are; `letter_spacing`, `line_height`, `vertical_align`,
+`font_features` and `font_variations` ([below](#font-features-and-variations))
 work on a `text_input` too, which centers a single line by default:
 
+<!-- doctest -->
 ```python
 field = window.create("text_input", height=32, padding=4)            # text in the middle
 label = window.create("text", text="Name", height=32, vertical_align="center")
+assert label.get("vertical_align") == "center"
 ```
 
 Text wraps at word boundaries within the
@@ -64,11 +87,13 @@ text. To size text by hand, give it a number, or use
 `window.measure_text`, which lays the text out exactly as a text node with the
 same properties paints it and returns exact numbers, with no extra pixels:
 
+<!-- doctest -->
 ```python
 style = dict(font_size=14, max_lines=1, overflow="ellipsis")
 width, height = window.measure_text("A long list item title", max_width=180, **style)
 label = window.create("text", text="A long list item title",
                       width=min(width, 180), height=height, **style)
+assert 0 < width <= 180 and height > 0
 ```
 
 That's how a button hugs its label, or a chip fits its text.
@@ -162,6 +187,7 @@ their `spans` (and a text input's `style_spans`) dicts.
 integer or a bool, or a CSS-like string. `font_variations` sets the axes of a variable font:
 a dict of tags to numbers, or a string.
 
+<!-- doctest -->
 ```python
 price = window.create("text", text="1,111.00", font_features={"tnum": 1})      # tabular figures
 title = window.create("text", text="Contents", font_features="smcp, liga 0")   # small caps, no ligatures
@@ -174,6 +200,9 @@ label = window.create("text", text="Costs 1,111 total", spans=[
     (10, 15, {"font_features": "pnum"}),
 ])
 editor = window.create("text_input", style_spans=[(0, 4, {"font_features": {"ss01": 1}})])
+assert price.get("font_features") == {"tnum": 1}
+assert title.get("font_features") == {"liga": 0, "smcp": 1}
+assert axis.get("font_variations") == {"wdth": 85.0, "wght": 700.0}
 ```
 
 - A feature value is `0` (off), `1` (on, `True`) or a larger number for an alternate
@@ -207,6 +236,7 @@ One text node can mix styles. `spans` styles ranges of its content (0.5.4),
 given as UTF-8 byte offsets, as a text input's `selection` and `syntax_spans`
 are:
 
+<!-- doctest -->
 ```python
 label = window.create("text", text="Sale: $12 $9, ends Friday", font_size=18, width=300)
 label.set(spans=[
@@ -217,7 +247,7 @@ label.set(spans=[
 ])
 ```
 
-A style may set any of `color`, `weight` (an OpenType weight, 100 to 950),
+A style may set any of `color`, `weight` (an OpenType weight, 1 to 1000),
 `italic`, `underline`, `underline_style`, `underline_color`, `strikethrough`,
 `font_size` (pixels), `font_family` and `link`; what it leaves out stays the node's
 own, and a later span wins where two overlap. Offsets past the text, or inside a
@@ -233,15 +263,17 @@ underline on, as `{"underline_style": "wavy"}`; `underline=False` in the same
 span wins and draws nothing. Reading `spans` back returns `underline_style` (unless it is solid) and `underline_color` as set, and `underline` only when it is on. A color alone draws no line. The extra shapes are
 painted analytically, never change the text's size, and start their pattern at
 the left edge of each styled run, so it holds still while the text scrolls.
-`text_input`'s `style_spans` take the same two keys. Terminals are unchanged.
+`text_input`'s `style_spans` take the same two keys (and a `weight` of 100 to 900). Terminals are unchanged.
 
 `selectable=True` lets the user select the text with the pointer and copy it
 (0.5.4):
 
+<!-- doctest -->
 ```python
 help_text.set(selectable=True)          # press and drag selects; Ctrl+C copies
 help_text.get("selection")              # (start, end) or None; equal ends are a caret
 help_text.set(selection=(0, 5))         # select from code; None clears
+assert help_text.get("selection") == (0, 5)
 ```
 
 **Links** (0.5.4). A span with a `link` makes its range clickable. A click (press
@@ -252,6 +284,7 @@ in the listener what `href` means. The pointer shows as a hand over a link
 (unless the node sets its own `cursor`), and text with a link takes pointer
 events, as selectable text does.
 
+<!-- doctest -->
 ```python
 label.set(spans=[(10, 14, {"link": "docs", "color": BLUE, "underline": True})])
 label.on("link", lambda event: open_page(event.href))
@@ -297,6 +330,7 @@ focused input's selection first. A screen reader sees the selection (see
 How a selection is painted is three properties, on a static `text` and on a `text_input`
 (a terminal's selection is its `palette["selection"]`):
 
+<!-- doctest -->
 ```python
 label.set(
     selectable=True,
@@ -304,6 +338,7 @@ label.set(
     selection_foreground=(255, 255, 255, 255),     # the glyphs inside it
     selection_radius=4,                            # its corners, in pixels
 )
+assert label.get("selection_radius") == 4
 ```
 
 | Property | Default | Meaning |
@@ -325,10 +360,11 @@ input-method support. Its `fill` is the text color, so it paints no background
 of its own — put it in a `"box"` for a field's background (its own
 `stroke_color`, `stroke_width`, and `corner_radius` draw and round a border, and
 its own `padding` insets its text, 0.5.1).
-Of the styling properties above it takes
-`font_family`, `font_size`, and `font_weight`; the rest are for text nodes
-only:
+Of the styling properties above it takes `font_family`, `font_size`, `font_weight`, `letter_spacing`,
+`line_height`, `vertical_align`, `font_features` and `font_variations`; `font_style`, `text_align`, `max_lines`,
+`spans` and `selectable` are for text nodes only:
 
+<!-- doctest -->
 ```python
 field_box = window.create("box", width=240, height=40, padding=8,
                           corner_radius=4, stroke_color=(0x79, 0x74, 0x7E, 0xFF),
@@ -357,10 +393,10 @@ field.on("change", lambda e: validate(e.new_value))
 | `caret_visible`, `caret_width`, `caret_shape` | (0.5.6) draw the caret or leave it to you, its width in pixels (an underline's thickness; default `1.5`), and `"bar"`, `"block"` or `"underline"` |
 | `caret_blink` | (0.5.6) milliseconds between the caret going off and on, or `None` for steady. A keystroke or click restarts it, so it is solid while you type, and an idle field wakes only at each edge |
 | `syntax_spans` | `[(start, end, color), ...]` byte ranges to color |
-| `style_spans` | (new) `[(start, end, style), ...]`: bold, italic, underline, strikethrough and color for byte ranges; see [A code editor from a text input](#a-code-editor-from-a-text-input) |
-| `current_line_fill`, `line_fills` | (new) a fill behind the caret's line (while focused) and behind named lines |
-| `fold_marker`, `fold_marker_color` | (new) what a folded range shows (default "⋯") and its color |
-| `line_count`, `text_scroll`, `first_visible_line`, `last_visible_line` | (new) read only: the logical lines, the scroll in pixels and the lines that show; and `line_rect(line)` below |
+| `style_spans` | (0.6.17) `[(start, end, style), ...]`: bold, italic, underline, strikethrough and color for byte ranges; see [A code editor from a text input](#a-code-editor-from-a-text-input) |
+| `current_line_fill`, `line_fills` | (0.6.17) a fill behind the caret's line (while focused) and behind named lines |
+| `fold_marker`, `fold_marker_color` | (0.6.17) what a folded range shows (default "⋯") and its color |
+| `line_count`, `text_scroll`, `first_visible_line`, `last_visible_line` | (0.6.17) read only: the logical lines, the scroll in pixels and the lines that show; and `line_rect(line)` below |
 | `folded_ranges` | `[(start, end), ...]` byte ranges drawn as "…" |
 | `show_whitespace` | draw spaces and tabs as marks |
 
@@ -383,9 +419,11 @@ wraps its text by word onto further lines, and a multiline one keeps each line w
 | single line | `overflow="ellipsis"` | one line; a long line is cut and ended with "…" until the input has the focus, then it scrolls |
 | single line | `overflow="clip"` | one line, cut at the box edge; it never scrolls, so the caret can sit past the edge |
 
+<!-- doctest -->
 ```python
 note = window.create("text_input", width=240, height=80, multiline=True, wrap="word", text=long_text)
 name = window.create("text_input", width=160, height=28, overflow="ellipsis", text="A long file name.txt")
+assert name.get("overflow") == "ellipsis" and note.get("wrap") == "word"
 ```
 
 - Setting `overflow` on a single-line input makes it one line; **`wrap` means nothing to a
@@ -412,9 +450,11 @@ name = window.create("text_input", width=160, height=28, overflow="ellipsis", te
 A multiline input scrolls its text by its own offsets (the caret-follow above); a scrollbar over them is opt-in, so
 an input that never asked for one draws none and behaves as it did:
 
+<!-- doctest -->
 ```python
 note = window.create("text_input", width=240, height=120, multiline=True, wrap="word",
                      padding_right=12, scrollbar_show="overflow")   # the bar shows while the text overflows
+assert note.get("scrollbar_show") == "overflow"
 ```
 
 It is the scroll view's bar, so `scrollbar_width`, `scrollbar_fill`, `scrollbar_opacity`, `scrollbar_arrows`,
@@ -472,7 +512,7 @@ Ctrl+End stay the logical start and end of the line or text, and Up and Down are
 characters exactly as above, without asking the shaped text, so a left-to-right input costs what it did.
 `selection` is still a range of the text order, so a selection extended across a run boundary can cover more than
 its two caret places show on screen. A static text selection (Shift+Arrow in a `text` node) and a terminal
-are not covered yet and still move through the text order.
+still move through the text order.
 
 In a node whose `direction` is `"rtl"`, text with no strong character (digits, punctuation, an empty
 `text_input`) is placed on the right: `text_align="start"` is the right edge, `"end"` the left, and an
@@ -562,11 +602,14 @@ with the button still down, goes on from the same anchor. A Shift click is never
 
 ```python
 field.set(caret_visible=False)                       # we draw our own caret
+my_caret = window.create("box", width=2, height=16, position="absolute")
+flash = window.create("box", position="absolute", fill=(255, 220, 0, 90))
 def moved(event):
     x, y, w, h = event.caret
     my_caret.animate("translate_x", x, 90)
-    if event.inserted:
-        flash.set(...)                               # at field.text_rects(*event.inserted)
+    if event.inserted:                               # flash the text just inserted
+        rx, ry, rw, rh = field.text_rects(*event.inserted)[0]
+        flash.set(x=rx, y=ry, width=rw, height=rh)
 field.on("caret_move", moved)
 ```
 
@@ -576,6 +619,7 @@ preview (empty `text` ends it), then `simulate("input", text="你")` commits.
 A code editor is a multiline input in the monospace face, with syntax spans
 from your highlighter:
 
+<!-- doctest -->
 ```python
 editor = window.create("text_input", text=source, multiline=True,
                        font_family=tess_re.MONOSPACE_FONT_FAMILY, font_size=13,
@@ -591,6 +635,7 @@ Its events — `input` and `change` — are on
 (0.6.17) a text input has the hooks an editor needs, all native (nothing runs per frame in Python) and all
 off until set. Your tokenizer sets the spans; the engine shapes, paints and measures them.
 
+<!-- doctest -->
 ```python
 editor = window.create("text_input", text=source, multiline=True, wrap="none",
                        font_family=tess_re.MONOSPACE_FONT_FAMILY, font_size=13,
@@ -606,6 +651,7 @@ editor.set(
     line_fills=[(41, (0xE5, 0x39, 0x35, 0x30))],             # e.g. an error line
     fold_marker=" … ", fold_marker_color=(0x80, 0x80, 0x80, 0xFF),
 )
+assert editor.get("fold_marker") == " … "
 ```
 
 - **Spans** are in the same shaped layout as the text, so a bold span, which changes the letters'
@@ -634,6 +680,7 @@ editor.set(
 **A gutter** is a column of numbers beside the input that follows its scroll. The input measures
 its own lines, so nothing here estimates a font:
 
+<!-- doctest -->
 ```python
 def draw_gutter(*_):
     first, last = editor.get("first_visible_line"), editor.get("last_visible_line")
@@ -643,6 +690,11 @@ def draw_gutter(*_):
             numbers[line % len(numbers)].set(text=str(line + 1), y=rect[0], height=rect[1])
 editor.on("text_scroll", draw_gutter)              # x, y: the new offsets in pixels
 editor.on("change", draw_gutter)
+
+window.root.add_child(editor)
+window.advance(16)
+draw_gutter()
+assert [numbers[i].get("text") for i in range(3)] == ["1", "2", "3"]
 ```
 
 | | |
@@ -659,11 +711,12 @@ the text once.
 
 ### Undo and redo
 
-New: `history=True` gives a text input an undo history of the edits the engine makes (typing, Enter, Tab,
+`history=True` gives a text input an undo history of the edits the engine makes (typing, Enter, Tab,
 Space, Backspace, Delete, Ctrl+Backspace and Ctrl+Delete, paste, cut, an input method's commit, and
 overwrite mode). It is off by default, and while it is off nothing is recorded and Ctrl+Z is not bound,
 so an app with its own undo is unaffected.
 
+<!-- doctest -->
 ```python
 editor = window.create("text_input", multiline=True, history=True, width=600, height=400)
 # Ctrl+Z undoes, Ctrl+Shift+Z and Ctrl+Y redo; from code:
@@ -671,6 +724,12 @@ if editor.get("can_undo"):
     editor.undo()           # True if something was undone; `change` fires as for any edit
 editor.redo()
 editor.clear_history()      # e.g. after loading a file; set(text=...) of a different text does it too
+
+window.root.add_child(editor)
+editor.edit((0, 0, "hi"))
+assert editor.get("can_undo") is True
+assert editor.undo() is True and editor.get("text") == ""
+assert editor.redo() is True and editor.get("text") == "hi"
 ```
 
 **What one undo takes back.** An edit joins the one before it (so a run of typing is one undo step) unless:
@@ -699,7 +758,7 @@ typed text.
 
 ### Cancelable key and edit hooks
 
-New: two ways to take a key or an edit away from a text input before the engine acts on it, with no other
+Two ways to take a key or an edit away from a text input before the engine acts on it, with no other
 change for an input that uses neither.
 
 **`key_down` + `prevent_default()`.** A `key_down` listener (on the input, or on any ancestor it bubbles to)
@@ -725,6 +784,7 @@ the edit worked out in advance:
 | `origin` | `"typing"` (a character, Space, Enter, Tab, an input method's commit), `"paste"`, `"cut"`, `"delete"` (Backspace, Delete, Ctrl+Backspace, Ctrl+Delete), `"undo"` or `"redo"` |
 | `selection` | the `(anchor, caret)` before the edit |
 
+<!-- doctest -->
 ```python
 def guard(e):
     # keep digits only
@@ -732,6 +792,14 @@ def guard(e):
         e.prevent_default()      # the text, the caret and the history stay as they were
 
 field.on("before_input", guard)
+
+window.root.add_child(field_box)
+field.focus()
+field.set(text="")
+window.simulate("input", text="a")
+assert field.get("text") == ""                   # not a digit: the edit is refused
+window.simulate("input", text="7")
+assert field.get("text") == "7"
 ```
 
 `prevent_default()` cancels the edit entirely: the text, the selection, the undo history and the caret stay as
@@ -764,14 +832,17 @@ Order for one key press: `key_down`, then `before_input`, then the edit, then `i
 
 ### Editing by range from code
 
-New: `node.edit(edits, selection=None, group="new")` changes a text input's text by ranges, as one atomic edit.
+`node.edit(edits, selection=None, group="new")` changes a text input's text by ranges, as one atomic edit.
 It is for an app's own edits (a formatter, a completion, a rename, a block indent) that should shift folds and
 spans, undo as one step and keep the selection sensible, which `set(text=...)` (a new document: it replaces the
 text, clears the history and leaves your ranges alone) does not.
 
+<!-- doctest -->
 ```python
+editor.set(text="def old(x):\n    pass\n")                    # a text to edit
 editor.edit((4, 7, "name"))                                   # replace bytes 4..7
-editor.edit([(0, 0, "    "), (12, 12, "    ")], selection=(4, 4))  # indent two lines at once
+editor.edit([(0, 0, "    "), (13, 13, "    ")], selection=(4, 4))  # indent two lines at once
+assert editor.get("text") == "    def name(x):\n        pass\n"
 ```
 
 - **Offsets** are UTF-8 byte offsets into the text **as it is when you call**, the unit of `selection`,

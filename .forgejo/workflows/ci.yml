@@ -144,6 +144,10 @@ jobs:
             echo "== $example"
             timeout 120 python "$example"
           done
+      - name: Run the marked examples of the guide pages (tools/doc_examples.py)
+        run: |
+          export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
+          timeout 300 python tools/doc_examples.py
   live-sway:
     needs: lint
     name: "Python tests in a private headless sway (shard ${{ matrix.shard }} of 3)"

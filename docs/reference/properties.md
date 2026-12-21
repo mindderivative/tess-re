@@ -13,7 +13,7 @@ This page lists them all. Paint, paths, shadows, and easing have their own page,
 | `"box"` | — | A layout container with an optional fill, stroke, corners, and shadows |
 | `"text"` | `text` | Shaped, non-editable text |
 | `"text_input"` | — | Editable text: selection, clipboard, IME, syntax spans, folding, obscuring |
-| `"secret_input"` | — | A password field the engine edits itself: bullets, no readable text — see [Secret input](#secret-input-new) |
+| `"secret_input"` | — | A password field the engine edits itself: bullets, no readable text — see [Secret input](#secret-input) |
 | `"image"` | `rgba`, `pixel_width`, `pixel_height` | Decoded RGBA8 pixels; video is repeated `set(rgba=..., ...)` |
 | `"path"` | `data` | A vector path — see [Paths](paint.md#paths) |
 | `"svg"` | `svg` | A whole SVG document — see [SVG documents](paint.md#svg-documents) |
@@ -123,7 +123,7 @@ Every node.
 | `x`, `y` | The left and top offset: a number, a percentage, or `"auto"`/`None`. The same as `left` and `top` |
 | `left`, `top`, `right`, `bottom` | (0.5.7) An inset from that edge of the parent: a number, a percentage, or `"auto"`/`None`. On an absolute node with both edges of an axis set and that side's size `auto`, the node is stretched between them. See [Absolute positioning](../guide/nodes-and-layout.md#absolute-positioning) |
 | `inset` | (0.5.7) All four insets at once; reads back as one value, or `(top, right, bottom, left)` when they differ |
-| `inset_start`, `inset_end` | New: the inset from the start or end edge of the node's `direction`: `left` and `right` in `"ltr"`, `right` and `left` in `"rtl"` |
+| `inset_start`, `inset_end` | The inset from the start or end edge of the node's `direction`: `left` and `right` in `"ltr"`, `right` and `left` in `"rtl"` |
 | `anchor` | (0.5.7) A node of the same window to place this node against, or `None` (the default). While set the node is absolute and the tree places it after each layout. See [Anchored layout](../guide/nodes-and-layout.md#anchored-layout) |
 | `placement` | (0.5.7) With an `anchor`: `"below"` (default), `"above"`, `"start"`, `"end"`, or a point of the anchor to center on: `"top_start"`, `"top_end"`, `"bottom_start"`, `"bottom_end"`, `"center"`. `"start"`, `"end"` and the start and end corners follow the anchor's resolved `direction` (right side for `"start"` in `"rtl"`; offset +x goes left); the physical `"left"`, `"right"`, `"top_left"`, `"top_right"`, `"bottom_left"`, `"bottom_right"` never do. Reads back `None` with no anchor |
 | `offset` | (0.5.7) With an `anchor`: `(dx, dy)` moves the point the node attaches to, in the anchor's own coordinates |
@@ -140,8 +140,8 @@ On a node with children:
 | `justify_content` | `"start"`, `"end"`, `"flex_start"`, `"flex_end"`, `"center"`, `"stretch"`, `"space_between"`, `"space_around"`, `"space_evenly"` |
 | `gap` | Between children: a number or a percentage |
 | `padding`, `padding_top`, `padding_right`, `padding_bottom`, `padding_left` | A number or a percentage |
-| `padding_start`, `padding_end` | New: the padding on the start or end side of the node's `direction`: the left and the right in `"ltr"`, the right and the left in `"rtl"` |
-| `direction` | New: `"ltr"` (the default), `"rtl"` or `"auto"`, or `None` to inherit the parent's. Inherited by every descendant that does not set its own; the root is `"ltr"`. `"auto"` (New) resolves to `"rtl"` or `"ltr"` from the first strong character of the node's own text (a `text` node's text, a `text_input`'s text, or its placeholder while it is empty (never the text of an `obscured` input or a `secret_input`); for any other node, the first of its descendants' texts that has one) and takes the parent's direction when there is none; it follows the text as it changes, so a field flips while the user types Hebrew. In `"rtl"` a `horizontal` flex row starts at the right and runs left, the cross axis of a `vertical` column and grid columns mirror too, and the scrollbar's `"end"` side is the left. Reads back as set (`"auto"` stays `"auto"`, `None` when inherited): read `resolved_direction` for what applies. See [Right-to-left layout](../guide/nodes-and-layout.md#right-to-left-layout) |
+| `padding_start`, `padding_end` | The padding on the start or end side of the node's `direction`: the left and the right in `"ltr"`, the right and the left in `"rtl"` |
+| `direction` | `"ltr"` (the default), `"rtl"` or `"auto"`, or `None` to inherit the parent's. Inherited by every descendant that does not set its own; the root is `"ltr"`. `"auto"` resolves to `"rtl"` or `"ltr"` from the first strong character of the node's own text (a `text` node's text, a `text_input`'s text, or its placeholder while it is empty (never the text of an `obscured` input or a `secret_input`); for any other node, the first of its descendants' texts that has one) and takes the parent's direction when there is none; it follows the text as it changes, so a field flips while the user types Hebrew. In `"rtl"` a `horizontal` flex row starts at the right and runs left, the cross axis of a `vertical` column and grid columns mirror too, and the scrollbar's `"end"` side is the left. Reads back as set (`"auto"` stays `"auto"`, `None` when inherited): read `resolved_direction` for what applies. See [Right-to-left layout](../guide/nodes-and-layout.md#right-to-left-layout) |
 
 As a flex child, any node:
 
@@ -151,7 +151,7 @@ As a flex child, any node:
 | `flex_basis` | Like `width` |
 | `align_self` | One of `align_items`' values, or `None` to follow the parent |
 | `margin`, `margin_top`, `margin_right`, `margin_bottom`, `margin_left` | A number, a percentage, or `"auto"` |
-| `margin_start`, `margin_end` | New: the margin on the start or end side of the node's `direction`: the left and the right in `"ltr"`, the right and the left in `"rtl"` |
+| `margin_start`, `margin_end` | The margin on the start or end side of the node's `direction`: the left and the right in `"ltr"`, the right and the left in `"rtl"` |
 
 `padding` and `margin` read back as one value while all four sides agree, and as
 `(top, right, bottom, left)` once they don't. `padding_start`, `margin_start` and
@@ -194,7 +194,7 @@ Every node.
 | `transform_origin` | (0.6.4) `(x, y)`, fractions of the box that `scale` and `rotation_deg` turn about; `(0.5, 0.5)`, the center, by default. Set, not animated; see [Painting](../guide/painting.md) |
 | `visible` | `False` hides the node and its subtree: not painted, not hit, no layout space, not in the accessibility tree or tab order |
 | `z_index` | Paint and hit order among siblings: higher is on top; equal values keep child order |
-| `mirror_in_rtl` | New: `True` paints the node and its whole subtree flipped left to right about the node's own center while its `resolved_direction` is `"rtl"` (a back arrow, a chevron, an icon pointing the way text runs); default `False`. Nothing is laid out again: the box, the siblings and the focus order stay, and the pointer hits what is drawn. The glyphs of text inside flip too, so use it on icons, images and shapes, not on text. Not inherited; two nested mirrors cancel. See [Right-to-left layout](../guide/nodes-and-layout.md#right-to-left-layout) |
+| `mirror_in_rtl` | `True` paints the node and its whole subtree flipped left to right about the node's own center while its `resolved_direction` is `"rtl"` (a back arrow, a chevron, an icon pointing the way text runs); default `False`. Nothing is laid out again: the box, the siblings and the focus order stay, and the pointer hits what is drawn. The glyphs of text inside flip too, so use it on icons, images and shapes, not on text. Not inherited; two nested mirrors cancel. See [Right-to-left layout](../guide/nodes-and-layout.md#right-to-left-layout) |
 | `item_selectable` | (0.6.13) `False` marks the node, as a child of a box, container or scroll view with a `selection_mode`, as one that cannot be chosen (a disabled or heading item); default `True`. See [Selecting children](#selecting-the-children-of-a-box-container-or-scroll-view-0613) |
 | `clip_children` | `True` clips children to the node's rounded box |
 | `hit_path` | (0.6.4) SVG path data in the node's own pixels, or `None`: pointer events and an `input_region="auto"` follow that shape in place of the box (how a [shader](shader.md) node says where it is); see [Painting](../guide/painting.md) |
@@ -420,8 +420,8 @@ painted.
 | Property | Value |
 | --- | --- |
 | `multiline` | `True` for several lines |
-| `edit(edits, selection=None, group="new")` | New: edits a text input's text by ranges, atomically: `edits` is one `(start, end, text)` or a list of them (UTF-8 byte offsets into the current text), one edit and one undo step. Raises `ValueError`, changing nothing, for a bad offset, overlapping edits, a bad `selection`, a `read_only` input or a result past `max_length`. See [Editing by range](../guide/text.md#editing-by-range-from-code) |
-| `history`, `undo()`, `redo()`, `can_undo`, `can_redo`, `clear_history()` | New: `history=True` gives the input an undo and redo history of the engine's own edits (default `False`: nothing is recorded and Ctrl+Z is not bound, so an app that handles it keeps doing so). Ctrl+Z undoes, Ctrl+Shift+Z and Ctrl+Y redo; `node.undo()` and `node.redo()` do the same from Python and return whether anything changed. `can_undo`/`can_redo` are read with `get` (`False` with `history` off); `clear_history()` empties both stacks. `set(text=...)` with a different text clears the history (a new document; the same text again keeps it) and `set(history=False)` drops it. The selection comes back as it was before the undone edit (after it, for a redo). Folds and spans move with undo and redo as with any edit. See [Undo and redo](../guide/text.md#undo-and-redo) |
+| `edit(edits, selection=None, group="new")` | Edits a text input's text by ranges, atomically: `edits` is one `(start, end, text)` or a list of them (UTF-8 byte offsets into the current text), one edit and one undo step. Raises `ValueError`, changing nothing, for a bad offset, overlapping edits, a bad `selection`, a `read_only` input or a result past `max_length`. See [Editing by range](../guide/text.md#editing-by-range-from-code) |
+| `history`, `undo()`, `redo()`, `can_undo`, `can_redo`, `clear_history()` | `history=True` gives the input an undo and redo history of the engine's own edits (default `False`: nothing is recorded and Ctrl+Z is not bound, so an app that handles it keeps doing so). Ctrl+Z undoes, Ctrl+Shift+Z and Ctrl+Y redo; `node.undo()` and `node.redo()` do the same from Python and return whether anything changed. `can_undo`/`can_redo` are read with `get` (`False` with `history` off); `clear_history()` empties both stacks. `set(text=...)` with a different text clears the history (a new document; the same text again keeps it) and `set(history=False)` drops it. The selection comes back as it was before the undone edit (after it, for a redo). Folds and spans move with undo and redo as with any edit. See [Undo and redo](../guide/text.md#undo-and-redo) |
 | `overwrite` | (0.6.7) `True` for overwrite mode: a typed character replaces the one after the caret. The Insert key toggles it and fires `overwrite_change`. Default `False`. See [Keys, rows and clicks](../guide/text.md#keys-rows-and-clicks-in-a-text-input-067) |
 | `wrap` | (0.6.6) multiline: `"word"` breaks lines at the width, `"none"` keeps each whole and scrolls sideways, `None` (default) is as before: no wrap, and a monospace scroll. Means nothing to a single-line input |
 | `overflow` | (0.6.6) single-line: `"scroll"` keeps the caret in view, `"ellipsis"` cuts a long line with "…" until the input is focused, `"clip"` cuts it at the box edge; any of them makes it one line. `None` (default) is as before: the line wraps by word. Means nothing to a multiline input. See [Long lines](../guide/text.md#long-lines-in-a-text-input-066) |
@@ -433,7 +433,7 @@ painted.
 | `current_line_fill` | (0.6.17) a color, or `None` (default: nothing drawn). While the input is **focused**, fills the whole logical line the caret is on -- every visual row of a wrapped line, the full width of the input -- behind the selection and the text, clipped to the box and its rounded corners, following scroll and folds |
 | `line_fills` | (0.6.17) a list of `(line, color)`, `line` a 0-based logical line (as `line_rect` counts them). Default `[]`. Each named line is filled like `current_line_fill`, focused or not, under it; a line the text does not have, or a fold hides, is skipped |
 | `fold_marker`, `fold_marker_color` | (0.6.17) what a folded range shows in place of its text, a non-empty one-line `str` (default `None`: "⋯"), and its color (default `None`: the text's; it wins over `syntax_spans` and `style_spans`). Caret, clicks and line metrics count the marker's own width |
-| `line_count`, `text_scroll`, `first_visible_line`, `last_visible_line` | New, read with `get`, read only (an `obscured` input shows every character, line feeds too, as a bullet, so it has no lines to measure: `line_rect` is `None` for every line, no fill is drawn, and both visible lines are 0): the number of logical lines (one more than the line feeds, so `"a\n"` has 2; an empty text has 1); `(x, y)`, how far the text is scrolled right and down, in pixels (positive is scrolled); and the first and last logical lines whose block shows in the content box (0 and 0 for an empty text; a line cut by the box counts, and lines a fold hides are skipped; with a box showing no line, both are the line nearest the top) |
+| `line_count`, `text_scroll`, `first_visible_line`, `last_visible_line` | (0.6.17) Read with `get`, read only (an `obscured` input shows every character, line feeds too, as a bullet, so it has no lines to measure: `line_rect` is `None` for every line, no fill is drawn, and both visible lines are 0): the number of logical lines (one more than the line feeds, so `"a\n"` has 2; an empty text has 1); `(x, y)`, how far the text is scrolled right and down, in pixels (positive is scrolled); and the first and last logical lines whose block shows in the content box (0 and 0 for an empty text; a line cut by the box counts, and lines a fold hides are skipped; with a box showing no line, both are the line nearest the top) |
 | `scrollbar_show` and the other `scrollbar_*` | (0.6.13) A multiline input's own scrollbar. **Off by default:** `scrollbar_show` is `"never"`; `"overflow"` shows it while the text is taller (or, with no word wrap, wider) than the box, `"always"` and `"auto_hide"` as for a scroll view. It is the scroll view's spec bar (8 px thumb, 12 px hit strip, 2 px margin, 32 px minimum, 70/80/100 % opacity, page lane click), over the shaped text and the padding as content: a drag, a lane click, the arrows (`scrollbar_arrows`) and the page repeat move the input's own scroll, the caret-follow moves the thumb, and the caret and the text selection are untouched by a press on the bar. **A vertical bar** always; **a horizontal one** too when the lines are not wrapped (`wrap` other than `"word"`). The bar draws over the input's edge and reserves no space: pad the input on that side if the text must not run under it. Taken: every `scrollbar_*` except `_gutter` and `_gutter_reserve`, and `wheel_notch`, `page_fraction`, `page_repeat_delay_ms`, `page_repeat_ms`; not the key, smooth-scroll, snap, fling and edge ones (`ValueError`). The keys stay the caret's. **The wheel** scrolls the input while its bar is on (the notch is `wheel_notch`), passes on at the ends; with the bar off it is not the input's, as before. A single-line input takes and keeps the properties and shows no bar, so the order `multiline` and the bar are set in does not matter. With the bar on, the scroll follows the caret by the shaped text even without a `wrap`, so the thumb and the range are exact (see [Long lines](../guide/text.md#long-lines-in-a-text-input-066)). Example: `note.set(scrollbar_show="overflow", padding_right=12)` |
 
 Plus the colors on [Paint, Paths, and Animation](paint.md#text-inputs-scroll-views-and-terminals). (0.6.11) A
@@ -442,15 +442,15 @@ text input's `fill` is its text color, and until it is set the window's
 `on_surface`, `on_surface_variant` and `primary`. `set(fill=None)` gives a set fill back to the
 scheme.
 
-## Secret input (new)
+## Secret input
 
 `window.create("secret_input", ...)`: a password field the engine edits itself (see [Locking the session](../guide/session-lock.md#the-password-field-secret_input)). It shows one `bullet` per typed character and takes characters only from a session-lock surface's keyboard (or `Window.simulate("secret_char", text=...)`). It has no text: `get("text")`, `get("value")` and every property that selects, sets or remembers text raise `ValueError`.
 
 | Property | Meaning |
 | --- | --- |
-| `length` | New, read only: the characters typed |
-| `bullet` | New: the one character painted for each (default a bullet) |
-| `submit_sink` | New: a socket's number; on Enter the engine writes `u32 length (LE)` and the bytes to a duplicate of it and wipes the field; `None` disarms; `get` says whether one is armed |
+| `length` | Read only: the characters typed |
+| `bullet` | The one character painted for each (default a bullet) |
+| `submit_sink` | A socket's number; on Enter the engine writes `u32 length (LE)` and the bytes to a duplicate of it and wipes the field; `None` disarms; `get` says whether one is armed |
 | `placeholder`, `disabled`, the font, caret and layout properties | As for a `text_input`; setting `disabled` wipes the field, and a disabled field ignores input |
 
 `node.clear()` wipes the password. Events `input` and `submit` carry `e.length`; there is no `change`.
@@ -513,7 +513,7 @@ changes for them unless you set a property. A durations column is milliseconds; 
 
 | Property | Type | Default | Meaning, example |
 | --- | --- | --- | --- |
-| `scrollbar_side_v` | `"end"`, `"start"`, `"left"`, `"right"` | `"end"` | The edge of the vertical bar. `"end"` and `"start"` follow the node's resolved `direction` (New): `"end"` is the right edge and `"start"` the left in `"ltr"`, and the other way round in `"rtl"`; `"left"` and `"right"` never flip. `scrollbar_side_v="start"` |
+| `scrollbar_side_v` | `"end"`, `"start"`, `"left"`, `"right"` | `"end"` | The edge of the vertical bar. `"end"` and `"start"` follow the node's resolved `direction`: `"end"` is the right edge and `"start"` the left in `"ltr"`, and the other way round in `"rtl"`; `"left"` and `"right"` never flip. `scrollbar_side_v="start"` |
 | `scrollbar_side_h` | `"end"`, `"start"`, `"bottom"`, `"top"` | `"end"` | The edge of the horizontal bar: `"end"` and `"bottom"` are the bottom, `"start"` and `"top"` the top. `scrollbar_side_h="top"` |
 | `scrollbar_show` | `"overflow"`, `"always"`, `"auto_hide"`, `"never"` | `"overflow"` | `"overflow"`: whenever the axis overflows (today's behavior). `"always"`: also without overflow, then a thumb as long as the lane (nothing to drag; no gutter is reserved). `"auto_hide"`: when it overflows, fading out `scrollbar_hide_delay_ms` after the last scroll, hover or drag, and back in on the next; the faded bar still takes the pointer, so hovering its edge shows it. `"never"`: no bar and no gutter; the view still scrolls. `scrollbar_show="auto_hide"` |
 | `scrollbar_hide_delay_ms` | ms, 0 to an hour | 1000 | How long `"auto_hide"` waits. `scrollbar_hide_delay_ms=1500` |
@@ -687,6 +687,7 @@ accessibility properties (`role`, `label`, `checked`, ...) is on [Node](node.md#
 | --- | --- | --- | --- | --- |
 | `set_size` | positive `int` or `None` | `None` (a `virtual_list` says its `item_count`) | items | `listbox.set(set_size=12)` |
 | `pos_in_set` | positive `int` or `None` | `None` (a `virtual_list` row says its index plus one) | 1-based place | `item.set(pos_in_set=3)` |
+| `active_descendant` | a `Node` of the same window, or `None` | `None` | | `field.set(active_descendant=rows[2])` (0.6.10): the node a screen reader reads as the current item while keyboard focus stays on `field`; see [Active descendant](../guide/accessibility.md#active-descendant) |
 | `checked` | `True`, `False`, `"mixed"`, `None` | `None` | | `parent.set(checked="mixed")` |
 | `a11y_orientation` | `"horizontal"`, `"vertical"`, `None` | `None` (the platform's default for the role) | | `slider.set(a11y_orientation="horizontal")` |
 | `modal` | `bool` | `False` | | `dialog.set(role="dialog", modal=True)` |
@@ -694,6 +695,8 @@ accessibility properties (`role`, `label`, `checked`, ...) is on [Node](node.md#
 | `role` | 45 names (0.6.14: `menubar`, `menuitemcheckbox`, `menuitemradio`; 0.6.11: 18 new: `status`, `spinbutton`, `radiogroup`, `option`, `listbox`, `toolbar`, `navigation`, `complementary`, `region`, `grid`, `row`, `gridcell`, `columnheader`, `rowheader`, `searchbox`, `combobox`, `tooltip`, `scrollbar` | `"none"`-like (unset) | | `box.set(role="status")` |
 
 `status` is a polite live region and `alert` an assertive one unless `live` is set.
+
+`pos_in_set` is the property name. The accessibility entry of [`Window.dump_tree`](../guide/inspector-data.md) calls the same number `position_in_set`.
 
 ## Read-only
 
@@ -705,7 +708,7 @@ accessibility properties (`role`, `label`, `checked`, ...) is on [Node](node.md#
 | `layer_viewport_margin`, `layer_flip_threshold`, `layer_align`, `layer_flip`, `layer_shift` | (0.6.12) A shown layer's placement policy as in force (also settable on the layer: [Layer placement policy](#layer-placement-policy-0612)); `None` on a node that is not a layer |
 | `layout_x`, `layout_y` | The node's position in the window, as drawn — its own and its ancestors' transforms included |
 | `layout_width`, `layout_height` | Its computed size, before any `scale` |
-| `resolved_direction` | New: the direction the node is laid out in, `"ltr"` or `"rtl"` (never `"auto"`): its own `direction` (for `"auto"`, what its text gives), else its parent's, else `"ltr"` |
+| `resolved_direction` | The direction the node is laid out in, `"ltr"` or `"rtl"` (never `"auto"`): its own `direction` (for `"auto"`, what its text gives), else its parent's, else `"ltr"` |
 
 Reading a `layout_*` value runs any pending layout first, so it always matches
 the tree as it is now. A detached subtree is laid out on its own, at its content
