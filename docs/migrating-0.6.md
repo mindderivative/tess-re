@@ -1091,3 +1091,17 @@ What an app should know:
 
 `engine_platform` has a new function `lock_available(refresh)` (whether a lock can be asked for in this session, without sending anything). `engine-py` has three new modules: `lock_api` (the Python classes, errors and exit helpers), `app_lock` (the lock hooks of `App.run`) and, in `layer_window`, a `lock` flag on `LayerState`.
 
+
+## New: the `secret_input` node (session-lock PR 3a; not yet released)
+
+New: `window.create("secret_input", ...)` is a password field the engine edits itself, for a session locker (`docs/guide/session-lock.md`, "The password field"). Python never holds the password: the node has no `text` (`get("text")`, `get("value")` and every property that selects, sets or remembers text raise `ValueError`), its events `input` and `submit` carry only `e.length` (`Event.length`, new; there is no `change`), and `submit_sink` (a socket's number) makes the engine write `u32 length + bytes` to that socket itself on Enter and wipe the field. Other new names: `Node.clear()` (wipes it), the properties `length` (read only), `bullet` and `submit_sink`, and `Window.simulate("secret_char", text=...)`, which types through the same carrier a lock surface's keyboard uses.
+
+What an app should know:
+
+* **A lock surface reports no text.** Its keys are named keys, and one that types a character is named `character`; there is no `TextInput` and no input method there. A `key_down` handler on a lock window never sees what was typed.
+* **Wiped, not kept.** 1024 bytes at most (extra characters ignored), wiped on `clear()`, Enter, 30 s idle, 15 s without focus, `disabled`, the window going away and the lock ending.
+* **Not everything is covered.** Copies in the compositor, the keyboard library, the kernel and swap are out of the engine's reach; the guide lists them.
+
+### Internal (Rust)
+
+`engine-core` has a new public module `secret` (`SecretText`, `SecretBuf`, `SecretField`, `SubmitSink`, `Submit`, `wipe`) and `TextFieldState::secret` (a `secret_input` is a text field whose `content` is only bullets; `splice` ignores every edit of it); `Tree` gained `secret_text`, `tick_secrets`, `wipe_secrets`, `clear_secret`, `secret_length` and `focused_secret_swallows`, and `DispatchOutcome` the variants `SecretEdited` and `SecretSubmitted`. `engine-platform` has `LayerEvent::SecretChar` and `LockHooks::on_secret`; the lock surface's keys go through `layer_keys::lock_key_events` and `Keymap::secret_text` (xkb writes into the carrier). `LockHooks` gained a required field.

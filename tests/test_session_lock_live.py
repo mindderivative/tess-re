@@ -40,6 +40,10 @@ installed `tess_re`, so they need the wheel and not the probe:
                            nothing; the lock stays unlockable.
   py_second_locker_refused a second locker while the first lives is refused: `finished refused`, status 64.
   py_recovery_retries      the same in recovery mode asks again for about five seconds first.
+  py_secret_input          a sentinel password typed on the virtual keyboard into a lock window's `secret_input`
+                           reaches the test's socket as exactly `u32 length + bytes` (no key-repeat duplicates),
+                           and no handler of the locker saw a character: only named keys, `character`, and
+                           lengths. Holding a key repeats through the same path.
 
 KWin has no `ext_session_lock_v1`: sway only. The probe must be built first
 (`cargo build -p engine-platform --example session_lock_probe`; `TESS_RE_LOCK_PROBE` names another).
@@ -80,6 +84,7 @@ SCENARIOS = [
     "py_second_locker_refused",
     "py_recovery_retries",
     "py_template_dev_unlock",
+    "py_secret_input",
 ]
 LOCKER = ROOT / "tests" / "tess_lock_test_locker.py"
 COLOR = (0x1A, 0x73, 0xE8)
@@ -226,8 +231,11 @@ class Probe:
         trace: Path | None = None,
         color: str = "1a73e8",
         argv: list[str] | None = None,
+        pass_fds: tuple[int, ...] = (),
+        extra_env: dict[str, str] | None = None,
     ) -> None:
         env = dict(os.environ, PROBE_COLOR=color, TESS_LOCK_COLOR=color, TESS_LOCK_ALLOW_TEST_UNLOCK="1")
+        env.update(extra_env or {})
         self.stderr_path = trace or Path(tempfile.mkstemp(prefix="probe-stderr-")[1])
         if trace is not None:
             env["WAYLAND_DEBUG"] = "1"
@@ -240,6 +248,7 @@ class Probe:
             env=env,
             text=True,
             bufsize=1,
+            pass_fds=pass_fds,
         )
         self.lines: list[str] = []
         threading.Thread(target=self._read, daemon=True).start()
@@ -645,6 +654,96 @@ def scenario_py_recovery_retries(path: str, work: Path) -> None:
         if second is not None:
             second.finish()
         first.finish()
+
+
+SENTINEL = "S3NTINEL-pw"
+#: the keys the locker may report: named keys and the word that stands for any character
+NAMED_KEYS = {"character", "shift", "enter", "backspace", "control", "alt", "caps_lock"}
+
+
+def read_exactly(sock, count: int, timeout: float = 10.0) -> bytes:
+    sock.settimeout(timeout)
+    data = b""
+    while len(data) < count:
+        chunk = sock.recv(count - len(data))
+        assert chunk, f"the socket closed after {data!r}"
+        data += chunk
+    return data
+
+
+def assert_nothing_more(sock, seconds: float = 1.0) -> None:
+    sock.settimeout(seconds)
+    try:
+        extra = sock.recv(4096)
+    except TimeoutError:
+        return
+    raise AssertionError(f"extra bytes on the submit socket: {len(extra)}")
+
+
+def secret_events(locker: Probe) -> list[dict]:
+    events = []
+    for line in locker.lines:
+        if line.startswith("event "):
+            fields = dict(part.split("=", 1) for part in line.split()[2:])
+            events.append({"type": line.split()[1], **fields})
+    return events
+
+
+def scenario_py_secret_input(path: str, work: Path) -> None:
+    import socket
+
+    import live_compositor
+
+    mine, theirs = socket.socketpair()
+    locker = Probe(
+        "",
+        argv=[sys.executable, str(LOCKER), "--secret"],
+        pass_fds=(theirs.fileno(),),
+        extra_env={"TESS_LOCK_SECRET_FD": str(theirs.fileno())},
+    )
+    try:
+        py_locked_and_drawn(locker)
+        keyboard = live_compositor.SwayInput()
+        time.sleep(1.0)  # the lock surface has the keyboard focus
+        keyboard.type_text(SENTINEL)
+        time.sleep(0.5)
+        keyboard.key("Enter")
+        frame = read_exactly(mine, 4 + len(SENTINEL))
+        assert int.from_bytes(frame[:4], "little") == len(SENTINEL), frame
+        assert frame[4:] == SENTINEL.encode(), "the engine did not write exactly the typed password"
+        assert_nothing_more(mine)
+        locker.wait_for("event submit", timeout=10)
+        # Nothing a handler heard is a character: named keys, `character`, no text, only lengths.
+        events = secret_events(locker)
+        assert events, locker.lines
+        for event in events:
+            assert event["text"] == "None", event
+            if event["type"] in ("key_down", "key_up"):
+                assert event["key"] in NAMED_KEYS, event
+                assert event["length"] == "None", event
+            else:
+                assert event["key"] == "None", event
+        lengths = [int(e["length"]) for e in events if e["type"] == "input"]
+        assert lengths[:len(SENTINEL)] == list(range(1, len(SENTINEL) + 1)), lengths
+        assert [e for e in events if e["type"] == "submit"][0]["length"] == str(len(SENTINEL)), events
+        # The field was wiped by the submit: Enter again sends nothing.
+        keyboard.key("Enter")
+        assert_nothing_more(mine)
+        # A held key repeats through the same path: more than one `a`, all `a`, no other byte.
+        keyboard.hold("a", 1.4)
+        time.sleep(0.5)
+        keyboard.key("Enter")
+        header = read_exactly(mine, 4)
+        length = int.from_bytes(header, "little")
+        body = read_exactly(mine, length)
+        assert length >= 3 and body == b"a" * length, (length, body)
+        locker.send("unlock")
+        locker.wait_for("unlocked")
+        assert locker.wait_exit() == 0, locker.lines
+    finally:
+        locker.finish()
+        mine.close()
+        theirs.close()
 
 
 def run_scenario(name: str, path: str) -> int:

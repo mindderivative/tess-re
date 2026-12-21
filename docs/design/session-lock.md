@@ -139,3 +139,10 @@ Code: `crates/engine-py/src/lock_api.rs` (`LockWindow`, `SessionLock`, the error
 * **Recovery.** `recover=True` retries a `Refused` state after 0.2 s, doubling, 5 s in all (`recovery_schedule`, a pure function with unit tests); a retry is a new `lock_session` event for the loop from a short-lived timer thread.
 * **Not covered anywhere yet:** the secret input and the authentication helper (PR 3), a screen reader on a lock surface.
 
+## The secret input (PR 3a) and what PR 3b must do
+
+PR 3a adds the engine's `secret_input` and the lock surface's key path (see the guide, "The password field"). One
+property depends on the locker, not the engine: when a submit fails, the engine closes its copy of the sink and the
+reader sees EOF only if no other copy of that end is open. The locker of PR 3b must pass the peer end only to the
+helper and close its own copies. The carrier of a typed character is copied by moves (layer thread, event queue,
+hook); the design does not claim otherwise.

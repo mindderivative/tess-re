@@ -1154,6 +1154,17 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn tick(&mut self, d: Defaults, offsets: (f64, f64), now: Instant, reduced: bool, completed: &mut Vec<CompletionHandle>) -> bool` | Advances the bar to `now`: the emphasis fades, and `auto_hide`'s visibility. |
 | `fn track_color(&self, m: &ScrollbarMetrics) -> Option<Color>` | The track's color now, `None` when no `scrollbar_track_fill` is set (a track-less bar, the default). |
 
+### SecretTick { #secrettick }
+
+*struct.* What `Tree::tick_secrets` did.
+
+**Implements:** [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `wiped` | `Vec<NodeId>` | The secret inputs whose password was just wiped by a clock. |
+| `next` | `Option<Instant>` | When the next clock runs out (a wake-up to ask for), if any password is held. |
+
 ### SelectionChange { #selectionchange }
 
 *struct.* A list's chosen set changed (`Tree::take_selection_changes`).
@@ -1702,6 +1713,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `selection_foreground` | `Option<Color>` | The color of the selected glyphs; `None` keeps each glyph's own color. |
 | `selection_radius` | `f32` | The corner radius of the highlight, in pixels (one rectangle per line); `0` is square. |
 | `obscured` | `bool` | A password field — every character paints as a bullet, and its text never leaves through copy or cut. |
+| `secret` | `Option<Box<SecretField>>` | A `secret_input`: the password's own state. |
 | `wrap` | `Option<bool>` | `Some(true)` wraps a multiline input's lines at its width (by word); `Some(false)` keeps each line whole and scrolls sideways. |
 | `overflow` | `Option<FieldOverflow>` | How a single-line input shows a line longer than its box. |
 | `follow_stamp` | `u64` | What `follow_caret` last saw, so a field that did not change is not shaped again. |
@@ -1741,6 +1753,8 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn line_fills(&self) -> &[(usize, Color)]` | The `line_fills` in force (none by default). |
 | `fn moves_by_rows(&self) -> bool` | Whether the caret keys move by the rows the shaped text shows (a multiline input that has a `wrap`, either value) and not by the logical lines of… |
 | `fn new(content: impl Into<String>, font_family: impl Into<String>, font_weight: f32, font_size: f32) -> Self` | Creates a field with the caret at the end of the content. |
+| `fn new_secret(font_family: impl Into<String>, font_weight: f32, font_size: f32) -> Self` | A `secret_input`'s state: an empty single-line field with a password buffer. |
+| `fn password(&self) -> bool` | Whether the field is a password field to assistive technology and the clipboard: an `obscured` text input or a `secret_input`. |
 | `fn redo(&mut self) -> bool` | Redoes the newest undone transaction, then restores the selection from after it. |
 | `fn replay_preview(&self, forward: bool) -> Option<Edit>` | New: the net change `undo` (or, `forward`, `redo`) would make to the text, without making it, as the smallest differing span: bytes `start..start +… |
 | `fn resets_when_unfocused(&self) -> bool` | Whether a single-line input goes back to its start when it loses the focus. |
@@ -1751,6 +1765,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn shaped_scroll(&self) -> bool` | Whether a multiline input's scroll follows its caret by the shaped layout: one that has a `wrap`, and one whose scrollbar is on (`bar_on`), whose… |
 | `fn splice(&mut self, range: Range<usize>, replacement: &str)` | New: replaces bytes `range` of `content` with `replacement`. |
 | `fn style_spans(&self) -> &[FieldSpan]` | The `style_spans` in force (none by default). |
+| `fn sync_secret(&mut self)` | Shows the secret field's password as bullets: `content` becomes one bullet per character and the caret goes where the password's is. |
 | `fn take_ranges(&self) -> FieldRanges` | New: a copy of the app's byte ranges, for an edit that may be taken back (empty ranges copy nothing). |
 | `fn undo(&mut self) -> bool` | Undoes the newest transaction: its edits backwards through `splice` (so the folds and spans move as for any edit), then the selection from before it. |
 | `fn undo_edit(&mut self, at: usize, text: &str, ranges: Option<FieldRanges>)` | New: puts back what an edit removed. |
@@ -1887,6 +1902,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn cancel_press(&mut self) -> Option<NodeId>` | Ends the current press without a click and releases any pointer capture. |
 | `fn children_in_paint_order(&self, id: NodeId) -> Cow<'_, [NodeId]>` | Returns a node's children bottom first, ordered by z-index then child order. |
 | `fn clear_focus(&mut self) -> Option<(Option<NodeId>, Option<NodeId>)>` | Leaves nothing focused and returns the old and new focus if it changed. |
+| `fn clear_secret(&mut self, id: NodeId) -> DispatchOutcome` | `clear()` of the node: wipes the password. |
 | `fn clear_text_selection(&mut self)` | Clears the selection in static text, wherever it is. |
 | `fn close_overlay(&mut self, id: NodeId) -> bool` | Closes an overlay by detaching its subtree while keeping the content alive. |
 | `fn collect_unreferenced(&mut self, id: NodeId, referenced: impl Fn(NodeId) -> bool) -> Vec<NodeId>` | Frees a detached subtree if the caller no longer references any node in it. |
@@ -1911,6 +1927,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn fling_scroll(&mut self, from: NodeId, velocity: Vec2, now: Instant) -> bool` | Lets the scroller under a lifted finger coast. |
 | `fn focus_visible(&self) -> bool` | Whether the current focus is "visible": it came from the keyboard or assistive technology, not a pointer press. |
 | `fn focused(&self) -> Option<NodeId>` | Returns the node that currently has keyboard focus, if any. |
+| `fn focused_secret_swallows(&self, event: &InputEvent) -> bool` | Whether `event` must not reach anything while a `secret_input` has focus: typed text, an IME's text, the clipboard and select-all shortcuts, and a… |
 | `fn gesture_active(&self) -> bool` | Whether a gesture the engine can cancel is held: a captured pointer, a scrollbar thumb drag, or one `set_gesture_hold` was told of (a dock drag). |
 | `fn get(&self, id: NodeId) -> Option<&Node>` | Returns a node by id, or None if it no longer exists. |
 | `fn get_mut(&mut self, id: NodeId) -> Option<&mut Node>` | Returns a mutable node by id and marks the tree as needing a frame. |
@@ -1985,6 +2002,8 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn scroll_virtual_list_by(&mut self, id: NodeId, delta_y: f64)` | Moves a virtual list's scroll offset by a pixel amount, clamped to its range. |
 | `fn scroll_virtual_list_to_index(&mut self, list: NodeId, index: usize, align: ScrollAlign) -> Option<bool>` | Scrolls virtual list `list` so row `index` shows as `align` says, from the offsets the list knows. |
 | `fn scrollbar_pressed(&self) -> bool` | Whether the last primary press landed on a scrollbar and was used up by it, so whatever sits under the bar (a terminal's cell selection) is not to… |
+| `fn secret_length(&self, id: NodeId) -> Option<usize>` | The characters a `secret_input` holds; `None` for any other node. |
+| `fn secret_text(&mut self, text: SecretText, now: Instant) -> DispatchOutcome` | A character typed on a lock surface, in the carrier that never was a `String`. |
 | `fn select_across(&mut self, anchor: (NodeId, usize), focus: (NodeId, usize)) -> bool` | Selects from `anchor` to `focus`, each a text node and a byte offset (clamped to a character boundary). |
 | `fn select_all_in_focused_list(&mut self) -> bool` | Ctrl+A: chooses every selectable row of the multiple selection list focus is in, if it has `select_all_key`. |
 | `fn select_all_static_text(&mut self) -> bool` | Ctrl+A in static text: selects all of the text node the selection started in. |
@@ -1994,6 +2013,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn set_anchor(&mut self, id: NodeId, anchored: Option<Anchored>) -> bool` | Places `id` against another node in the tree (`Some`), or puts it back in the flow (`None`). |
 | `fn set_calc_size(&mut self, id: NodeId, height: bool, calc: Option<CalcLen>)` | Makes one side of `id`'s size a `calc` (or, with `None`, an ordinary size again). |
 | `fn set_canvas_content(&mut self, id: NodeId, commands: Vec<DrawCommand>, hit_test: Option<CustomHitTest>) -> Option<()>` | Replaces a canvas node's draw commands and optional custom hit test. |
+| `fn set_clock(&mut self, now: Instant)` | Tells the tree what time it is, for a change of focus an API call makes (an event sets it itself). |
 | `fn set_direction(&mut self, id: NodeId, direction: Option<Direction>)` | Gives `id` a `direction` (`None` inherits its parent's) and resolves it for the node and the descendants that inherit it. |
 | `fn set_drag_start_px(&mut self, px: f64)` | `drag_start_px` of the window, which the window sets before each event. |
 | `fn set_field_rows(&mut self, rows: FieldRows)` | Installs what answers a text input's questions about its shaped rows. |
@@ -2057,6 +2077,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn text_press_pending(&self, id: NodeId) -> bool` | Whether a primary press has just focused text input `id` and has not placed its caret yet. |
 | `fn text_selected_text(&self, id: NodeId) -> Option<String>` | The selected text of text node `id`, if any is selected. |
 | `fn tick_all(&mut self, now: Instant) -> (bool, Vec<CompletionHandle>)` | Advances every animation to the given time and returns finished ones. |
+| `fn tick_secrets(&mut self, now: Instant) -> SecretTick` | The clocks of every `secret_input`: wipes what has been idle (focused) or unfocused too long, and says when to look again. |
 | `fn try_add_child(&mut self, parent: NodeId, child: NodeId) -> bool` | Attaches a child under a parent unless that would create a cycle. |
 | `fn undo_text_field(&mut self, field: NodeId) -> bool` | New: undoes the newest edit of text input `field`'s history (see `TextFieldState::undo`), scrolls the caret into view and notes the caret's move. |
 | `fn update_hover(&mut self, root: NodeId, point: Point) -> Option<NodeId>` | Updates the hovered node from a pointer position and returns the old one if it changed. |
@@ -2071,6 +2092,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn window_drag_allowed(&self) -> bool` |  |
 | `fn window_rect(&self, id: NodeId) -> (f64, f64, f64, f64)` | `id`'s box in window coordinates as the bounding box of where it is drawn: layout, scrolling and every transform of it and its ancestors (a… |
 | `fn window_to_local(&self, id: NodeId, point: Point) -> Point` | Converts a window-space point into a node's own space. |
+| `fn wipe_secrets(&mut self) -> Vec<NodeId>` | Wipes every `secret_input` (the lock ended, the window is going): the ones that held a password. |
 
 ### VirtualListState { #virtualliststate }
 
@@ -2329,6 +2351,8 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `Changed` | `{ node: NodeId, old_value: ChangedValue }` | A node's value was edited, such as a text field keystroke, with its previous value. |
 | `FocusChanged` | `{ old: Option<NodeId>, new: Option<NodeId> }` | Keyboard focus moved from the old node to the new one. |
 | `Submitted` | `(NodeId)` | Enter in a single-line text field. |
+| `SecretEdited` | `{ node: NodeId, length: usize }` | A `secret_input`'s password changed (a character typed, one deleted, or the field wiped). |
+| `SecretSubmitted` | `{ node: NodeId, length: usize }` | Enter in a `secret_input` that held a password and had a submit sink: the engine tried to write `length` characters to the sink (and wiped the field). |
 | `Composed` | `{ node: NodeId, phase: ComposePhase, text: String, cursor: Option<(usize, usize)> }` | An IME composition began, changed or ended in a text field. |
 
 ### DndError { #dnderror }
@@ -4204,6 +4228,7 @@ The `winit` event loop, window creation, platform input translation and the acce
 | `on_output` | `Box<dyn FnMut(&OutputInfo) -> Option<u64>>` | An output has no lock surface: the token of the window to draw on it, or `None` to leave the output blank (which is safe: the compositor shows a… |
 | `on_notice` | `Box<dyn FnMut(LockNotice)>` | The lock was requested, refused, or changed state. |
 | `on_resize` | `Box<dyn FnMut(WindowId, u32, u32) -> bool>` | Reconfigure the GPU surface of the lock window to this physical size, now. |
+| `on_secret` | `Box<dyn FnMut(WindowId, SecretText)>` | A character was typed on a lock surface, in the carrier made for it: the host gives it to the focused secret input (and drops it when there is none). |
 
 ### LoopOptions { #loopoptions }
 
@@ -4416,6 +4441,7 @@ The `winit` event loop, window creation, platform input translation and the acce
 | `Closed` | `{ id: u64, reason: CloseReason }` | The surface is gone. |
 | `Failed` | `{ id: u64, message: String }` | The surface could not be made (an output name that matches nothing, say). |
 | `Input` | `{ id: u64, event: InputEvent }` | Input for the surface, in physical pixels like the `winit` path's. |
+| `SecretChar` | `{ id: u64, text: SecretText }` | A character typed on a session-lock surface, in the carrier made for it (see `SecretText`): the only way a lock surface reports text. |
 | `OutputChanged` | `{ id: u64, name: String }` | The surface entered the output with this connector name. |
 | `Output` | `(OutputEvent)` | An output appeared, changed or went away (not sent for the ones that existed when the layer thread started). |
 | `MarginMoved` | `{ id: u64, margin: (i32, i32, i32, i32) }` | A margin drag the engine ran ended; `margin` is `(top, right, bottom, left)`. |

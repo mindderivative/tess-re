@@ -128,10 +128,10 @@ pub(crate) fn ime_state(
                     ^ state.scroll_offset.current.to_bits().rotate_left(17),
                 u64::from(size.width.to_bits()) << 32 | u64::from(size.height.to_bits()),
                 u64::from(state.font_size.to_bits()) << 32
-                    | u64::from(state.caret_width.to_bits()) ^ u64::from(state.obscured),
+                    | u64::from(state.caret_width.to_bits()) ^ u64::from(state.password()),
             ],
         );
-        (field, state.obscured, key)
+        (field, state.password(), key)
     };
     if let Some((last, answer)) = cache
         && *last == key

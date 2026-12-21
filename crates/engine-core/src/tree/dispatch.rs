@@ -144,6 +144,10 @@ impl Tree {
 
     fn dispatch_event(&mut self, root: NodeId, event: InputEvent, now: Instant) -> DispatchOutcome {
         self.dirty = true;
+        // A focused `secret_input` takes its own keys, and refuses typed text and the clipboard.
+        if let Some(outcome) = self.dispatch_secret_event(&event, now) {
+            return outcome;
+        }
         match event {
             InputEvent::PointerMoved { position } => {
                 self.pointer_at = Some(position);

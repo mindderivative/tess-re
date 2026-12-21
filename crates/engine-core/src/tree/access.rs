@@ -233,7 +233,7 @@ impl Tree {
         // An obscured (password) field is a password input to assistive technology, whatever
         // text-input role the app gave it, and never says its content (below).
         let obscured_field = match &node.kind {
-            NodeKind::TextField(state) if state.obscured => Some(state),
+            NodeKind::TextField(state) if state.password() => Some(state),
             _ => None,
         };
         let role = match node.access.role {
@@ -263,7 +263,7 @@ impl Tree {
         // -- `content` is the one real source of truth, never mirrored
         // into a second copy here.
         if let NodeKind::TextField(state) = &node.kind
-            && !state.obscured
+            && !state.password()
         {
             access_node.set_value(state.content.clone());
         }

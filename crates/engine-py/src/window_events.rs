@@ -36,7 +36,7 @@ use crate::terminal::TerminalSession;
 use crate::window::PyWindow;
 
 /// Every event `simulate` accepts, for its own error message.
-const SIMULATED_EVENTS: [&str; 44] = [
+const SIMULATED_EVENTS: [&str; 45] = [
     "pointer_down",
     "pointer_up",
     "pointer_move",
@@ -62,6 +62,7 @@ const SIMULATED_EVENTS: [&str; 44] = [
     "key_down",
     "key_up",
     "input",
+    "secret_char",
     "ime_preedit",
     "focus",
     "unfocus",
@@ -260,8 +261,7 @@ impl PyWindow {
         props: Option<&Bound<'_, PyDict>>,
         py: Python<'_>,
     ) -> PyResult<PreparedNode> {
-        const KINDS: &str =
-            "box, text, text_input, image, path, svg, canvas, scroll_view, virtual_list, terminal";
+        const KINDS: &str = "box, text, text_input, secret_input, image, path, svg, canvas, scroll_view, virtual_list, terminal";
         if !crate::defaults::KINDS.contains(&kind) {
             return Err(PyValueError::new_err(format!(
                 "unknown node kind {kind:?} -- create builds: {KINDS}"
@@ -1963,6 +1963,14 @@ impl PyWindow {
             layer.tick_margins(now, &mut completed);
         }
         crate::caret::update_blink(&tree, now, &self.handles.alarm);
+        crate::secret_props::tick(
+            &tree,
+            &handlers,
+            &self.handles.completions,
+            &self.handles.alarm,
+            now,
+            py,
+        );
         let ctx = NodeContext {
             tree: &tree,
             handlers: &handlers,
@@ -2413,6 +2421,37 @@ impl PyWindow {
                     }
                 });
             }
+            // What a lock surface does for each character typed on it, by the same code: the key
+            // press (named `character`, never the character), the character in its carrier, the
+            // key release. A listener hears the two keys and an `input` with the length, no
+            // character. Only a focused `secret_input` takes it.
+            "secret_char" => {
+                let text = f.string("text")?;
+                let text = f.required("text", text)?;
+                f.done()?;
+                for c in text.chars() {
+                    for pressed in [true, false] {
+                        process_input(
+                            &ctx,
+                            &io,
+                            root,
+                            &InputEvent::Key {
+                                name: "character".to_string(),
+                                pressed,
+                                repeat: false,
+                            },
+                            py,
+                        );
+                        if pressed {
+                            crate::dispatch::process_secret_text(
+                                &ctx,
+                                engine_core::secret::SecretText::from_char(c),
+                                py,
+                            );
+                        }
+                    }
+                }
+            }
             "input" => {
                 let text = f.string("text")?;
                 let text = f.required("text", text)?;
@@ -2438,6 +2477,8 @@ impl PyWindow {
             "focus" | "unfocus" => {
                 let id = need_node(&f)?;
                 f.done()?;
+                let now = crate::clock::now(&tree);
+                tree.borrow_mut().set_clock(now);
                 let transition = if event == "focus" {
                     tree.borrow_mut().set_focus_to(id)
                 } else if tree.borrow().focused() == Some(id) {

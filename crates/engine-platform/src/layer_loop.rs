@@ -11,6 +11,7 @@
 use std::sync::Arc;
 
 use engine_core::InputEvent;
+use engine_core::secret::SecretText;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use winit::window::{Window, WindowId};
@@ -70,6 +71,21 @@ pub(crate) struct LockSide {
 /// The host's answer to a new output: the token of the window that draws on it, or `None`.
 pub type OnOutput = Box<dyn FnMut(&OutputInfo) -> Option<u64>>;
 
+/// The accessibility update of a layer surface, through the opt-in log (`TESS_RE_A11Y_LOG`) unless
+/// the surface is a session-lock surface: that log is a diagnosis aid for ordinary windows and is
+/// never reachable from a lock.
+fn layer_update(
+    lock: bool,
+    window: WindowId,
+    build: impl FnOnce() -> accesskit::TreeUpdate,
+) -> accesskit::TreeUpdate {
+    if lock {
+        build()
+    } else {
+        crate::access_log::logged(window, build)
+    }
+}
+
 /// What the host gives the loop to draw session-lock surfaces (see `layer_loop`). Everything
 /// runs on the loop thread.
 pub struct LockHooks {
@@ -83,6 +99,9 @@ pub struct LockHooks {
     /// the loop acks the configure right after, and a present committed between the ack and
     /// the viewport destination would be a protocol error. `false`: no frame is presented.
     pub on_resize: Box<dyn FnMut(WindowId, u32, u32) -> bool>,
+    /// A character was typed on a lock surface, in the carrier made for it: the host gives it
+    /// to the focused secret input (and drops it when there is none).
+    pub on_secret: Box<dyn FnMut(WindowId, SecretText)>,
 }
 
 /// What the loop tells the host about the session lock.
@@ -279,8 +298,9 @@ where
             // opens answers the connection.
             LayerAccessEvent::InitialTree => {
                 if layer.opened {
+                    let lock = layer.lock.is_some();
                     layer.access.update_if_active(|| {
-                        crate::access_log::logged(window, || build_access_update(window))
+                        layer_update(lock, window, || build_access_update(window))
                     });
                 }
             }
@@ -368,8 +388,9 @@ where
                         layer.needs_frame = true;
                         layer.animating = true;
                         // A screen reader that connected before the surface opened is waiting.
+                        let lock = layer.lock.is_some();
                         layer.access.update_if_active(|| {
-                            crate::access_log::logged(wid, || (self.build_access_update)(wid))
+                            layer_update(lock, wid, || (self.build_access_update)(wid))
                         });
                     }
                 } else {
@@ -411,6 +432,23 @@ where
                         layer.access.update_window_focus_state(*focused);
                     }
                     (self.on_input)(wid, event);
+                    if let Some(layer) = self.layers.get_mut(&wid) {
+                        layer.needs_frame = true;
+                    }
+                }
+            }
+            // A typed character from a lock surface: the carrier goes to the host's lock hook and
+            // nowhere else. Only a lock surface's keyboard makes the event; for anything else it
+            // is dropped (the carrier wipes itself).
+            LayerEvent::SecretChar { id, text } => {
+                let wid = window_id(id);
+                if self
+                    .layers
+                    .get(&wid)
+                    .is_some_and(|l| l.opened && l.lock.is_some())
+                    && let Some(hooks) = &mut self.lock_hooks
+                {
+                    (hooks.on_secret)(wid, text);
                     if let Some(layer) = self.layers.get_mut(&wid) {
                         layer.needs_frame = true;
                     }
@@ -493,9 +531,10 @@ where
                 continue;
             };
             // What a screen reader sees follows what was just drawn, as for a window.
-            layer.access.update_if_active(|| {
-                crate::access_log::logged(wid, || (self.build_access_update)(wid))
-            });
+            let lock = layer.lock.is_some();
+            layer
+                .access
+                .update_if_active(|| layer_update(lock, wid, || (self.build_access_update)(wid)));
             layer.frame += 1;
             layer.animating = still || layer.max_frames.is_some();
             layer.needs_frame = layer.animating;

@@ -348,8 +348,35 @@ pub(crate) fn run_dispatch_outcome(
                 e.preedit_cursor = *cursor;
             });
         }
+        // A secret input's password changed, or was sent: events carry its length and nothing
+        // else.
+        DispatchOutcome::SecretEdited { node, length } => {
+            listeners::deliver(&ctx, py, EventType::Input, *node, None, |e| {
+                e.length = Some(*length);
+            });
+        }
+        DispatchOutcome::SecretSubmitted { node, length } => {
+            listeners::deliver(&ctx, py, EventType::Submit, *node, None, |e| {
+                e.length = Some(*length);
+            });
+        }
         DispatchOutcome::None => {}
     }
+}
+
+/// A character typed on a lock surface, in the carrier the platform made for it, for the focused
+/// `secret_input` (dropped, and wiped by the carrier's destructor, when there is none). The one
+/// way a typed character enters a window: the same path for the live keyboard and for
+/// `simulate("secret_char")`. No listener sees a character; an `input` event reports the length.
+pub(crate) fn process_secret_text(
+    ctx: &NodeContext<'_>,
+    text: engine_core::secret::SecretText,
+    py: Python<'_>,
+) -> DispatchOutcome {
+    let now = crate::clock::now(ctx.tree);
+    let outcome = ctx.tree.borrow_mut().secret_text(text, now);
+    run_dispatch_outcome(ctx.handlers, ctx.tree, ctx.completions, &outcome, None, py);
+    outcome
 }
 
 /// M94: `click`/`secondary_click` listeners, bubbling from `node`. A
@@ -432,6 +459,11 @@ pub(crate) fn process_input(
     event: &InputEvent,
     py: Python<'_>,
 ) -> DispatchOutcome {
+    // A focused secret input hears no typed text, no IME text, no clipboard shortcut and no key
+    // named by a character: not the input, not a listener.
+    if ctx.tree.borrow().focused_secret_swallows(event) {
+        return DispatchOutcome::None;
+    }
     if let Some(outcome) = cancel_gesture_on_escape(ctx, io, event, py) {
         return outcome;
     }

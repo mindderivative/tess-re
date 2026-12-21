@@ -541,6 +541,7 @@ A handle to one node in a window's tree: properties, animation, events, structur
 | `capture_pointer() -> None` | Routes every later pointer event to this node until the button is released or `release_pointer()` is called. |
 | `caret_rect() -> tuple[float, float, float, float]` | A text input's caret as `(x, y, width, height)` in the node's coordinates, padding and scrolling included; at the end of the… |
 | `children() -> list[Node]` | This node's children, in order. |
+| `clear() -> None` | (new) A `secret_input`: wipes its password now (every byte of the buffer, not only the used ones) and puts the caret home. |
 | `clear_history() -> None` | (new) Empties a text input's undo and redo stacks; it keeps recording. |
 | `destroy() -> None` | Frees this node and its whole subtree now, with their listeners; focus inside it gets `unfocus` first. |
 | `edit(edits, selection, group) -> None` | (new) Edits a text input's text by ranges, atomically. |
@@ -655,6 +656,7 @@ What a listener receives when it takes one argument; never constructed directly.
 | `start` | `int \| None` |  |
 | `end` | `int \| None` |  |
 | `origin` | `str \| None` |  |
+| `length` | `int \| None` |  |
 | `selection_source` | `str \| None` |  |
 | `scale` | `float \| None` |  |
 | `scale_delta` | `float \| None` |  |

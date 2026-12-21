@@ -51,6 +51,7 @@ mod popup_window;
 mod scale;
 mod scheme;
 mod scrollbar_props;
+mod secret_props;
 mod shader;
 mod shaper;
 mod state_layer_props;

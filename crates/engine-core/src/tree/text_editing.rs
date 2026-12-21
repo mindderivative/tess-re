@@ -1107,7 +1107,7 @@ impl Tree {
         };
         // M95: an obscured (password) field's text never leaves it --
         // copy and cut both read through here.
-        if state.obscured {
+        if state.password() {
             return None;
         }
         let anchor = state.selection_anchor?;

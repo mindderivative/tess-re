@@ -16,7 +16,7 @@ use crate::node_layout::lookup;
 use crate::node_props::{color_to_py, parse_color, parse_non_negative};
 
 /// Every kind-specific property this module handles, in error order.
-pub(crate) const KIND_PROPS: [&str; 62] = [
+pub(crate) const KIND_PROPS: [&str; 65] = [
     // New: undo and redo of a text input's edits, opt in.
     "history",
     "text",
@@ -83,6 +83,10 @@ pub(crate) const KIND_PROPS: [&str; 62] = [
     "stroke_dash",
     "stroke_dash_offset",
     "image_sampling",
+    // New: a secret input's bullet, submit sink and (read-only) length.
+    "bullet",
+    "submit_sink",
+    "length",
 ];
 
 const TEXT_ALIGN: [(&str, TextAlign); 3] = [
@@ -540,6 +544,9 @@ fn applies(name: &str) -> (&'static str, fn(&NodeKind) -> bool) {
     fn terminal(kind: &NodeKind) -> bool {
         matches!(kind, NodeKind::Terminal(_))
     }
+    fn secret_input(kind: &NodeKind) -> bool {
+        crate::secret_props::is_secret(kind)
+    }
     fn scroller(kind: &NodeKind) -> bool {
         matches!(kind, NodeKind::ScrollView(_) | NodeKind::VirtualList(_))
     }
@@ -574,6 +581,7 @@ fn applies(name: &str) -> (&'static str, fn(&NodeKind) -> bool) {
         "orientation" | "scroll_snap" | "scroll_offset_x" => ("a scroll_view", scroll_view),
         "scroll_offset" => ("a scroll_view or virtual_list", scroller),
         "item_count" | "item_extent" => ("a virtual_list", virtual_list),
+        "bullet" | "submit_sink" | "length" => ("a secret_input", secret_input),
         _ => ("a terminal", terminal),
     }
 }
@@ -633,9 +641,11 @@ fn parse_known(
                 }
             })
         }
-        "svg_size" | "svg_duration" => Err(PyValueError::new_err(format!(
+        "svg_size" | "svg_duration" | "length" => Err(PyValueError::new_err(format!(
             "node property `{name}` is read-only"
         ))),
+        "bullet" => crate::secret_props::parse_bullet(value),
+        "submit_sink" => crate::secret_props::parse_submit_sink(value),
         // 0.5.10 (#245): the seconds into the document's SMIL animation.
         "svg_time" => {
             not_bool(value, name, "a number of seconds, 0 or more")?;
@@ -1693,6 +1703,9 @@ fn read_known(name: &str, kind: &NodeKind, py: Python<'_>) -> PyResult<Py<PyAny>
     match (name, kind) {
         ("text", NodeKind::Text(s)) => to_py(&s.content, py),
         ("text", NodeKind::TextField(s)) => to_py(&*s.content, py),
+        ("bullet" | "submit_sink" | "length", NodeKind::TextField(s)) => {
+            crate::secret_props::read_secret(name, s, py)
+        }
         ("font_family", NodeKind::Text(s)) => to_py(&s.font_family, py),
         ("font_family", NodeKind::TextField(s)) => to_py(&s.font_family, py),
         ("font_weight", NodeKind::Text(s)) => to_py(f64::from(s.font_weight), py),

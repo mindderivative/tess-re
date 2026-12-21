@@ -288,7 +288,13 @@ impl<'py> Dump<'_, 'py> {
             && handle
                 .get("obscured", py)
                 .is_ok_and(|v| v.bind(py).is_truthy().unwrap_or(false));
+        // A secret input shows only what an allow-list names: its text and its length are not a
+        // property of its dump beyond `length`.
+        let secret = kind == "secret_input";
         for name in &self.props {
+            if secret && !crate::secret_props::DUMPED.contains(name) {
+                continue;
+            }
             let Ok(value) = handle.get(name, py) else {
                 continue;
             };

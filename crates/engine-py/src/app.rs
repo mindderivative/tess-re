@@ -1797,6 +1797,8 @@ impl App {
                         if let Some(runtime) = runtimes.remove(&id)
                             && let Some(layer) = &runtime.handles.layer
                         {
+                            // Before the runtime goes (its handles may outlive it below).
+                            crate::secret_props::wipe_now_or_later(&runtime.handles.tree);
                             // Still open at shutdown: a lost connection will close it (TRE-REQ-026).
                             if layer.id.get().is_some() {
                                 open_at_shutdown.borrow_mut().push(runtime.handles.clone());
@@ -1987,6 +1989,15 @@ impl App {
                 crate::timers::arm_for(&runtime.handles.timers, &runtime.handles.alarm);
                 // 0.5.6 (#165): the focused field's caret blink.
                 crate::caret::update_blink(&runtime.handles.tree, now, &runtime.handles.alarm);
+                // A secret input's idle and lost-focus wipes.
+                crate::secret_props::tick(
+                    &runtime.handles.tree,
+                    &runtime.handles.handlers,
+                    &runtime.handles.completions,
+                    &runtime.handles.alarm,
+                    now,
+                    py,
+                );
                 // 0.5.4 (#113): a finger held down becomes a long press as time
                 // passes, and the loop keeps running until it does.
                 crate::touch::poll(
@@ -3201,6 +3212,8 @@ impl App {
                             WindowEventType::Closed,
                             |e| e.reason = reason.clone(),
                         );
+                        // A closing window keeps no password, whoever still holds its tree.
+                        crate::secret_props::wipe_now_or_later(&runtime.handles.tree);
                         *runtime.handles.os_window.borrow_mut() = None;
                         runtime.handles.timers.borrow_mut().clear();
                         if let Some(layer) = layer {

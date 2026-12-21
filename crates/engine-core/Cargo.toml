@@ -18,6 +18,8 @@ peniko = "0.6.1"
 # graph, only a direct edge to what was already there.
 smallvec = "1"
 slotmap = "1.1.1"
+# The password buffer: mlock, and the submit sink's socket write. Already in the lock.
+libc = "0.2"
 naga = { workspace = true }
 taffy = "0.14.0"
 # 0.5.7 (#178): reports a calc size layout gave up on. Already a direct

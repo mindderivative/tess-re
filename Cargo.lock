@@ -902,6 +902,7 @@ dependencies = [
  "accesskit_consumer",
  "flate2",
  "fontdb",
+ "libc",
  "naga",
  "peniko",
  "roxmltree 0.21.1",

@@ -13,6 +13,7 @@ This page lists them all. Paint, paths, shadows, and easing have their own page,
 | `"box"` | — | A layout container with an optional fill, stroke, corners, and shadows |
 | `"text"` | `text` | Shaped, non-editable text |
 | `"text_input"` | — | Editable text: selection, clipboard, IME, syntax spans, folding, obscuring |
+| `"secret_input"` | — | A password field the engine edits itself: bullets, no readable text — see [Secret input](#secret-input-new) |
 | `"image"` | `rgba`, `pixel_width`, `pixel_height` | Decoded RGBA8 pixels; video is repeated `set(rgba=..., ...)` |
 | `"path"` | `data` | A vector path — see [Paths](paint.md#paths) |
 | `"svg"` | `svg` | A whole SVG document — see [SVG documents](paint.md#svg-documents) |
@@ -440,6 +441,19 @@ text input's `fill` is its text color, and until it is set the window's
 [color scheme](../guide/painting.md#color-scheme-0611) decides it, with the placeholder, caret and selection:
 `on_surface`, `on_surface_variant` and `primary`. `set(fill=None)` gives a set fill back to the
 scheme.
+
+## Secret input (new)
+
+`window.create("secret_input", ...)`: a password field the engine edits itself (see [Locking the session](../guide/session-lock.md#the-password-field-secret_input)). It shows one `bullet` per typed character and takes characters only from a session-lock surface's keyboard (or `Window.simulate("secret_char", text=...)`). It has no text: `get("text")`, `get("value")` and every property that selects, sets or remembers text raise `ValueError`.
+
+| Property | Meaning |
+| --- | --- |
+| `length` | New, read only: the characters typed |
+| `bullet` | New: the one character painted for each (default a bullet) |
+| `submit_sink` | New: a socket's number; on Enter the engine writes `u32 length (LE)` and the bytes to a duplicate of it and wipes the field; `None` disarms; `get` says whether one is armed |
+| `placeholder`, `disabled`, the font, caret and layout properties | As for a `text_input`; setting `disabled` wipes the field, and a disabled field ignores input |
+
+`node.clear()` wipes the password. Events `input` and `submit` carry `e.length`; there is no `change`.
 
 ## Image
 

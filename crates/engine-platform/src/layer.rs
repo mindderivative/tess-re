@@ -57,6 +57,7 @@ use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, Poin
 use smithay_client_toolkit::seat::touch::TouchHandler;
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use crate::layer_ime::ImeSession;
+use engine_core::secret::SecretText;
 use smithay_client_toolkit::reexports::protocols::wp::text_input::zv3::client::{
     zwp_text_input_manager_v3::ZwpTextInputManagerV3,
     zwp_text_input_v3::{self, ContentHint, ContentPurpose, ZwpTextInputV3},
@@ -216,6 +217,9 @@ pub enum LayerEvent {
     Failed { id: u64, message: String },
     /// Input for the surface, in physical pixels like the `winit` path's.
     Input { id: u64, event: InputEvent },
+    /// A character typed on a session-lock surface, in the carrier made for it (see
+    /// [`SecretText`]): the only way a lock surface reports text. Its `Debug` hides it.
+    SecretChar { id: u64, text: SecretText },
     /// The surface entered the output with this connector name.
     OutputChanged { id: u64, name: String },
     /// An output appeared, changed or went away (not sent for the ones that existed when
@@ -1386,12 +1390,33 @@ impl State {
             return;
         };
         let keysym = xkb.keysym(code);
-        let text = xkb.utf8(code);
         let modifiers = xkb.modifiers();
+        // A lock surface never makes a `String` of what is typed: named keys only (a character
+        // key is the name `character`), and the character itself only in the zeroing carrier.
+        if self.is_lock(id) {
+            let events = layer_keys::lock_key_events(keysym, modifiers, pressed, repeat);
+            let secret = (pressed && modifiers.types_text()).then(|| xkb.secret_text(code));
+            for event in events {
+                self.input(id, event);
+            }
+            if let Some(text) = secret.filter(|text| !text.is_empty()) {
+                self.emit(LayerEvent::SecretChar { id, text });
+            }
+            return;
+        }
+        let text = xkb.utf8(code);
         let events = layer_keys::key_events(keysym, &text, modifiers, pressed, repeat);
         for event in events {
             self.input(id, event);
         }
+    }
+
+    /// Whether surface `id` is a session-lock surface.
+    fn is_lock(&self, id: u64) -> bool {
+        matches!(
+            self.surfaces.get(&id).map(|surf| &surf.role),
+            Some(Role::Lock { .. })
+        )
     }
 }
 
@@ -2005,6 +2030,8 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
             Event::Enter { surface } => {
                 // Both seats see every surface: only our own layer surfaces count.
                 if let Some(id) = state.id_of(&surface) {
+                    // Nothing an input method sent for the last focus carries over.
+                    state.ime_lost_focus();
                     state.ime_focus = Some(id);
                     state.ime_sent = None;
                     state.sync_ime();
@@ -2015,6 +2042,9 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
                     state.ime_lost_focus();
                 }
             }
+            // Text from an input method never reaches a lock surface.
+            Event::PreeditString { .. } | Event::CommitString { .. }
+                if state.ime_focus.is_some_and(|id| state.is_lock(id)) => {}
             Event::PreeditString {
                 text,
                 cursor_begin,
@@ -2025,6 +2055,10 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
             Event::CommitString { text } => state.ime_session.commit_string(text),
             Event::DeleteSurroundingText { .. } => {
                 // No surrounding text is reported, so there is nothing to delete.
+            }
+            // A lock surface never takes an input method's text: its session is dropped, not read.
+            Event::Done { .. } if state.ime_focus.is_some_and(|id| state.is_lock(id)) => {
+                let _ = state.ime_session.reset();
             }
             Event::Done { .. } => {
                 if let Some(id) = state.ime_focus {
@@ -2996,7 +3030,11 @@ fn run(
                 }
                 Command::BeginMarginDrag(id) => state.begin_margin_drag(id),
                 Command::Ime(id, info) => {
-                    if let Some(surf) = state.surfaces.get_mut(&id) {
+                    // Never on a lock surface: text input stays off there, so no input method
+                    // is told of (or sees) the password's keys.
+                    if let Some(surf) = state.surfaces.get_mut(&id)
+                        && !matches!(surf.role, Role::Lock { .. })
+                    {
                         surf.ime = info;
                     }
                     if state.ime_focus == Some(id) {

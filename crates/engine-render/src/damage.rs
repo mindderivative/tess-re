@@ -2422,6 +2422,9 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
         bar: _,
         content_extent,
         extent_stamp: _,
+        // A secret input's password is never hashed: `SecretField` has no `Hash`, and what is
+        // painted (the bullets, hashed here as `content`) depends on the character count only.
+        secret: _,
     } = state;
     if state.bar_on() {
         bar_fingerprint(h, state);

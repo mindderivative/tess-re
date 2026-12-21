@@ -28,10 +28,11 @@ use crate::node_props::{check_anchor_changes, parse_all};
 use crate::window::PyWindow;
 
 /// Every kind `create` builds.
-pub(crate) const KINDS: [&str; 10] = [
+pub(crate) const KINDS: [&str; 11] = [
     "box",
     "text",
     "text_input",
+    "secret_input",
     "image",
     "path",
     "svg",
@@ -78,6 +79,13 @@ pub(crate) fn blank_kind(kind: &str, cols: u16, rows: u16) -> Option<(NodeKind, 
         "text_input" => {
             // A text input's colors are the window scheme's until `fill` sets them.
             let mut state = TextFieldState::new("", "Roboto", 400.0, 16.0);
+            state.tint_scheme = true;
+            (NodeKind::TextField(Box::new(state)), transparent)
+        }
+        // A password field the engine edits itself: bullets on screen, the password in a buffer
+        // Python never reads (`secret_props`).
+        "secret_input" => {
+            let mut state = TextFieldState::new_secret("Roboto", 400.0, 16.0);
             state.tint_scheme = true;
             (NodeKind::TextField(Box::new(state)), transparent)
         }
@@ -437,7 +445,7 @@ impl PyWindow {
 impl PyWindow {
     /// 0.6.11 (P12): declares the baseline look of nodes this window creates afterwards, once,
     /// so `create` and `build` need not repeat it. `kind` is a node kind (`"box"`, `"text"`,
-    /// `"text_input"`, `"image"`, `"path"`, `"svg"`, `"canvas"`, `"scroll_view"`,
+    /// `"text_input"`, `"secret_input"`, `"image"`, `"path"`, `"svg"`, `"canvas"`, `"scroll_view"`,
     /// `"virtual_list"`, `"terminal"`) with its properties as keywords, or `"*"` for every kind
     /// -- a `"*"` property a kind does not have is skipped for it -- or a dict of kind to
     /// properties dict (`{"text": {...}, "*": {...}}`) for a whole theme in one call. A property

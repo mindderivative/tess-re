@@ -3,7 +3,8 @@
 
 **DO NOT RUN THIS ON A REAL SESSION: it cannot be unlocked by you until the PAM helper lands.**
 It is a lock-only demo of the locker pattern (`docs/guide/session-lock.md`), not a screen locker:
-the secret input and the authentication helper come later, so nothing can authenticate a user.
+the authentication helper comes later (the engine's `secret_input` exists, but nothing checks what it
+collects), so nothing can authenticate a user.
 Three guards keep it from locking you out:
 
 * Without `--lock` it only builds the lock window headless and says what it would do.

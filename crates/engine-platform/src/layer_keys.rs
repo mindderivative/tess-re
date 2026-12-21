@@ -11,6 +11,7 @@ use std::ffi::{CStr, c_char};
 use std::os::fd::OwnedFd;
 
 use engine_core::Modifiers;
+use engine_core::secret::SecretText;
 use xkbcommon_dl::{
     XKB_MOD_NAME_ALT, XKB_MOD_NAME_CTRL, XKB_MOD_NAME_LOGO, XKB_MOD_NAME_SHIFT, xkb_context,
     xkb_context_flags, xkb_keymap, xkb_keymap_compile_flags, xkb_keymap_format, xkb_state,
@@ -120,6 +121,31 @@ impl Keymap {
         String::from_utf8(bytes).unwrap_or_default()
     }
 
+    /// What `code` types now, written by xkb straight into a [`SecretText`]: no `Vec`, no
+    /// `String` and no 16-byte scratch buffer is made, so the only copy of the character this
+    /// side holds is the carrier's own. Empty for a key that types nothing, or text that is not
+    /// one clean UTF-8 string that fits.
+    pub(crate) fn secret_text(&self, code: u32) -> SecretText {
+        let mut text = SecretText::new();
+        let Some(xkb) = xkbcommon_option() else {
+            return text;
+        };
+        text.fill_with(|bytes| {
+            // SAFETY: `state` is live; the buffer's length is passed, and xkb writes at most that
+            // many bytes (a NUL included).
+            let length = unsafe {
+                (xkb.xkb_state_key_get_utf8)(
+                    self.state,
+                    code + EVDEV_OFFSET,
+                    bytes.as_mut_ptr().cast::<c_char>(),
+                    bytes.len(),
+                )
+            };
+            usize::try_from(length).unwrap_or(0)
+        });
+        text
+    }
+
     /// Whether holding `code` repeats it (a letter does, a modifier does not).
     pub(crate) fn repeats(&self, code: u32) -> bool {
         xkbcommon_option().is_some_and(|xkb| {
@@ -168,6 +194,26 @@ impl Drop for Keymap {
 /// The name `InputEvent::Key` carries for a keysym (see `key_name` for `winit`'s keys):
 /// a named key in lowercase snake case (`arrow_left`, `f5`), or the character it types.
 pub(crate) fn key_name(keysym: u32, text: &str) -> Option<String> {
+    if let Some(named) = named_key(keysym) {
+        return Some(named);
+    }
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if !c.is_control() => Some(text.to_string()),
+        // A letter pressed with Ctrl makes a control character, which is no name: the key's own
+        // character names it, as `winit`'s `logical_key` does (Ctrl+Z is "z", Ctrl+Shift+Z "Z"), so
+        // `key_down` (and its `prevent_default()`) is the same on both paths.
+        (Some(_), None) => u8::try_from(keysym)
+            .ok()
+            .filter(|b| b.is_ascii_graphic())
+            .map(|b| char::from(b).to_string()),
+        _ => None,
+    }
+}
+
+/// The name of a key that is not a character: lowercase snake case, `arrow_left`, `f5`.
+/// `space` is among them for the general path (a lock surface treats it as the character it is).
+pub(crate) fn named_key(keysym: u32) -> Option<String> {
     use xkbcommon_dl::keysyms as k;
     let named = match keysym {
         k::Return | k::KP_Enter | k::ISO_Enter => "enter",
@@ -198,21 +244,7 @@ pub(crate) fn key_name(keysym: u32, text: &str) -> Option<String> {
         k::F1..=k::F24 => return Some(format!("f{}", keysym - k::F1 + 1)),
         _ => "",
     };
-    if !named.is_empty() {
-        return Some(named.to_string());
-    }
-    let mut chars = text.chars();
-    match (chars.next(), chars.next()) {
-        (Some(c), None) if !c.is_control() => Some(text.to_string()),
-        // A letter pressed with Ctrl makes a control character, which is no name: the key's own
-        // character names it, as `winit`'s `logical_key` does (Ctrl+Z is "z", Ctrl+Shift+Z "Z"), so
-        // `key_down` (and its `prevent_default()`) is the same on both paths.
-        (Some(_), None) => u8::try_from(keysym)
-            .ok()
-            .filter(|b| b.is_ascii_graphic())
-            .map(|b| char::from(b).to_string()),
-        _ => None,
-    }
+    (!named.is_empty()).then(|| named.to_string())
 }
 
 /// The engine's own small key vocabulary (`engine_core::Key`) for a keysym.
@@ -280,6 +312,49 @@ pub(crate) fn key_events(
         && !text.chars().any(char::is_control)
     {
         events.push(InputEvent::TextInput(text.to_string()));
+    }
+    events
+}
+
+/// The name `InputEvent::Key` has for a key pressed on a session-lock surface that types a
+/// character (a letter, a digit, a space, a chord's letter): this, never the character.
+pub(crate) const LOCK_CHARACTER_KEY: &str = "character";
+
+/// The engine events one key press or release on a session-lock surface produces: named keys as
+/// on any layer surface, and for a key that types a character the one name `character`. No
+/// text: no `TextInput`, no clipboard or control shortcut, no narrow key for the space bar, no
+/// `String` holding the character. What the key types travels separately, in the `SecretText`
+/// the caller makes (and drops unless a `secret_input` has focus).
+pub(crate) fn lock_key_events(
+    keysym: u32,
+    modifiers: Modifiers,
+    pressed: bool,
+    repeat: bool,
+) -> Vec<engine_core::InputEvent> {
+    use engine_core::InputEvent;
+    let shift = modifiers.shift;
+    let named = named_key(keysym).filter(|name| name != "space");
+    let mut events = Vec::new();
+    match named {
+        Some(name) => events.push(InputEvent::Key {
+            name,
+            pressed,
+            repeat,
+        }),
+        // A key that is not a named one is a character key (or a key nothing names, like a dead
+        // key, which reports the same: it types nothing, and that must not be told apart).
+        None => events.push(InputEvent::Key {
+            name: LOCK_CHARACTER_KEY.to_string(),
+            pressed,
+            repeat,
+        }),
+    }
+    if let Some(key) = engine_key(keysym).filter(|key| *key != engine_core::Key::Space) {
+        events.push(if pressed {
+            InputEvent::KeyPressed { key, shift }
+        } else {
+            InputEvent::KeyReleased { key, shift }
+        });
     }
     events
 }
@@ -548,6 +623,93 @@ mod tests {
             // A release is no shortcut.
             let released = key_events(keysym, text, mods, false, false);
             assert!(!released.contains(&shortcut), "{name}: not on release");
+        }
+    }
+
+    /// A key pressed on a session-lock surface is never named by what it types and never makes
+    /// text: not a letter, a digit, a symbol, the space bar, a Ctrl chord or a capital.
+    #[test]
+    fn a_lock_surface_hears_named_keys_and_the_word_character_and_never_text() {
+        use engine_core::{InputEvent, Key};
+        let none = Modifiers::default();
+        let ctrl = Modifiers { ctrl: true, ..none };
+        let shift = Modifiers {
+            shift: true,
+            ..none
+        };
+        let word = |pressed: bool, repeat: bool| InputEvent::Key {
+            name: LOCK_CHARACTER_KEY.to_string(),
+            pressed,
+            repeat,
+        };
+        for (keysym, mods) in [
+            (k::a, none),
+            (k::A, shift),
+            (0x31, none),
+            (0x40, none),
+            (k::bracketleft, ctrl),
+            (k::z, ctrl),
+            (0xe9, none),
+            (k::space, none),
+            (k::space, ctrl),
+        ] {
+            for (pressed, repeat) in [(true, false), (true, true), (false, false)] {
+                assert_eq!(
+                    lock_key_events(keysym, mods, pressed, repeat),
+                    vec![word(pressed, repeat)],
+                    "keysym {keysym:#x}"
+                );
+            }
+        }
+        // Named keys keep their names and their narrow keys.
+        let named = |name: &str| InputEvent::Key {
+            name: name.to_string(),
+            pressed: true,
+            repeat: false,
+        };
+        assert_eq!(
+            lock_key_events(k::BackSpace, none, true, false),
+            vec![
+                named("backspace"),
+                InputEvent::KeyPressed {
+                    key: Key::Backspace,
+                    shift: false
+                }
+            ]
+        );
+        assert_eq!(
+            lock_key_events(k::Return, none, true, false),
+            vec![
+                named("enter"),
+                InputEvent::KeyPressed {
+                    key: Key::Enter,
+                    shift: false
+                }
+            ]
+        );
+        assert_eq!(
+            lock_key_events(k::Caps_Lock, none, true, false),
+            vec![named("caps_lock")]
+        );
+        assert_eq!(
+            lock_key_events(k::Left, none, true, false)[0],
+            named("arrow_left")
+        );
+        // Nothing a lock surface hears can be a character or text, for any keysym at all.
+        for keysym in 0..0x3000u32 {
+            for mods in [none, ctrl, shift] {
+                for event in lock_key_events(keysym, mods, true, false) {
+                    match event {
+                        InputEvent::Key { name, .. } => assert!(
+                            name == LOCK_CHARACTER_KEY
+                                || named_key(keysym).as_deref() == Some(&name),
+                            "keysym {keysym:#x} named {name:?}"
+                        ),
+                        InputEvent::KeyPressed { key, .. } => assert_ne!(key, Key::Space),
+                        other => panic!("keysym {keysym:#x}: {other:?}"),
+                    }
+                }
+            }
         }
     }
 }

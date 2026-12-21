@@ -151,6 +151,7 @@ impl NodeKind {
             NodeKind::Text(_) => "text",
             NodeKind::VirtualList(_) => "virtual_list",
             NodeKind::Canvas(_) => "canvas",
+            NodeKind::TextField(state) if state.secret.is_some() => "secret_input",
             NodeKind::TextField(_) => "text_input",
             NodeKind::Image(_) => "image",
             NodeKind::Path(_) => "path",
@@ -1241,6 +1242,11 @@ pub struct TextFieldState {
     /// M95: a password field -- every character paints as a bullet, and
     /// its text never leaves through copy or cut.
     pub obscured: bool,
+    /// A `secret_input`: the password's own state. The field's `content` is then only the bullets
+    /// (one per typed character, never the password), so everything that hashes, shapes or
+    /// stamps `content` sees the character count and nothing else. `splice` ignores every edit of
+    /// such a field: the password changes only through `Tree`'s secret path.
+    pub secret: Option<Box<crate::secret::SecretField>>,
     /// #285: `Some(true)` wraps a multiline input's lines at its width (by word); `Some(false)`
     /// keeps each line whole and scrolls sideways. Either way the scroll follows the caret by
     /// the shaped text. `None` (the default) is how it was: no wrap, and a scroll worked out
@@ -1556,6 +1562,37 @@ pub struct FieldRanges {
 }
 
 impl TextFieldState {
+    /// A `secret_input`'s state: an empty single-line field with a password buffer.
+    pub fn new_secret(font_family: impl Into<String>, font_weight: f32, font_size: f32) -> Self {
+        let mut state = Self::new("", font_family, font_weight, font_size);
+        state.secret = Some(Box::default());
+        state
+    }
+
+    /// Whether the field is a password field to assistive technology and the clipboard: an
+    /// `obscured` text input or a `secret_input`.
+    pub fn password(&self) -> bool {
+        self.obscured || self.secret.is_some()
+    }
+
+    /// Shows the secret field's password as bullets: `content` becomes one bullet per character
+    /// and the caret goes where the password's is. A selection is never kept (a secret input has
+    /// the caret only).
+    pub fn sync_secret(&mut self) {
+        let Some(secret) = &self.secret else {
+            return;
+        };
+        let bullets = secret.bullets();
+        let cursor = secret.caret() * secret.bullet().len_utf8();
+        if *self.content != bullets {
+            self.content.set(bullets);
+        }
+        self.cursor = cursor;
+        self.selection_anchor = None;
+        self.preedit = None;
+        self.caret_upstream = None;
+    }
+
     /// New: replaces bytes `range` of `content` with `replacement` -- the one place the engine
     /// edits the text -- and moves the app's byte ranges (`folded_ranges`, `syntax_spans` and
     /// `style_spans`) with it, so they stay on the same text between the edit and the app
@@ -1563,6 +1600,10 @@ impl TextFieldState {
     /// The caret and the selection are the caller's. Costs nothing extra for a field with no
     /// ranges.
     pub fn splice(&mut self, range: std::ops::Range<usize>, replacement: &str) {
+        // A secret input's text is only bullets, set from its password by `sync_secret`.
+        if self.secret.is_some() {
+            return;
+        }
         let (a, b, n) = (range.start, range.end, replacement.len());
         if a == b && n == 0 {
             return;
@@ -1797,6 +1838,7 @@ impl TextFieldState {
             tab_navigates: false,
             goal_x: None,
             obscured: false,
+            secret: None,
             vertical_align: None,
             letter_spacing: 0.0,
             font_settings: FontSettings::default(),

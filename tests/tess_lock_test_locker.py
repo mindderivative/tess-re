@@ -14,6 +14,12 @@ interpreter down from a callback, as `sys.exit` deep in a locker would).
 Lines on stdout, one event per line: `locked`, `finished <reason>`, `unlocked`,
 `unlock_failed <Error>`, `thread_unlock <Error>`, `status <state>`, `raising`.
 `TESS_LOCK_COLOR` (hex `rrggbb`) sets the background; `--recover` is recovery mode.
+
+`--secret` puts a `secret_input` on every lock window, focused, with `submit_sink` set to the socket
+whose number is in `TESS_LOCK_SECRET_FD` (the test keeps the other end and reads the exact bytes the
+engine writes). Handlers on the root and the field log every event they get, one line each:
+`event <type> key=<key> text=<text> length=<length>`; a character reaching Python would show up as
+a `key=` or `text=` that is not None or one of the named keys.
 """
 
 from __future__ import annotations
@@ -101,5 +107,25 @@ def setup(app, lock) -> None:
 
     threading.Thread(target=read_commands, daemon=True).start()
 
+
+def secret_window(output):
+    """The template's lock window with a focused secret input that submits to the test's socket."""
+    window = template.build_window(output)
+    field = window.create("secret_input", width=480, height=56, font_size=32, padding=8)
+    window.root.add_child(field)
+    field.set(submit_sink=int(os.environ["TESS_LOCK_SECRET_FD"]))
+    field.focus()
+
+    def log(event) -> None:
+        template.report(f"event {event.type} key={event.key} text={event.text} length={event.length}")
+
+    for name in ("key_down", "key_up", "input"):
+        window.root.on(name, log)
+    field.on("submit", log)
+    return window
+
+
+if "--secret" in sys.argv:
+    template.make_window = secret_window
 
 template.run_locker(setup, recover="--recover" in sys.argv, dev_unlock_after=None)

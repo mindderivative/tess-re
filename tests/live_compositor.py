@@ -419,7 +419,17 @@ BTN_LEFT = 0x110
 #: key names the tests use and their evdev codes
 # xkb's real modifier bits (the default keymap): Shift 1, Control 4, Mod1 (Alt) 8.
 MOD_MASK = {"Shift": 1, "Ctrl": 4, "Alt": 8}
-KEYS = {"Escape": 1, "Tab": 15, "a": 30, "Shift": 42, "Ctrl": 29, "Alt": 56}
+KEYS = {"Escape": 1, "Tab": 15, "a": 30, "Shift": 42, "Ctrl": 29, "Alt": 56, "Enter": 28, "BackSpace": 14}
+
+#: character -> (evdev code, Shift held) on the `us` layout `SwayInput` gives its virtual keyboard
+CHAR_KEYS: dict[str, tuple[int, bool]] = {}
+for _row, _first in (("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44)):
+    for _i, _c in enumerate(_row):
+        CHAR_KEYS[_c] = (_first + _i, False)
+        CHAR_KEYS[_c.upper()] = (_first + _i, True)
+for _i, _c in enumerate("1234567890"):
+    CHAR_KEYS[_c] = (2 + _i, False)
+CHAR_KEYS.update({"-": (12, False), "_": (12, True), "=": (13, False), " ": (57, False)})
 
 
 class KWinInput(_Wayland):
@@ -567,6 +577,26 @@ class SwayInput(_Wayland):
         """A key press and release, by name (`KEYS`)."""
         for state in (1, 0):
             self.request(self.keyboard, self.KEY, struct.pack("<III", self._time(), KEYS[name], state))
+
+    def type_text(self, text: str, gap: float = 0.03) -> None:
+        """Types `text` on the virtual keyboard: each character as its key, with Shift for a capital or a symbol of
+        the shifted row. `ValueError` for a character the table (`CHAR_KEYS`) does not have."""
+        for char in text:
+            code, shifted = CHAR_KEYS[char]
+            if shifted:
+                self.request(self.keyboard, self.MODIFIERS, struct.pack("<IIII", MOD_MASK["Shift"], 0, 0, 0))
+            for state in (1, 0):
+                self.request(self.keyboard, self.KEY, struct.pack("<III", self._time(), code, state))
+            if shifted:
+                self.request(self.keyboard, self.MODIFIERS, struct.pack("<IIII", 0, 0, 0, 0))
+            time.sleep(gap)
+
+    def hold(self, char: str, seconds: float) -> None:
+        """Holds the key of `char` down for `seconds`: the client repeats it."""
+        code, _ = CHAR_KEYS[char]
+        self.request(self.keyboard, self.KEY, struct.pack("<III", self._time(), code, 1))
+        time.sleep(seconds)
+        self.request(self.keyboard, self.KEY, struct.pack("<III", self._time(), code, 0))
 
     def chord(self, *names: str) -> None:
         """The modifiers `names[:-1]` held while the last key is pressed and released. A virtual keyboard has to tell the

@@ -224,6 +224,10 @@ class Event:
     """`before_input` (new): what made the edit: `"typing"` (a character, Space, Enter, Tab, an input
     method's commit), `"paste"`, `"cut"`, `"delete"` (Backspace, Delete, a word delete), `"undo"` or
     `"redo"`."""
+    length: int | None
+    """A `secret_input`'s `input` and `submit` (new): how many characters it holds (for `submit`, held when
+    Enter sent them), the only thing an event says about the password; 0 after a wipe. `None` on every
+    other event."""
     selection_source: str | None
     """`selection_change` (0.6.12): what changed the set: `"pointer"`, `"keyboard"` or `"api"`."""
     scale: float | None
@@ -372,6 +376,11 @@ class Node:
         an `edit` call too, is still open (no undo or redo since), the selection is where it left
         it and under 400 ms passed. Fires `change` (if the text changed) and `caret_move`, but
         not `before_input`, which is for the user's input, nor `input`. Returns `None`."""
+        ...
+    def clear(self) -> None:
+        """(new) A `secret_input`: wipes its password now (every byte of the buffer, not only the used
+        ones) and puts the caret home. Fires no event: you asked for it. Raises `ValueError` for any
+        other node."""
         ...
     def clear_history(self) -> None:
         """(new) Empties a text input's undo and redo stacks; it keeps recording. Nothing with
@@ -766,7 +775,7 @@ class Window:
         ...
     def create(self, kind: str, **props: Any) -> Node:
         """M96: makes a detached node of `kind` -- `"box"`, `"text"`,
-        `"text_input"`, `"image"`, `"path"`, `"svg"`, `"canvas"`,
+        `"text_input"`, (new) `"secret_input"`, `"image"`, `"path"`, `"svg"`, `"canvas"`,
         `"scroll_view"`, `"virtual_list"`, or `"terminal"` -- and applies `props`
         atomically, as `Node.set` does. Required: `text` for a text,
         `rgba`/`pixel_width`/`pixel_height` for an image, `data` for a
@@ -791,7 +800,7 @@ class Window:
     def set_defaults(self, kind: str | Mapping[str, Mapping[str, Any]], **props: Any) -> None:
         """(0.6.11) Declares the baseline look of the nodes this window creates afterwards, once,
         so `create` and `build` need not repeat it. `kind` is a node kind (`"box"`, `"text"`,
-        `"text_input"`, `"image"`, `"path"`, `"svg"`, `"canvas"`, `"scroll_view"`,
+        `"text_input"`, `"secret_input"`, `"image"`, `"path"`, `"svg"`, `"canvas"`, `"scroll_view"`,
         `"virtual_list"`, `"terminal"`) with its properties as keywords, or `"*"` for every kind
         (a `"*"` property a kind does not have is skipped for that kind), or a dict of kind to
         properties dict for a whole theme in one call: `set_defaults({"text": {...}, "*": {...}})`.
@@ -1333,6 +1342,10 @@ class Window:
         apply. `pointer_leave` moves the pointer out of the window.
         `key_down`/`key_up` take `key` and `repeat`; `input` takes `text`;
         (0.5.6) `ime_preedit` takes `text` (empty ends it) and `cursor`;
+        (new) `secret_char` takes `text` and types each of its characters the way a session-lock
+        surface's keyboard does: a key press named `character`, the character in the engine's own
+        carrier to the focused `secret_input` (dropped if none has focus), the key release. A listener
+        hears the keys and an `input` with `length`, never a character;
         `focus`/`unfocus` take `node`; `a11y_action` takes `node`, `action`
         (`increment`, `decrement`, `expand`, `collapse`,
         `scroll_into_view`, `set_value`), and `value`. `shift`/`ctrl`/`alt`/`meta` hold

@@ -618,6 +618,13 @@ pub enum DispatchOutcome {
     },
     /// 0.5.6 (#162): Enter in a single-line text field.
     Submitted(crate::NodeId),
+    /// A `secret_input`'s password changed (a character typed, one deleted, or the field wiped).
+    /// `length` is the characters it holds now: the password itself never leaves the field.
+    SecretEdited { node: crate::NodeId, length: usize },
+    /// Enter in a `secret_input` that held a password and had a submit sink: the engine tried to
+    /// write `length` characters to the sink (and wiped the field). Whether the write went is not
+    /// reported here: the reader of the sink learns that.
+    SecretSubmitted { node: crate::NodeId, length: usize },
     /// 0.5.6 (#162): an IME composition began, changed or ended in a text
     /// field. `text` is the preedit text (empty when it ended) and `cursor`
     /// the IME's cursor range inside it, in bytes.

@@ -51,6 +51,9 @@ pub(super) fn hooks(
     // The windows the factory made, kept alive for the run (their handles are shared with `setups`).
     let made: Rc<RefCell<Vec<Py<PyAny>>>> = Rc::default();
     let cell_for_output = cell.clone();
+    let runtimes_for_secret = runtimes.clone();
+    let runtimes_for_notice = runtimes.clone();
+    let made_for_notice = made.clone();
     LockHooks {
         on_output: Box::new(move |info: &OutputInfo| -> Option<u64> {
             Python::attach(|py| {
@@ -108,11 +111,61 @@ pub(super) fn hooks(
             })
         }),
         on_notice: Box::new(move |notice| {
+            // Once the lock is over (or never held) no password stays in a window's field.
+            let over = matches!(
+                &notice,
+                engine_platform::LockNotice::Refused(_)
+                    | engine_platform::LockNotice::State(
+                        engine_platform::LockState::UnlockSent
+                            | engine_platform::LockState::Unlocked
+                            | engine_platform::LockState::Ended
+                            | engine_platform::LockState::Refused
+                            | engine_platform::LockState::UnlockUnconfirmed
+                    )
+            );
             Python::attach(|py| {
                 let shared = cell.borrow().as_ref().map(|run| run.shared.clone());
                 if let Some(shared) = shared {
                     shared.notice(py, notice);
                 }
+            });
+            if over {
+                // Every lock window the factory made, opened or not, and every runtime.
+                Python::attach(|py| {
+                    for window in made_for_notice.borrow().iter() {
+                        if let Ok(window) = window.bind(py).cast::<PyLockWindow>() {
+                            let tree = window.as_super().borrow().handles.tree.clone();
+                            crate::secret_props::wipe_now_or_later(&tree);
+                        }
+                    }
+                });
+                if let Ok(runtimes) = runtimes_for_notice.try_borrow() {
+                    for runtime in runtimes.values() {
+                        crate::secret_props::wipe_now_or_later(&runtime.handles.tree);
+                    }
+                }
+            }
+        }),
+        // A character typed on a lock surface, in the carrier made for it. It goes to the
+        // window's focused secret input and nowhere else (no listener hears it).
+        on_secret: Box::new(move |window_id, text| {
+            let handles = runtimes_for_secret
+                .try_borrow()
+                .ok()
+                .and_then(|runtimes| runtimes.get(&window_id).map(|r| r.handles.clone()));
+            let Some(handles) = handles else {
+                return;
+            };
+            Python::attach(|py| {
+                crate::dispatch::process_secret_text(
+                    &crate::event::NodeContext {
+                        tree: &handles.tree,
+                        handlers: &handles.handlers,
+                        completions: &handles.completions,
+                    },
+                    text,
+                    py,
+                );
             });
         }),
         // Called by the loop right before it acks the configure: reconfigure with no present in

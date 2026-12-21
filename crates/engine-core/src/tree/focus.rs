@@ -458,6 +458,7 @@ impl Tree {
         }
         // Whatever a press waited on for the node that had the focus is moot.
         self.text_press = None;
+        self.note_secret_focus(old, new);
         // 0.6.11 (P13): the nodes that lost and gained focus look at their focus layers again.
         self.note_state_node(old);
         self.note_state_node(new);

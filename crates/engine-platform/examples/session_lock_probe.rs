@@ -232,6 +232,8 @@ fn main() {
                 }
                 true
             }),
+            // The probe has no text field: a typed character is dropped (and wiped).
+            on_secret: Box::new(|_, _| {}),
         }
     };
 

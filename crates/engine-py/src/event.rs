@@ -279,6 +279,10 @@ pub struct Event {
     pub(crate) end: Option<usize>,
     #[pyo3(get)]
     pub(crate) origin: Option<String>,
+    /// A secret input's `input` and `submit`: how many characters it holds (or held). The only
+    /// thing an event says about the password.
+    #[pyo3(get)]
+    pub(crate) length: Option<usize>,
     pub(crate) stopped: bool,
     pub(crate) cancelled: bool,
     pub(crate) cancellable: bool,
@@ -458,6 +462,7 @@ impl Event {
             start: None,
             end: None,
             origin: None,
+            length: None,
             stopped: false,
             cancelled: false,
             cancellable: false,

@@ -153,6 +153,70 @@ only a refusal by the compositor; a precondition that fails (`LockError`) is nev
 The first start in the example above is in recovery mode too, which only costs five seconds when
 another locker really holds the lock.
 
+## The password field: `secret_input`
+
+A locker needs a field that takes a password without Python ever holding it. `window.create("secret_input", ...)` makes one,
+and it is not a `text_input` with a flag: the engine edits it itself.
+
+```python
+field = window.create("secret_input", width=480, height=56, placeholder="password")
+window.root.add_child(field)
+field.set(submit_sink=sock.fileno())   # a socket; the engine duplicates it and writes to it itself
+field.focus()
+field.on("input", lambda e: print(e.length))    # how many characters, never which
+field.on("submit", lambda e: print(e.length))   # Enter: the engine wrote len + bytes to the socket
+```
+
+What it does:
+
+* **The path of a typed character.** On a lock surface the keyboard layer reports **named keys only**
+  (`enter`, `backspace`, `delete`, `escape`, `tab`, the arrows, `home`, `end`, `caps_lock`, ...). A key that types a
+  character is the fixed name `character`: no `key_down`, `key_up` or `input` listener, on the field, the root or
+  anywhere, ever gets the character, and there is no `text` in any event. Python's `key_down` and `key_up`
+  listeners do see a `Key{character}` event for each character key, so a handler learns how many keys were
+  pressed and their rhythm, and which of them were repeats, but not which keys. The character itself travels in a
+  fixed-size carrier (eight bytes, wiped when the value is dropped, printing as `<secret>`) written by the keyboard
+  library straight into it, and goes only to the focused `secret_input`; if another node has focus it is dropped.
+  Key repeat goes through the same carrier. The input method (`text-input-v3`) is **never** enabled on a lock surface,
+  so no input method process sees the keys, and its preedit and commit strings are ignored there.
+* **The password.** It lives in a buffer of 1024 bytes in a page of its own, mapped once (the cap: more
+  characters are ignored, so it never reallocates), locked in memory where the system allows it, kept out of core
+  dumps, zeroed in a forked child, and wiped, every byte, before it is unmapped. It is wiped on: `clear()`, Escape or Ctrl+Backspace, Enter, 30 s without input while focused, 15 s after the
+  focus was lost (the clock starts at the loss, not at the next frame), `disabled` being set (and input ignored while it is set: use it for the backoff after a wrong
+  password), the window being destroyed and the lock being unlocked, ended or refused. The buffer has no `Hash`,
+  `Clone`, `PartialEq`, `Display` or `Serialize`, so no cache can key on it; the node's text is one bullet per
+  character, and everything the renderer hashes or shapes is that.
+* **No way to read it.** `get("text")`, `get("value")` and every property that selects, sets or remembers text raise
+  `ValueError`; there is no copy, cut, paste, primary selection, drag of text or undo; the accessibility tree has a
+  password input with no value and no text runs; `dump_tree` shows the kind's allow-list (its `length`, never text).
+* **Submit.** With `submit_sink` armed, Enter writes `u32 length (little endian)` and the bytes to the socket in one
+  non-blocking `send` (no signal, no wait). Anything short of all of it, or a closed reader, fails the attempt at
+  once and closes the engine's end, so the reader sees EOF. Enter with nothing typed, or with no sink armed, sends
+  nothing. Either way the field is wiped. Python hears a `submit` with `length` only.
+  The reader sees EOF after a failed attempt only when **every other copy of the engine's end is closed**: a locker
+  that keeps the socket's other descriptors open (its own copy of the engine's end, or one inherited by a child)
+  leaves the reader waiting. The locker of the next step (PR 3b) must hand the peer end **only** to the helper and
+  close its own copies, so that is a requirement of 3b, not something this step provides.
+
+`field.clear()` wipes it now. Properties: `length` (read only), `bullet` (one character, default a bullet),
+`placeholder`, `disabled`, `submit_sink` (a socket's number or `None`; `get` says whether one is armed).
+Events: `input` (`e.length`), `submit` (`e.length`); there is no `change`. A headless test types with
+`window.simulate("secret_char", text="...")`, which goes through the same carrier as a lock surface's keyboard;
+it works in any window (not only a lock window) and types only into a focused `secret_input`.
+
+**What this does not cover.** A copy of a typed character may sit in the compositor, the keyboard library's own
+state, the layer thread's stack and the loop's event queue (the carrier is moved by copying its eight bytes, and a
+move does not wipe the slot it left; these slots are overwritten by later events, not wiped), the kernel's socket buffer, a swap device (`mlock` is best effort, and hibernation writes all memory) or the
+reader's memory. A process of the same user can read this process's memory or type into the field with a virtual
+keyboard. The number of bullets and the rhythm of typing are on the screen. The compositor's keymap is the one that types
+the password: a dead key or a compose sequence types nothing on a lock surface (there is no compose state), so a
+password that needs one cannot be typed there. `TESS_RE_KEYLOG` and `TESS_RE_A11Y_LOG` are for ordinary windows; neither
+is reachable from a lock surface (`tools/check_session_lock_unlock.py` checks it).
+
+This is the engine's half. The helper that checks the password against PAM, and a locker that unlocks on its
+answer, come with the next step: until then no locker authenticates anyone, and the template keeps its
+development auto-unlock.
+
 ## Errors
 
 | Error | Raised when |

@@ -1841,6 +1841,9 @@ pub(crate) fn parse_all(
     if let Some(props) = props {
         for (name, value) in props.iter() {
             let name: String = name.extract()?;
+            if let Some(err) = crate::secret_props::refuse(&name, kind) {
+                return Err(err);
+            }
             if let Some(kind_change) = parse_kind_prop(&name, &value, kind, props) {
                 changes.push(Change::Kind(kind_change?));
                 continue;
@@ -1967,6 +1970,8 @@ impl Node {
             self.tree.borrow_mut().stop_layout_anims(self.id, &stopped);
         }
         self.apply(changes);
+        // A disabled secret input holds no password.
+        crate::secret_props::wipe_if_disabled(&self.tree, self.id);
         if redraw {
             crate::node_callbacks::redraw(&self.tree, &self.handlers, self.id, py)?;
         }
@@ -2002,6 +2007,9 @@ impl Node {
             let node = tree.get(self.id).ok_or_else(|| {
                 PyValueError::new_err("this node has been removed from its window")
             })?;
+            if let Some(err) = crate::secret_props::refuse(name, &node.kind) {
+                return Err(err);
+            }
             if let Some(value) =
                 animatable_to_py(node, tree.scheme_colors().text(), name, false, py)?
             {
@@ -2676,6 +2684,25 @@ impl Node {
         Ok(())
     }
 
+    /// A `secret_input`: wipes the password now (every byte of its buffer) and puts the caret
+    /// home. No event fires: the caller asked for it. `ValueError` for any other node.
+    fn clear(&self) -> PyResult<()> {
+        let mut tree = self.tree.borrow_mut();
+        match tree
+            .get(self.id)
+            .map(|n| crate::secret_props::is_secret(&n.kind))
+        {
+            Some(true) => {
+                tree.clear_secret(self.id);
+                Ok(())
+            }
+            Some(false) => Err(PyValueError::new_err(
+                "clear() applies only to a secret_input node",
+            )),
+            None => Err(crate::error::EngineError::Destroyed.into()),
+        }
+    }
+
     /// 0.6.17: where logical line `line` (0-based, as the text is split at line feeds) of a text
     /// input sits, as `(y, height)` in the node's own coordinates, with the padding and the scroll
     /// in it: a line that wraps is the whole block of its visual lines, and a fold moves the lines
@@ -2786,9 +2813,12 @@ impl Node {
         // 0.4.2 M12: focusing scrolls the node into view, from a current
         // layout.
         self.layout_box(py);
+        let now = crate::clock::now(&self.tree);
         let transition = {
             let mut tree = self.tree.borrow_mut();
             tree.set_focus_visible(crate::listeners::keyboard_modality());
+            // A secret input that loses focus here starts its wipe clock now.
+            tree.set_clock(now);
             tree.set_focus_to(self.id)
         };
         if let Some((old, new)) = transition {
@@ -3407,7 +3437,7 @@ impl Node {
     fn require_text_input(&self, what: &str) -> PyResult<()> {
         let tree = self.tree.borrow();
         match tree.get(self.id).map(|n| &n.kind) {
-            Some(NodeKind::TextField(_)) => Ok(()),
+            Some(NodeKind::TextField(state)) if state.secret.is_none() => Ok(()),
             Some(_) => Err(PyValueError::new_err(format!(
                 "{what}() applies only to a text_input node"
             ))),

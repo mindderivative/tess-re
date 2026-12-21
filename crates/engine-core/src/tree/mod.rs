@@ -56,11 +56,13 @@ pub use text_editing::{FieldRows, RowAnswer, RowQuery, TextScrollChange};
 mod nodes;
 mod region;
 mod scroll;
+mod secret_input;
 mod selection_announce;
 mod state_layers;
 pub use focus::CancelledGesture;
 pub use inspect::AccessSummary;
 pub use scroll::{KEY_SCROLL_LINE, ScrollChange};
+pub use secret_input::SecretTick;
 mod virtual_scroll;
 pub use virtual_scroll::ScrollAlign;
 #[cfg(test)]
@@ -145,6 +147,9 @@ pub struct Tree {
     /// `move_focus` (M4 Phase 1 step 1, §10) in real Tab/Shift-Tab tree
     /// order, not left as inert plain data anymore.
     focused: Option<NodeId>,
+    /// Whether a `secret_input` was ever inserted: the time-based wipes (`tick_secrets`) walk the
+    /// nodes only then.
+    has_secret: bool,
     /// M4 Phase 1 step 1 (§7.3): the node `update_hover` last reported
     /// as hit, so a repeated `PointerMoved` over the same node is a
     /// no-op rather than re-triggering a hover transition every frame.
@@ -396,6 +401,7 @@ impl Tree {
             layout_watch: std::collections::HashMap::new(),
             text_scroll_watch: std::collections::HashMap::new(),
             focused: None,
+            has_secret: false,
             hovered: None,
             state_layer_pending: Vec::new(),
             focus_visible: true,
@@ -531,6 +537,7 @@ impl Tree {
             NodeKind::Terminal(_) => self.terminal_count += 1,
             NodeKind::Image(_) => self.image_count += 1,
             NodeKind::Svg(_) => self.svg_count += 1,
+            NodeKind::TextField(state) if state.secret.is_some() => self.has_secret = true,
             _ => {}
         }
         let style = layout::laid_out_style(&kind, &layout_style, None, Default::default(), false);
