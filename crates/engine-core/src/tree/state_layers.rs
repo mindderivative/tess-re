@@ -133,6 +133,7 @@ impl Tree {
                 StateHolds::default()
             } else {
                 StateHolds {
+                    dragged: self.reorder_drag.is_some_and(|drag| drag.row == id),
                     hovered: self.chain_has(self.hovered, id),
                     pressed: self.pressed.is_some_and(|(button, pressed)| {
                         button == PointerButton::Primary && self.chain_has(Some(pressed), id)

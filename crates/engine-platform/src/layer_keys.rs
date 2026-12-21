@@ -540,6 +540,38 @@ mod tests {
         assert_eq!(engine_key(k::KP_Delete), Some(Key::Delete));
     }
 
+    /// 0.6.18: Alt plus an arrow moves the focused row of a `reorderable` list. The tree reads it
+    /// from the `KeyPressed` arrow and the Alt the window reports as `ModifiersChanged`
+    /// (`Tree::reorder_key`, tested through `Tree::dispatch`), the same pair a window's winit path
+    /// sends: the layer surface sends the named key and the arrow, never text for the chord.
+    #[test]
+    fn alt_and_an_arrow_are_the_named_key_and_the_arrow_press_with_no_text() {
+        use engine_core::{InputEvent, Key};
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        for (keysym, name, key) in [
+            (k::Up, "arrow_up", Key::ArrowUp),
+            (k::Down, "arrow_down", Key::ArrowDown),
+            (k::Left, "arrow_left", Key::ArrowLeft),
+            (k::Right, "arrow_right", Key::ArrowRight),
+        ] {
+            assert_eq!(
+                key_events(keysym, "", alt, true, false),
+                vec![
+                    InputEvent::Key {
+                        name: name.to_string(),
+                        pressed: true,
+                        repeat: false
+                    },
+                    InputEvent::KeyPressed { key, shift: false },
+                ],
+                "Alt+{name}"
+            );
+        }
+    }
+
     #[test]
     fn ctrl_backspace_and_ctrl_delete_are_a_key_press_and_no_text_as_on_a_window() {
         use engine_core::{InputEvent, Key};

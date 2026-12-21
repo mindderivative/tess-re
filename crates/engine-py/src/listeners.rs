@@ -172,10 +172,17 @@ pub(crate) enum EventType {
     DragOver,
     DragLeave,
     Drop,
+    /// 0.6.18: a drag of a row of a `reorderable` list began; carries `from_index` and `item`.
+    ReorderStart,
+    /// 0.6.18: a row of a `reorderable` list goes to a new place; carries `from_index`,
+    /// `to_index`, `reason` (`"pointer"` or `"keyboard"`), `item` and `count`.
+    Reorder,
+    /// 0.6.18: a row drag ended with nothing moved; carries `from_index`, `reason` and `item`.
+    ReorderCancel,
 }
 
 impl EventType {
-    const ALL: [EventType; 48] = [
+    const ALL: [EventType; 51] = [
         Self::PointerEnter,
         Self::PointerLeave,
         Self::PointerDown,
@@ -224,6 +231,9 @@ impl EventType {
         Self::DragOver,
         Self::DragLeave,
         Self::Drop,
+        Self::ReorderStart,
+        Self::Reorder,
+        Self::ReorderCancel,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -276,6 +286,9 @@ impl EventType {
             Self::DragOver => "drag_over",
             Self::DragLeave => "drag_leave",
             Self::Drop => "drop",
+            Self::ReorderStart => "reorder_start",
+            Self::Reorder => "reorder",
+            Self::ReorderCancel => "reorder_cancel",
         }
     }
 
@@ -303,6 +316,9 @@ impl EventType {
                 | Self::TextScroll
                 | Self::DragEnter
                 | Self::DragLeave
+                | Self::ReorderStart
+                | Self::Reorder
+                | Self::ReorderCancel
         )
     }
 

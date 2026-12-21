@@ -1,9 +1,9 @@
 //! 0.6.11 (P13): the state-layer properties of `node.set` / `node.get`, on every node:
-//! `hover_layer`, `pressed_layer`, `focus_layer` (a color whose alpha is the layer's opacity, or
+//! `hover_layer`, `pressed_layer`, `focus_layer`, `dragged_layer` (a color whose alpha is the layer's opacity, or
 //! `None`: draws nothing), `focus_layer_any_modality` (a bool), `state_layer_ms` (a number) and
 //! `state_layer_easing` (a preset name or a cubic bezier), and the per-state overrides
-//! `hover_layer_ms`, `pressed_layer_ms`, `focus_layer_ms` (a number, `None` = `state_layer_ms`) and
-//! `hover_layer_easing`, `pressed_layer_easing`, `focus_layer_easing` (`None` = `state_layer_easing`). The engine tracks hover, press and
+//! `hover_layer_ms`, `pressed_layer_ms`, `focus_layer_ms`, `dragged_layer_ms` (a number, `None` = `state_layer_ms`) and
+//! `hover_layer_easing`, `pressed_layer_easing`, `focus_layer_easing`, `dragged_layer_easing` (`None` = `state_layer_easing`). The engine tracks hover, press and
 //! focus, draws the layer and fades it (`engine_core::StateLayer`); there is no callback.
 
 use engine_core::StateLayer;
@@ -13,7 +13,7 @@ use pyo3::prelude::*;
 use crate::node_props::{color_to_py, parse_color};
 
 /// The names, in table order.
-pub(crate) const NAMES: [&str; 12] = [
+pub(crate) const NAMES: [&str; 15] = [
     "hover_layer",
     "pressed_layer",
     "focus_layer",
@@ -26,6 +26,10 @@ pub(crate) const NAMES: [&str; 12] = [
     "hover_layer_easing",
     "pressed_layer_easing",
     "focus_layer_easing",
+    // The row a `reorderable` list is dragging.
+    "dragged_layer",
+    "dragged_layer_ms",
+    "dragged_layer_easing",
 ];
 
 /// What setting one of these does to a node's `StateLayer`.
@@ -88,6 +92,10 @@ pub(crate) fn parse(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Edit> {
             let color = color(value)?;
             Box::new(move |l| l.focus = color)
         }
+        "dragged_layer" => {
+            let color = color(value)?;
+            Box::new(move |l| l.dragged = color)
+        }
         "focus_layer_any_modality" => {
             let on = if value.is_none() {
                 false
@@ -114,6 +122,10 @@ pub(crate) fn parse(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Edit> {
             let ms = parse_ms(name, value)?;
             Box::new(move |l| l.focus_ms = ms)
         }
+        "dragged_layer_ms" => {
+            let ms = parse_ms(name, value)?;
+            Box::new(move |l| l.dragged_ms = ms)
+        }
         "state_layer_easing" => {
             let easing = parse_easing(name, value)?.unwrap_or(StateLayer::default().easing);
             Box::new(move |l: &mut StateLayer| l.easing = easing)
@@ -130,6 +142,10 @@ pub(crate) fn parse(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Edit> {
             let easing = parse_easing(name, value)?;
             Box::new(move |l: &mut StateLayer| l.focus_easing = easing)
         }
+        "dragged_layer_easing" => {
+            let easing = parse_easing(name, value)?;
+            Box::new(move |l: &mut StateLayer| l.dragged_easing = easing)
+        }
         _ => unreachable!("not a state-layer property: {name}"),
     })
 }
@@ -142,6 +158,7 @@ pub(crate) fn read(name: &str, layer: Option<&StateLayer>, py: Python<'_>) -> Py
         "hover_layer" => color(layer.and_then(|l| l.hover)),
         "pressed_layer" => color(layer.and_then(|l| l.pressed)),
         "focus_layer" => color(layer.and_then(|l| l.focus)),
+        "dragged_layer" => color(layer.and_then(|l| l.dragged)),
         "focus_layer_any_modality" => Ok(layer
             .is_some_and(|l| l.focus_any_modality)
             .into_pyobject(py)?
@@ -159,9 +176,11 @@ pub(crate) fn read(name: &str, layer: Option<&StateLayer>, py: Python<'_>) -> Py
         "hover_layer_ms" => opt_ms(layer.and_then(|l| l.hover_ms), py),
         "pressed_layer_ms" => opt_ms(layer.and_then(|l| l.pressed_ms), py),
         "focus_layer_ms" => opt_ms(layer.and_then(|l| l.focus_ms), py),
+        "dragged_layer_ms" => opt_ms(layer.and_then(|l| l.dragged_ms), py),
         "hover_layer_easing" => opt_easing(layer.and_then(|l| l.hover_easing), py),
         "pressed_layer_easing" => opt_easing(layer.and_then(|l| l.pressed_easing), py),
         "focus_layer_easing" => opt_easing(layer.and_then(|l| l.focus_easing), py),
+        "dragged_layer_easing" => opt_easing(layer.and_then(|l| l.dragged_easing), py),
         _ => unreachable!("not a state-layer property: {name}"),
     }
 }

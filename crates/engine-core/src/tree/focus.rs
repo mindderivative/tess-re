@@ -535,7 +535,9 @@ impl Tree {
     /// or by `node` leaving the tree. Only Python listener routing reads
     /// it; the engine's own built-in widget dispatch is unaffected.
     pub fn set_pointer_capture(&mut self, node: Option<NodeId>) {
-        self.pointer_capture = node.filter(|&id| self.nodes.contains_key(id));
+        let node = node.filter(|&id| self.nodes.contains_key(id));
+        self.reorder_capture_moved(node);
+        self.pointer_capture = node;
     }
 
     /// 0.5.0 M3 (issue #28): ends the current press without a click and
@@ -545,6 +547,7 @@ impl Tree {
     pub fn cancel_press(&mut self) -> Option<NodeId> {
         let pressed = self.pressed.map(|(_, id)| id);
         self.set_pressed(None);
+        self.reorder_capture_moved(None);
         self.pointer_capture = None;
         pressed
     }
@@ -588,6 +591,8 @@ impl Tree {
         self.page_repeat = None;
         self.edge_scroll_last = None;
         self.list_press_cancel();
+        // 0.6.18: a row drag ends with `reorder_cancel`; the holder still hears `pointer_cancel`.
+        self.reorder_end(crate::reorder::ReorderCancel::Escape);
         self.dirty = true;
         let pressed = self.cancel_press();
         CancelledGesture { holder, pressed }

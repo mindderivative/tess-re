@@ -4,7 +4,7 @@
 //! The engine already knows which node is hovered, pressed and focused; a layer is only what it
 //! paints there: a color (its alpha is the layer's opacity) over the node's own fill and border,
 //! under its children, inside its shape. One layer shows at a time (the UX spec's rule,
-//! ADR-0009): pressed, else focus, else hover. The shown color fades between targets over
+//! ADR-0009): dragged (a row being moved by `reorderable`), else pressed, else focus, else hover. The shown color fades between targets over
 //! `state_layer_ms` on `state_layer_easing` (each state may override both: `hover_layer_ms`,
 //! `pressed_layer_ms`, `focus_layer_ms` and the three `_easing`s), and is simply there under
 //! reduced motion. Nothing is a callback: every field is a color, a flag, a number or a named easing, and a node without a
@@ -21,9 +21,11 @@ use crate::scrollbar::millis;
 /// The fade, in milliseconds: the UX spec's Motion `short2`.
 pub const DEFAULT_MS: f64 = 100.0;
 
-/// One of the three layers.
+/// One of the layers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayerState {
+    /// The node is the row a `reorderable` list is moving.
+    Dragged,
     Hover,
     Pressed,
     Focus,
@@ -32,6 +34,8 @@ pub enum LayerState {
 /// Which of the three states hold for a node right now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StateHolds {
+    /// The node is the row a `reorderable` list is dragging.
+    pub dragged: bool,
     pub hovered: bool,
     pub pressed: bool,
     /// Focus that shows a layer: the node has focus and either the focus is visible (keyboard or
@@ -41,6 +45,9 @@ pub struct StateHolds {
 
 /// A node's state layers and the fade between them.
 pub struct StateLayer {
+    /// Drawn while the node is the row of a `reorderable` list that is being dragged: the lifted
+    /// state. It wins over every other layer.
+    pub dragged: Option<Color>,
     /// Drawn while the pointer is over the node or a descendant.
     pub hover: Option<Color>,
     /// Drawn while a primary press that started on the node or a descendant is held.
@@ -60,12 +67,16 @@ pub struct StateLayer {
     pub pressed_ms: Option<f64>,
     /// `focus_layer_ms`: `None` falls back to `ms`.
     pub focus_ms: Option<f64>,
+    /// `dragged_layer_ms`: `None` falls back to `ms`.
+    pub dragged_ms: Option<f64>,
     /// `hover_layer_easing`: `None` falls back to `easing`.
     pub hover_easing: Option<Easing>,
     /// `pressed_layer_easing`: `None` falls back to `easing`.
     pub pressed_easing: Option<Easing>,
     /// `focus_layer_easing`: `None` falls back to `easing`.
     pub focus_easing: Option<Easing>,
+    /// `dragged_layer_easing`: `None` falls back to `easing`.
+    pub dragged_easing: Option<Easing>,
     /// The state whose color `shown` is fading to, or from when it is fading out: the state
     /// last entered. Decides the timing of a fade out to nothing.
     pub active: Option<LayerState>,
@@ -78,6 +89,7 @@ pub struct StateLayer {
 impl Default for StateLayer {
     fn default() -> Self {
         Self {
+            dragged: None,
             hover: None,
             pressed: None,
             focus: None,
@@ -87,9 +99,11 @@ impl Default for StateLayer {
             hover_ms: None,
             pressed_ms: None,
             focus_ms: None,
+            dragged_ms: None,
             hover_easing: None,
             pressed_easing: None,
             focus_easing: None,
+            dragged_easing: None,
             active: None,
             shown: Animated::new(Color::TRANSPARENT),
         }
@@ -97,13 +111,14 @@ impl Default for StateLayer {
 }
 
 impl StateLayer {
-    /// The layer that applies when `holds`, by the precedence pressed, focus, hover: the first
+    /// The layer that applies when `holds`, by the precedence dragged, pressed, focus, hover: the first
     /// whose state holds and that has a color.
     pub fn target(&self, holds: StateHolds) -> Option<(LayerState, Color)> {
         let pick = |on: bool, state: LayerState, layer: Option<Color>| {
             layer.filter(|_| on).map(|color| (state, color))
         };
-        pick(holds.pressed, LayerState::Pressed, self.pressed)
+        pick(holds.dragged, LayerState::Dragged, self.dragged)
+            .or(pick(holds.pressed, LayerState::Pressed, self.pressed))
             .or(pick(holds.focused, LayerState::Focus, self.focus))
             .or(pick(holds.hovered, LayerState::Hover, self.hover))
     }
@@ -114,6 +129,7 @@ impl StateLayer {
             LayerState::Hover => (self.hover_ms, self.hover_easing),
             LayerState::Pressed => (self.pressed_ms, self.pressed_easing),
             LayerState::Focus => (self.focus_ms, self.focus_easing),
+            LayerState::Dragged => (self.dragged_ms, self.dragged_easing),
         };
         (ms.unwrap_or(self.ms), easing.unwrap_or(self.easing))
     }
@@ -203,6 +219,7 @@ mod tests {
         let mut l = layer();
         l.focus = Some(gray(30));
         let all = StateHolds {
+            dragged: false,
             hovered: true,
             pressed: true,
             focused: true,
@@ -226,6 +243,28 @@ mod tests {
         // A state with no color falls through to the next that has one.
         l.pressed = None;
         assert_eq!(l.target(all), Some((LayerState::Focus, gray(30))));
+    }
+
+    #[test]
+    fn a_dragged_row_shows_its_dragged_layer_over_every_other_and_with_its_own_timing() {
+        let mut l = layer();
+        l.dragged = Some(gray(40));
+        let all = StateHolds {
+            dragged: true,
+            hovered: true,
+            pressed: true,
+            focused: true,
+        };
+        assert_eq!(l.target(all), Some((LayerState::Dragged, gray(40))));
+        // Without a color of its own the state falls through.
+        l.dragged = None;
+        assert_eq!(l.target(all), Some((LayerState::Pressed, gray(26))));
+        // Its fade is its own `dragged_layer_ms` and easing, else the shared pair.
+        l.ms = 100.0;
+        assert_eq!(l.timing(LayerState::Dragged), (100.0, l.easing));
+        l.dragged_ms = Some(30.0);
+        l.dragged_easing = Some(EMPH);
+        assert_eq!(l.timing(LayerState::Dragged), (30.0, EMPH));
     }
 
     #[test]

@@ -1980,6 +1980,10 @@ fn node_fingerprint_with(
         // 0.6.13: which children are chosen is the toolkit's to draw (a fill it sets itself).
         item_selectable: _,
         selection: _,
+        // 0.6.18: which rows a list lets move is behavior; the dragged row's lifted look is its
+        // state layer, hashed with the paint properties above.
+        reorder: _,
+        reorder_row: _,
         // The layout direction and the logical edges reach paint as the box and the
         // position (layout), and as a bar's edge (hashed with the bar's metrics below).
         direction: _,

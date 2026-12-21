@@ -168,6 +168,8 @@ impl Tree {
                 self.update_scrollbar_hover(new_hovered, position, now);
                 // 0.6.12: a press on a chosen list row may turn into the app's drag.
                 self.list_press_moved(position);
+                // 0.6.18: a press on a row of a `reorderable` list may turn into its drag.
+                self.reorder_moved(position);
                 if old_hovered != new_hovered {
                     DispatchOutcome::HoverChanged {
                         old: old_hovered,
@@ -179,6 +181,11 @@ impl Tree {
             }
             InputEvent::PointerPressed { position, button } => {
                 self.pointer_at = Some(position);
+                // A press while a row drag is live means its release was lost.
+                if self.reorder_drag.is_some() {
+                    self.reorder_abort(crate::reorder::ReorderCancel::CaptureLost);
+                }
+                self.reorder_press = None;
                 // M96: a press outside dismissible layers asks them to be
                 // dismissed, and is consumed like a legacy outside press.
                 if self.report_outside_press(position) {
@@ -265,6 +272,9 @@ impl Tree {
                 }
                 if let Some(node) = hit {
                     self.set_pressed(Some((button, node)));
+                    if button == PointerButton::Primary {
+                        self.reorder_press_begin(node, position);
+                    }
                     // M18 Phase 1 (§8, §10): a real click-to-focus,
                     // scoped specifically to `TextField` -- before this,
                     // `PointerPressed` never touched `self.focused` at
@@ -352,6 +362,8 @@ impl Tree {
                 }
             }
             InputEvent::PointerReleased { position, button } => {
+                // 0.6.18: the end of a row drag; a press that never became one is a click.
+                self.reorder_released(position, button);
                 let hit = self.hit_test_input(root, position);
                 let hit = hit.map(|h| self.press_target(h));
                 let outcome = match self.pressed {
@@ -452,6 +464,10 @@ impl Tree {
                     // to).
                     self.scroll_text_field_caret_into_view(field);
                     return outcome;
+                }
+                // 0.6.18: Alt and an arrow move the row that holds focus in a `reorderable` list.
+                if self.reorder_key(key, shift) {
+                    return DispatchOutcome::None;
                 }
                 match key {
                     Key::Tab => {

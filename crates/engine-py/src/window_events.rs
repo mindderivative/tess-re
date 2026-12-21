@@ -2013,6 +2013,7 @@ impl PyWindow {
         listeners::fire_layout_changes(&ctx, py);
         listeners::fire_scroll_changes(&ctx, py);
         crate::list_selection::fire_changes(&ctx, py);
+        crate::reorder::fire(&ctx, py);
         Ok(())
     }
 

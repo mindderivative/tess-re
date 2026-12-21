@@ -658,6 +658,9 @@ What a listener receives when it takes one argument; never constructed directly.
 | `origin` | `str \| None` |  |
 | `length` | `int \| None` |  |
 | `selection_source` | `str \| None` |  |
+| `from_index` | `int \| None` |  |
+| `to_index` | `int \| None` |  |
+| `item` | `Node \| None` |  |
 | `scale` | `float \| None` |  |
 | `scale_delta` | `float \| None` |  |
 | `rotation` | `float \| None` |  |

@@ -2101,6 +2101,15 @@ impl App {
                     },
                     py,
                 );
+                // 0.6.18: a row drag the tree ended by itself (its row removed).
+                crate::reorder::fire(
+                    &crate::event::NodeContext {
+                        tree: &runtime.handles.tree,
+                        handlers: &runtime.handles.handlers,
+                        completions: &runtime.handles.completions,
+                    },
+                    py,
+                );
                 // M9 Phase 2 (§5): the real drain -- invokes each
                 // just-completed animation's registered `on_complete`
                 // callback exactly once, the same "look up and call a

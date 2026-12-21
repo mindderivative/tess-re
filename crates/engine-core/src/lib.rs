@@ -37,6 +37,7 @@ mod outline;
 mod overlay;
 mod path;
 mod path_template;
+pub mod reorder;
 mod scheme;
 mod scrollbar;
 mod scrollbar_props;
@@ -96,6 +97,9 @@ pub use overlay::{
 };
 pub use path::{HitShape, MorphMode, PathData, PathState, StrokeStyle, fit_transform, trim};
 pub use path_template::PathTemplate;
+pub use reorder::{
+    ReorderAxis, ReorderCancel, ReorderEvent, ReorderItems, ReorderList, ReorderRow, ReorderWhat,
+};
 pub use scheme::{Role as SchemeRole, Scheme, SchemeColors};
 pub use scrollbar::{
     Arrow, Defaults as ScrollDefaults, FADE as SCROLLBAR_FADE, KEY_LINE, PAGE_DELAY, PAGE_FRACTION,

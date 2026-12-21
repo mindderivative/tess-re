@@ -158,7 +158,8 @@ class Event:
     controls take over the content."""
     reason: str | None
     """(0.5.1) `gpu_lost`: `"unknown"` for a GPU fault, `"destroyed"` for a
-    destroyed device."""
+    destroyed device. (0.6.18) `reorder`: `"pointer"` or `"keyboard"`; `reorder_cancel`: `"escape"`,
+    `"capture_lost"`, `"tree_changed"` or `"dropped_outside"`."""
     message: str | None
     """(0.5.1) `gpu_lost`: what the driver reported (empty for a destroyed
     device); `gpu_error`: the GPU error."""
@@ -205,7 +206,8 @@ class Event:
     phase: str | None
     """`pan` and `pinch`: `"began"`, `"changed"`, `"ended"` or `"cancelled"`."""
     count: int | None
-    """`tap`: 1, or 2 for a double tap. `selection_change` (0.6.12): how many rows are chosen."""
+    """`tap`: 1, or 2 for a double tap. `selection_change` (0.6.12): how many rows are chosen. `reorder`
+    (0.6.18): how many rows the list has."""
     selection: list[int] | list[Node] | tuple[int, int] | None
     """`selection_change` (0.6.12): the keys of the chosen rows, ascending; the whole set. (0.6.13)
     On a box, container or scroll view: the chosen child nodes, in order. `before_input` (new): the
@@ -230,6 +232,14 @@ class Event:
     other event."""
     selection_source: str | None
     """`selection_change` (0.6.12): what changed the set: `"pointer"`, `"keyboard"` or `"api"`."""
+    from_index: int | None
+    """`reorder_start`, `reorder` and `reorder_cancel` (0.6.18): the row's index among the list's rows
+    when the move began (or the key was pressed)."""
+    to_index: int | None
+    """`reorder` (0.6.18): the row's index once it is taken out and put back, so `insert_child(to_index, item)`
+    puts it there. Never equal to `from_index`."""
+    item: Node | None
+    """`reorder_start`, `reorder` and `reorder_cancel` (0.6.18): the row."""
     scale: float | None
     """`pinch`: the distance between fingers over what it was at the start."""
     scale_delta: float | None
@@ -600,6 +610,25 @@ class Node:
         announcement once the set has stopped changing for that long: ten changes within it are
         announced once, with the count at that time. A set assigned from code is not announced.
         See the guide "Selecting rows".
+
+        (0.6.18) Reordering: a box, container or scroll view with `reorderable=True` (default
+        `False`) lets the pointer and the keyboard move its rows -- its children, or a scroll view's
+        content's children -- and says where each goes with `reorder_start`, `reorder` and
+        `reorder_cancel` on the list; the engine never changes the tree, the app does
+        (`insert_child(event.to_index, event.item)`). `reorder_axis` (`"auto"`, the default: the
+        flex direction of the rows' parent, horizontal for a scroll view that scrolls sideways;
+        `"vertical"`; `"horizontal"`) says how the rows lie (a wrapping row finds the gap in the
+        nearest line), and `reorder_items` (`"all"`, the default, or `"marked"`: only the children
+        with `reorder_row=True`) which children are rows. On a row (any node): `reorder_row`
+        (bool, `False`), `reorder_exempt` (bool, `False`: a press on it starts no drag, it has its
+        own; the keys still move it) and `reorder_handle` (bool, `False`: once any node in a row has
+        it, only a press on such a node starts that row's drag). A list property on a node that is
+        not a box, container or scroll view raises `ValueError`. `dragged_layer`,
+        `dragged_layer_ms` and `dragged_layer_easing` are the state-layer properties of the row
+        being dragged (it wins over pressed, focus and hover). A primary-button press on a row
+        that moves 4 dp (the window's `drag_start_px` when it is not 0) starts the drag; Alt
+        and an arrow (Up and Down on a vertical list, Left and Right on a horizontal one,
+        mirrored in `"rtl"`) moves the focused row one place. See the guide "Reordering rows".
         """
         ...
     def redraw(self) -> None:
@@ -665,6 +694,11 @@ class Node:
         `event.anchor`, `event.selection_source`; once for a key press, click or `set`).
         (0.6.13) The same on a box, container or scroll view with a `selection_mode`, where
         `event.selection` and `event.anchor` are child nodes.
+        (0.6.18) Also `reorder_start` (a drag of a row of a `reorderable` list began: `event.from_index`,
+        `event.item`), `reorder` (a row goes to a new place: `event.from_index`, `event.to_index`,
+        `event.item`, `event.count`, `event.reason`, `"pointer"` or `"keyboard"`) and `reorder_cancel`
+        (a drag ended with nothing moved: `event.from_index`, `event.item`, `event.reason`,
+        `"escape"`, `"capture_lost"`, `"tree_changed"` or `"dropped_outside"`); none of the three bubbles.
         (0.6.7) Also `overwrite_change` (the user toggled a text input's overwrite
         mode with Insert; `event.old_value` and `event.new_value`).
         (0.5.7) Also `layout` (the node's laid-out size changed, or it was
@@ -672,7 +706,8 @@ class Node:
         `event.new_value` as `(width, height)`; only a node with a listener is
         watched).
         All but `pointer_enter`/`pointer_leave`/
-        `change`/`before_input`/`dismiss`/`scroll`/`animation_end`/`layout`/`selection_change`/`text_scroll` bubble to ancestors
+        `change`/`before_input`/`dismiss`/`scroll`/`animation_end`/`layout`/`selection_change`/`text_scroll`/
+        `reorder_start`/`reorder`/`reorder_cancel` bubble to ancestors
         until a listener calls `event.stop()`. `handler` receives an
         `Event`, or nothing if it takes no parameters. Raises
         `ValueError` for an unknown event.

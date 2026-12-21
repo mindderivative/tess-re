@@ -55,6 +55,7 @@ pub use list_selection::{ListKey, SelectionChange};
 pub use text_editing::{FieldRows, RowAnswer, RowQuery, RowSubject, TextScrollChange};
 mod nodes;
 mod region;
+mod reorder_drag;
 mod scroll;
 mod secret_input;
 mod selection_announce;
@@ -67,6 +68,8 @@ mod virtual_scroll;
 pub use virtual_scroll::ScrollAlign;
 #[cfg(test)]
 mod hit_tests;
+#[cfg(test)]
+mod reorder_tests;
 #[cfg(test)]
 mod state_layer_tests;
 #[cfg(test)]
@@ -255,6 +258,19 @@ pub struct Tree {
     selection_hosts: std::collections::BTreeSet<NodeId>,
     /// 0.6.13: lists and containers with a `selection_announce` waiting for its time.
     announce_waiting: Vec<NodeId>,
+    /// 0.6.18: the boxes, containers and scroll views that are `reorderable`, kept by
+    /// `refresh_reorder_host`: a tree with none pays one emptiness test for the pointer and key
+    /// paths.
+    reorder_hosts: std::collections::BTreeSet<NodeId>,
+    /// 0.6.18: a primary press on a row that becomes a drag once the pointer has gone far enough.
+    reorder_press: Option<crate::reorder::ReorderPress>,
+    /// 0.6.18: the drag in progress (the list holds the pointer capture).
+    reorder_drag: Option<crate::reorder::ReorderDrag>,
+    /// 0.6.18: what happened to lists, until `take_reorder_events` reports it.
+    reorder_events: Vec<crate::reorder::ReorderEvent>,
+    /// 0.6.18: the last key press was a row move (or a refusal to move past an end): it goes no
+    /// further.
+    reorder_key_taken: bool,
     /// #288: answers a text input's questions about the rows its shaped text shows (a window
     /// installs its shaper here, as for `text_measure`). With none, the caret keys keep
     /// moving by logical line.
@@ -386,6 +402,11 @@ impl Tree {
             held: crate::input::Modifiers::default(),
             list_press: None,
             selection_hosts: Default::default(),
+            reorder_hosts: Default::default(),
+            reorder_press: None,
+            reorder_drag: None,
+            reorder_events: Vec::new(),
+            reorder_key_taken: false,
             announce_waiting: Vec::new(),
             drag_start_px: 0.0,
             field_rows: None,
@@ -579,6 +600,8 @@ impl Tree {
             anchored: None,
             item_selectable: true,
             selection: None,
+            reorder: None,
+            reorder_row: Default::default(),
             direction: None,
             resolved_direction: crate::direction::Direction::default(),
             logical_edges: None,
@@ -821,6 +844,7 @@ impl Tree {
     /// descendant -- for a subtree that left the tree it was reachable in,
     /// where none of them can stay meaningful.
     fn forget_interaction_in(&mut self, id: NodeId) {
+        self.reorder_node_gone(id);
         let inside = |tree: &Self, held: Option<NodeId>| {
             held.is_some_and(|held| tree.ancestors(held).any(|a| a == id))
         };
@@ -920,6 +944,7 @@ impl Tree {
     /// wasn't in this `Tree` at all (a no-op, not an error -- matching
     /// `set_access`'s own "id not found is a silent no-op" contract).
     pub fn remove(&mut self, id: NodeId) -> bool {
+        self.reorder_node_gone(id);
         let parent = self.nodes.get(id).and_then(|node| node.parent);
         let removed = self.remove_subtree(id);
         if removed && let Some(parent) = parent {
@@ -980,6 +1005,7 @@ impl Tree {
         self.nodes.remove(id);
         self.collectible.remove(&id);
         self.selection_hosts.remove(&id);
+        self.reorder_hosts.remove(&id);
         self.announce_waiting.retain(|&waiting| waiting != id);
         // Review follow-through (M28 Phase 1, §11.3): `close_overlay` is
         // the only other place that ever cleared a `self.overlays`

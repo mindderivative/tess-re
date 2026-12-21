@@ -554,6 +554,8 @@ fn cancel_gesture_on_escape(
         });
     }
     listeners::fire_scroll_changes(ctx, py);
+    // 0.6.18: a row drag Escape ended reports `reorder_cancel`.
+    crate::reorder::fire(ctx, py);
     Some(DispatchOutcome::None)
 }
 
@@ -884,6 +886,8 @@ fn process_input_inner(
     dock_drag(ctx, io.dock, io.listeners, root, event, py);
     // 0.6.12: a list that chooses rows takes the keys that move its rows' focus and choose them.
     let (outcome, list_key) = crate::list_selection::key(ctx, event, outcome);
+    // 0.6.18: Alt and an arrow that moved a row of a `reorderable` list (or tried to) are taken.
+    let list_key = ctx.tree.borrow_mut().take_reorder_key() || list_key;
     run_dispatch_outcome(
         ctx.handlers,
         ctx.tree,
@@ -899,6 +903,7 @@ fn process_input_inner(
     system_menu_key(io, event);
     listeners::fire_scroll_changes(ctx, py);
     crate::list_selection::fire_changes(ctx, py);
+    crate::reorder::fire(ctx, py);
     listeners::fire_caret_changes(ctx, py);
     listeners::fire_overwrite_changes(ctx, py);
     outcome

@@ -222,6 +222,8 @@ no color of its own, so say the color and its alpha, which *is* the layer's opac
 | `state_layer_easing` | preset name or cubic bezier `(x1, y1, x2, y2)`, or `None` | `"standard"` (`None` resets) | see [Easings](#scrollbar-and-scroll-feel-0611) | `button.set(state_layer_easing="linear")` |
 | `hover_layer_ms`, `pressed_layer_ms`, `focus_layer_ms` (0.6.12) | number `0`..one hour, or `None` | `None`: that state uses `state_layer_ms`; `0` is at once | milliseconds | `button.set(hover_layer_ms=15, pressed_layer_ms=105)` |
 | `hover_layer_easing`, `pressed_layer_easing`, `focus_layer_easing` (0.6.12) | preset name or cubic bezier, or `None` | `None`: that state uses `state_layer_easing` | see [Easings](#scrollbar-and-scroll-feel-0611) | `button.set(hover_layer_easing="linear")` |
+| `dragged_layer` (0.6.18) | color or `None` | `None` | alpha 0-255 | `row.set(dragged_layer=(29, 27, 32, 41))` (16 %): the row a [reorderable](#reordering-rows-0618) list is dragging |
+| `dragged_layer_ms`, `dragged_layer_easing` (0.6.18) | as `hover_layer_ms` and `hover_layer_easing` | `None`: `state_layer_ms` and `state_layer_easing` | | `row.set(dragged_layer_ms=100)` |
 
 ```python
 # A button that follows the UX spec: on_surface layers, no code per frame.
@@ -231,7 +233,7 @@ button = window.create("box", fill=(231, 224, 236, 255), corner_radius=20, focus
                        focus_layer=(*ON_SURFACE, 26))
 ```
 
-- **Which layer shows.** One at a time, by the spec's precedence: pressed, then focus, then hover (a state with no color
+- **Which layer shows.** One at a time, by the spec's precedence: dragged (0.6.18), then pressed, then focus, then hover (a state with no color
   set passes to the next). The layer changes by fading the drawn color (alpha, and the color if two layers differ)
   from what shows now to the new target over `state_layer_ms`, on `state_layer_easing` (or the entered state's own, below); a change in mid-fade starts from
   where it is. The result color of a pixel is `fill * (1 - a) + layer * a`.
@@ -261,8 +263,10 @@ button = window.create("box", fill=(231, 224, 236, 255), corner_radius=20, focus
 - **Disabled.** A node with `disabled=True` draws no layer, whatever else holds, and gets it back when enabled. Only the
   node's own flag counts, not an ancestor's.
 - **Reduced motion** (`Window.set(reduced_motion=...)`, default the OS): the layer is there in the next frame, with no fade.
-- **Not covered:** the spec's *dragged* layer (16 %) has no engine state to follow (the engine's only drag is a
-  scrollbar thumb), and the ripple stays an app recipe (`examples/ripple.py`).
+- **Dragged (0.6.18)** applies to the one row a [reorderable](#reordering-rows-0618) list is being dragged by the pointer,
+  from the moment the drag starts until it ends (a drop, Escape or anything else); the spec's value is 16 %. Nothing else
+  is dragged as far as the engine knows (a scrollbar thumb has its own `scrollbar_fill_drag`). The ripple stays an
+  app recipe (`examples/ripple.py`).
 - `get` returns what was set (`None`, the defaults for the rest); a bad color, a negative or non-numeric duration or an
   unknown easing raises `ValueError` and changes nothing. They are plain node properties, so `create()` and
   `set_defaults` take them like any other.
@@ -649,6 +653,27 @@ choice **by index only**: if the children are reordered or one is inserted, the 
 again from the data. `selection_change` carries `event.selection` and `event.anchor` as child nodes (`event.ranges` stay
 indices). The items say `selected` to assistive technology as the set says, and a `"multiple"` container is multiselectable
 ([Accessibility](../guide/accessibility.md#selection-0613)). Nothing is drawn: the framework styles the chosen children.
+
+## Reordering rows (0.6.18)
+
+A `box`, `container` or `scroll_view` whose rows the pointer and the keyboard can move. A scroll view has one child, its
+content, so its rows are the children of that content (as for a selection). The engine never changes the tree: it says
+where a row goes with `reorder_start`, `reorder` and `reorder_cancel` on the list, and the app moves its own rows. Not for
+a `virtual_list`, and not by touch (a finger pans the list instead).
+
+| Property | On | Value |
+| --- | --- | --- |
+| `reorderable` | the list | `bool`, default `False`: nothing here is looked at, and a tree with no reorderable node pays one test per press and key |
+| `reorder_axis` | the list | `"auto"` (default: the flex direction of the rows' parent; a scroll view that scrolls sideways is horizontal), `"vertical"` or `"horizontal"`. A horizontal row may wrap: the gap is looked for in the line nearest the pointer |
+| `reorder_items` | the list | `"all"` (default, `None` too) or `"marked"`: only the children with `reorder_row=True` are rows, the others (an indicator, a text field) stay out |
+| `reorder_row` | a child | `bool`, default `False`; counts when the list's `reorder_items` is `"marked"` |
+| `reorder_exempt` | a row | `bool`, default `False`: a press on it starts no drag (it has a drag of its own, `start_drag`); Alt plus an arrow still moves it |
+| `reorder_handle` | a node in a row | `bool`, default `False`: once any node inside a row has it, only a press on such a node starts that row's drag |
+| `dragged_layer`, `dragged_layer_ms`, `dragged_layer_easing` | the row | the [state layer](#state-layers-0611) of the row being dragged |
+
+A list property on a node that is not a box, container or scroll view raises `ValueError`, on `set` and on `get`; the
+three row properties are on every node. See [Reordering rows](../guide/nodes-and-layout.md#reordering-rows) for the
+behavior, the numbers and the events ([events](events.md)).
 
 ## Terminal
 

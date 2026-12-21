@@ -2805,6 +2805,12 @@ pub struct Node {
     /// (`selection_mode`, `selection`, ...); the keys are the children's indices. `None` until
     /// a selection property is set; a mode of `none` (the default) makes it inert.
     pub selection: Option<Box<crate::selection::SelectionState>>,
+    /// 0.6.18: `reorderable`, `reorder_axis` and `reorder_items` of a box, container or scroll
+    /// view whose children the pointer and the keyboard can move. `None` until one is set.
+    pub reorder: Option<Box<crate::reorder::ReorderList>>,
+    /// 0.6.18: what the node says about being a row of such a list (`reorder_row`,
+    /// `reorder_exempt`, `reorder_handle`).
+    pub reorder_row: crate::reorder::ReorderRow,
     /// The `direction` the node was given; `None` inherits its parent's, `Auto` takes it from
     /// the node's text. Set with `Tree::set_direction`, which also resolves it.
     pub direction: Option<crate::direction::DirectionSetting>,

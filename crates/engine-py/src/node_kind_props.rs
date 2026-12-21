@@ -602,6 +602,10 @@ pub(crate) fn parse_kind_prop(
     if let Some(parsed) = crate::list_selection::parse(name, value, kind, props) {
         return Some(parsed);
     }
+    // 0.6.18: `reorderable` and the properties of its rows.
+    if let Some(parsed) = crate::reorder::parse(name, value, kind) {
+        return Some(parsed);
+    }
     if !KIND_PROPS.contains(&name) {
         return None;
     }
@@ -1674,6 +1678,9 @@ pub(crate) fn read_kind_prop(
         return Some(read);
     }
     if let Some(read) = crate::list_selection::read(name, node, py) {
+        return Some(read);
+    }
+    if let Some(read) = crate::reorder::read(name, node, py) {
         return Some(read);
     }
     if !KIND_PROPS.contains(&name) || name == "scroll_offset" || name == "scroll_offset_x" {

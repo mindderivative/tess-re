@@ -48,6 +48,7 @@ mod outline_props;
 mod outputs;
 mod pointer_settings;
 mod popup_window;
+mod reorder;
 mod scale;
 mod scheme;
 mod scrollbar_props;

@@ -111,6 +111,7 @@ fn prop_names() -> Vec<&'static str> {
         .chain(KIND_PROPS.iter().copied())
         .chain(crate::scrollbar_props::names())
         .chain(crate::list_selection::NAMES)
+        .chain(crate::reorder::NAMES)
         .chain(crate::outline_props::NAMES)
         .chain(crate::layer_policy::NAMES)
         .chain(crate::state_layer_props::NAMES)

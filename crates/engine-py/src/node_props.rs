@@ -30,7 +30,7 @@ use crate::node_layout::{
 
 /// Every property `set` accepts besides the layout ones
 /// (`node_layout::LAYOUT_PROPS`), in the order its error lists them.
-pub(crate) const SETTABLE: [&str; 96] = [
+pub(crate) const SETTABLE: [&str; 99] = [
     // 0.5.7 (#179): placed against another node.
     "anchor",
     "placement",
@@ -133,6 +133,9 @@ pub(crate) const SETTABLE: [&str; 96] = [
     "hover_layer_easing",
     "pressed_layer_easing",
     "focus_layer_easing",
+    "dragged_layer",
+    "dragged_layer_ms",
+    "dragged_layer_easing",
 ];
 
 /// The M93 role vocabulary.
@@ -1589,6 +1592,7 @@ fn parse(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Change> {
                     .copied()
                     .chain(crate::scrollbar_props::names())
                     .chain(crate::list_selection::NAMES)
+                    .chain(crate::reorder::NAMES)
                     .chain(crate::outline_props::NAMES)
                     .chain(crate::layer_policy::NAMES)
                     .collect::<Vec<_>>()
@@ -2919,14 +2923,14 @@ impl Node {
 
     /// 0.6.12: `selection_change` for any list whose rows this call chose or released.
     fn fire_selection_changes(&self, py: Python<'_>) {
-        crate::list_selection::fire_changes(
-            &crate::event::NodeContext {
-                tree: &self.tree,
-                handlers: &self.handlers,
-                completions: &self.completions,
-            },
-            py,
-        );
+        let ctx = crate::event::NodeContext {
+            tree: &self.tree,
+            handlers: &self.handlers,
+            completions: &self.completions,
+        };
+        crate::list_selection::fire_changes(&ctx, py);
+        // 0.6.18: and `reorder_cancel` for a drag this call ended (a removed row).
+        crate::reorder::fire(&ctx, py);
     }
 
     /// M96: this node's computed box in window space -- `(x, y, width,
@@ -3430,6 +3434,8 @@ impl Node {
         if kind_changed {
             // 0.6.13: a container's `selection_mode` may have changed.
             tree.refresh_selection_host(self.id);
+            // 0.6.18: and whether it is `reorderable`.
+            tree.refresh_reorder_host(self.id);
         }
         let released = if reset_rows {
             tree.virtual_list_release_outside(self.id, 0..0)

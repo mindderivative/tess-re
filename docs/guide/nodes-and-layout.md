@@ -830,3 +830,97 @@ which indices are chosen, not which nodes, so after you insert, remove or move c
 your data. A child that is removed, hidden or made unselectable leaves the set. A tree is containers with items marked
 `item_selectable`: Ctrl+A chooses the items that exist (a collapsed branch's children are not in the tree, their state is
 the toolkit's). See the [Properties reference](../reference/properties.md#selecting-the-children-of-a-box-container-or-scroll-view-0613).
+
+## Reordering rows
+
+(new) A `box`, `container` or `scroll_view` with `reorderable=True` lets the user move its rows -- its children, or for a
+scroll view the children of its content -- with the pointer and the keyboard. **The engine never changes the tree.** It
+tells the list where a row goes (`reorder`) and you move your own rows; `insert_child(index, child)` keeps the row's
+identity, listeners and focus. The rules are the ones tess-ui had, now in the engine.
+
+<!-- doctest -->
+```python
+window = Window(width=400, height=300)
+window.root.set(padding=0, gap=0)
+rows = window.create("box", flex_direction="vertical", width=200, height=120, reorderable=True)
+for text in ["one", "two", "three"]:
+    rows.add_child(window.create("box", height=40, flex_shrink=0, focusable=True, label=text))
+window.root.add_child(rows)
+window.advance(16)
+
+heard = []
+rows.on("reorder", lambda e: heard.append((e.from_index, e.to_index, e.reason)))
+
+# Press on "one" (y 0 to 40), move past 4 dp to start the drag, and let go below the middle of "two".
+window.simulate("pointer_down", x=20, y=20)
+window.simulate("pointer_move", x=20, y=30)
+window.simulate("pointer_move", x=20, y=70)
+window.simulate("pointer_up", x=20, y=70)
+assert heard == [(0, 1, "pointer")]
+assert [n.get("label") for n in rows.children()] == ["one", "two", "three"]   # nothing moved yet
+```
+
+Now the app does its part, and the keyboard does the same thing: Alt plus an arrow moves the row that holds focus.
+
+<!-- doctest -->
+```python
+def on_reorder(e):
+    heard.append((e.from_index, e.to_index, e.reason))
+    rows.insert_child(e.to_index, e.item)       # e.item is the row; e.count is how many rows there are
+
+rows.on("reorder", on_reorder)
+del heard[:]
+first = rows.children()[0]
+first.focus()
+window.simulate("key_down", key="arrow_down", alt=True)
+assert heard == [(0, 1, "keyboard")]
+assert [n.get("label") for n in rows.children()] == ["two", "one", "three"]
+assert first.get("focused")                      # focus stays on the moved row
+```
+
+### The pointer
+
+- **Start.** A press with the primary button on a row, then a move of **4 dp or more in a straight line** from where it
+  landed (the window's `drag_start_px` replaces the 4 when it is not 0). Below that nothing happens: the press is still a
+  click. When the drag starts the row that was pressed hears `pointer_cancel` (no `pointer_up`, no `click`), the list
+  holds the pointer capture, `reorder_start` is sent, and the row shows its `dragged_layer` if it has one.
+- **Where it goes.** A row is passed once the pointer is beyond its middle: with the pointer above the middle of "two",
+  "one" goes before it, below it, after it. `to_index` is where the row ends up once it is taken out and put back
+  (`slot - 1` when the gap is after it, else the slot), so `insert_child(to_index, item)` is exactly the move, and a drop
+  that leaves the row where it is sends **nothing**. A horizontal row that wraps looks for the gap in the line the pointer
+  is nearest.
+- **The drop zone** is the part of the list that shows (cut to the scroll view that clips it) grown by 24 dp on every
+  side. Letting go outside it is a `reorder_cancel` with the reason `"dropped_outside"`.
+- **Cancel.** Escape (the list hears `pointer_cancel`, as for any captured pointer), or the capture going to another node
+  or released with `release_pointer()` (`"capture_lost"`), or a row or list that leaves the tree, or a row that the app moved
+  while it was held (`"tree_changed"`, noticed at the next pointer event or when the row is removed). The row is put down
+  and nothing moves.
+- **Refused.** No drag starts from a press on (or inside) a `text_input`, on a disabled row or in a disabled list, with a
+  button other than the primary one, on a row with `reorder_exempt=True` (it has a drag of its own), off the handle of a row
+  that has a `reorder_handle` node, or while another node already holds the pointer. A press on a child that is not a row
+  (see `reorder_items`) is passed to the list around it, if there is one. Nested lists: the nearest row wins.
+
+### The keyboard
+
+Alt and an arrow move the row that holds focus one place: Up and Down in a vertical list, Left and Right in a horizontal
+one. Only Alt: Ctrl, Meta or Shift refuse it, and so does a focused text input and a drag by the pointer in progress. A
+row at the end of its list stays where it is (the key is taken, nothing is sent). The event is the same `reorder`, with the
+reason `"keyboard"`; it goes to the nearest list whose axis the key follows, so Alt+Left in a chip strip inside a vertical
+list moves the chip, and Alt+Down the row around it.
+
+In a right-to-left list the keys follow what is seen: the next row is to the left, so Alt+Left moves a row to a later place
+and Alt+Right to an earlier one. The pointer needs no such rule, the rows' places are where they are drawn.
+
+### Which children are rows
+
+By default every child of the list. `reorder_items="marked"` makes only the children with `reorder_row=True` rows, so an
+indicator or a text field among them stays out of it (and the `to_index` and `count` of the events count rows only).
+`reorder_axis` is `"auto"` (the flex direction of the rows' parent; a scroll view that scrolls sideways is horizontal),
+`"vertical"` or `"horizontal"`. `reorder_exempt` and `reorder_handle` are on the row, or a node in it; the
+[Properties reference](../reference/properties.md#reordering-rows-0618) has them all, and the
+[events](../reference/events.md) the fields.
+
+Not here yet: a ghost of the row that follows the pointer, the line that shows the gap, scrolling the view when the pointer
+is near its edge, and a screen-reader announcement of the move. Until they arrive, draw what you need from the events
+(`reorder_start` and the pointer's own `pointer_move`) and `dragged_layer`. A `virtual_list` is not reorderable, and a
+touch drags (pans) instead.

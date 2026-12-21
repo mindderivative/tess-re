@@ -668,6 +668,8 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `anchored` | `Option<Box<Anchored>>` | `Some` places the node against another node in the tree. |
 | `item_selectable` | `bool` | `item_selectable` — whether the node, as a child of a container with a `selection_mode`, can be chosen. |
 | `selection` | `Option<Box<SelectionState>>` | Which children of this box, container or scroll view are chosen (`selection_mode`, `selection`, ...); the keys are the children's indices. |
+| `reorder` | `Option<Box<ReorderList>>` | `reorderable`, `reorder_axis` and `reorder_items` of a box, container or scroll view whose children the pointer and the keyboard can move. |
+| `reorder_row` | `ReorderRow` | What the node says about being a row of such a list (`reorder_row`, `reorder_exempt`, `reorder_handle`). |
 | `direction` | `Option<DirectionSetting>` | The `direction` the node was given; `None` inherits its parent's, `Auto` takes it from the node's text. |
 | `resolved_direction` | `Direction` | The direction the node is laid out in: its own `direction`, else its parent's resolved one, else left to right. |
 | `logical_edges` | `Option<Box<LogicalEdges>>` | `padding_start`/`padding_end`, `margin_start`/`margin_end` and `inset_start`/`inset_end`: kept apart from `layout_style` because which physical side… |
@@ -953,6 +955,43 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn remove(&mut self, range: Range<usize>)` | Takes out every index of `range`. |
 | `fn subtract(&mut self, other: &RangeSet)` | Takes out every index of `other`. |
 | `fn toggle(&mut self, i: usize) -> bool` | Adds `i` if it is not in the set and takes it out if it is; whether it is in now. |
+
+### ReorderEvent { #reorderevent }
+
+*struct.* One thing that happened to a `reorderable` list.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `list` | `NodeId` |  |
+| `row` | `NodeId` |  |
+| `from` | `usize` | The row's index among the list's rows when the drag began (or the key was pressed). |
+| `what` | `ReorderWhat` |  |
+
+### ReorderList { #reorderlist }
+
+*struct.* What a box, container or scroll view says about being reordered.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `enabled` | `bool` | `reorderable`. |
+| `axis` | `ReorderAxis` | `reorder_axis`. |
+| `items` | `ReorderItems` | `reorder_items`. |
+
+### ReorderRow { #reorderrow }
+
+*struct.* What any node says about being a row of a reorderable list.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `row` | `bool` | `reorder_row`: counts as a row when the list's `reorder_items` is `marked`. |
+| `exempt` | `bool` | `reorder_exempt`: a press on the row does not start a drag (it has its own). |
+| `handle` | `bool` | `reorder_handle`: marks a node inside a row that alone starts the row's drag, once any node in the row has it. |
 
 ### ResolvedPalette { #resolvedpalette }
 
@@ -1305,6 +1344,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 | Field | Type | Description |
 | --- | --- | --- |
+| `dragged` | `bool` | The node is the row a `reorderable` list is dragging. |
 | `hovered` | `bool` |  |
 | `pressed` | `bool` |  |
 | `focused` | `bool` | Focus that shows a layer: the node has focus and either the focus is visible (keyboard or assistive technology) or the node asked for the layer on… |
@@ -1317,6 +1357,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 | Field | Type | Description |
 | --- | --- | --- |
+| `dragged` | `Option<Color>` | Drawn while the node is the row of a `reorderable` list that is being dragged: the lifted state. |
 | `hover` | `Option<Color>` | Drawn while the pointer is over the node or a descendant. |
 | `pressed` | `Option<Color>` | Drawn while a primary press that started on the node or a descendant is held. |
 | `focus` | `Option<Color>` | Drawn while the node has keyboard focus (see `focus_any_modality`). |
@@ -1326,16 +1367,18 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `hover_ms` | `Option<f64>` | `hover_layer_ms`: `None` falls back to `ms`. |
 | `pressed_ms` | `Option<f64>` | `pressed_layer_ms`: `None` falls back to `ms`. |
 | `focus_ms` | `Option<f64>` | `focus_layer_ms`: `None` falls back to `ms`. |
+| `dragged_ms` | `Option<f64>` | `dragged_layer_ms`: `None` falls back to `ms`. |
 | `hover_easing` | `Option<Easing>` | `hover_layer_easing`: `None` falls back to `easing`. |
 | `pressed_easing` | `Option<Easing>` | `pressed_layer_easing`: `None` falls back to `easing`. |
 | `focus_easing` | `Option<Easing>` | `focus_layer_easing`: `None` falls back to `easing`. |
+| `dragged_easing` | `Option<Easing>` | `dragged_layer_easing`: `None` falls back to `easing`. |
 | `active` | `Option<LayerState>` | The state whose color `shown` is fading to, or from when it is fading out: the state last entered. |
 | `shown` | `Animated<Color>` | What is drawn now: the color of the layer in force, fading in or out. |
 
 | Method | Description |
 | --- | --- |
 | `fn sync(&mut self, target: Option<(LayerState, Color)>, now: Instant, reduced: bool) -> bool` | Starts the fade to `target` (`None`: nothing). |
-| `fn target(&self, holds: StateHolds) -> Option<(LayerState, Color)>` | The layer that applies when `holds`, by the precedence pressed, focus, hover: the first whose state holds and that has a color. |
+| `fn target(&self, holds: StateHolds) -> Option<(LayerState, Color)>` | The layer that applies when `holds`, by the precedence dragged, pressed, focus, hover: the first whose state holds and that has a color. |
 | `fn tick(&mut self, now: Instant, completed: &mut Vec<CompletionHandle>) -> bool` | Advances the fade; whether it is still running. |
 | `fn timing(&self, state: LayerState) -> (f64, Easing)` | The duration (ms) and easing of `state`'s fades: its own override, else the shared pair. |
 | `fn visible(&self) -> Option<Color>` | The color to draw now, if any. |
@@ -1984,9 +2027,12 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn redo_text_field(&mut self, field: NodeId) -> bool` | New: redoes what `undo_text_field` undid. |
 | `fn reduced_motion(&self) -> bool` | Whether motion is reduced: the window's own say (`Window.reduced_motion`) if it has one, else the OS's. |
 | `fn reduced_motion_override(&self) -> Option<bool>` | The window's own say, if it has one. |
+| `fn refresh_reorder_host(&mut self, id: NodeId)` | Keeps `reorder_hosts` right about `id`, after a property of it changed: a box, container or scroll view is in it while it is `reorderable`. |
 | `fn refresh_selection_host(&mut self, id: NodeId)` | Keeps `selection_hosts` right about `id`, after a property of it changed or its change was reported: a container is in it while its mode is not… |
 | `fn relayout(&mut self, id: NodeId)` | Marks `id` for layout again: its text, font or fit changed, and a fit side's size depends on all of those. |
 | `fn remove(&mut self, id: NodeId) -> bool` | Removes a node and its whole subtree, detaching it from its parent. |
+| `fn reorder_dragging(&self) -> bool` | Whether a row of a list is being dragged by the pointer. |
+| `fn reorder_rows(&self, host: NodeId) -> Vec<NodeId>` | The rows of `host`, in order: the children of its content, or only the ones marked `reorder_row` when its `reorder_items` is `marked`. |
 | `fn reparse_svgs(&mut self, fonts: &SvgFonts)` | Every SVG node whose document has text is parsed again with `fonts`. |
 | `fn resolve_list_focus(&mut self) -> Vec<(Option<NodeId>, Option<NodeId>)>` | Moves focus into the rows `focus_list_row` was waiting for and that are built now (call it after layout), as long as focus is still in their list or… |
 | `fn resolve_text_part(&self, id: NodeId) -> Option<TextPart>` | What the synthetic accessibility id `id` stands for, if it is the run or link of one of this tree's text nodes (0.5.4, #151). |
@@ -2070,6 +2116,8 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn take_edge_scrolled(&mut self) -> Option<Point>` | Where the pointer was when edge auto-scroll last moved a view, once (the caller re-reads hover and the dock target there). |
 | `fn take_layout_changes(&mut self) -> Vec<LayoutChange>` | Every watched node whose laid-out size has changed since this was last asked, as `(node, old, new)` with `old` `None` the first time. |
 | `fn take_overwrite_changes(&mut self) -> Vec<(NodeId, bool)>` | The text fields whose caret moved, or whose text changed, since the last call, each with the bytes the edit inserted, if it did. |
+| `fn take_reorder_events(&mut self) -> Vec<ReorderEvent>` | What happened to `reorderable` lists since the last call, in order. |
+| `fn take_reorder_key(&mut self) -> bool` | Whether the last key press was a row move (or an Alt+arrow at the end of a list, which moves nothing): it is not scrolled, typed or heard by… |
 | `fn take_scroll_changes(&mut self) -> Vec<ScrollChange>` | Returns each scroll view whose offset changed since the last call, as (view, old, new). |
 | `fn take_selection_changes(&mut self) -> Vec<SelectionChange>` | The lists and containers whose chosen set changed since the last call, each with the whole set. |
 | `fn take_text_scroll_changes(&mut self) -> Vec<TextScrollChange>` | Every watched text input whose scroll offsets changed since this was last asked, as `(input, old, new)`, each `(x, y)`. |
@@ -2721,12 +2769,13 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 ### LayerState { #layerstate }
 
-*enum.* One of the three layers.
+*enum.* One of the layers.
 
 **Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
 
 | Variant | Payload | Description |
 | --- | --- | --- |
+| `Dragged` |  | The node is the row a `reorderable` list is moving. |
 | `Hover` |  |  |
 | `Pressed` |  |  |
 | `Focus` |  |  |
@@ -2932,6 +2981,58 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `Choice` | `(u8)` | The index into the property's `Kind::Choice` names. |
 | `Easing` | `(Easing)` |  |
 | `Pair` | `(f64, f64)` |  |
+
+### ReorderAxis { #reorderaxis }
+
+*enum.* The way a list's rows lie.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `Auto` |  | The container's flex direction; a scroll view that scrolls sideways is horizontal. |
+| `Vertical` |  |  |
+| `Horizontal` |  |  |
+
+### ReorderCancel { #reordercancel }
+
+*enum.* Why a drag ended with nothing moved.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `Escape` |  | Escape. |
+| `CaptureLost` |  | The pointer capture went to another node, or was released. |
+| `TreeChanged` |  | The dragged row or the list left the tree, or the row is no longer where it was. |
+| `DroppedOutside` |  | The pointer was let go outside the drop zone. |
+
+| Method | Description |
+| --- | --- |
+| `fn name(self) -> &'static str` | The `reason` of a `reorder_cancel` event. |
+
+### ReorderItems { #reorderitems }
+
+*enum.* Which children of a list are its rows.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `All` |  | Every child. |
+| `Marked` |  | Only the children marked `reorder_row`; the others (an indicator, a text field) stay out of it. |
+
+### ReorderWhat { #reorderwhat }
+
+*enum.* What happened to a list, for the window to report.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `Start` | `{ press: Option<NodeId> }` | A drag began. |
+| `Move` | `{ to: usize, count: usize, keyboard: bool }` | Row `from` goes to place `to` (its index once it is taken out and put back). |
+| `Cancel` | `(ReorderCancel)` | The drag ended with nothing moved. |
 
 ### RowQuery { #rowquery }
 

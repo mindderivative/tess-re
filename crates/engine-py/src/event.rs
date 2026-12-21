@@ -269,6 +269,15 @@ pub struct Event {
     pub(crate) anchor: Option<Py<PyAny>>,
     #[pyo3(get)]
     pub(crate) selection_source: Option<String>,
+    /// 0.6.18: `reorder_start`, `reorder` and `reorder_cancel`: the row's index among the list's
+    /// rows when the move began, where it goes (`reorder`), and the row itself. `reason` and
+    /// `count` (how many rows the list has) are shared with other events.
+    #[pyo3(get)]
+    pub(crate) from_index: Option<usize>,
+    #[pyo3(get)]
+    pub(crate) to_index: Option<usize>,
+    #[pyo3(get)]
+    pub(crate) item: Option<Py<Node>>,
     /// New: `before_input`: the bytes of the text now that the edit replaces (`start..end`, equal
     /// for a pure insertion), and what made the edit: `"typing"`, `"paste"`, `"cut"`, `"delete"`,
     /// `"undo"` or `"redo"`. `text` is what it inserts, and `selection` the `(anchor, caret)`
@@ -459,6 +468,9 @@ impl Event {
             ranges: None,
             anchor: None,
             selection_source: None,
+            from_index: None,
+            to_index: None,
+            item: None,
             start: None,
             end: None,
             origin: None,
