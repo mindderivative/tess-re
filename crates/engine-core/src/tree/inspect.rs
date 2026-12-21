@@ -182,7 +182,7 @@ mod tests {
     fn window_rect_follows_a_mirror_flip() {
         let (mut tree, root) = scene();
         let flipped = rect_node(&mut tree, root, placed(10.0, 20.0, 100.0, 50.0));
-        tree.set_direction(root, Some(crate::direction::Direction::RightToLeft));
+        tree.set_direction(root, Some(crate::direction::Direction::RightToLeft.into()));
         tree.set_mirror_in_rtl(flipped, true);
         lay_out(&mut tree, root);
         let (x, y, w, h) = tree.window_rect(flipped);

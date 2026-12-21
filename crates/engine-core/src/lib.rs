@@ -58,7 +58,9 @@ pub use animation::{
 };
 pub use box_shape::box_outline;
 pub use canvas::{CanvasState, CustomHitTest, DrawCommand};
-pub use direction::{Direction, LogicalEdges, PhysicalEdges};
+pub use direction::{
+    Direction, DirectionSetting, LogicalEdges, PhysicalEdges, first_strong_direction,
+};
 pub use dnd::{DndError, DragOffer, DropAction, OfferRef};
 pub use dock::{DockLayout, DockSide, DockZone};
 pub use easing::{Easing, PRESETS as EASINGS};

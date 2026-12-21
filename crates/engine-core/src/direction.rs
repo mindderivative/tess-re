@@ -2,7 +2,8 @@
 //! (`start`/`end`) padding, margin and inset that follow it.
 //!
 //! A node's `direction` is inherited down the tree (`Tree::set_direction`,
-//! `Tree::resolved_direction`); taffy mirrors flex rows, the cross axis of flex columns and
+//! `Tree::resolved_direction`); `auto` takes it from the first strong character of the node's
+//! text and inherits when there is none (`DirectionSetting`); taffy mirrors flex rows, the cross axis of flex columns and
 //! grid columns from the `Style::direction` the tree gives it. Physical names (`left`,
 //! `padding_right`, ...) never change meaning; the logical ones are stored here, apart from
 //! the node's physical `layout_style`, and laid over a copy of it each time the style is
@@ -55,6 +56,52 @@ impl Direction {
     fn swap(self, index: usize) -> usize {
         if self.is_rtl() { 1 - index } else { index }
     }
+}
+
+/// What a node's `direction` was set to: a fixed direction, or `Auto`, which takes it from the
+/// first strong character of the node's text (see `first_strong_direction` and
+/// `Tree::set_direction`). A node with no setting inherits its parent's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectionSetting {
+    Fixed(Direction),
+    Auto,
+}
+
+impl DirectionSetting {
+    /// The names the `direction` property takes, as `(name, setting)`.
+    pub const ALL: [(&'static str, DirectionSetting); 3] = [
+        ("ltr", DirectionSetting::Fixed(Direction::LeftToRight)),
+        ("rtl", DirectionSetting::Fixed(Direction::RightToLeft)),
+        ("auto", DirectionSetting::Auto),
+    ];
+
+    /// The name the `direction` property reads back as.
+    pub fn name(self) -> &'static str {
+        match self {
+            DirectionSetting::Fixed(direction) => direction.name(),
+            DirectionSetting::Auto => "auto",
+        }
+    }
+}
+
+impl From<Direction> for DirectionSetting {
+    fn from(direction: Direction) -> Self {
+        DirectionSetting::Fixed(direction)
+    }
+}
+
+/// The direction of the first strong character of `text` (bidirectional class L, R or AL; digits,
+/// punctuation, spaces and marks are skipped): right to left for R and AL, left to right for L;
+/// `None` when there is none. Stops at the first strong character, so a long text costs what
+/// precedes it. The class `parley` takes a paragraph's base direction from.
+pub fn first_strong_direction(text: &str) -> Option<Direction> {
+    use icu_properties::props::BidiClass;
+    let classes = icu_properties::CodePointMapData::<BidiClass>::new();
+    text.chars().find_map(|c| match classes.get(c) {
+        BidiClass::LeftToRight => Some(Direction::LeftToRight),
+        BidiClass::RightToLeft | BidiClass::ArabicLetter => Some(Direction::RightToLeft),
+        _ => None,
+    })
 }
 
 /// The physical sides (`[left, right]`) a property write sets, per family: what a write of

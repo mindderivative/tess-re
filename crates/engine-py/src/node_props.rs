@@ -8,9 +8,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use engine_core::{
-    AccessValue, Anchored, Animated, CalcLen, CornerRadii, Cursor, Direction, Interpolate, Live,
-    LogicalEdges, NodeId, NodeKind, PathData, PhysicalEdges, Placement, Role, Shadow, Shadows,
-    TerminalPalette, Tree, WindowRegion,
+    AccessValue, Anchored, Animated, CalcLen, CornerRadii, Cursor, Direction, DirectionSetting,
+    Interpolate, Live, LogicalEdges, NodeId, NodeKind, PathData, PhysicalEdges, Placement, Role,
+    Shadow, Shadows, TerminalPalette, Tree, WindowRegion,
 };
 use peniko::Color;
 use peniko::kurbo::Rect;
@@ -285,8 +285,8 @@ pub(crate) enum Change {
     Style(StyleEdit, PhysicalEdges),
     /// `padding_start`, `margin_end`, `inset_start` and the like.
     LogicalEdge(LogicalEdit),
-    /// `direction`: `None` inherits the parent's.
-    Direction(Option<Direction>),
+    /// `direction`: `None` inherits the parent's, `auto` reads the node's text.
+    Direction(Option<DirectionSetting>),
     /// `mirror_in_rtl`.
     MirrorInRtl(bool),
     /// 0.5.7 (#176, #177, #178): a `width` or `height`, and which kind of
@@ -1369,13 +1369,15 @@ fn parse(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Change> {
         }
         "hit_testable" => Change::HitTestable(optional_bool(value, name)?),
         "mirror_in_rtl" => Change::MirrorInRtl(boolean(value, name)?),
-        // `None` inherits the parent's direction; the root's is left to right.
+        // `None` inherits the parent's direction; the root's is left to right; `"auto"` takes it
+        // from the first strong character of the node's text.
         "direction" => {
-            let wanted: Option<String> = optional(value, name, "\"ltr\", \"rtl\", or None")?;
+            let wanted: Option<String> =
+                optional(value, name, "\"ltr\", \"rtl\", \"auto\", or None")?;
             Change::Direction(match wanted {
                 None => None,
                 Some(text) => Some(
-                    crate::node_layout::lookup(&Direction::ALL, &text).map_err(|expected| {
+                    crate::node_layout::lookup(&DirectionSetting::ALL, &text).map_err(|expected| {
                         invalid(name, &format!("{expected}, or None to inherit"))
                     })?,
                 ),
@@ -2002,6 +2004,10 @@ impl Node {
     /// animatable numeric properties -- its current, possibly
     /// mid-animation value. `value` is the accessibility value.
     pub(crate) fn get(&self, name: &str, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        if name == "resolved_direction" {
+            // An `auto` direction follows the text written since the last layout pass.
+            self.tree.borrow_mut().settle_directions();
+        }
         let value = {
             let tree = self.tree.borrow();
             let node = tree.get(self.id).ok_or_else(|| {
@@ -2281,7 +2287,7 @@ impl Node {
                 "sticky" => node.sticky.into_pyobject(py)?.into_any().into(),
                 "direction" => node
                     .direction
-                    .map(Direction::name)
+                    .map(DirectionSetting::name)
                     .into_pyobject(py)?
                     .into_any()
                     .unbind(),
@@ -2973,6 +2979,16 @@ impl Node {
             .map_or(Direction::default(), |parent| {
                 tree.resolved_direction(parent)
             });
+        // What `auto` resolves to with the text the node has now.
+        let auto_direction = if changes
+            .iter()
+            .any(|change| matches!(change, Change::Direction(Some(DirectionSetting::Auto))))
+        {
+            tree.first_strong_direction(self.id)
+                .unwrap_or(inherited_direction)
+        } else {
+            inherited_direction
+        };
         let Some(node) = tree.get_mut(self.id) else {
             return;
         };
@@ -2988,7 +3004,7 @@ impl Node {
         let mut reset_rows = false;
         let mut callbacks = Vec::new();
         let mut logical: Option<LogicalEdges> = None;
-        let mut direction: Option<Option<Direction>> = None;
+        let mut direction: Option<Option<DirectionSetting>> = None;
         let mut mirror: Option<bool> = None;
         let mut direction_now = node.resolved_direction;
         for change in changes {
@@ -3057,7 +3073,11 @@ impl Node {
                 })),
                 Change::MirrorInRtl(on) => mirror = Some(on),
                 Change::Direction(wanted) => {
-                    direction_now = wanted.unwrap_or(inherited_direction);
+                    direction_now = match wanted {
+                        None => inherited_direction,
+                        Some(DirectionSetting::Fixed(fixed)) => fixed,
+                        Some(DirectionSetting::Auto) => auto_direction,
+                    };
                     direction = Some(wanted);
                 }
                 Change::Size { height, mode, edit } => {

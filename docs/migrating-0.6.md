@@ -1130,3 +1130,12 @@ Changed (right to left only): a layer's or anchored node's `placement` `"start"`
 ## New: text follows the node's direction (text-follows-direction; not yet released)
 
 New: in a node whose `direction` is `"rtl"`, text with no strong character (digits, punctuation, an empty or all-neutral `text_input`) is placed from the right: `text_align="start"` is the right edge, `"end"` the left, `"center"` unchanged, and an empty input's caret sits at the right edge. Before, such text was aligned and its caret placed as if the node were left to right, because the shaper takes a paragraph's direction from its first strong letter. Text with a strong character (Latin or Arabic first) and every left-to-right node lay out exactly as before. No property or API was added. Neutral text keeps its left-to-right order (a forced base direction needs a patch to the shaper); see [Text](guide/text.md).
+
+## New: direction from the text (direction-auto; not yet released)
+
+New: `direction` takes a third value, `"auto"`: the node is right to left when the first strong character of its text (a `text` node's text, a `text_input`'s text or, while it is empty, its placeholder; for a box or any other node, the first text below it in tree order that has one) is Hebrew, Arabic or another right-to-left letter, left to right when it is a left-to-right letter, and takes its parent's direction when the text has no strong character (digits, punctuation, nothing). It follows the text as it changes, so a `text_input` flips while the user types, and it also follows text added, removed or moved under an `"auto"` box. `get("direction")` reads back `"auto"`; `get("resolved_direction")` is always `"ltr"` or `"rtl"`. Any other string is a `ValueError` listing `ltr, rtl, auto`. An app that does not use `"auto"` lays out exactly as before. See [Direction from the text](guide/nodes-and-layout.md#direction-from-the-text-auto).
+
+### Internal (Rust)
+
+`Node::direction` is `Option<DirectionSetting>` (`Fixed(Direction)` or `Auto`, new in `engine_core`) and `Tree::set_direction` takes it (`Direction` converts with `.into()`). New `Tree::first_strong_direction(id)`, `Tree::settle_directions()` (runs at the start of `compute_layout` and at the end of `dispatch`; free while no node is `"auto"`) and the free function `first_strong_direction(&str)`. `engine-core` depends on `icu_properties` (the dependency moved from `engine-render`, which now calls `engine_core::first_strong_direction`).
+

@@ -2805,9 +2805,9 @@ pub struct Node {
     /// (`selection_mode`, `selection`, ...); the keys are the children's indices. `None` until
     /// a selection property is set; a mode of `none` (the default) makes it inert.
     pub selection: Option<Box<crate::selection::SelectionState>>,
-    /// The `direction` the node was given; `None` inherits its parent's. Set with
-    /// `Tree::set_direction`, which also resolves it.
-    pub direction: Option<crate::direction::Direction>,
+    /// The `direction` the node was given; `None` inherits its parent's, `Auto` takes it from
+    /// the node's text. Set with `Tree::set_direction`, which also resolves it.
+    pub direction: Option<crate::direction::DirectionSetting>,
     /// The direction the node is laid out in: its own `direction`, else its parent's resolved
     /// one, else left to right. Written by the tree (`Tree::set_direction`, and whenever the
     /// node moves under another parent); read it with `Tree::resolved_direction`.

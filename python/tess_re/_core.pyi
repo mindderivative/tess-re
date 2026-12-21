@@ -427,7 +427,7 @@ class Node:
         """Reads one property: any property `set` accepts -- an animating
         one at its current, mid-animation value -- plus the read-only
         `kind` (by the name `create` takes), `focused`, `layer_placement`,
-        (New) `resolved_direction` (`"ltr"` or `"rtl"`: the direction the node is laid out in),
+        (New) `resolved_direction` (`"ltr"` or `"rtl"`, never `"auto"`: the direction the node is laid out in),
         and `layout_x`/`layout_y`/`layout_width`/`layout_height`, which
         run any pending layout first. (0.6.17) A text input also reads, read only,
         `line_count` (its logical lines, at least 1), `text_scroll` (`(x, y)`: how far its
@@ -452,8 +452,13 @@ class Node:
         path, canvas, scroll view, virtual list, terminal). An unknown
         name lists the valid ones. See the Properties reference.
 
-        (New) `direction` (`"ltr"`, `"rtl"`, or `None` to inherit the parent's; the
-        root is `"ltr"`) is inherited down the tree. In `"rtl"` a horizontal flex row
+        (New) `direction` (`"ltr"`, `"rtl"`, `"auto"`, or `None` to inherit the parent's; the
+        root is `"ltr"`) is inherited down the tree. `"auto"` takes the direction from the
+        first strong character of the node's text (a `text` node's text, a `text_input`'s text
+        or its placeholder while it is empty, for any other node the first text below it in
+        tree order that has one): `"rtl"` for Hebrew or Arabic, `"ltr"` for Latin, and the
+        parent's direction when there is none; it follows the text as it changes.
+        In `"rtl"` a horizontal flex row
         starts at the right and runs left, and the scrollbar side `"end"` is the left
         edge. `padding_start`/`padding_end`, `margin_start`/`margin_end` and
         `inset_start`/`inset_end` are the left and right sides in `"ltr"` and the

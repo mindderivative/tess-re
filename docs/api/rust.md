@@ -668,7 +668,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `anchored` | `Option<Box<Anchored>>` | `Some` places the node against another node in the tree. |
 | `item_selectable` | `bool` | `item_selectable` — whether the node, as a child of a container with a `selection_mode`, can be chosen. |
 | `selection` | `Option<Box<SelectionState>>` | Which children of this box, container or scroll view are chosen (`selection_mode`, `selection`, ...); the keys are the children's indices. |
-| `direction` | `Option<Direction>` | The `direction` the node was given; `None` inherits its parent's. |
+| `direction` | `Option<DirectionSetting>` | The `direction` the node was given; `None` inherits its parent's, `Auto` takes it from the node's text. |
 | `resolved_direction` | `Direction` | The direction the node is laid out in: its own `direction`, else its parent's resolved one, else left to right. |
 | `logical_edges` | `Option<Box<LogicalEdges>>` | `padding_start`/`padding_end`, `margin_start`/`margin_end` and `inset_start`/`inset_end`: kept apart from `layout_style` because which physical side… |
 
@@ -1926,6 +1926,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn extend_terminal_selection(&mut self, id: NodeId, row: u16, col: u16) -> bool` | Moves the end of a terminal selection to a cell, growing the selection. |
 | `fn extend_text_field_selection(&mut self, field: NodeId, offset: usize) -> bool` | Moves the end of a text field selection to an offset, keeping the anchor. |
 | `fn extend_text_selection(&mut self, id: NodeId, focus: usize) -> bool` | Moves the focus end of the selection to `focus` in text node `id`, keeping its anchor (a drag), even if that is another text node; starts a… |
+| `fn first_strong_direction(&self, id: NodeId) -> Option<Direction>` | The direction of the first strong character of `id`'s text: its own for a text node, the content of a text input (its placeholder while that is… |
 | `fn fling_scroll(&mut self, from: NodeId, velocity: Vec2, now: Instant) -> bool` | Lets the scroller under a lifted finger coast. |
 | `fn focus_visible(&self) -> bool` | Whether the current focus is "visible": it came from the keyboard or assistive technology, not a pointer press. |
 | `fn focused(&self) -> Option<NodeId>` | Returns the node that currently has keyboard focus, if any. |
@@ -2016,7 +2017,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn set_calc_size(&mut self, id: NodeId, height: bool, calc: Option<CalcLen>)` | Makes one side of `id`'s size a `calc` (or, with `None`, an ordinary size again). |
 | `fn set_canvas_content(&mut self, id: NodeId, commands: Vec<DrawCommand>, hit_test: Option<CustomHitTest>) -> Option<()>` | Replaces a canvas node's draw commands and optional custom hit test. |
 | `fn set_clock(&mut self, now: Instant)` | Tells the tree what time it is, for a change of focus an API call makes (an event sets it itself). |
-| `fn set_direction(&mut self, id: NodeId, direction: Option<Direction>)` | Gives `id` a `direction` (`None` inherits its parent's) and resolves it for the node and the descendants that inherit it. |
+| `fn set_direction(&mut self, id: NodeId, direction: Option<DirectionSetting>)` | Gives `id` a `direction` (`None` inherits its parent's; `Auto` takes it from the first strong character of its text, else inherits) and resolves it… |
 | `fn set_drag_start_px(&mut self, px: f64)` | `drag_start_px` of the window, which the window sets before each event. |
 | `fn set_field_rows(&mut self, rows: FieldRows)` | Installs what answers a text input's questions about its shaped rows. |
 | `fn set_fit_content(&mut self, id: NodeId, fit: FitContent)` | Sets which sides of text node `id` take the text's own size. |
@@ -2049,6 +2050,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn set_virtual_list_window(&mut self, list: NodeId, visible: Range<usize>, materialize: impl FnMut(usize) -> (NodeKind, Style, PaintProperties))` | Creates and recycles a virtual list's row nodes to match the visible index range. |
 | `fn set_window_active(&mut self, active: bool)` | The window gained or lost focus (the host sets it from `Focused`). |
 | `fn set_window_drag_allowed(&mut self, allowed: bool)` | The tree of a layer surface refuses `window_region="drag"`. |
+| `fn settle_directions(&mut self)` | Brings every `auto` direction in line with the text that changed since the last call: the text nodes and inputs written to are looked at, and the… |
 | `fn shader_cycle(&self, id: NodeId, shader: &Shader) -> bool` | Returns whether giving a node a shader would make a shader depend on itself. |
 | `fn shader_frame_owed(&self) -> bool` | Whether a shader this tree draws has moved, or is moving, since the tree last looked: a frame is owed that nothing in the tree itself asked for. |
 | `fn shaped_fields(&self) -> Vec<NodeId>` | The text inputs the window's text renderer must shape to work something out for, which `engine-core` cannot do (no font): those whose scroll follows… |
@@ -2324,7 +2326,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 *enum.* The direction text and inline content run.
 
-**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html), [`From<Direction>`](https://doc.rust-lang.org/std/convert/trait.From.html)
 
 | Variant | Payload | Description |
 | --- | --- | --- |
@@ -2334,6 +2336,21 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Method | Description |
 | --- | --- |
 | `fn is_rtl(self) -> bool` |  |
+| `fn name(self) -> &'static str` | The name the `direction` property reads back as. |
+
+### DirectionSetting { #directionsetting }
+
+*enum.* What a node's `direction` was set to: a fixed direction, or `Auto`, which takes it from the first strong character of the node's text (see…
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html), [`From<Direction>`](https://doc.rust-lang.org/std/convert/trait.From.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `Fixed` | `(Direction)` |  |
+| `Auto` |  |  |
+
+| Method | Description |
+| --- | --- |
 | `fn name(self) -> &'static str` | The name the `direction` property reads back as. |
 
 ### DispatchOutcome { #dispatchoutcome }
@@ -3437,6 +3454,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn check_tag(tag: &str) -> Result<FontTag, String>` | `tag` as an OpenType tag: exactly four printable ASCII characters. |
 | `fn check_variation_value(tag: &str, value: f64) -> Result<f32, String>` | `value` as a variation-axis value: finite. |
 | `fn ctrl_shortcut(letter: char, shift: bool) -> Option<InputEvent>` | Maps Ctrl plus a letter to the input event it means, if any. |
+| `fn first_strong_direction(text: &str) -> Option<Direction>` | The direction of the first strong character of `text` (bidirectional class L, R or AL; digits, punctuation, spaces and marks are skipped): right to… |
 | `fn fit_transform(view_box: Option<Rect>, width: f64, height: f64) -> Affine` | Returns the transform that scales and centers a view box into a width and height. |
 | `fn frame_block(size: (f32, f32), time: f32, scale: f32) -> [u8; 16]` | Returns the bytes of the per-frame shader uniform block for a size and time. |
 | `fn from_access_id(id: NodeId) -> NodeId` | Converts an accessibility node id back into a tree node id. |

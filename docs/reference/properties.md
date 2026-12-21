@@ -141,7 +141,7 @@ On a node with children:
 | `gap` | Between children: a number or a percentage |
 | `padding`, `padding_top`, `padding_right`, `padding_bottom`, `padding_left` | A number or a percentage |
 | `padding_start`, `padding_end` | New: the padding on the start or end side of the node's `direction`: the left and the right in `"ltr"`, the right and the left in `"rtl"` |
-| `direction` | New: `"ltr"` (the default) or `"rtl"`, or `None` to inherit the parent's. Inherited by every descendant that does not set its own; the root is `"ltr"`. In `"rtl"` a `horizontal` flex row starts at the right and runs left, the cross axis of a `vertical` column and grid columns mirror too, and the scrollbar's `"end"` side is the left. Reads back as set (`None` when inherited): read `resolved_direction` for what applies. See [Right-to-left layout](../guide/nodes-and-layout.md#right-to-left-layout) |
+| `direction` | New: `"ltr"` (the default), `"rtl"` or `"auto"`, or `None` to inherit the parent's. Inherited by every descendant that does not set its own; the root is `"ltr"`. `"auto"` (New) resolves to `"rtl"` or `"ltr"` from the first strong character of the node's own text (a `text` node's text, a `text_input`'s text, or its placeholder while it is empty (never the text of an `obscured` input or a `secret_input`); for any other node, the first of its descendants' texts that has one) and takes the parent's direction when there is none; it follows the text as it changes, so a field flips while the user types Hebrew. In `"rtl"` a `horizontal` flex row starts at the right and runs left, the cross axis of a `vertical` column and grid columns mirror too, and the scrollbar's `"end"` side is the left. Reads back as set (`"auto"` stays `"auto"`, `None` when inherited): read `resolved_direction` for what applies. See [Right-to-left layout](../guide/nodes-and-layout.md#right-to-left-layout) |
 
 As a flex child, any node:
 
@@ -705,7 +705,7 @@ accessibility properties (`role`, `label`, `checked`, ...) is on [Node](node.md#
 | `layer_viewport_margin`, `layer_flip_threshold`, `layer_align`, `layer_flip`, `layer_shift` | (0.6.12) A shown layer's placement policy as in force (also settable on the layer: [Layer placement policy](#layer-placement-policy-0612)); `None` on a node that is not a layer |
 | `layout_x`, `layout_y` | The node's position in the window, as drawn — its own and its ancestors' transforms included |
 | `layout_width`, `layout_height` | Its computed size, before any `scale` |
-| `resolved_direction` | New: the direction the node is laid out in, `"ltr"` or `"rtl"`: its own `direction`, else its parent's, else `"ltr"` |
+| `resolved_direction` | New: the direction the node is laid out in, `"ltr"` or `"rtl"` (never `"auto"`): its own `direction` (for `"auto"`, what its text gives), else its parent's, else `"ltr"` |
 
 Reading a `layout_*` value runs any pending layout first, so it always matches
 the tree as it is now. A detached subtree is laid out on its own, at its content

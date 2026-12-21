@@ -46,6 +46,22 @@ pub(super) struct Nodes {
     // Counts every change that may alter a node (any mutable access, insertion, removal), so a
     // result computed from the nodes (a hit test) is known to be current while it is unchanged.
     revision: u64,
+    // The nodes reached mutably since `take_direction_touched`, kept only while a node has an
+    // `auto` direction (`watch_directions`): a text that changes under one may change which way
+    // it runs, and every write to a text reaches the node through here. A tree with no `auto`
+    // direction records nothing.
+    direction_watch: bool,
+    direction_touched: Vec<NodeId>,
+    direction_all: bool,
+    // What each text node or input last gave its `auto` ancestors (its own first strong
+    // direction), so a touch that left the text's direction alone walks nothing. Dropped
+    // whenever an `auto` node resolves outside `settle_directions`, which could leave an
+    // ancestor on a value this does not know about.
+    direction_seen: std::collections::HashMap<NodeId, Option<crate::direction::Direction>>,
+    direction_settling: bool,
+    /// Test only: how many text nodes `settle_directions` looked at.
+    #[cfg(test)]
+    pub(super) direction_scans: usize,
 }
 
 impl Nodes {
@@ -58,6 +74,67 @@ impl Nodes {
             candidates: Vec::new(),
             candidates_all: true,
             revision: 0,
+            direction_watch: false,
+            direction_touched: Vec::new(),
+            direction_all: false,
+            direction_seen: std::collections::HashMap::new(),
+            direction_settling: false,
+            #[cfg(test)]
+            direction_scans: 0,
+        }
+    }
+
+    /// Records `own` as what text node `id` gives its `auto` ancestors; whether that is not what
+    /// was recorded before (or nothing was).
+    pub(super) fn direction_seen_changed(
+        &mut self,
+        id: NodeId,
+        own: Option<crate::direction::Direction>,
+    ) -> bool {
+        self.direction_seen.insert(id, own) != Some(own)
+    }
+
+    pub(super) fn forget_directions_seen(&mut self) {
+        self.direction_seen.clear();
+    }
+
+    /// Whether `settle_directions` is running (its resolutions keep `direction_seen`).
+    pub(super) fn direction_settling(&self) -> bool {
+        self.direction_settling
+    }
+
+    pub(super) fn set_direction_settling(&mut self, on: bool) {
+        self.direction_settling = on;
+    }
+
+    /// Starts recording the nodes reached mutably for `take_direction_touched`.
+    pub(super) fn watch_directions(&mut self) {
+        self.direction_watch = true;
+    }
+
+    /// Whether `watch_directions` was called: some node has an `auto` direction.
+    pub(super) fn directions_watched(&self) -> bool {
+        self.direction_watch
+    }
+
+    /// Hands over the nodes reached mutably since the last call: `(true, _)` when that was
+    /// every node (or too many to list), else the list.
+    pub(super) fn take_direction_touched(&mut self) -> (bool, Vec<NodeId>) {
+        (
+            std::mem::take(&mut self.direction_all),
+            std::mem::take(&mut self.direction_touched),
+        )
+    }
+
+    fn note_direction(&mut self, id: NodeId) {
+        if self.direction_all {
+            return;
+        }
+        if self.direction_touched.len() >= MAX_TOUCHED {
+            self.direction_touched.clear();
+            self.direction_all = true;
+        } else {
+            self.direction_touched.push(id);
         }
     }
 
@@ -89,6 +166,9 @@ impl Nodes {
     fn note(&mut self, id: NodeId) {
         self.revision += 1;
         self.note_candidate(id);
+        if self.direction_watch {
+            self.note_direction(id);
+        }
         if *self.all_touched.get_mut() {
             return;
         }
@@ -103,6 +183,10 @@ impl Nodes {
 
     fn note_all(&mut self) {
         self.revision += 1;
+        if self.direction_watch {
+            self.direction_touched.clear();
+            self.direction_all = true;
+        }
         self.candidates.clear();
         self.candidates_all = true;
         self.touched.get_mut().clear();
@@ -126,6 +210,9 @@ impl Nodes {
 
     pub(super) fn remove(&mut self, id: NodeId) -> Option<Node> {
         self.revision += 1;
+        if self.direction_watch {
+            self.direction_seen.remove(&id);
+        }
         self.map.remove(id)
     }
 

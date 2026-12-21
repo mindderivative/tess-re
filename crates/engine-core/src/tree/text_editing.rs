@@ -1219,6 +1219,8 @@ impl Tree {
         self.dirty = true;
         self.scroll_text_field_caret_into_view(field);
         self.note_caret(field, before);
+        // The restored text may start with another script.
+        self.settle_directions();
         true
     }
 

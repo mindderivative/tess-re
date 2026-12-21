@@ -289,14 +289,14 @@ fn mirror_in_rtl_damages_only_while_the_node_is_right_to_left() {
     assert_eq!(s.frame(), Damage::None);
     // Under a right-to-left direction it is a repaint of the node, with nothing laid out.
     s.tree
-        .set_direction(node, Some(engine_core::Direction::RightToLeft));
+        .set_direction(node, Some(engine_core::Direction::RightToLeft.into()));
     s.frame();
     assert_eq!(s.frame(), Damage::None);
     s.tree.set_mirror_in_rtl(node, true);
     assert!(covers(&s.frame(), Rect::new(10.0, 10.0, 30.0, 30.0)));
     // And going back to left to right repaints it again.
     s.tree
-        .set_direction(node, Some(engine_core::Direction::LeftToRight));
+        .set_direction(node, Some(engine_core::Direction::LeftToRight.into()));
     assert!(covers(&s.frame(), Rect::new(10.0, 10.0, 30.0, 30.0)));
 }
 

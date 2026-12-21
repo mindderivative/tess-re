@@ -484,6 +484,12 @@ strong character (Latin or Arabic first) is exactly what it was, and a left-to-r
 `text_input` the text moves as one block to the right edge while it fits the box (a line that scrolls does not
 move), and the placeholder follows it.
 
+To let the text decide the node's direction instead, set `direction="auto"`: the first strong character of a `text` or
+`text_input` (its placeholder while it is empty) makes the node `"rtl"` or `"ltr"`, and a text with no strong character
+takes the parent's direction. A `text_input` flips as the user types: the first Hebrew or Arabic letter makes it
+`"rtl"`, and its alignment, caret side and scrollbar side follow. See
+[Direction from the text](nodes-and-layout.md#direction-from-the-text-auto).
+
 Backspace and Delete remove one character before and after the caret, or the selection; at the
 start of a row they remove the last character of the row above (the space a wrap fell on, or the line
 break, which joins two lines), and nothing at the very start or end of the text.

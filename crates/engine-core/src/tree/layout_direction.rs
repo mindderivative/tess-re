@@ -3,7 +3,7 @@
 //! and to the scrollbar (which side `start` and `end` name). See `crate::direction`.
 
 use super::*;
-use crate::direction::{Direction, LogicalEdges};
+use crate::direction::{Direction, DirectionSetting, LogicalEdges, first_strong_direction};
 
 impl Tree {
     /// The direction `id` is laid out in: its own `direction`, else its parent's resolved
@@ -15,14 +15,115 @@ impl Tree {
             .resolved_direction
     }
 
-    /// Gives `id` a `direction` (`None` inherits its parent's) and resolves it for the node
-    /// and the descendants that inherit it.
-    pub fn set_direction(&mut self, id: NodeId, direction: Option<Direction>) {
+    /// Gives `id` a `direction` (`None` inherits its parent's; `Auto` takes it from the first
+    /// strong character of its text, else inherits) and resolves it for the node and the
+    /// descendants that inherit it.
+    pub fn set_direction(&mut self, id: NodeId, direction: Option<DirectionSetting>) {
+        if direction == Some(DirectionSetting::Auto) {
+            self.nodes.watch_directions();
+        }
         self.nodes
             .get_mut(id)
             .expect("set_direction: NodeId not found in this Tree")
             .direction = direction;
         self.refresh_direction(id);
+    }
+
+    /// The direction of the first strong character of `id`'s text: its own for a text node,
+    /// the content of a text input (its placeholder while that is empty; a masked input, an
+    /// `obscured` one or a `secret_input`, never reads its content), and for any other
+    /// node the first of its descendants, in tree order, that has one. `None` when there is no
+    /// strong character. What `direction="auto"` resolves from; stops at the first strong
+    /// character.
+    pub fn first_strong_direction(&self, id: NodeId) -> Option<Direction> {
+        let node = self.nodes.get(id)?;
+        match &node.kind {
+            NodeKind::Text(state) => first_strong_direction(&state.content),
+            NodeKind::TextField(state) => {
+                if state.content.is_empty() {
+                    first_strong_direction(&state.placeholder)
+                } else if state.password() {
+                    // What is hidden must not decide the layout (caret side, scrollbar side).
+                    None
+                } else {
+                    first_strong_direction(&state.content)
+                }
+            }
+            _ => node
+                .children
+                .iter()
+                .find_map(|&child| self.first_strong_direction(child)),
+        }
+    }
+
+    /// Brings every `auto` direction in line with the text that changed since the last call:
+    /// the text nodes and inputs written to are looked at, and the `auto` nodes at or above them
+    /// resolve again. A node whose direction does not change is left alone, so typing that keeps
+    /// the direction relays nothing out. Runs ahead of each layout pass and at the end of each
+    /// input event; free in a tree with no `auto` direction.
+    pub fn settle_directions(&mut self) {
+        if !self.nodes.directions_watched() {
+            return;
+        }
+        let (all, mut touched) = self.nodes.take_direction_touched();
+        self.nodes.set_direction_settling(true);
+        if all {
+            self.nodes.forget_directions_seen();
+            let autos: Vec<NodeId> = self
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.direction == Some(DirectionSetting::Auto))
+                .map(|(id, _)| id)
+                .collect();
+            for id in autos {
+                self.refresh_direction(id);
+            }
+        } else {
+            // A node reached a thousand times is looked at once.
+            touched.sort_unstable();
+            touched.dedup();
+            for id in touched {
+                let text_bearing = self.nodes.get(id).is_some_and(|node| {
+                    matches!(node.kind, NodeKind::Text(_) | NodeKind::TextField(_))
+                });
+                if !text_bearing {
+                    continue;
+                }
+                #[cfg(test)]
+                {
+                    self.nodes.direction_scans += 1;
+                }
+                // Only a text whose own direction differs from what its ancestors were last
+                // resolved with can change one of them.
+                let own = self.first_strong_direction(id);
+                if self.nodes.direction_seen_changed(id, own) {
+                    self.walk_auto_directions_above(id);
+                }
+            }
+        }
+        self.nodes.set_direction_settling(false);
+    }
+
+    /// Resolves again each `auto` node among `id` and its ancestors: the tree changed shape
+    /// below them, or their own text did.
+    pub(super) fn refresh_auto_directions_above(&mut self, id: NodeId) {
+        if !self.nodes.directions_watched() {
+            return;
+        }
+        self.walk_auto_directions_above(id);
+    }
+
+    fn walk_auto_directions_above(&mut self, id: NodeId) {
+        let mut at = Some(id);
+        while let Some(node_id) = at {
+            let Some(node) = self.nodes.get(node_id) else {
+                return;
+            };
+            at = node.parent;
+            if node.direction == Some(DirectionSetting::Auto) {
+                self.refresh_direction(node_id);
+            }
+        }
     }
 
     /// Turns `mirror_in_rtl` on or off for `id`: the node and its subtree paint flipped left
@@ -51,8 +152,8 @@ impl Tree {
         self.push_style(id);
     }
 
-    /// Brings `id`'s resolved direction in line with its own `direction` and its parent's
-    /// resolved one; when it changed, hands the new direction to taffy and the node's
+    /// Brings `id`'s resolved direction in line with its own `direction` (an `auto` one reads
+    /// the node's text) and its parent's resolved one; when it changed, hands the new direction to taffy and the node's
     /// scrollbar, and does the same for the children. A node whose direction did not change
     /// leaves its subtree alone, so the common case (a left-to-right tree) costs one
     /// comparison per attach.
@@ -64,8 +165,18 @@ impl Tree {
             .parent
             .and_then(|parent| self.nodes.get(parent))
             .map_or(Direction::default(), |parent| parent.resolved_direction);
-        let resolved = node.direction.unwrap_or(inherited);
-        if resolved == node.resolved_direction {
+        let (setting, current) = (node.direction, node.resolved_direction);
+        let resolved = match setting {
+            None => inherited,
+            Some(DirectionSetting::Fixed(direction)) => direction,
+            Some(DirectionSetting::Auto) => {
+                if !self.nodes.direction_settling() {
+                    self.nodes.forget_directions_seen();
+                }
+                self.first_strong_direction(id).unwrap_or(inherited)
+            }
+        };
+        if resolved == current {
             return;
         }
         let node = &mut self.nodes[id];
@@ -257,11 +368,11 @@ mod tests {
     fn an_rtl_row_runs_from_the_right() {
         let mut tree = Tree::new();
         let (root, kids) = row_of_three(&mut tree);
-        tree.set_direction(root, Some(RTL));
+        tree.set_direction(root, Some(RTL.into()));
         lay(&mut tree, root);
         assert_eq!(xs(&tree, &kids), [300.0, 200.0, 100.0]);
         // Setting it back puts the row where it was.
-        tree.set_direction(root, Some(LTR));
+        tree.set_direction(root, Some(LTR.into()));
         lay(&mut tree, root);
         assert_eq!(xs(&tree, &kids), [0.0, 100.0, 200.0]);
     }
@@ -276,7 +387,7 @@ mod tests {
             let kids: Vec<NodeId> = (0..3).map(|_| boxed(&mut tree, mid)).collect();
             (mid, kids)
         };
-        tree.set_direction(outer, Some(RTL));
+        tree.set_direction(outer, Some(RTL.into()));
         assert_eq!(tree.resolved_direction(mid), RTL);
         assert_eq!(
             tree.get(mid).unwrap().direction,
@@ -286,7 +397,7 @@ mod tests {
         lay(&mut tree, outer);
         assert_eq!(xs(&tree, &kids), [300.0, 200.0, 100.0]);
 
-        tree.set_direction(mid, Some(LTR));
+        tree.set_direction(mid, Some(LTR.into()));
         assert_eq!(tree.resolved_direction(outer), RTL);
         assert_eq!(tree.resolved_direction(mid), LTR);
         assert_eq!(tree.resolved_direction(kids[0]), LTR);
@@ -305,7 +416,7 @@ mod tests {
         let mut tree = Tree::new();
         let rtl_root = row(&mut tree, 400.0);
         let ltr_root = row(&mut tree, 400.0);
-        tree.set_direction(rtl_root, Some(RTL));
+        tree.set_direction(rtl_root, Some(RTL.into()));
         let mid = row(&mut tree, 400.0);
         let kid = boxed(&mut tree, mid);
         tree.add_child(rtl_root, mid);
@@ -336,7 +447,7 @@ mod tests {
         lay(&mut tree, root);
         assert_eq!(xs(&tree, &kids), [20.0, 120.0, 220.0]);
         // The same padding is the right one in an RTL row, where the row starts.
-        tree.set_direction(root, Some(RTL));
+        tree.set_direction(root, Some(RTL.into()));
         lay(&mut tree, root);
         assert_eq!(xs(&tree, &kids), [280.0, 180.0, 80.0]);
         let node = tree.get(root).unwrap();
@@ -361,7 +472,7 @@ mod tests {
         );
         lay(&mut tree, root);
         assert_eq!(xs(&tree, &kids), [10.0, 110.0, 210.0]);
-        tree.set_direction(root, Some(RTL));
+        tree.set_direction(root, Some(RTL.into()));
         lay(&mut tree, root);
         assert_eq!(xs(&tree, &kids), [290.0, 190.0, 90.0]);
     }
@@ -384,7 +495,7 @@ mod tests {
         );
         tree.add_child(root, view);
         assert_eq!(bar_edge(&tree, view), Edge::Far, "end is the right in ltr");
-        tree.set_direction(root, Some(RTL));
+        tree.set_direction(root, Some(RTL.into()));
         assert_eq!(bar_edge(&tree, view), Edge::Near, "and the left in rtl");
         tree.set_direction(root, None);
         assert_eq!(bar_edge(&tree, view), Edge::Far);
@@ -439,7 +550,7 @@ mod tests {
             tree.set_logical_edges(content, edges);
         }
         if rtl {
-            tree.set_direction(view, Some(RTL));
+            tree.set_direction(view, Some(RTL.into()));
         }
         // The gutter is sized from the last layout, so two passes.
         for _ in 0..2 {
@@ -635,7 +746,7 @@ mod tests {
         ] {
             let mut tree = Tree::new();
             let node = boxed_alone(&mut tree);
-            tree.set_direction(node, Some(direction));
+            tree.set_direction(node, Some(direction.into()));
             tree.set_mirror_in_rtl(node, mirror);
             assert_eq!(
                 flipped(&tree, node),
@@ -668,7 +779,7 @@ mod tests {
         paint.node_transform.scale.current = 2.0;
         paint.node_transform.translate_x.current = 7.0;
         let before = paint.local_transform(100.0, 50.0);
-        tree.set_direction(node, Some(RTL));
+        tree.set_direction(node, Some(RTL.into()));
         assert_eq!(
             tree.get(node).unwrap().paint.local_transform(100.0, 50.0),
             before
@@ -683,11 +794,11 @@ mod tests {
         tree.set_mirror_in_rtl(inner, true);
         assert!(!flipped(&tree, inner), "ltr");
 
-        tree.set_direction(outer, Some(RTL));
+        tree.set_direction(outer, Some(RTL.into()));
         assert!(flipped(&tree, inner), "inherited rtl");
         assert!(!flipped(&tree, outer), "the parent never asked");
 
-        tree.set_direction(inner, Some(LTR));
+        tree.set_direction(inner, Some(LTR.into()));
         assert!(!flipped(&tree, inner), "its own ltr wins");
         tree.set_direction(inner, None);
         assert!(flipped(&tree, inner), "inheriting again");
@@ -709,7 +820,7 @@ mod tests {
     fn a_node_created_mirrored_flips_once_it_is_attached_under_rtl() {
         let mut tree = Tree::new();
         let (root, kids) = row_of_three(&mut tree);
-        tree.set_direction(root, Some(RTL));
+        tree.set_direction(root, Some(RTL.into()));
         let late = boxed_alone(&mut tree);
         tree.set_mirror_in_rtl(late, true);
         assert!(!flipped(&tree, late), "detached nodes are ltr");
@@ -722,7 +833,7 @@ mod tests {
     fn mirroring_lays_nothing_out_again() {
         let mut tree = Tree::new();
         let (root, kids) = row_of_three(&mut tree);
-        tree.set_direction(root, Some(RTL));
+        tree.set_direction(root, Some(RTL.into()));
         lay(&mut tree, root);
         let before = xs(&tree, &kids);
         tree.set_mirror_in_rtl(root, true);
@@ -735,7 +846,7 @@ mod tests {
     fn a_mirrored_group_is_hit_and_positioned_where_it_is_drawn() {
         let mut tree = Tree::new();
         let (root, kids) = row_of_three(&mut tree);
-        tree.set_direction(root, Some(RTL));
+        tree.set_direction(root, Some(RTL.into()));
         lay(&mut tree, root);
         let point = |x| peniko::kurbo::Point::new(x, 25.0);
         // Unmirrored: the first child is the rightmost box, x 300..400.
@@ -805,10 +916,10 @@ mod tests {
         };
         let strip = tree.insert(NodeKind::Container, strip_style, paint());
         tree.add_child(view, strip);
-        tree.set_direction(strip, Some(LTR));
+        tree.set_direction(strip, Some(LTR.into()));
         let boxes = [(); 4].map(|()| boxed(&mut tree, strip));
         if direction.is_some() {
-            tree.set_direction(view, direction);
+            tree.set_direction(view, direction.map(Into::into));
         }
         for _ in 0..2 {
             lay_view(&mut tree, view);
@@ -979,7 +1090,7 @@ mod tests {
         let (mut tree, view, strip, _) = strip_view(true, None);
         tree.scroll_axis_by(view, ScrollAxis::Horizontal, 100.0);
         assert_eq!(tree.scroll_shift(strip).0, -100.0);
-        tree.set_direction(view, Some(RTL));
+        tree.set_direction(view, Some(RTL.into()));
         lay_view(&mut tree, view);
         // Still 100 from the start, which is now the right edge.
         assert_eq!(offset_x(&tree, view), 100.0);
@@ -1028,10 +1139,10 @@ mod tests {
             let strip = tree.insert(NodeKind::Rect, style, paint());
             tree.add_child(view, strip);
             tree.add_child(root, view);
-            tree.set_direction(view, direction);
+            tree.set_direction(view, direction.map(Into::into));
             strips.push(strip);
         }
-        tree.set_direction(root, Some(RTL));
+        tree.set_direction(root, Some(RTL.into()));
         for _ in 0..2 {
             tree.compute_layout(
                 root,
@@ -1068,7 +1179,7 @@ mod tests {
         };
         let content = tree.insert(NodeKind::Rect, content_style, paint());
         tree.add_child(view, content);
-        tree.set_direction(view, direction);
+        tree.set_direction(view, direction.map(Into::into));
         for _ in 0..2 {
             tree.compute_layout(
                 view,
@@ -1201,9 +1312,13 @@ mod tests {
         assert_eq!(tree.snap_target(view), Some(100.0));
     }
     fn text_node(tree: &mut Tree, parent: NodeId) -> NodeId {
+        text_of(tree, parent, "123")
+    }
+
+    fn text_of(tree: &mut Tree, parent: NodeId, content: &str) -> NodeId {
         let id = tree.insert(
             NodeKind::Text(crate::node::TextState {
-                content: "123".to_string(),
+                content: content.to_string(),
                 font_family: "Roboto".to_string(),
                 font_weight: 400.0,
                 font_size: 16.0,
@@ -1230,7 +1345,7 @@ mod tests {
         let mut tree = Tree::new();
         let outer = row(&mut tree, 400.0);
         let before = text_node(&mut tree, outer);
-        tree.set_direction(outer, Some(RTL));
+        tree.set_direction(outer, Some(RTL.into()));
         let after = text_node(&mut tree, outer);
         assert_eq!(text_direction(&tree, before), RTL, "set after it was added");
         assert_eq!(
@@ -1238,9 +1353,450 @@ mod tests {
             RTL,
             "added under an rtl parent"
         );
-        tree.set_direction(after, Some(LTR));
+        tree.set_direction(after, Some(LTR.into()));
         assert_eq!(text_direction(&tree, after), LTR);
         tree.set_direction(outer, None);
         assert_eq!(text_direction(&tree, before), LTR);
+    }
+    const AUTO: Option<DirectionSetting> = Some(DirectionSetting::Auto);
+    const HEBREW: &str = "\u{5e9}\u{5dc}\u{5d5}\u{5dd}";
+    const ARABIC: &str = "\u{645}\u{631}\u{62d}\u{628}\u{627}";
+
+    fn set_text(tree: &mut Tree, id: NodeId, content: &str) {
+        match &mut tree.get_mut(id).unwrap().kind {
+            NodeKind::Text(state) => state.content = content.to_string(),
+            _ => unreachable!(),
+        }
+    }
+
+    fn field_node(tree: &mut Tree, parent: NodeId, content: &str, placeholder: &str) -> NodeId {
+        let mut state = crate::node::TextFieldState::new(content, "Roboto", 400.0, 16.0);
+        state.placeholder = placeholder.to_string();
+        let id = tree.insert(
+            NodeKind::TextField(Box::new(state)),
+            Style {
+                size: Size {
+                    width: length(120.0),
+                    height: length(24.0),
+                },
+                ..Default::default()
+            },
+            paint(),
+        );
+        tree.add_child(parent, id);
+        id
+    }
+
+    fn taffy_dirty(tree: &Tree, id: NodeId) -> bool {
+        tree.taffy.dirty(tree.taffy_nodes[id]).unwrap()
+    }
+
+    /// An auto text node under a parent resolved to `parent`, holding `content`.
+    fn auto_text_under(parent: Direction, content: &str) -> Direction {
+        let mut tree = Tree::new();
+        let root = row(&mut tree, 400.0);
+        tree.set_direction(root, Some(parent.into()));
+        let text = text_of(&mut tree, root, content);
+        tree.set_direction(text, AUTO);
+        tree.resolved_direction(text)
+    }
+
+    #[test]
+    fn auto_follows_the_first_strong_character_of_a_text_node() {
+        assert_eq!(auto_text_under(LTR, HEBREW), RTL);
+        assert_eq!(auto_text_under(LTR, ARABIC), RTL);
+        assert_eq!(auto_text_under(RTL, "hello"), LTR);
+        assert_eq!(auto_text_under(LTR, "hello"), LTR);
+        // Neutrals, digits and marks are skipped to the first letter.
+        assert_eq!(auto_text_under(LTR, &format!("12 (-) {HEBREW} abc")), RTL);
+        assert_eq!(auto_text_under(RTL, &format!("12 (-) abc {HEBREW}")), LTR);
+    }
+
+    #[test]
+    fn auto_inherits_when_the_text_has_no_strong_character() {
+        for parent in [LTR, RTL] {
+            assert_eq!(auto_text_under(parent, "123 456"), parent, "digits");
+            assert_eq!(auto_text_under(parent, ""), parent, "empty");
+            assert_eq!(auto_text_under(parent, " - (!) "), parent, "punctuation");
+        }
+    }
+
+    #[test]
+    fn an_auto_input_reads_its_content_and_its_placeholder_only_while_empty() {
+        let mut tree = Tree::new();
+        let root = row(&mut tree, 400.0);
+        let empty = field_node(&mut tree, root, "", HEBREW);
+        let filled = field_node(&mut tree, root, "42", HEBREW);
+        let latin = field_node(&mut tree, root, "", "name");
+        for id in [empty, filled, latin] {
+            tree.set_direction(id, AUTO);
+        }
+        assert_eq!(tree.resolved_direction(empty), RTL, "Hebrew placeholder");
+        assert_eq!(
+            tree.resolved_direction(filled),
+            LTR,
+            "digits inherit; the placeholder is not shown"
+        );
+        assert_eq!(tree.resolved_direction(latin), LTR);
+        tree.set_direction(root, Some(RTL.into()));
+        assert_eq!(tree.resolved_direction(filled), RTL, "inherited now");
+        assert_eq!(
+            tree.resolved_direction(latin),
+            LTR,
+            "its own placeholder wins"
+        );
+    }
+
+    #[test]
+    fn an_auto_container_takes_the_first_strong_text_below_it_in_tree_order() {
+        let mut tree = Tree::new();
+        let root = row(&mut tree, 400.0);
+        let outer = tree.insert(NodeKind::Container, Style::default(), paint());
+        tree.add_child(root, outer);
+        let inner = tree.insert(NodeKind::Container, Style::default(), paint());
+        tree.add_child(outer, inner);
+        text_of(&mut tree, inner, "2024");
+        text_of(&mut tree, inner, HEBREW);
+        text_of(&mut tree, outer, "later latin");
+        tree.set_direction(outer, AUTO);
+        assert_eq!(tree.resolved_direction(outer), RTL);
+        assert_eq!(
+            tree.resolved_direction(inner),
+            RTL,
+            "inherited from the container"
+        );
+
+        let mut tree = Tree::new();
+        let root = row(&mut tree, 400.0);
+        let outer = tree.insert(NodeKind::Container, Style::default(), paint());
+        tree.add_child(root, outer);
+        text_of(&mut tree, outer, "123");
+        tree.set_direction(root, Some(RTL.into()));
+        tree.set_direction(outer, AUTO);
+        assert_eq!(
+            tree.resolved_direction(outer),
+            RTL,
+            "no strong character below: the parent's direction"
+        );
+    }
+
+    #[test]
+    fn an_explicit_direction_below_an_auto_node_is_kept() {
+        let mut tree = Tree::new();
+        let root = row(&mut tree, 400.0);
+        let outer = tree.insert(NodeKind::Container, Style::default(), paint());
+        tree.add_child(root, outer);
+        let hebrew = text_of(&mut tree, outer, HEBREW);
+        let pinned = tree.insert(NodeKind::Container, Style::default(), paint());
+        tree.add_child(outer, pinned);
+        let below = text_of(&mut tree, pinned, "123");
+        tree.set_direction(pinned, Some(LTR.into()));
+        tree.set_direction(outer, AUTO);
+        assert_eq!(tree.resolved_direction(outer), RTL);
+        assert_eq!(tree.resolved_direction(hebrew), RTL);
+        assert_eq!(tree.resolved_direction(pinned), LTR);
+        assert_eq!(tree.resolved_direction(below), LTR);
+    }
+
+    #[test]
+    fn an_auto_row_mirrors_for_hebrew_and_not_for_latin() {
+        let mut tree = Tree::new();
+        let (plain, kids) = row_of_three(&mut tree);
+        lay(&mut tree, plain);
+        let default = xs(&tree, &kids);
+
+        let (latin_row, latin_kids) = row_of_three(&mut tree);
+        text_of(&mut tree, latin_row, "abc");
+        tree.set_direction(latin_row, AUTO);
+        lay(&mut tree, latin_row);
+        assert_eq!(xs(&tree, &latin_kids), default, "left to right, as it was");
+
+        let (hebrew_row, hebrew_kids) = row_of_three(&mut tree);
+        text_of(&mut tree, hebrew_row, HEBREW);
+        tree.set_direction(hebrew_row, AUTO);
+        lay(&mut tree, hebrew_row);
+        let mirrored: Vec<f32> = default.iter().map(|x| 300.0 - x).collect();
+        assert_eq!(xs(&tree, &hebrew_kids), mirrored);
+        assert_ne!(mirrored, default);
+    }
+
+    #[test]
+    fn a_tree_with_no_auto_direction_records_nothing_for_it() {
+        let mut tree = Tree::new();
+        let (root, _) = row_of_three(&mut tree);
+        tree.set_direction(root, Some(RTL.into()));
+        let text = text_of(&mut tree, root, "abc");
+        set_text(&mut tree, text, HEBREW);
+        tree.settle_directions();
+        assert!(!tree.nodes.directions_watched());
+        assert_eq!(tree.resolved_direction(text), RTL);
+    }
+
+    #[test]
+    fn changing_the_text_flips_an_auto_node_and_lays_out_again_only_when_it_flips() {
+        let mut tree = Tree::new();
+        let root = row(&mut tree, 400.0);
+        let text = text_of(&mut tree, root, "abc");
+        tree.set_direction(text, AUTO);
+        lay(&mut tree, root);
+        assert!(!taffy_dirty(&tree, text));
+
+        set_text(&mut tree, text, HEBREW);
+        tree.settle_directions();
+        assert_eq!(tree.resolved_direction(text), RTL);
+        assert_eq!(
+            text_direction(&tree, text),
+            RTL,
+            "the text is handed it too"
+        );
+        assert!(taffy_dirty(&tree, text), "the flip lays it out again");
+        lay(&mut tree, root);
+        assert!(!taffy_dirty(&tree, text));
+
+        // Another Hebrew text, a digit-led one and a Latin tail: still right to left.
+        for content in [ARABIC, "7 \u{5d0}", "\u{5d0}bc"] {
+            set_text(&mut tree, text, content);
+            tree.settle_directions();
+            assert_eq!(tree.resolved_direction(text), RTL, "{content}");
+            assert!(!taffy_dirty(&tree, text), "unchanged: nothing invalidated");
+        }
+
+        set_text(&mut tree, text, "latin");
+        tree.settle_directions();
+        assert_eq!(tree.resolved_direction(text), LTR);
+        assert!(taffy_dirty(&tree, text));
+    }
+
+    #[test]
+    fn a_layout_pass_settles_text_written_since_the_last_one() {
+        let mut tree = Tree::new();
+        let root = row(&mut tree, 400.0);
+        let text = text_of(&mut tree, root, "abc");
+        tree.set_direction(text, AUTO);
+        set_text(&mut tree, text, HEBREW);
+        lay(&mut tree, root);
+        assert_eq!(tree.resolved_direction(text), RTL);
+    }
+
+    #[test]
+    fn typing_into_an_auto_input_flips_it_as_the_first_strong_character_arrives() {
+        let mut tree = Tree::new();
+        let root = row(&mut tree, 400.0);
+        let field = field_node(&mut tree, root, "1", "");
+        tree.set_direction(field, AUTO);
+        tree.set_focus_to(field);
+        assert_eq!(tree.resolved_direction(field), LTR);
+        let type_text = |tree: &mut Tree, text: &str| {
+            tree.dispatch(
+                root,
+                InputEvent::TextInput(text.to_string()),
+                std::time::Instant::now(),
+            );
+        };
+        type_text(&mut tree, "2");
+        assert_eq!(tree.resolved_direction(field), LTR, "digits are neutral");
+        type_text(&mut tree, "\u{5d0}");
+        assert_eq!(tree.resolved_direction(field), RTL);
+        type_text(&mut tree, "b");
+        assert_eq!(
+            tree.resolved_direction(field),
+            RTL,
+            "the first strong one decides"
+        );
+    }
+
+    #[test]
+    fn an_auto_container_follows_text_added_and_removed_below_it() {
+        let mut tree = Tree::new();
+        let root = row(&mut tree, 400.0);
+        let outer = tree.insert(NodeKind::Container, Style::default(), paint());
+        tree.add_child(root, outer);
+        tree.set_direction(outer, AUTO);
+        assert_eq!(tree.resolved_direction(outer), LTR);
+
+        let deep = tree.insert(NodeKind::Container, Style::default(), paint());
+        tree.add_child(outer, deep);
+        let hebrew = text_of(&mut tree, deep, HEBREW);
+        assert_eq!(tree.resolved_direction(outer), RTL, "text arrived below");
+
+        tree.detach(deep, hebrew);
+        assert_eq!(tree.resolved_direction(outer), LTR, "and left again");
+        tree.add_child(deep, hebrew);
+        assert_eq!(tree.resolved_direction(outer), RTL);
+        tree.remove(hebrew);
+        assert_eq!(tree.resolved_direction(outer), LTR, "removed");
+    }
+
+    #[test]
+    fn an_auto_node_follows_its_parent_when_it_has_no_strong_text_and_when_it_is_moved() {
+        let mut tree = Tree::new();
+        let rtl_row = row(&mut tree, 400.0);
+        tree.set_direction(rtl_row, Some(RTL.into()));
+        let ltr_row = row(&mut tree, 400.0);
+        let text = text_of(&mut tree, ltr_row, "123");
+        tree.set_direction(text, AUTO);
+        assert_eq!(tree.resolved_direction(text), LTR);
+        tree.detach(ltr_row, text);
+        tree.add_child(rtl_row, text);
+        assert_eq!(tree.resolved_direction(text), RTL);
+        tree.set_direction(rtl_row, None);
+        assert_eq!(tree.resolved_direction(text), LTR, "an ancestor changed");
+    }
+    fn field_state(tree: &mut Tree, id: NodeId) -> &mut crate::node::TextFieldState {
+        match &mut tree.get_mut(id).unwrap().kind {
+            NodeKind::TextField(state) => state,
+            _ => unreachable!(),
+        }
+    }
+
+    fn masked_field(tree: &mut Tree, parent: NodeId, content: &str, secret: bool) -> NodeId {
+        let id = field_node(tree, parent, content, "");
+        let state = field_state(tree, id);
+        if secret {
+            state.secret = Some(Box::new(crate::secret::SecretField::new()));
+        } else {
+            state.obscured = true;
+        }
+        id
+    }
+
+    #[test]
+    fn a_masked_input_never_lets_its_content_decide_the_direction() {
+        let mut tree = Tree::new();
+        let root = row(&mut tree, 400.0);
+        let obscured = masked_field(&mut tree, root, HEBREW, false);
+        let secret = masked_field(&mut tree, root, HEBREW, true);
+        for id in [obscured, secret] {
+            tree.set_direction(id, AUTO);
+            assert_eq!(
+                tree.resolved_direction(id),
+                LTR,
+                "hidden Hebrew is not read"
+            );
+        }
+        // Its placeholder is shown, and read, only while it is empty.
+        for id in [obscured, secret] {
+            let state = field_state(&mut tree, id);
+            state.placeholder = HEBREW.to_string();
+            state.content.set("");
+        }
+        tree.settle_directions();
+        assert_eq!(tree.resolved_direction(obscured), RTL);
+        assert_eq!(tree.resolved_direction(secret), RTL);
+        for id in [obscured, secret] {
+            field_state(&mut tree, id).content.set("\u{2022}\u{2022}");
+        }
+        tree.settle_directions();
+        assert_eq!(tree.resolved_direction(obscured), LTR);
+        assert_eq!(tree.resolved_direction(secret), LTR);
+    }
+
+    #[test]
+    fn a_masked_input_below_an_auto_container_does_not_contribute() {
+        let mut tree = Tree::new();
+        let root = row(&mut tree, 400.0);
+        let outer = tree.insert(NodeKind::Container, Style::default(), paint());
+        tree.add_child(root, outer);
+        masked_field(&mut tree, outer, HEBREW, false);
+        masked_field(&mut tree, outer, HEBREW, true);
+        let latin = text_of(&mut tree, outer, "abc");
+        tree.set_direction(outer, AUTO);
+        assert_eq!(
+            tree.resolved_direction(outer),
+            LTR,
+            "Latin is the first readable text"
+        );
+        set_text(&mut tree, latin, HEBREW);
+        tree.settle_directions();
+        assert_eq!(tree.resolved_direction(outer), RTL);
+    }
+
+    #[test]
+    fn an_input_that_is_emptied_reads_its_placeholder_again() {
+        let mut tree = Tree::new();
+        let root = row(&mut tree, 400.0);
+        let field = field_node(&mut tree, root, "abc", HEBREW);
+        tree.set_direction(field, AUTO);
+        assert_eq!(tree.resolved_direction(field), LTR);
+        field_state(&mut tree, field).content.set("");
+        tree.settle_directions();
+        assert_eq!(tree.resolved_direction(field), RTL, "placeholder shown");
+        field_state(&mut tree, field).content.set("7");
+        tree.settle_directions();
+        assert_eq!(
+            tree.resolved_direction(field),
+            LTR,
+            "digits inherit; placeholder hidden"
+        );
+    }
+
+    #[test]
+    fn undo_and_redo_flip_an_auto_input_with_the_text() {
+        let mut tree = Tree::new();
+        let root = row(&mut tree, 400.0);
+        let field = field_node(&mut tree, root, "1", "");
+        field_state(&mut tree, field).set_history(true);
+        tree.set_direction(field, AUTO);
+        tree.set_focus_to(field);
+        tree.dispatch(
+            root,
+            InputEvent::TextInput("\u{5d0}".to_string()),
+            std::time::Instant::now(),
+        );
+        assert_eq!(tree.resolved_direction(field), RTL);
+        assert!(tree.undo_text_field(field));
+        assert_eq!(tree.resolved_direction(field), LTR, "undone");
+        assert!(tree.redo_text_field(field));
+        assert_eq!(tree.resolved_direction(field), RTL, "redone");
+    }
+
+    #[test]
+    fn touching_a_node_a_thousand_times_costs_one_look_and_no_resolution() {
+        let mut tree = Tree::new();
+        let root = row(&mut tree, 400.0);
+        let text = text_of(&mut tree, root, HEBREW);
+        tree.set_direction(root, AUTO);
+        assert_eq!(tree.resolved_direction(root), RTL);
+        // Seed what the text last gave the ancestors.
+        set_text(&mut tree, text, ARABIC);
+        tree.settle_directions();
+        lay(&mut tree, root);
+        let before = tree.nodes.direction_scans;
+        let clean = !taffy_dirty(&tree, root);
+        for _ in 0..1000 {
+            let _ = tree.get_mut(text);
+        }
+        tree.settle_directions();
+        assert_eq!(tree.nodes.direction_scans - before, 1);
+        assert_eq!(clean, !taffy_dirty(&tree, root), "no style was pushed");
+        assert_eq!(tree.resolved_direction(root), RTL);
+    }
+    #[test]
+    fn a_text_taken_out_and_put_back_decides_by_its_place_in_tree_order() {
+        let mut tree = Tree::new();
+        let root = row(&mut tree, 400.0);
+        let outer = tree.insert(NodeKind::Container, Style::default(), paint());
+        tree.add_child(root, outer);
+        let hebrew = text_of(&mut tree, outer, HEBREW);
+        text_of(&mut tree, outer, "abc");
+        tree.set_direction(outer, AUTO);
+        assert_eq!(tree.resolved_direction(outer), RTL);
+        // Seed what the text gave the container, then take it out and put it back.
+        tree.get_mut(hebrew);
+        tree.settle_directions();
+        tree.detach(outer, hebrew);
+        assert_eq!(tree.resolved_direction(outer), LTR);
+        tree.add_child(outer, hebrew);
+        assert_eq!(
+            tree.resolved_direction(outer),
+            LTR,
+            "now after the Latin text"
+        );
+        tree.settle_directions();
+        assert_eq!(tree.resolved_direction(outer), LTR);
+        assert!(tree.insert_child(outer, 0, hebrew));
+        assert_eq!(tree.resolved_direction(outer), RTL, "first again");
+        tree.settle_directions();
+        assert_eq!(tree.resolved_direction(outer), RTL);
     }
 }

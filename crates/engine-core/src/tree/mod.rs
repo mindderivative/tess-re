@@ -663,6 +663,7 @@ impl Tree {
         self.nodes[child].parent = Some(parent);
         self.collectible.remove(&child);
         self.refresh_direction(child);
+        self.refresh_auto_directions_above(parent);
         self.resync_logical(child);
     }
 
@@ -801,6 +802,7 @@ impl Tree {
         self.nodes[parent].children.retain(|&c| c != child);
         self.nodes[child].parent = None;
         self.refresh_direction(child);
+        self.refresh_auto_directions_above(parent);
         self.resync_logical(child);
     }
 
@@ -918,6 +920,17 @@ impl Tree {
     /// wasn't in this `Tree` at all (a no-op, not an error -- matching
     /// `set_access`'s own "id not found is a silent no-op" contract).
     pub fn remove(&mut self, id: NodeId) -> bool {
+        let parent = self.nodes.get(id).and_then(|node| node.parent);
+        let removed = self.remove_subtree(id);
+        if removed && let Some(parent) = parent {
+            // An `auto` direction above read the text that just left.
+            self.refresh_auto_directions_above(parent);
+        }
+        removed
+    }
+
+    /// `remove`'s walk: `id` and, deepest first, its descendants.
+    fn remove_subtree(&mut self, id: NodeId) -> bool {
         self.dirty = true;
         let Some(parent) = self.nodes.get(id).map(|n| n.parent) else {
             return false;
@@ -952,7 +965,7 @@ impl Tree {
         }
 
         for child in children {
-            self.remove(child);
+            self.remove_subtree(child);
         }
 
         if let Some(parent) = parent

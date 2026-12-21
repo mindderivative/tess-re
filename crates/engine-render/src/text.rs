@@ -685,14 +685,7 @@ fn break_and_align(
 /// character and has no setter, so text without one (digits, punctuation, an empty text) is
 /// always laid out left to right, whatever the node's `direction`.
 fn has_strong_char(text: &str) -> bool {
-    use icu_properties::props::BidiClass;
-    let classes = icu_properties::CodePointMapData::<BidiClass>::new();
-    text.chars().any(|c| {
-        matches!(
-            classes.get(c),
-            BidiClass::LeftToRight | BidiClass::RightToLeft | BidiClass::ArabicLetter
-        )
-    })
+    engine_core::first_strong_direction(text).is_some()
 }
 
 /// Whether neutral text (`text` has no strong character) sits on the right in a node of

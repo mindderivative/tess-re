@@ -28,7 +28,7 @@ const POINTS_LEFT: &str = "M10,0 L0,5 L10,10 Z";
 async fn frame_of(svg: &str, direction: Direction, mirror: bool) -> Frame {
     let (mut tree, root) = scene();
     let id = triangle(&mut tree, root, svg);
-    tree.set_direction(id, Some(direction));
+    tree.set_direction(id, Some(direction.into()));
     tree.set_mirror_in_rtl(id, mirror);
     layout(&mut tree, root);
     Frame::of(&tree, root).await

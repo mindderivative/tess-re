@@ -215,6 +215,9 @@ impl Tree {
     /// linked, so `taffy`'s own tree always matches what `insert` was
     /// given.
     pub fn compute_layout(&mut self, root: NodeId, available_space: Size<AvailableSpace>) {
+        // Text written since the last pass may have changed an `auto` direction, which changes
+        // the style taffy lays out with.
+        self.settle_directions();
         let root_taffy = *self
             .taffy_nodes
             .get(root)

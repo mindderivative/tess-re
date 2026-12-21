@@ -22,6 +22,10 @@ slotmap = "1.1.1"
 libc = "0.2"
 naga = { workspace = true }
 taffy = "0.14.0"
+# The bidirectional class of a character: which way a text's first strong character runs
+# (`direction.rs`, `first_strong_direction`). The version and the compiled data `parley` already
+# uses: the lock gains no crate.
+icu_properties = { version = "2.1.2", default-features = false, features = ["compiled_data"] }
 # 0.5.7 (#178): reports a calc size layout gave up on. Already a direct
 # dependency of engine-render and engine-py, so the lock gains no crate.
 tracing = "0.1.44"

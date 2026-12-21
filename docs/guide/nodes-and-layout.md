@@ -154,7 +154,7 @@ way `align_items`/`align_self` do across its height. The full list is in
 
 ## Right-to-left layout
 
-New: `direction` says which way a node's content runs: `"ltr"` (the default) or `"rtl"`. It is inherited, so
+New: `direction` says which way a node's content runs: `"ltr"` (the default), `"rtl"` or `"auto"` (from the text, below). It is inherited, so
 setting it on the root (`window.root.set(direction="rtl")`) mirrors the window, and a subtree can set its own
 (a left-to-right code sample inside a right-to-left page). `None` goes back to inheriting, and `resolved_direction`
 reads the direction that applies. A tree that never sets it is laid out exactly as before.
@@ -167,6 +167,39 @@ window.root.add_child(bar)
 # In "ltr" the boxes sit at x = 20, 120, 220. In "rtl" the row starts at the right:
 # x = 280, 180, 80 (the 20 px of padding_start is on the right).
 ```
+
+### Direction from the text: `"auto"`
+
+New: `direction="auto"` takes the direction from the node's text, so one layout serves Hebrew, Arabic and Latin
+content: the **first strong character** (a letter of a left-to-right script, or of a right-to-left one: digits,
+punctuation, spaces and combining marks are skipped) decides, `"rtl"` for Hebrew or Arabic and `"ltr"` for Latin. The
+result is a concrete direction (`resolved_direction` is never `"auto"`) that flows to the children like an explicit
+one, so layout, `padding_start`, the scrollbar side, `mirror_in_rtl` and text alignment all follow it.
+
+- A `text` node reads its own text. A `text_input` reads what it holds, and its placeholder while it is empty.
+- Any other node (a box, a row, a card) reads the texts below it in tree order and takes the first strong character
+  it finds; a branch with no text does not count.
+- **No strong character** (digits only, punctuation, an empty text, nothing below a box): the node takes its parent's
+  direction, as if it had set `None`.
+- It follows the text: typing a Hebrew letter into an empty `"auto"` input flips the field at once, and the same
+  happens when a text below an `"auto"` box changes or when text is added, removed or moved under it. A change that
+  leaves the direction as it was lays nothing out again.
+- A masked input (`obscured=True`, or a `secret_input`) never lets what it holds decide: a hidden Hebrew password
+  does not make the field, its caret or its scrollbar right to left. Only its placeholder is read, while it is empty.
+- Text an input method is still composing (the preedit) does not count: the direction changes when the text is
+  committed.
+- A child that sets its own `direction` keeps it inside an `"auto"` parent.
+
+```python
+card = window.create("box", direction="auto", width=400, height=40)
+card.add_child(window.create("text", text="שלום"))
+# card.get("resolved_direction") == "rtl": its row runs from the right.
+name = window.create("text_input", direction="auto", placeholder="Name")
+```
+
+Cost: the direction is worked out when `direction` is set, when a text under the node changes and when the tree
+changes shape; it stops at the first strong character, and a tree that never uses `"auto"` records nothing for it.
+The text is not scanned while a frame is drawn.
 
 What follows the direction:
 

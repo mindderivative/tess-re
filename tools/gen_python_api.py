@@ -144,7 +144,7 @@ NODE_PROPERTIES = [
         ("`gap`", "pixels or percentage", "Space between children."),
         ("`padding`, `padding_top`/`_right`/`_bottom`/`_left`", "pixels or percentage", "Inset; a node's own content draws inside it."),
         ("`padding_start`, `padding_end`", "pixels or percentage", "New: padding on the start or end side of the `direction`."),
-        ("`direction`", "`\"ltr\"`, `\"rtl\"`, or `None`", "New: which way content runs; inherited (`None` takes the parent's, the root's is `\"ltr\"`). Mirrors flex rows, grid columns and the scrollbar's end side. `resolved_direction` reads what applies."),
+        ("`direction`", "`\"ltr\"`, `\"rtl\"`, `\"auto\"`, or `None`", "New: which way content runs; inherited (`None` takes the parent's, the root's is `\"ltr\"`; `\"auto\"` takes it from the first strong character of the node's text). Mirrors flex rows, grid columns and the scrollbar's end side. `resolved_direction` reads what applies."),
         ("`flex_grow`, `flex_shrink`, `flex_basis`", "numbers / like `width`", "How a flex child grows, shrinks and starts."),
         ("`align_self`", "an `align_items` value or `None`", "Overrides the parent's alignment for this child."),
         ("`margin`, `margin_top`/`_right`/`_bottom`/`_left`", "pixels, percentage, `\"auto\"`", "Outer space."),

@@ -105,6 +105,8 @@ impl Tree {
                 state.caret_epoch = None;
             }
         }
+        // What the event typed may have changed which way an `auto` direction runs.
+        self.settle_directions();
         outcome
     }
 
