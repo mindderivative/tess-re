@@ -399,7 +399,7 @@ they write, and the ones that change something (`pr_chain.py`, `board.py move`/`
 | `tools/xdnd_source.py` | A ctypes XDND drag source, to drive X11 file drops with nobody holding the mouse. |
 | `tools/xdnd_target.py` | A ctypes XDND drop target (the other half of `xdnd_source.py`): accepts or refuses a drag, reads the data after the drop, prints JSON; used by `tests/test_x11_drag_out_live.py` for the X11 drag source. |
 | `tools/check_shaders_live.py` | A live check of the shader pipeline on the machine it runs on (#91): a video-style input repainting every frame, an effect across real resizes, and idle and animated CPU; prints PASS/FAIL. |
-| `tools/check_agent_docs.py` | `CLAUDE.md` only imports `AGENTS.md` (`--fix` restores it); a `verify.sh` step. |
+| `tools/check_agent_docs.py` | `AGENTS.md` is at most 150 lines and about 2,000 tokens, its backticked paths exist, no LAN address or home path; `CLAUDE.md` only imports it (`--fix` restores it); a `verify.sh` step and its own `agents-md.yml` workflow. |
 | `tools/graphify_agents.py`, `tools/graphify_refresh.sh` | Write the graphify section of `AGENTS.md` after a graphify upgrade; refresh the code graph when sources are newer (the `Stop` hook). |
 | `tools/gen_python_api.py`, `tools/gen_rust_api.py` | Regenerate `docs/api/python.md` (from `python/tess_re/_core.pyi`) and `docs/api/rust.md` (from rustdoc JSON); the CI docs job fails when either page is stale. |
 
