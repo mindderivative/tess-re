@@ -760,6 +760,12 @@ fn process_input_inner(
         crate::touch::process(ctx, io, root, event, py);
         return DispatchOutcome::None;
     }
+    // New: a tablet tool's report is routed to a node and delivered as a `tablet` event; nothing
+    // else is made from it.
+    if matches!(event, InputEvent::Tablet { .. }) {
+        crate::tablet::process(ctx, io, root, event, py);
+        return DispatchOutcome::None;
+    }
     // New: a typed drag from the platform (Wayland) runs the same routing as `simulate`.
     if crate::dnd::from_platform(ctx, io, root, event, py) {
         return DispatchOutcome::None;

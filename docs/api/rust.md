@@ -1646,6 +1646,45 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `shaped_fields_calls` | `u64` | Calls of `Tree::shaped_fields`. |
 | `shaped_fields_nodes_visited` | `u64` | Text inputs `Tree::shaped_fields` looked at (those of the tree, per call: not every node). |
 
+### TabletButtons { #tabletbuttons }
+
+*struct.* The buttons held on a tool: a bit set of the tip and the two barrel buttons.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Method | Description |
+| --- | --- |
+| `fn bits(self) -> u8` | The set as bits: tip 1, barrel 2, barrel2 4. |
+| `fn contains(self, other: Self) -> bool` | Whether every button of `other` is in the set. |
+| `fn from_bits(bits: u8) -> Self` | The set of buttons whose bits are in `bits`, ignoring bits that name no button. |
+| `fn from_name(name: &str) -> Option<Self>` | The button a name (`"tip"`, `"barrel"`, `"barrel2"`) stands for. |
+| `fn names(self) -> Vec<&'static str>` | The names of the buttons held, in the order tip, barrel, barrel2. |
+| `fn with(self, other: Self) -> Self` | The set with the buttons of `other` added. |
+| `fn without(self, other: Self) -> Self` | The set with the buttons of `other` taken out. |
+
+### TabletRoute { #tabletroute }
+
+*struct.* Where one tablet event goes, from `TabletRouter::route`.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `target` | `Option<NodeId>` | The node the event is for; `None` when nothing is under a hovering tool, or the node a touching tool was captured by is gone. |
+| `buttons` | `TabletButtons` | The buttons to report: the event's own, with `TIP` set exactly while the tool is touching (from the `Down` through the event before `Up`'s)… |
+| `lift` | `Option<NodeId>` | A stroke this event ends without an `Up` of its own (the tool went out of range, came back in range, or touched down again, while it was touching)… |
+
+### TabletRouter { #tabletrouter }
+
+*struct.* A window's tablet tools that are touching, and the node each is captured by.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html)
+
+| Method | Description |
+| --- | --- |
+| `fn is_down(&self, tool: TabletTool) -> bool` | Whether `tool` is touching. |
+| `fn route(&mut self, tool: TabletTool, phase: TabletPhase, buttons: TabletButtons, hit: impl FnOnce() -> Option<NodeId>, exists: impl Fn(NodeId) -> bool) -> TabletRoute` | Decides where an event of `tool` in `phase` goes. |
+
 ### TerminalCell { #terminalcell }
 
 *struct.* One character cell of a terminal grid, with its colors and style.
@@ -2713,6 +2752,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `DragEnded` | `{ action: Option<DropAction> }` | New: a drag this window started with `start_drag` ended. |
 | `Touch` | `{ id: u64, phase: TouchPhase, position: Point }` | One finger on a touch screen. |
 | `TrackpadPinch` | `{ delta: f64, phase: TouchPhase, position: Point }` | A trackpad's pinch (macOS and iOS report one directly, as a magnification step: `1.0 + delta` is the scale to apply). |
+| `Tablet` | `{ position: Point, pressure: f64, tilt_x: f64, tilt_y: f64, distance: f64, twist: f64, tool: TabletTool, buttons: TabletButtons, phase: TabletPhase }` | New: one report from a tablet tool (a pen, an eraser, ...). |
 | `PointerMoved` | `{ position: Point }` | The pointer moved to a position. |
 | `PointerPressed` | `{ position: Point, button: PointerButton }` | A pointer button was pressed at a position. |
 | `PointerReleased` | `{ position: Point, button: PointerButton }` | A pointer button was released at a position. |
@@ -3435,6 +3475,47 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | Method | Description |
 | --- | --- |
 | `fn name(self) -> &'static str` |  |
+
+### TabletPhase { #tabletphase }
+
+*enum.* Where a tool is in its life.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `ProximityIn` |  | The tool came near the surface (hovering). |
+| `Down` |  | The tip touched the surface. |
+| `Move` |  | The tool moved, or one of its values changed, hovering or touching. |
+| `Up` |  | The tip left the surface; the tool may still hover. |
+| `ProximityOut` |  | The tool went out of range. |
+
+| Method | Description |
+| --- | --- |
+| `fn name(self) -> &'static str` | The phase's name in Python: `"proximity_in"`, `"down"`, ... |
+| `fn parse(name: &str) -> Option<Self>` | The phase a name (as `TabletPhase::name` gives it) stands for. |
+
+### TabletTool { #tablettool }
+
+*enum.* What a tablet tool is, as the tablet reports it.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html), [`Hash`](https://doc.rust-lang.org/std/hash/trait.Hash.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `Pen` |  |  |
+| `Eraser` |  |  |
+| `Brush` |  |  |
+| `Pencil` |  |  |
+| `Airbrush` |  |  |
+| `Finger` |  | A finger on a tablet that senses touch. |
+| `Mouse` |  |  |
+| `Lens` |  |  |
+
+| Method | Description |
+| --- | --- |
+| `fn name(self) -> &'static str` | The tool's name in Python: `"pen"`, `"eraser"`, ... |
+| `fn parse(name: &str) -> Option<Self>` | The tool a name (as `TabletTool::name` gives it) stands for. |
 
 ### TextAlign { #textalign }
 

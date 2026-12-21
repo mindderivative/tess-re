@@ -47,6 +47,7 @@ mod shader;
 mod state_layer;
 mod svg;
 mod svg_smil;
+mod tablet;
 mod tree;
 
 pub use access::{
@@ -122,6 +123,7 @@ pub use svg::{
     SvgBitmap, SvgClip, SvgDocument, SvgFill, SvgFonts, SvgGroup, SvgImage, SvgImages, SvgMask,
     SvgNode, SvgPaint, SvgPath, SvgPattern, SvgShadow, SvgState, SvgStroke,
 };
+pub use tablet::{TabletButtons, TabletPhase, TabletRoute, TabletRouter, TabletTool};
 pub use tree::{
     AccessLine, AccessSummary, CancelledGesture, FIT_CONTENT_SLACK, FieldRows, FocusDirection,
     KEY_SCROLL_LINE, LayoutAnimError, LayoutChange, ListKey, RowAnswer, RowQuery, RowSubject,

@@ -183,9 +183,32 @@ pub struct Event {
     /// 0.5.4 (#113): `touch_*`: which finger.
     #[pyo3(get)]
     pub(crate) pointer_id: Option<u64>,
-    /// 0.5.4: `pan`/`pinch`: `"began"`, `"changed"`, `"ended"` or `"cancelled"`.
+    /// 0.5.4: `pan`/`pinch`: `"began"`, `"changed"`, `"ended"` or `"cancelled"`. New: `tablet`:
+    /// `"proximity_in"`, `"down"`, `"move"`, `"up"` or `"proximity_out"`.
     #[pyo3(get)]
     pub(crate) phase: Option<String>,
+    /// New: `tablet`: how hard the tool presses, 0 to 1.
+    #[pyo3(get)]
+    pub(crate) pressure: Option<f64>,
+    /// New: `tablet`: how far the tool leans from vertical, in degrees, -90 to 90 (`tilt_x` to the
+    /// right, `tilt_y` toward the user); 0 when the tablet does not sense it.
+    #[pyo3(get)]
+    pub(crate) tilt_x: Option<f64>,
+    #[pyo3(get)]
+    pub(crate) tilt_y: Option<f64>,
+    /// New: `tablet`: how far the tool hovers above the surface, 0 (touching) to 1.
+    #[pyo3(get)]
+    pub(crate) distance: Option<f64>,
+    /// New: `tablet`: the tool's turn about its own axis, in degrees, 0 or more and under 360.
+    #[pyo3(get)]
+    pub(crate) twist: Option<f64>,
+    /// New: `tablet`: `"pen"`, `"eraser"`, `"brush"`, `"pencil"`, `"airbrush"`, `"finger"`,
+    /// `"mouse"` or `"lens"`.
+    #[pyo3(get)]
+    pub(crate) tool: Option<String>,
+    /// New: `tablet`: the buttons held, from `"tip"`, `"barrel"` and `"barrel2"`, in that order.
+    #[pyo3(get)]
+    pub(crate) buttons: Option<Vec<String>>,
     /// 0.5.4: `tap`: 1, or 2 for a double tap.
     #[pyo3(get)]
     pub(crate) count: Option<u32>,
@@ -440,6 +463,13 @@ impl Event {
             panel: None,
             pointer_id: None,
             phase: None,
+            pressure: None,
+            tilt_x: None,
+            tilt_y: None,
+            distance: None,
+            twist: None,
+            tool: None,
+            buttons: None,
             count: None,
             scale: None,
             scale_delta: None,

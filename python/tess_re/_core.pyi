@@ -204,7 +204,24 @@ class Event:
     pointer_id: int | None
     """`touch_start`/`touch_move`/`touch_end`/`touch_cancel`: which finger."""
     phase: str | None
-    """`pan` and `pinch`: `"began"`, `"changed"`, `"ended"` or `"cancelled"`."""
+    """`pan` and `pinch`: `"began"`, `"changed"`, `"ended"` or `"cancelled"`. `tablet` (new): `"proximity_in"`,
+    `"down"`, `"move"`, `"up"` or `"proximity_out"`."""
+    tool: str | None
+    """`tablet` (new): `"pen"`, `"eraser"`, `"brush"`, `"pencil"`, `"airbrush"`, `"finger"`, `"mouse"` or `"lens"`."""
+    pressure: float | None
+    """`tablet` (new): how hard the tool presses, 0 to 1."""
+    tilt_x: float | None
+    """`tablet` (new): how far the tool leans to the right, degrees from vertical, -90 to 90 (0 when the tablet
+    does not sense it)."""
+    tilt_y: float | None
+    """`tablet` (new): how far the tool leans toward the user, degrees from vertical, -90 to 90."""
+    distance: float | None
+    """`tablet` (new): how far the tool hovers above the surface, 0 (touching) to 1."""
+    twist: float | None
+    """`tablet` (new): the tool's turn about its own axis, degrees, 0 or more and under 360."""
+    buttons: list[str] | None
+    """`tablet` (new): the buttons held, from `"tip"`, `"barrel"` and `"barrel2"`, in that order. The engine sets
+    `"tip"` while the tool touches."""
     count: int | None
     """`tap`: 1, or 2 for a double tap. `selection_change` (0.6.12): how many rows are chosen. `reorder`
     (0.6.18): how many rows the list has."""
@@ -708,6 +725,11 @@ class Node:
         `event.item`, `event.count`, `event.reason`, `"pointer"` or `"keyboard"`) and `reorder_cancel`
         (a drag ended with nothing moved: `event.from_index`, `event.item`, `event.reason`,
         `"escape"`, `"capture_lost"`, `"tree_changed"` or `"dropped_outside"`); none of the three bubbles.
+        (new) Also `tablet` (a tablet tool, such as a pen, came near, touched, moved, lifted or left range:
+        `event.phase`, `event.tool`, `event.pressure`, `event.tilt_x`, `event.tilt_y`, `event.distance`,
+        `event.twist`, `event.buttons`, and `event.window_x`/`event.window_y`); a hovering tool reports to the
+        node under it and a touching one to the node it touched down on until it lifts; it bubbles. `simulate`
+        fires it; nothing real does yet.
         (0.6.7) Also `overwrite_change` (the user toggled a text input's overwrite
         mode with Insert; `event.old_value` and `event.new_value`).
         (0.5.7) Also `layout` (the node's laid-out size changed, or it was
@@ -1424,7 +1446,11 @@ class Window:
         rest of it needs none. A drop whose payload holds a `text/uri-list` also fires `file_hover`
         / `file_drop` with its `file:` paths. A bad name, count (64), size or action raises
         `ValueError`. (new) `drag_end` takes `action` (`"copy"`, `"move"` or `"none"`) and fires the
-        window's `drag_end` as a finished `start_drag` does. Unknown events or fields raise `ValueError`.
+        window's `drag_end` as a finished `start_drag` does. (new) `tablet` takes `phase` (required:
+        `"proximity_in"`, `"down"`, `"move"`, `"up"` or `"proximity_out"`), `tool` (default `"pen"`),
+        `pressure`, `tilt_x`, `tilt_y`, `distance` and `twist` (default 0), `buttons` (a list of `"tip"`,
+        `"barrel"`, `"barrel2"`) and `node`/`x`/`y` for the position as for a pointer; a value out of range,
+        an unknown name or a missing `phase` raises `ValueError`. Unknown events or fields raise `ValueError`.
         """
         ...
     @property

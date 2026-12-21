@@ -2739,7 +2739,7 @@ impl App {
                 let mut event = crate::scale::to_logical(event, runtime.handles.scale.get());
 
                 // New: the oldest input since the last frame, for `frame_stats()`'s `input`.
-                // Key, pointer, wheel, touch, text and IME events count; modifier changes,
+                // Key, pointer, wheel, touch, tablet, text and IME events count; modifier changes,
                 // resizes and the like do not.
                 if matches!(
                     event,
@@ -2754,6 +2754,7 @@ impl App {
                         | InputEvent::Scroll { .. }
                         | InputEvent::Touch { .. }
                         | InputEvent::TrackpadPinch { .. }
+                        | InputEvent::Tablet { .. }
                 ) && runtime.handles.input_at.get().is_none()
                 {
                     runtime.handles.input_at.set(Some(Instant::now()));

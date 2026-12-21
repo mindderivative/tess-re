@@ -183,6 +183,90 @@ simulated touches (`window.simulate`), not on a touch screen, so the coast's fri
 is a considered default (a 0.35 second decay constant) that real fingers may want
 tuned.
 
+## Tablet and stylus
+
+A pen on a graphics tablet reports more than a position: how hard it presses, how far it
+leans, which of its buttons are held, and when it comes near the surface before it touches.
+One event, `tablet`, carries all of that (new). This part of the work adds the event and
+`window.simulate("tablet", ...)` to test with; the engine does not yet read a real tablet, so
+a pen is still the system's pointer until the Wayland part lands (below).
+
+| Field | Meaning |
+| --- | --- |
+| `phase` | `"proximity_in"` (the tool came near), `"down"` (the tip touched), `"move"` (it moved, or a value changed, hovering or touching), `"up"` (the tip lifted), `"proximity_out"` (it went out of range) |
+| `tool` | `"pen"`, `"eraser"`, `"brush"`, `"pencil"`, `"airbrush"`, `"finger"`, `"mouse"` or `"lens"` |
+| `pressure` | 0 to 1 |
+| `tilt_x`, `tilt_y` | degrees from vertical, -90 to 90: `tilt_x` to the right, `tilt_y` toward you; 0 when the tablet does not sense tilt |
+| `distance` | how far the tool hovers, 0 (touching) to 1 |
+| `twist` | the pen's turn about its own axis, degrees, 0 or more and under 360 |
+| `buttons` | a list of the buttons held, from `"tip"`, `"barrel"` and `"barrel2"`, in that order |
+| `window_x`, `window_y`, `x`, `y` | the position in the window, and local to `event.current`, as for a pointer event |
+| `shift`, `ctrl`, `alt`, `meta` | the keyboard modifiers held |
+
+How an event finds its node:
+
+- A tool that is hovering reports to the node under it, so a canvas can draw a brush outline
+  before the pen touches.
+- A tool that touches the surface (`down`) is captured by the node under it until it lifts
+  (`up`), as a pressed mouse button is. A stroke that wanders off the node, even out of the
+  window, keeps reporting to it, and the node the stroke began on is the one that hears its `up`.
+  If that node leaves the tree during the stroke, the rest of the stroke reaches nothing.
+- An open modal [layer](layers.md) blocks a tool as it blocks the pointer: a hovering or
+  touching-down tool over the page beneath reaches nothing, so no stroke can start there; over
+  the layer it reaches the layer's nodes. A stroke already captured before the layer opened
+  keeps its capture, as a held mouse button does, and ends with its `up` on the node it began on.
+- Each kind of tool is captured on its own: a pen and an eraser can both be down, two pens
+  cannot. After `up`, a hovering tool is hit-tested again.
+- `tablet` bubbles. A tool with nothing listening on its path costs nothing beyond the
+  hit test.
+- The engine sets `"tip"` in `buttons` from the phase: it is there from `down` through every
+  `move` before the `up`, and never otherwise, whatever the source says. A tool that goes out
+  of range while it touches (`proximity_out` with no `up` before it), and one that comes back in
+  range (`proximity_in`) or touches down again (`down`) while a stroke is still open, gets an `up`
+  first, delivered to the node that stroke was captured by (at the new event's position), then
+  the event itself; so every stroke ends with an `up` (unless the node it was on has left the tree).
+- The engine emulates nothing. A tablet event makes no `click`, `pointer_down` or scroll; an
+  app that wants a pen to press buttons listens for `tablet` and does it.
+- **Pointer events alongside (decision for now).** A compositor also sends a pen's
+  movement and touch as ordinary pointer events, and the engine does not remove them: an app
+  that draws with `tablet` will also hear `pointer_down`, `pointer_move` and `pointer_up`
+  for the same pen until the Wayland part decides which of the two reports to drop; expect
+  both, and draw from only one of them. This part cannot tell, because nothing real reports
+  a tablet yet.
+
+<!-- doctest -->
+```python
+ink = []
+def on_pen(e):
+    ink.append((e.phase, e.tool, e.pressure, e.buttons, e.target == zone))
+zone.on("tablet", on_pen)
+
+window.simulate("tablet", node=zone, phase="proximity_in")
+window.simulate("tablet", node=zone, phase="down", pressure=0.5, buttons=["barrel"])
+# the pen wanders over the button: the stroke still belongs to `zone`
+window.simulate("tablet", x=320, y=310, phase="move", pressure=0.75, tilt_x=30)
+window.simulate("tablet", x=320, y=310, phase="up")
+assert ink == [
+    ("proximity_in", "pen", 0.0, [], True),
+    ("down", "pen", 0.5, ["tip", "barrel"], True),
+    ("move", "pen", 0.75, ["tip"], True),
+    ("up", "pen", 0.0, [], True),
+], ink
+
+# hovering again goes to what is under the tool: the button, which does not listen
+window.simulate("tablet", x=320, y=310, phase="move")
+assert len(ink) == 4
+```
+
+`window.simulate("tablet", ...)` takes `phase` (required), `tool` (default `"pen"`), `pressure`,
+`tilt_x`, `tilt_y`, `distance` and `twist` (default 0), `buttons` (a list of names, default
+none) and `node` and/or `x`, `y` for the position like a pointer event; a value out of its
+range, an unknown name, or a missing `phase` raises `ValueError`.
+
+**Real tablets.** The engine will read a real tablet through Wayland's tablet protocol (the next part of this
+work). Until then a `tablet` event comes from `simulate` only, and the live window gives a pen
+no pressure.
+
 ## Files dragged from the OS
 
 Dragging files from a file manager over the window and dropping them (0.5.4)

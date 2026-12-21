@@ -189,6 +189,8 @@ pub(crate) struct WindowHandles {
     pub(crate) ime_offset: Rc<Cell<(f64, f64)>>,
     /// 0.5.4 (#113): this window's fingers and gesture recognizer.
     pub(crate) touch: Rc<RefCell<crate::touch::TouchRouter>>,
+    /// New: the tablet tools touching this window, and the node each is captured by.
+    pub(crate) tablet: Rc<RefCell<engine_core::TabletRouter>>,
     /// 0.6.12 (P6): multi-click time and distance, and the drag start distance.
     pub(crate) pointer: Rc<crate::pointer_settings::PointerSettings>,
     /// 0.5.4 (review): what a drag, a link press and a run of clicks in text
@@ -435,6 +437,7 @@ impl PyWindow {
                 press_cancelled: Rc::new(Cell::new(false)),
                 ime_offset: Rc::new(Cell::new((0.0, 0.0))),
                 touch: Rc::new(RefCell::new(crate::touch::TouchRouter::default())),
+                tablet: Rc::new(RefCell::new(engine_core::TabletRouter::default())),
                 pointer: Rc::new(Default::default()),
                 text_interaction: Rc::new(RefCell::new(Default::default())),
                 sim_text: Rc::new(RefCell::new(None)),

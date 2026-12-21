@@ -1174,3 +1174,13 @@ Without a drag nothing is drawn or computed. The guide has a recipe (pinned laun
 ### Internal (Rust)
 
 `engine_core::ReorderList` is no longer `Copy` or `Eq` (it holds the announcement text) and has `line_color`, `line_thickness`, `ghost`, `ghost_opacity` and `announce`; new `Tree::reorder_visuals()` (`ReorderVisuals { line, ghost }`, `ReorderGhost`) which `engine-render` reads to paint (`build_scene` walks the ghost row's subtree again under its parent's transform at the ghost's opacity, then fills the line) and `DamageTracker` reads to redraw the rects of the line and ghost in the frame that draws them and the one after (a scroll under them is never carried by a copy). The autoscroll step is `Tree::tick_all`'s, from the clock it is given; during a row drag `edge_scroll_tick` leaves the views to it.
+
+## New: tablet and stylus events (part 1: the model and `simulate`; not yet released)
+
+New: a node can listen for `tablet`, the report of a tablet tool (a pen, an eraser, a brush, a pencil, an airbrush, a finger, a mouse or a lens) with `phase` (`"proximity_in"`, `"down"`, `"move"`, `"up"`, `"proximity_out"`), `tool`, `pressure` (0 to 1), `tilt_x` and `tilt_y` (degrees from vertical), `distance` (hover height, 0 to 1), `twist` (degrees), `buttons` (a list from `"tip"`, `"barrel"`, `"barrel2"`) and the position as `window_x`/`window_y` and local `x`/`y`. A hovering tool reports to the node under it; a tool that touches is captured by the node it touched down on until it lifts, one capture per kind of tool. The event bubbles. The engine emulates nothing from it, and an app that does not listen is not affected. `window.simulate("tablet", phase=..., ...)` fires it for tests.
+
+Nothing real reports a tablet yet: the Wayland part comes next. The pointer events a compositor sends with a pen are not removed in this part; an app that draws from `tablet` should expect both until then. See [Tablet and stylus](guide/events-and-input.md#tablet-and-stylus).
+
+### Internal (Rust)
+
+`engine_core::InputEvent::Tablet`, with `TabletTool`, `TabletPhase`, `TabletButtons` and `TabletRouter` (the capture rule, which `engine-py`'s `tablet.rs` applies). `Tree::dispatch` ignores the event; the window delivers it.

@@ -58,6 +58,27 @@ pub(crate) fn to_logical(event: InputEvent, scale: f64) -> InputEvent {
             phase,
             position: point(position),
         },
+        InputEvent::Tablet {
+            position,
+            pressure,
+            tilt_x,
+            tilt_y,
+            distance,
+            twist,
+            tool,
+            buttons,
+            phase,
+        } => InputEvent::Tablet {
+            position: point(position),
+            pressure,
+            tilt_x,
+            tilt_y,
+            distance,
+            twist,
+            tool,
+            buttons,
+            phase,
+        },
         InputEvent::PointerMoved { position } => InputEvent::PointerMoved {
             position: point(position),
         },
@@ -187,6 +208,23 @@ mod tests {
         assert_eq!(to_physical(333.0, 1.5), 500); // 499.5 rounds up
         assert_eq!(to_physical(100.0, 1.25), 125);
         assert_eq!(to_physical(-5.0, 2.0), 0);
+    }
+
+    #[test]
+    fn a_tablet_position_is_divided_by_the_scale_and_nothing_else() {
+        use engine_core::{TabletButtons, TabletPhase, TabletTool};
+        let tablet = |x: f64, y: f64| InputEvent::Tablet {
+            position: Point::new(x, y),
+            pressure: 0.25,
+            tilt_x: 10.0,
+            tilt_y: -20.0,
+            distance: 0.5,
+            twist: 90.0,
+            tool: TabletTool::Pen,
+            buttons: TabletButtons::BARREL,
+            phase: TabletPhase::Move,
+        };
+        assert_eq!(to_logical(tablet(300.0, 150.0), 1.5), tablet(200.0, 100.0));
     }
 
     #[test]

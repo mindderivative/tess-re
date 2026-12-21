@@ -28,6 +28,7 @@ listing the valid ones.
 | `drag_enter`, `drag_over`, `drag_leave`, `drop` | A typed drag (MIME types, not only files) from another app over the node under the pointer (new): `drag_enter`/`drag_leave` when the pointer moves onto or off the node (neither bubbles), `drag_over` for each move, `drop` on release; `mimes`, `actions`, `window_x`, `window_y`; `event.accept(mime, action)` in `drag_over`, `event.read(mime)` in `drop`. Fired by `simulate` and by a Wayland session (a real drop from another app, with the pointer's position; on Wayland a drop reaches the app only if a `drag_over` accepted it, and the bytes are read at the drop). See [Typed drag and drop](../guide/events-and-input.md#typed-drag-and-drop) and [Typed drops on Wayland](../guide/events-and-input.md#typed-drops-on-wayland) | `drag_over`, `drop`: yes |
 | `link` | A click (press and release) on a text span that has a `link`; `href` is the span's link string. Not fired when the press became a selection (0.5.4) | yes |
 | `touch_start`, `touch_move`, `touch_end`, `touch_cancel` | A finger touches the screen, moves, lifts, or is taken away by the system; each carries `pointer_id`, and a finger's events all go to the node it landed on (0.5.4) | yes |
+| `tablet` | A tablet tool (pen, eraser, ...) came near, touched, moved, lifted or left range; carries `phase`, `tool`, `pressure`, `tilt_x`, `tilt_y`, `distance`, `twist` and `buttons`. A hovering tool reports to the node under it, a touching tool to the node it touched down on until it lifts; nothing is emulated and the pointer events a compositor sends with a pen are not removed. Fired by `simulate` only for now. See [Tablet and stylus](../guide/events-and-input.md#tablet-and-stylus) (new) | yes |
 | `tap` | A quick touch and release in place; `count` is 2 for a second tap close to the first (0.5.4) | yes |
 | `long_press` | A touch held in place for half a second (0.5.4) | yes |
 | `pan` | One finger dragging past a small slop; `phase` is `"began"`, `"changed"`, `"ended"` or `"cancelled"` (0.5.4) | yes |
@@ -221,12 +222,13 @@ hardware; the Windows and macOS code is compiled for those targets and untested.
 | `type` | every event |
 | `target` | every node event — where it happened |
 | `current` | node listener events — the node whose listener is running |
-| `x`, `y` | pointer and wheel events — local to `current`; `scroll` — how far the content is scrolled right and down after the change (0.6.11); `text_scroll` — a text input's offsets after the change, in pixels (new) |
-| `window_x`, `window_y` | pointer and wheel events — in the window |
+| `x`, `y` | pointer, wheel and `tablet` events — local to `current`; `scroll` — how far the content is scrolled right and down after the change (0.6.11); `text_scroll` — a text input's offsets after the change, in pixels (new) |
+| `window_x`, `window_y` | pointer, wheel and `tablet` events — in the window |
 | `button` | pointer events and pointer clicks — `"primary"`, `"secondary"`, `"middle"`, or the mouse's side buttons `"back"` and `"forward"` (0.4.1; they make no `click`) |
 | `delta_x`, `delta_y` | `wheel` — pixels, positive scrolling right and down; with Shift held, a wheel with no horizontal part arrives as `delta_x` (0.4.3) |
 | `pointer_id` | `touch_*` — which finger |
-| `phase` | `pan`, `pinch` — `"began"`, `"changed"`, `"ended"`, `"cancelled"` |
+| `phase` | `pan`, `pinch` — `"began"`, `"changed"`, `"ended"`, `"cancelled"`; `tablet` — `"proximity_in"`, `"down"`, `"move"`, `"up"`, `"proximity_out"` (new) |
+| `tool`, `pressure`, `tilt_x`, `tilt_y`, `distance`, `twist`, `buttons` | `tablet` — the tool (`"pen"`, `"eraser"`, `"brush"`, `"pencil"`, `"airbrush"`, `"finger"`, `"mouse"`, `"lens"`), pressure 0 to 1, tilt in degrees from vertical (-90 to 90), hover distance 0 to 1, twist in degrees (0 or more, under 360), and the buttons held as a list of `"tip"`, `"barrel"`, `"barrel2"` (new) |
 | `count` | `tap` — 1, or 2 for a double tap; `selection_change` — how many rows are chosen; `reorder` — how many rows the list has |
 | `from_index`, `to_index`, `item` | `reorder_start`, `reorder`, `reorder_cancel` — the row's index when the move began, where it goes (`reorder` only) and the row itself; `reason` is `"pointer"` or `"keyboard"` for `reorder` and the cancel reason for `reorder_cancel` |
 | `start`, `end`, `origin` | `before_input` — the byte range of the current text the edit replaces, and what made it (`"typing"`, `"paste"`, `"cut"`, `"delete"`, `"undo"`, `"redo"`); `selection` is the `(anchor, caret)` before it (new) |
@@ -238,7 +240,7 @@ hardware; the Windows and macOS code is compiled for those targets and untested.
 | `total_x`, `total_y` | `pan`, `pinch` — how far it has moved in all |
 | `velocity_x`, `velocity_y` | `pan` when it ends — the speed the finger lifted at, in pixels a second |
 | `key`, `repeat` | `key_down`, `key_up` (`terminal_escape`: `key` is the chord) |
-| `shift`, `ctrl`, `alt`, `meta` | pointer, wheel, key, and click events |
+| `shift`, `ctrl`, `alt`, `meta` | pointer, wheel, key, click and `tablet` events |
 | `text` | `input` — the committed text; `before_input` — the text the edit inserts (new) |
 | `old_value`, `new_value` | `change` — the text; `scroll` — the offset of the view's main axis, which is its own on a `"vertical"` or `"horizontal"` view and the vertical one on a `"both"` view; `layout` — the `(width, height)` size before (`None` the first time) and after; `text_scroll` — the `(x, y)` offsets before and after (new) |
 | `action`, `value` | `a11y_action`; `drag_end` has `action` only (`"copy"`, `"move"` or `"none"`) |
@@ -294,6 +296,7 @@ window.simulate("resize", width=800, height=600)
 | `drag_enter`, `drag_over`, `drag_leave`, `drop` | `mimes` (list of MIME `str`) and/or `data` (`{mime: bytes}`) to start a drag; `actions` (default `("copy",)`); `position=(x, y)` in window coordinates, or `node` and/or `x`, `y` |
 | `drag_end` | `action`: `"copy"`, `"move"` or `"none"` (required); fires the window's `drag_end` as a finished `start_drag` does |
 | `touch_start`, `touch_move`, `touch_end`, `touch_cancel` | `node` and/or `x`, `y`; `id` (default 0) tells fingers apart |
+| `tablet` | `phase` (required: `"proximity_in"`, `"down"`, `"move"`, `"up"`, `"proximity_out"`); `node` and/or `x`, `y`; `tool` (default `"pen"`), `pressure`, `tilt_x`, `tilt_y`, `distance`, `twist` (default 0), `buttons` (a list of `"tip"`, `"barrel"`, `"barrel2"`; the engine sets `"tip"` itself); `shift`, `ctrl`, `alt`, `meta` |
 | `trackpad_pinch` | `node` and/or `x`, `y`; `delta` (a magnification step, `1 + delta` the scale to apply), `phase` (`"started"`, `"moved"` — the default — `"ended"`, `"cancelled"`) |
 | `key_down`, `key_up` | `key`; `repeat` |
 | `input` | `text` |

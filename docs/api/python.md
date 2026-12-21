@@ -583,6 +583,7 @@ A handle to one node in a window's tree: properties, animation, events, structur
 | `dismiss` | no | An outside press or Escape asked a layer to close. |
 | `a11y_action` | yes | Assistive technology asked for an action (increment, expand, set value…). |
 | `touch_start`, `touch_move`, `touch_end`, `touch_cancel` | yes | A finger touches, moves, lifts or is taken away (0.5.4); `pointer_id`. |
+| `tablet` | yes | A tablet tool (pen, eraser, ...) came near, touched, moved, lifted or left range (new); `phase`, `tool`, `pressure`, `tilt_x`, `tilt_y`, `distance`, `twist`, `buttons`. From `simulate` only for now. |
 | `tap`, `long_press` | yes | A quick touch and release in place (`count`), or one held half a second (0.5.4). |
 | `pan`, `pinch` | yes | A dragging or pinching gesture (0.5.4); `phase`, deltas, `scale`. |
 | `file_hover`, `file_hover_cancel`, `file_drop` | yes | Files dragged from the OS over, away from, or dropped on the node (0.5.4); `paths`. |
@@ -649,6 +650,13 @@ What a listener receives when it takes one argument; never constructed directly.
 | `finished` | `bool \| None` |  |
 | `pointer_id` | `int \| None` |  |
 | `phase` | `str \| None` |  |
+| `tool` | `str \| None` |  |
+| `pressure` | `float \| None` |  |
+| `tilt_x` | `float \| None` |  |
+| `tilt_y` | `float \| None` |  |
+| `distance` | `float \| None` |  |
+| `twist` | `float \| None` |  |
+| `buttons` | `list[str] \| None` |  |
 | `count` | `int \| None` |  |
 | `selection` | `list[int] \| list[Node] \| tuple[int, int] \| None` |  |
 | `ranges` | `list[tuple[int, int]] \| None` |  |

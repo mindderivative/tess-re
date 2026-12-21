@@ -56,6 +56,7 @@ mod secret_props;
 mod shader;
 mod shaper;
 mod state_layer_props;
+mod tablet;
 mod terminal;
 mod text_interaction;
 mod thread_bound;

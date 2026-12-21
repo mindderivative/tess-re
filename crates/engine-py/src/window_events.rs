@@ -36,7 +36,7 @@ use crate::terminal::TerminalSession;
 use crate::window::PyWindow;
 
 /// Every event `simulate` accepts, for its own error message.
-const SIMULATED_EVENTS: [&str; 45] = [
+const SIMULATED_EVENTS: [&str; 46] = [
     "pointer_down",
     "pointer_up",
     "pointer_move",
@@ -47,6 +47,7 @@ const SIMULATED_EVENTS: [&str; 45] = [
     "touch_end",
     "touch_cancel",
     "trackpad_pinch",
+    "tablet",
     "file_hover",
     "file_hover_cancel",
     "file_drop",
@@ -2237,6 +2238,79 @@ impl PyWindow {
                     },
                     py,
                 );
+            }
+            // New: a tablet tool's report. `phase` is required; `tool` defaults to `"pen"`; the
+            // rest default to 0 (`buttons` to none, `tip` is the engine's to set from the phase).
+            "tablet" => {
+                let (x, y) = (f.f64("x")?, f.f64("y")?);
+                let position = pointer_point(&tree.borrow(), node_id, x, y, event)?;
+                let bad =
+                    |what: String| PyValueError::new_err(format!("simulate(\"tablet\"): {what}"));
+                let phase = f.string("phase")?;
+                let phase = f.required("phase", phase)?;
+                let phase = engine_core::TabletPhase::parse(&phase).ok_or_else(|| {
+                    let valid: Vec<&str> = engine_core::TabletPhase::ALL
+                        .iter()
+                        .map(|p| p.name())
+                        .collect();
+                    bad(format!(
+                        "`phase` must be one of {}, got {phase:?}",
+                        valid.join(", ")
+                    ))
+                })?;
+                let tool = f.string("tool")?.unwrap_or_else(|| "pen".to_string());
+                let tool = engine_core::TabletTool::parse(&tool).ok_or_else(|| {
+                    let valid: Vec<&str> = engine_core::TabletTool::ALL
+                        .iter()
+                        .map(|t| t.name())
+                        .collect();
+                    bad(format!(
+                        "`tool` must be one of {}, got {tool:?}",
+                        valid.join(", ")
+                    ))
+                })?;
+                let mut ranged = |name: &str, low: f64, high: f64| -> PyResult<f64> {
+                    match f.f64(name)? {
+                        None => Ok(0.0),
+                        Some(v) if v.is_finite() && (low..=high).contains(&v) => Ok(v),
+                        Some(v) => Err(bad(format!("`{name}` must be {low} to {high}, got {v}"))),
+                    }
+                };
+                let pressure = ranged("pressure", 0.0, 1.0)?;
+                let tilt_x = ranged("tilt_x", -90.0, 90.0)?;
+                let tilt_y = ranged("tilt_y", -90.0, 90.0)?;
+                let distance = ranged("distance", 0.0, 1.0)?;
+                let twist = ranged("twist", 0.0, 360.0)?;
+                if twist >= 360.0 {
+                    return Err(bad(format!(
+                        "`twist` must be 0 or more and under 360, got {twist}"
+                    )));
+                }
+                let names: Option<Vec<String>> =
+                    f.typed("buttons", "a list of \"tip\", \"barrel\" or \"barrel2\"")?;
+                let mut buttons = engine_core::TabletButtons::NONE;
+                for name in names.unwrap_or_default() {
+                    let button = engine_core::TabletButtons::from_name(&name).ok_or_else(|| {
+                        bad(format!(
+                            "`buttons` holds \"tip\", \"barrel\" or \"barrel2\", got {name:?}"
+                        ))
+                    })?;
+                    buttons = buttons.with(button);
+                }
+                let modifiers = f.modifiers()?;
+                f.done()?;
+                let input = InputEvent::Tablet {
+                    position,
+                    pressure,
+                    tilt_x,
+                    tilt_y,
+                    distance,
+                    twist,
+                    tool,
+                    buttons,
+                    phase,
+                };
+                with_modifiers(modifiers, || process_input(&ctx, &io, root, &input, py));
             }
             // New: a drag this window started with `start_drag` ended; `action` is the
             // `drag_end`'s: "copy", "move" or "none".

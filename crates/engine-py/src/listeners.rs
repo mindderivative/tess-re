@@ -124,6 +124,9 @@ pub(crate) enum EventType {
     TouchMove,
     TouchEnd,
     TouchCancel,
+    /// New: a tablet tool (a pen, an eraser, ...) came near, touched, moved, lifted or left; carries
+    /// `phase`, `tool`, `pressure`, `tilt_x`, `tilt_y`, `distance`, `twist` and `buttons`.
+    Tablet,
     /// 0.5.4: recognized gestures.
     Tap,
     LongPress,
@@ -182,7 +185,7 @@ pub(crate) enum EventType {
 }
 
 impl EventType {
-    const ALL: [EventType; 51] = [
+    const ALL: [EventType; 52] = [
         Self::PointerEnter,
         Self::PointerLeave,
         Self::PointerDown,
@@ -206,6 +209,7 @@ impl EventType {
         Self::TouchMove,
         Self::TouchEnd,
         Self::TouchCancel,
+        Self::Tablet,
         Self::Tap,
         Self::LongPress,
         Self::Pan,
@@ -261,6 +265,7 @@ impl EventType {
             Self::TouchMove => "touch_move",
             Self::TouchEnd => "touch_end",
             Self::TouchCancel => "touch_cancel",
+            Self::Tablet => "tablet",
             Self::Tap => "tap",
             Self::LongPress => "long_press",
             Self::Pan => "pan",

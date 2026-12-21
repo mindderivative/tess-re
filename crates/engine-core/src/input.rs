@@ -327,6 +327,24 @@ pub enum InputEvent {
         phase: crate::TouchPhase,
         position: Point,
     },
+    /// New: one report from a tablet tool (a pen, an eraser, ...). `position` is in window
+    /// pixels like a pointer's. `pressure` is 0 to 1; `tilt_x` and `tilt_y` are degrees from
+    /// vertical, -90 to 90 (`tilt_x` leaning right, `tilt_y` toward the user), 0 when the tablet
+    /// does not sense them; `distance` is how far the tool hovers, 0 (touching) to 1; `twist` is
+    /// the pen's turn about its own axis, 0 or more and under 360 degrees. `Tree::dispatch` does nothing with
+    /// it: the window routes it to a node (`engine-py`), with the capture rules of
+    /// [`TabletRouter`](crate::TabletRouter).
+    Tablet {
+        position: Point,
+        pressure: f64,
+        tilt_x: f64,
+        tilt_y: f64,
+        distance: f64,
+        twist: f64,
+        tool: crate::TabletTool,
+        buttons: crate::TabletButtons,
+        phase: crate::TabletPhase,
+    },
     PointerMoved {
         position: Point,
     },
