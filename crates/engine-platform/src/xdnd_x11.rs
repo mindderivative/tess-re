@@ -8,8 +8,9 @@
 //! **Threads.** The `tre-xdnd` thread sleeps on a wake socket. [`start_drag`] (loop thread) hands
 //! it a [`Request`] and waits (at most [`START_WAIT`] plus [`START_GRACE`]) on a [`Ticket`] for the
 //! truthful answer, as the Wayland source does; the thread then runs the whole drag on a
-//! connection of its own, made for that drag and closed at its end (which also frees the
-//! selection and the source window, and could never leave a grab behind), and reports the end as
+//! connection of its own, made for that drag and closed at its end (after a round trip, see the
+//! `Drop` of `Drag`; closing also frees the selection and the source window, and could never leave
+//! a grab behind), and reports the end as
 //! a [`DndKind::SourceEnd`] the loop turns into the app's `drag_end`. A second `start_drag` while
 //! one runs is refused. The thread makes no libwayland or `winit` call; `RustConnection` is safe
 //! to use from it.
@@ -659,6 +660,24 @@ impl Drag {
     }
 }
 
+impl Drop for Drag {
+    /// Hanging up is not a way to finish sending. An X server closes a client whose socket reports a
+    /// hang-up *without reading what the client sent last* (`ClientReady` in Xorg's `os/connection.c`,
+    /// which Xwayland shares), so on a busy server the final `XdndLeave` of a cancelled or refused drag
+    /// was thrown away together with the window that sent it: the target never heard the pointer leave.
+    /// One round trip first makes the server handle everything sent so far, as `XCloseDisplay` does.
+    fn drop(&mut self) {
+        if thread::panicking() {
+            return;
+        }
+        let _ = self
+            .conn
+            .get_input_focus()
+            .ok()
+            .and_then(|cookie| cookie.reply().ok());
+    }
+}
+
 /// Interns the names of [`Atoms`] in one round trip.
 fn intern_atoms(conn: &RustConnection) -> XResult<Atoms> {
     let cookies = Atoms::NAMES
@@ -768,4 +787,124 @@ fn first_value(conn: &RustConnection, window: u32, property: u32, kind: u32) -> 
         .reply()
         .ok()?;
     reply.value32()?.next()
+}
+
+#[cfg(test)]
+mod tests {
+    use x11rb::rust_connection::DefaultStream;
+
+    use super::*;
+
+    const SEND_EVENT: u8 = 25;
+    const GET_INPUT_FOCUS: u8 = 43;
+    /// Not an opcode: what the stand-in server notes when the client hangs up.
+    const HANG_UP: u8 = 0;
+
+    /// What an X server with one screen answers to a connection setup request.
+    fn setup_reply() -> Vec<u8> {
+        let mut body = Vec::new();
+        // release, resource id base and mask, motion buffer size
+        for word in [12_000_000u32, 0x0020_0000, 0x001f_ffff, 256] {
+            body.extend(word.to_ne_bytes());
+        }
+        body.extend(4u16.to_ne_bytes()); // vendor length
+        body.extend(u16::MAX.to_ne_bytes()); // maximum request length
+        // screens, pixmap formats, byte order, bit order, scanline unit and pad, keycodes, padding
+        body.extend([1, 1, 0, 0, 32, 32, 8, 255, 0, 0, 0, 0]);
+        body.extend(*b"test");
+        body.extend([24, 32, 32, 0, 0, 0, 0, 0]); // one pixmap format
+        // the screen: root, colormap, white and black pixel, input masks
+        for word in [0x100u32, 0x101, 0x00ff_ffff, 0, 0] {
+            body.extend(word.to_ne_bytes());
+        }
+        // size in pixels and millimeters, installed maps
+        for half in [800u16, 600, 200, 150, 1, 1] {
+            body.extend(half.to_ne_bytes());
+        }
+        body.extend(0x102u32.to_ne_bytes()); // root visual
+        body.extend([0, 0, 24, 0]); // backing stores, save unders, root depth, no depths
+        let mut reply = vec![1, 0]; // success
+        reply.extend(11u16.to_ne_bytes());
+        reply.extend(0u16.to_ne_bytes());
+        reply.extend(u16::try_from(body.len() / 4).unwrap().to_ne_bytes());
+        reply.extend(body);
+        reply
+    }
+
+    /// A stand-in X server on one end of a socket pair: it answers the setup and `GetInputFocus`, and
+    /// returns the major opcode of every request it received, then [`HANG_UP`] when the client closed.
+    fn serve(mut stream: UnixStream) -> JoinHandle<Vec<u8>> {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        thread::spawn(move || {
+            let mut seen = Vec::new();
+            let mut setup = [0u8; 12];
+            if stream.read_exact(&mut setup).is_err() || stream.write_all(&setup_reply()).is_err() {
+                return seen;
+            }
+            let mut sequence = 0u16;
+            loop {
+                let mut head = [0u8; 4];
+                let words = match stream.read_exact(&mut head) {
+                    Ok(()) => usize::from(u16::from_ne_bytes([head[2], head[3]])),
+                    Err(_) => 0,
+                };
+                let mut rest = vec![0u8; (words * 4).saturating_sub(4)];
+                if words == 0 || stream.read_exact(&mut rest).is_err() {
+                    seen.push(HANG_UP);
+                    return seen;
+                }
+                sequence = sequence.wrapping_add(1);
+                seen.push(head[0]);
+                if head[0] == GET_INPUT_FOCUS {
+                    let mut reply = [0u8; 32];
+                    reply[0] = 1; // a reply
+                    reply[1] = 1; // revert to the pointer root
+                    reply[2..4].copy_from_slice(&sequence.to_ne_bytes());
+                    if stream.write_all(&reply).is_err() {
+                        return seen;
+                    }
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn xdnd_x11_the_connection_is_hung_up_only_after_the_server_handled_the_last_message() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let server = serve(server);
+        let (stream, _) = DefaultStream::from_unix_stream(client).unwrap();
+        let conn = RustConnection::connect_to_stream(stream, 0).unwrap();
+        let drag = Drag {
+            conn,
+            atoms: Atoms::from_ids([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]),
+            root: 0x100,
+            source: 0x0020_0001,
+            resource_mask: 0x001f_ffff,
+            payload: Payload::new(vec![("text/plain;charset=utf-8".into(), b"hello".to_vec())])
+                .unwrap(),
+            offered: Vec::new(),
+            types: Vec::new(),
+            session: Session::new(true, false, Instant::now()),
+            button: 0x100,
+            escape: None,
+            escape_down: false,
+            limit: 1 << 20,
+        };
+        let target = Target {
+            window: 0x0040_0001,
+            dest: 0x0040_0001,
+            version: 5,
+        };
+        // What a release over a target that refused sends: the leave, then the end of the drag.
+        let ended = drag.send(&[Out::Leave(target), Out::End(None)]);
+        assert!(matches!(ended, Ok(Some(None))));
+        drop(drag);
+        assert_eq!(
+            server.join().unwrap(),
+            [SEND_EVENT, GET_INPUT_FOCUS, HANG_UP],
+            "the leave, a round trip that waits for it to be handled, and only then the hang-up"
+        );
+    }
 }

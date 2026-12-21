@@ -17,6 +17,7 @@ its pointer for XTest. **Not run by the author** (no X session was allowed when 
 the first run in `tools/sway_live.sh` is the real check.
 """
 
+import collections
 import ctypes
 import ctypes.util
 import json
@@ -77,20 +78,51 @@ app.run()
 
 
 class Lines:
-    """The JSON lines a subprocess prints, collected by a thread."""
+    """The JSON lines a subprocess prints, collected by a thread, and the rest of what it says.
+
+    `log` keeps every event with its arrival time (nothing consumes it) and `stray` the tail of stderr
+    and of any stdout line that is not JSON: `Scene.report()` puts both, and whether the process is
+    still there, into a failure message, so a lost event says what its sender was doing.
+    """
 
     def __init__(self, argv, env=None):
         self.process = subprocess.Popen(
-            argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env,
+            argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=env,
         )
         self.queue = queue.Queue()
         self.seen = []
+        self.log = []
+        self.stray = collections.deque(maxlen=40)
+        self.eof = threading.Event()
         threading.Thread(target=self._pump, daemon=True).start()
+        threading.Thread(target=self._pump_errors, daemon=True).start()
 
     def _pump(self):
         for line in self.process.stdout:
-            if line.startswith("{"):
-                self.queue.put(json.loads(line))
+            try:
+                event = json.loads(line) if line.startswith("{") else None
+            except ValueError:
+                event = None
+            if event is None:
+                self.stray.append(f"stdout: {line.rstrip()}")
+                continue
+            self.log.append((time.monotonic(), event))
+            self.queue.put(event)
+        self.eof.set()
+
+    def _pump_errors(self):
+        for line in self.process.stderr:
+            self.stray.append(f"stderr: {line.rstrip()}")
+
+    def _next(self, timeout):
+        """The next event that arrived, None when there was none within `timeout` seconds."""
+        try:
+            return self.queue.get(timeout=timeout)
+        except queue.Empty:
+            return None
+
+    def _finished(self):
+        return self.eof.is_set() and self.queue.empty()
 
     def wait(self, ev, timeout):
         """The first event named `ev`, from what is already seen or what arrives; None on timeout."""
@@ -100,9 +132,10 @@ class Lines:
                 return event
         end = time.time() + timeout
         while time.time() < end:
-            try:
-                event = self.queue.get(timeout=0.1)
-            except queue.Empty:
+            event = self._next(0.1)
+            if event is None:
+                if self._finished():
+                    return None
                 continue
             if event["ev"] == ev:
                 return event
@@ -119,6 +152,10 @@ class Lines:
                 break
         events, self.seen = self.seen, []
         return events
+
+    def state(self):
+        status = self.process.poll()
+        return "still running" if status is None else f"exited with status {status}"
 
     def close(self):
         self.process.kill()
@@ -226,6 +263,7 @@ class Scene:
 
     def __init__(self, pointer, actions=("copy",), huge=False, many=False, target_args=()):
         self.pointer = pointer
+        self.marks = []
         env = {k: v for k, v in os.environ.items() if k != "WAYLAND_DISPLAY"}
         env["CFG"] = json.dumps({"actions": list(actions), "huge": huge, "many": many})
         self.app = Lines([sys.executable, "-I", "-c", APP], env=env)
@@ -252,6 +290,7 @@ class Scene:
         self.pointer.move(*self.press_at)
         time.sleep(0.1)
         self.pointer.button(True)
+        self.mark("press")
         start = self.app.wait("start", 10)
         if start is None:
             pytest.skip("the XTest button press never reached the window (rootless Xwayland?)")
@@ -259,7 +298,22 @@ class Scene:
         time.sleep(hold)
         return start
 
+    def mark(self, name):
+        self.marks.append((time.monotonic(), "test", {"ev": name}))
+
+    def report(self):
+        """One timeline of what the test did and what the app and the target printed, for a failure message."""
+        rows = [(t, "app", e) for t, e in self.app.log] + [(t, "target", e) for t, e in self.target.log] + self.marks
+        rows.sort(key=lambda row: row[0])
+        first = rows[0][0] if rows else 0.0
+        timeline = "; ".join(
+            f"+{t - first:.2f}s {who} {json.dumps(e, separators=(',', ':'))}" for t, who, e in rows[-40:]
+        )
+        output = list(self.target.stray) + list(self.app.stray)
+        return f"{timeline} | target {self.target.state()}, app {self.app.state()}; output: {output or 'none'}"
+
     def release(self):
+        self.mark("release")
         self.pointer.button(False)
 
     def close(self):
@@ -345,9 +399,9 @@ def test_a_target_that_refuses_ends_the_drag_as_none_and_gets_no_bytes(scene_fac
     scene = scene_factory(target_args=("--reject",))
     scene.drag_to(scene.target_center)
     scene.release()
-    assert scene.app.wait("drag_end", 5) == {"ev": "drag_end", "action": "none"}
-    # The leave arrives a moment after the end of the drag on a loaded machine.
-    assert scene.target.wait("leave", 8), "the target never saw the pointer leave"
+    # The source sends the leave and only then ends the drag, so the leave is waited for as an event.
+    assert scene.target.wait("leave", 8), f"the target never saw the pointer leave: {scene.report()}"
+    assert scene.app.wait("drag_end", 5) == {"ev": "drag_end", "action": "none"}, scene.report()
     kinds = [e["ev"] for e in scene.target.drain()]
     assert "drop" not in kinds and "data" not in kinds
 
@@ -357,8 +411,8 @@ def test_escape_cancels_the_drag(scene_factory):
     scene.drag_to(scene.target_center)
     assert scene.target.wait("position", 5)
     scene.pointer.escape()
-    assert scene.app.wait("drag_end", 5) == {"ev": "drag_end", "action": "none"}
-    assert scene.target.wait("leave", 5)
+    assert scene.app.wait("drag_end", 5) == {"ev": "drag_end", "action": "none"}, scene.report()
+    assert scene.target.wait("leave", 5), f"the target never saw the pointer leave: {scene.report()}"
     scene.release()
     kinds = [e["ev"] for e in scene.target.drain()]
     assert "drop" not in kinds

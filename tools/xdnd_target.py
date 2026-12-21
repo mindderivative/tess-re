@@ -16,12 +16,15 @@ the bytes, and says `XdndFinished`. It prints one JSON object per line on stdout
     {"ev": "targets", "types": [...]}          # with --targets: what TARGETS answered after the drop
     {"ev": "data", "type": "text/uri-list", "hex": "66696c65..."}   # or "refused": true
     {"ev": "finished"}
+    {"ev": "x_error", "code": 3, "request": 25, "resource": 123}   # an X error, reported and survived
 
     python tools/xdnd_target.py --x 300 --y 40 --want text/uri-list
     python tools/xdnd_target.py --reject --timeout 20
 
 It exits after `XdndFinished` is sent (or at the first `XdndLeave` with `--exit-on-leave`, or after
-`--timeout` seconds). Needs `DISPLAY` and libX11; no toolkit. It is how tess_re's X11 drag source
+`--timeout` seconds). An X error does not end it (Xlib's default handler would exit the process, with
+no word, e.g. when a status goes to a source window that is already gone): it is printed as an
+`x_error` line. Needs `DISPLAY` and libX11; no toolkit. It is how tess_re's X11 drag source
 is exercised without anyone holding the mouse (`tests/test_x11_drag_out_live.py`).
 """
 
@@ -63,6 +66,16 @@ x11.XStoreName.argtypes = [c_void_p, c_ulong, c_char_p]
 x11.XSync.argtypes = [c_void_p, c_int]
 
 
+class XErrorEvent(Structure):
+    _fields_ = [("type", c_int), ("display", c_void_p), ("resourceid", c_ulong), ("serial", c_ulong),
+                ("error_code", c_ubyte), ("request_code", c_ubyte), ("minor_code", c_ubyte)]
+
+
+XErrorHandler = ctypes.CFUNCTYPE(c_int, c_void_p, POINTER(XErrorEvent))
+x11.XSetErrorHandler.argtypes = [XErrorHandler]
+x11.XSetErrorHandler.restype = c_void_p
+
+
 def say(**fields):
     print(json.dumps(fields), flush=True)
 
@@ -73,6 +86,14 @@ def run(x=300, y=40, width=150, height=150, want=(), accept=True, early=False, t
     if not dpy:
         raise SystemExit("no X display (DISPLAY is %r)" % os.environ.get("DISPLAY"))
     root = x11.XDefaultRootWindow(dpy)
+
+    def on_error(_display, error):
+        found = error.contents
+        say(ev="x_error", code=found.error_code, request=found.request_code, resource=found.resourceid)
+        return 0
+
+    error_handler = XErrorHandler(on_error)  # kept alive until `run` returns
+    x11.XSetErrorHandler(error_handler)
     atom = lambda name: x11.XInternAtom(dpy, name.encode(), 0)  # noqa: E731
     name_of = lambda a: _name(dpy, a)  # noqa: E731
     aware, enter, position, status = atom("XdndAware"), atom("XdndEnter"), atom("XdndPosition"), atom("XdndStatus")
