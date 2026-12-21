@@ -89,6 +89,12 @@ impl LockGeneration {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
     }
+
+    /// The number, for a sink to make its surface handles unique across locks (a stale handle
+    /// of an earlier lock never names a surface of a later one).
+    pub(super) fn raw(self) -> u64 {
+        self.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -343,6 +349,28 @@ impl ConfigureRecorder {
     }
 }
 
+/// What [`ConfigureAcker::ack_latest_if`] did.
+enum Attempt {
+    Nothing,
+    Stale(Configure),
+    Acked(Configure),
+}
+
+/// What [`SessionLock::ack_latest_if`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AckIf {
+    /// The newest configure had the expected size and was acked, once: this one.
+    Acked(Configure),
+    /// A configure of another size than expected is the newest: nothing was acked. The caller
+    /// prepares for its size and asks again.
+    Stale(Configure),
+    /// Nothing is waiting to be acked (no configure yet, or it was acked already).
+    Nothing,
+    /// No such surface, the lock is over, or the ack could not be sent: nothing may be
+    /// committed on it.
+    Failed,
+}
+
 /// The owner's half: the only way to learn which serial to ack. One per surface, not `Clone`,
 /// and `ack_latest` takes `&mut self`, so the newest serial is acked once, from one place.
 #[derive(Debug)]
@@ -364,6 +392,28 @@ impl ConfigureAcker {
 
     fn acked(&self) -> Option<Configure> {
         lock_inner(&self.0).acked
+    }
+
+    /// The newest configure that was not acked yet, without acking it.
+    fn pending(&self) -> Option<Configure> {
+        let inner = lock_inner(&self.0);
+        if inner.unacked { inner.latest } else { None }
+    }
+
+    /// [`Self::ack_latest`], but only when the newest unacked configure has the size `expect`:
+    /// the caller prepared its buffers for that size, and a newer configure that slipped in
+    /// since must be prepared for first (it is reported, not acked).
+    fn ack_latest_if(&mut self, expect: (u32, u32)) -> Attempt {
+        let mut inner = lock_inner(&self.0);
+        let Some(latest) = inner.latest.filter(|_| inner.unacked) else {
+            return Attempt::Nothing;
+        };
+        if (latest.width, latest.height) != expect {
+            return Attempt::Stale(latest);
+        }
+        inner.unacked = false;
+        inner.acked = Some(latest);
+        Attempt::Acked(latest)
     }
 }
 
@@ -682,6 +732,62 @@ impl<S: LockSink> SessionLock<S> {
         }
     }
 
+    /// [`Self::ack_latest`] for a caller that must have its buffers ready first (the loop
+    /// thread, which reconfigures its swapchain, then acks, then commits): acks the newest
+    /// configure only if its size is `expect`. A newer size is reported as [`AckIf::Stale`]
+    /// and nothing is sent. Never acks an older serial, never the same one twice.
+    pub fn ack_latest_if(&mut self, name: OutputName, expect: (u32, u32)) -> AckIf {
+        if !self.is_live() {
+            ignored(Ignored::Inert(self.state()));
+            return AckIf::Failed;
+        }
+        let Some(slot) = self.slots.get_mut(&name) else {
+            ignored(Ignored::UnknownOutput(name));
+            return AckIf::Failed;
+        };
+        if slot.broken {
+            return AckIf::Failed;
+        }
+        match slot.acker.ack_latest_if(expect) {
+            Attempt::Nothing => AckIf::Nothing,
+            Attempt::Stale(configure) => AckIf::Stale(configure),
+            Attempt::Acked(configure) => {
+                match self.sink.ack_configure(slot.handle, configure.serial) {
+                    Ok(()) => AckIf::Acked(configure),
+                    Err(error) => {
+                        slot.broken = true;
+                        log(format_args!("ack failed: {error:?}"));
+                        AckIf::Failed
+                    }
+                }
+            }
+        }
+    }
+
+    /// The newest configure of an output's surface that was not acked yet, not acked.
+    pub fn pending_configure(&self, name: OutputName) -> Option<Configure> {
+        if !self.is_live() {
+            return None;
+        }
+        self.slots.get(&name)?.acker.pending()
+    }
+
+    /// The sink's handle of an output's live surface.
+    pub fn surface_handle(&self, name: OutputName) -> Option<SurfaceHandle> {
+        self.slots.get(&name).map(|slot| slot.handle)
+    }
+
+    /// The sink, for what the wire needs beyond the requests the machine decides (set a
+    /// viewport destination, hand out a `wl_surface`). It has no way to send the ending
+    /// requests, which need tokens only this module makes.
+    pub(super) fn sink(&self) -> &S {
+        &self.sink
+    }
+
+    pub(super) fn sink_mut(&mut self) -> &mut S {
+        &mut self.sink
+    }
+
     /// The exact size (surface-local) of the buffer the next commit on an output's surface must
     /// carry: the size of the last acked configure. `None` until the first ack, so no commit is
     /// possible before it, and after a failed ack.
@@ -701,6 +807,138 @@ impl<S: LockSink> SessionLock<S> {
         for slot in std::mem::take(&mut self.slots).into_values() {
             self.sink.destroy_surface(slot.handle);
         }
+    }
+}
+
+/// The exit statuses of a locker (sysexits): `0` only after a confirmed unlock, `64` a refusal
+/// (no protocol, no viewporter, ordinary windows open, `finished` before `locked`), `65` the
+/// compositor ended the lock, `70` anything else, in particular a lost lock.
+pub const EXIT_UNLOCKED: i32 = 0;
+pub const EXIT_REFUSED: i32 = 64;
+pub const EXIT_ENDED: i32 = 65;
+
+/// The status for a lock in `state` that the process must leave with, whatever it was doing:
+/// `Some(0)` after a confirmed unlock (sticky: a late teardown error must not turn into a
+/// status that makes a supervisor lock an authenticated user again), `Some(70)` while the lock
+/// may be held (or an unlock was reported unconfirmed to the app), `None` when no lock is held
+/// and the caller's own status applies (`NotRequested`, `Refused`, `Ended`).
+pub fn forced_exit(state: LockState, unconfirmed: bool) -> Option<i32> {
+    if unconfirmed || state.may_hold_lock() {
+        return Some(EXIT_ABANDONED);
+    }
+    (state == LockState::Unlocked).then_some(EXIT_UNLOCKED)
+}
+
+/// The status that reports how a lock ended, for a host to exit with: [`forced_exit`], else
+/// `64` after a refusal and `65` after the compositor ended the lock.
+pub fn exit_status(state: LockState, unconfirmed: bool) -> Option<i32> {
+    forced_exit(state, unconfirmed).or(match state {
+        LockState::Refused => Some(EXIT_REFUSED),
+        LockState::Ended => Some(EXIT_ENDED),
+        _ => None,
+    })
+}
+
+/// What a frame of a lock surface needs before it may be presented. The loop thread is the
+/// sole committer of a lock surface and runs this, in this order: reconfigure the swapchain
+/// for the configure it knows (`resize`, which leaves no present in flight), ack that
+/// configure's serial (`ack`, which also sets the viewport destination), then present. A
+/// newer configure that arrived meanwhile is not acked at the old size: the ack says
+/// [`AckIf::Stale`], and the swapchain is reconfigured for the newer size first, so a buffer
+/// is never committed at a size other than the acked one. [`AckIf::Nothing`] after an ack
+/// already happened is a rescale (the size is unchanged, nothing new to ack).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prepared {
+    Ready,
+    NotReady,
+}
+
+/// How many newer configures one preparation follows before giving up (the frame waits).
+const PREPARE_ROUNDS: usize = 8;
+
+/// See [`Prepared`]. `size` is the logical size the loop knows; `was_ready` says an ack
+/// already happened on this surface. Returns the outcome and the size the swapchain ended at.
+pub fn prepare_lock_frame(
+    mut size: (u32, u32),
+    was_ready: bool,
+    resize: &mut dyn FnMut((u32, u32)) -> bool,
+    ack: &mut dyn FnMut((u32, u32)) -> AckIf,
+) -> (Prepared, (u32, u32)) {
+    for _ in 0..PREPARE_ROUNDS {
+        if !resize(size) {
+            return (Prepared::NotReady, size);
+        }
+        match ack(size) {
+            AckIf::Acked(_) => return (Prepared::Ready, size),
+            AckIf::Nothing => {
+                let ready = if was_ready {
+                    Prepared::Ready
+                } else {
+                    Prepared::NotReady
+                };
+                return (ready, size);
+            }
+            AckIf::Stale(newer) => size = (newer.width, newer.height),
+            AckIf::Failed => return (Prepared::NotReady, size),
+        }
+    }
+    (Prepared::NotReady, size)
+}
+
+/// Surfaces the machine let go of whose objects the sink still holds: the `wl_surface` waits
+/// for the loop thread to drop its wgpu surface, and, while the lock object is alive (an output
+/// went away mid-lock), the lock surface and the objects on it wait too, so the loop never
+/// presents on a surface whose role object was destroyed under it. The container is the rule
+/// and holds no Wayland objects itself (`T` is what the sink keeps), so it is unit-tested.
+#[derive(Debug)]
+pub struct RetiredSurfaces<T> {
+    entries: BTreeMap<SurfaceHandle, RetiredEntry<T>>,
+}
+
+#[derive(Debug)]
+struct RetiredEntry<T> {
+    output: OutputName,
+    /// The lock surface is still alive (destroyed with the release).
+    live: bool,
+    value: T,
+}
+
+impl<T> Default for RetiredSurfaces<T> {
+    fn default() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+        }
+    }
+}
+
+impl<T> RetiredSurfaces<T> {
+    pub fn retire(&mut self, handle: SurfaceHandle, output: OutputName, live: bool, value: T) {
+        self.entries.insert(
+            handle,
+            RetiredEntry {
+                output,
+                live,
+                value,
+            },
+        );
+    }
+
+    /// Takes the entry out (the sink then destroys what it holds, in order).
+    pub fn release(&mut self, handle: SurfaceHandle) -> Option<T> {
+        self.entries.remove(&handle).map(|entry| entry.value)
+    }
+
+    pub fn contains(&self, handle: SurfaceHandle) -> bool {
+        self.entries.contains_key(&handle)
+    }
+
+    /// Whether a lock surface of this output is still alive on the wire: a new one for the
+    /// same output must wait (`duplicate_output`); the output stays blank until it is announced
+    /// again.
+    pub fn blocks(&self, output: OutputName) -> bool {
+        self.entries
+            .values()
+            .any(|entry| entry.live && entry.output == output)
     }
 }
 

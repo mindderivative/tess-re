@@ -17,11 +17,18 @@ So the lock code has exactly these places, and this script fails when any of the
 * `unlock_and_destroy` (and the request enum variant `UnlockAndDestroy`) is called once in
   `crates/`, in `fn send_unlock` of `session_lock.rs`.
 * A `destroy` call (method or `::destroy(` path form) in the two production files has the receiver
-  `lock_surface` or `wl_surface` (surfaces, legal to destroy at any time), or `lock` once, in
-  `fn send_destroy`. Any other receiver fails.
-* The lock objects (`ext_session_lock*`, `ExtSessionLock*`), the toolkit's `session_lock` (whose
-  drop destroys the lock object) and `SessionLock` are not named outside the lock files (and the
-  one `mod session_lock;` line of `lib.rs`). A later change that needs more says so here.
+  `lock_surface`, `wl_surface`, `viewport` or `fractional` (a lock surface, its surface and the
+  objects on it: legal to destroy at any time), or `lock` once, in `fn send_destroy`. Any other
+  receiver fails.
+* The lock objects (`ext_session_lock*`, `ExtSessionLock*`), `SessionLock` and the toolkit's
+  `session_lock` (whose drop destroys the lock object) are not named outside the lock files. The
+  one exception is the crate's own module path `session_lock` (`mod session_lock;`,
+  `use crate::session_lock::{..}`, `session_lock::f()`), which `lib.rs`, `layer.rs` and
+  `layer_loop.rs` may write: they get the driver, the refusal and outcome types and the exit
+  helpers through it and never the protocol objects or the machine.
+* `layer.rs` commits a surface in a fixed set of places (below). A lock surface must never get a
+  commit without a buffer (`null_buffer`), so the one commit that is not tied to a layer role
+  (`InputRegion`) is guarded by `may_commit_bare()`, and the lock files call no `.commit(`.
 * No `Drop` impl in the lock files, tests included.
 * `session_lock_state.rs` has exactly one `#[cfg(test)]`, the explicit mount of the tests
   (`#[path = "session_lock_tests.rs"]`), at the end; `session_lock.rs` has none. Everything before
@@ -40,12 +47,26 @@ WIRE = SRC + "session_lock.rs"
 STATE = SRC + "session_lock_state.rs"
 TESTS = SRC + "session_lock_tests.rs"
 LIB = SRC + "lib.rs"
+LAYER = SRC + "layer.rs"
+LAYER_LOOP = SRC + "layer_loop.rs"
+MODULE_PATH_USERS = (LIB, LAYER, LAYER_LOOP)
 LOCK_FILES = (WIRE, STATE, TESTS)
 
 TEST_MOUNT = '#[cfg(test)]\n#[path = "session_lock_tests.rs"]\nmod tests;'
 CFG_TEST = re.compile(r"#\s*\[\s*cfg\s*\([^\]]*\btest\b")
 LOCK_NAMES = re.compile(r"ext_session_lock|ExtSessionLock|\bsession_lock\b|\bSessionLock")
 DESTROY = re.compile(r"(?P<recv>\w+|\))\s*(?:\.|::)\s*destroy\s*\(")
+COMMIT = re.compile(r"(?P<recv>\w+)\s*\.\s*commit\s*\(")
+# The commits of `layer.rs` (function, receiver), all on a layer role or a popup's own surface,
+# except the `run` one on `surface`, which is guarded by `may_commit_bare()`.
+LAYER_COMMITS = [
+    ("apply", "layer"),
+    ("create_popup", "surface"),
+    ("apply_drag", "layer"),
+    ("run", "surface"),
+    ("run", "layer"),
+    ("run", "layer"),
+]
 DROP = re.compile(r"\bimpl\b[^{;]*?\bDrop\s+for\b")
 FN = re.compile(r"\bfn\s+(\w+)")
 CALL = {
@@ -122,7 +143,7 @@ def problems_of(root: pathlib.Path) -> list[str]:
         for match in DESTROY.finditer(text):
             receiver = match.group("recv")
             where = f"{relative}:{line_of(text, match.start())}"
-            if receiver in {"lock_surface", "wl_surface"}:
+            if receiver in {"lock_surface", "wl_surface", "viewport", "fractional"}:
                 continue
             if receiver == "lock":
                 lock_destroys.append((relative, enclosing_fn(text, match.start())))
@@ -131,7 +152,8 @@ def problems_of(root: pathlib.Path) -> list[str]:
     if lock_destroys != [(WIRE, "send_destroy")]:
         problems.append(f"the lock object's destroy() must be called once, in fn send_destroy of {WIRE}; found {lock_destroys}")
 
-    # The lock objects and the toolkit's session_lock are named only in the lock files.
+    # The lock objects and the toolkit's session_lock are named only in the lock files; a few
+    # files may name the crate's own module path (see the docstring), and nothing else of it.
     for relative, text in crate_files.items():
         if relative in LOCK_FILES:
             continue
@@ -139,7 +161,64 @@ def problems_of(root: pathlib.Path) -> list[str]:
             line = text.splitlines()[line_of(text, match.start()) - 1].strip()
             if relative == LIB and re.fullmatch(r"(?:pub(?:\([^)]*\))?\s+)?mod\s+session_lock\s*;", line):
                 continue
+            if relative in MODULE_PATH_USERS and match.group(0) == "session_lock" and text[match.end() : match.end() + 2] == "::":
+                continue
             problems.append(f"{relative}:{line_of(text, match.start())}: names the session lock ({match.group(0)}); only the lock files may")
+
+    # The lock files never commit a surface; layer.rs commits only where expected.
+    for relative in (WIRE, STATE):
+        for match in COMMIT.finditer(production[relative]):
+            problems.append(f"{relative}:{line_of(production[relative], match.start())}: a commit in the session lock code")
+    layer = crate_files.get(LAYER, "")
+    commits = [
+        (enclosing_fn(layer, m.start()), m.group("recv"))
+        for m in COMMIT.finditer(layer)
+        if m.group("recv") != "text_input"
+    ]
+    if commits != LAYER_COMMITS:
+        problems.append(f"{LAYER}: the surface commits changed: expected {LAYER_COMMITS}, found {commits}")
+    guarded = re.search(r"may_commit_bare\(\)\s*\{[^}]*?\bsurface\s*\.\s*commit\s*\(", layer)
+    if not guarded:
+        problems.append(f"{LAYER}: the InputRegion commit must be guarded by may_commit_bare()")
+
+    # The crate-level unlock chain: one call of the driver's send_unlock (in `unlock_and_sync`),
+    # one Command::LockUnlock constructor, one caller of the controller's lock_unlock.
+    sends = []
+    for relative, text in crate_files.items():
+        if relative in (STATE, WIRE):
+            continue
+        for m in re.finditer(r"\.\s*send_unlock\s*\(", text):
+            sends.append((relative, enclosing_fn(text, m.start())))
+    if sends != [(LAYER, "unlock_and_sync")]:
+        problems.append(f"the driver's send_unlock must be called once, in fn unlock_and_sync of {LAYER}; found {sends}")
+    constructors = [enclosing_fn(layer, m.start()) for m in re.finditer(r"Command::LockUnlock\b", layer)]
+    if constructors != ["lock_unlock", "run"]:
+        problems.append(f"{LAYER}: Command::LockUnlock must appear in fn lock_unlock and the command match of fn run only; found {constructors}")
+    callers = []
+    for relative, text in crate_files.items():
+        for m in re.finditer(r"\.\s*lock_unlock\s*\(", text):
+            callers.append((relative, enclosing_fn(text, m.start())))
+    if callers != [(LAYER_LOOP, "unlock")]:
+        problems.append(f"lock_unlock must be called once, in LockHandle::unlock of {LAYER_LOOP}; found {callers}")
+
+    # A live lock surface is never destroyed by the layer thread: State::destroy returns early for
+    # a lock role, destroy_lock does nothing unless the surface is retired, and the final surface
+    # loop skips lock surfaces.
+    if not re.search(
+        r"fn destroy\(&mut self, id: u64\)\s*\{\s*if let Some\(&Role::Lock \{ name, handle \}\)[^{]*\{\s*self\.destroy_lock\(id, name, handle\);\s*return;\s*\}",
+        layer,
+    ):
+        problems.append(f"{LAYER}: State::destroy must return early through destroy_lock for a Role::Lock surface")
+    if not re.search(
+        r"fn destroy_lock\([^)]*\)\s*\{\s*let retired = self\s*\.lock\s*\.as_ref\(\)\s*\.is_some_and\(\|lock\| lock\.is_retired\(handle\)\);\s*if !retired \{\s*return;\s*\}",
+        layer,
+    ):
+        problems.append(f"{LAYER}: destroy_lock must do nothing unless the surface is retired")
+    if not re.search(
+        r"for id in ids \{\s*if matches!\(\s*state\.surfaces\.get\(&id\)\.map\(\|surf\| &surf\.role\),\s*Some\(Role::Lock \{ \.\. \}\)\s*\) \{\s*continue;\s*\}\s*state\.destroy\(id\);",
+        layer,
+    ):
+        problems.append(f"{LAYER}: the thread's final surface loop must skip Role::Lock surfaces")
 
     # No Drop impl in the lock files (tests included: strip their comments too).
     for relative in LOCK_FILES:

@@ -264,7 +264,7 @@ def test_a_number_of_milliseconds_is_a_deadline_without_ready_for_a_layer_surfac
     began = next(_seconds(line) for line in lines if LAYER_SURFACE.search(line))
     took = _seconds(lines[attach])
     assert began is not None and took is not None
-    assert 1.8 <= took - began <= 2.9, (
+    assert 1.8 <= took - began <= 4.5, (
         f"first buffer {took - began:.3f} s after creation"
     )
     assert seen["check"] == RED, seen

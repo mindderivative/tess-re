@@ -167,6 +167,11 @@ jobs:
         run: |
           export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
           maturin develop
+      - name: Build the session-lock probe, in the shard that runs tests/test_session_lock_live.py (an example of engine-platform)
+        run: |
+          if tools/shard_tests.py 3 ${{ matrix.shard }} | grep -qx tests/test_session_lock_live.py; then
+            cargo build -p engine-platform --example session_lock_probe
+          fi
       - name: Python tests in a private headless sway (lavapipe, pixman), this shard's files (tools/shard_tests.py)
         env:
           # The live AT-SPI tests fail instead of skipping when the image lacks dbus-daemon, busctl or registryd.

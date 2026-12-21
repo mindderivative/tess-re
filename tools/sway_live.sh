@@ -40,6 +40,13 @@ export XDG_RUNTIME_DIR="$runtime"
 pid=""
 xpid=""
 cleanup() {
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        # A failed run: the compositor and Xwayland logs explain a session that died under the tests.
+        for f in sway.log xwayland.log; do
+            [ -s "$work/$f" ] && { echo "sway_live: tail of $f (exit $status):" >&2; tail -30 "$work/$f" >&2; }
+        done
+    fi
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
         SWAYSOCK="$sock" swaymsg exit >/dev/null 2>&1
         for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done

@@ -89,6 +89,14 @@ use crate::layer_config::{
 };
 use crate::layer_keys::{self, Keymap};
 use crate::outputs::{OutputEvent, OutputInfo, effective_scale, transform_name};
+use crate::session_lock::{
+    AckIf, LockDriver, LockManager, LockProtocolHandler, LockRefusal, LockState, OutputName,
+    ProcessExit, SurfaceHandle, UnlockError, UnlockOutcome, bind_lock_manager, exit_if_lock_held,
+    guard_lock_thread, process_phase,
+};
+use smithay_client_toolkit::reexports::client::EventQueue;
+use smithay_client_toolkit::reexports::client::protocol::wl_callback::{self, WlCallback};
+use std::collections::HashSet;
 
 /// A pointer to the process's `wl_display`, or to one of its `wl_surface`s: what a
 /// `wgpu` surface is made from. Moved between threads, used on none but to build one.
@@ -121,6 +129,10 @@ pub struct LayerSurfaceInfo {
     pub scale: f64,
     /// For `update`, `set_cursor` and `destroy`.
     pub controller: LayerController,
+    /// A session-lock surface. Nothing may be committed on it before its first ack: a host must
+    /// not present or reconfigure a swapchain from `on_created` (the loop presents only after
+    /// its own reconfigure and ack, see `LockHooks::on_resize`).
+    pub lock: bool,
 }
 
 /// Something that happened to a layer surface that is not input or a frame.
@@ -229,6 +241,8 @@ pub enum LayerEvent {
         request: u64,
         token: Option<String>,
     },
+    /// A session lock event (see [`LockEvent`]).
+    Lock(LockEvent),
 }
 
 /// Why the layer side could not start.
@@ -248,6 +262,25 @@ impl std::fmt::Display for LayerError {
 
 impl std::error::Error for LayerError {}
 
+/// What the layer thread tells the loop about the session lock.
+#[derive(Debug)]
+pub enum LockEvent {
+    /// The lock's state changed (once for each state it went through, in order).
+    State(LockState),
+    /// An output could have a lock surface. The loop decides ([`LayerController::lock_surface`]);
+    /// an output it leaves alone stays blank, which is safe.
+    Output { name: u32, info: OutputInfo },
+}
+
+/// How long the loop thread waits for the layer thread to answer a lock command.
+const LOCK_REPLY_WAIT: Duration = Duration::from_secs(2);
+/// How long the layer thread waits for the compositor to answer after `unlock_and_destroy`.
+const UNLOCK_SYNC_WAIT: Duration = Duration::from_secs(5);
+/// How long the caller of an unlock waits: the round trip's bound and a margin. A caller that
+/// hears nothing in this time treats the unlock as unconfirmed (status 70, a supervisor locks
+/// again).
+const UNLOCK_REPLY_WAIT: Duration = Duration::from_secs(7);
+
 enum Command {
     Create(u64, LayerConfig),
     CreatePopup(u64, PopupConfig),
@@ -262,6 +295,15 @@ enum Command {
     Ime(u64, Option<ImeInfo>),
     ActivationToken(u64, u64, Option<String>),
     Destroy(u64),
+    /// Sends the lock request (a refusal says why nothing was sent).
+    LockRequest(Sender<Result<(), LockRefusal>>),
+    /// Gives the output with this registry name a lock surface, drawn as the surface `id`.
+    LockSurface(u64, u32),
+    /// Acks the newest configure of the lock surface `id` if it has this logical size, and
+    /// sets the viewport destination to it.
+    LockAck(u64, (u32, u32), Sender<AckIf>),
+    /// Unlocks, then waits for the compositor to confirm it.
+    LockUnlock(Sender<UnlockOutcome>),
     Shutdown,
 }
 
@@ -394,6 +436,45 @@ impl LayerController {
     pub fn destroy(&self, id: u64) {
         self.send(Command::Destroy(id));
     }
+
+    /// Sends a command that carries a reply channel and waits for the answer: `None` when the
+    /// layer thread is gone or does not answer in `wait`.
+    fn ask<T>(&self, make: impl FnOnce(Sender<T>) -> Command, wait: Duration) -> Option<T> {
+        let (reply, answer) = mpsc::channel();
+        self.send(make(reply));
+        answer.recv_timeout(wait).ok()
+    }
+
+    /// Asks the compositor for the session lock. `Err` says why nothing was sent, except
+    /// [`LockRefusal::SendFailed`], which also covers a layer thread that did not answer: the
+    /// request may have been sent.
+    pub(crate) fn lock_request(&self) -> Result<(), LockRefusal> {
+        self.ask(Command::LockRequest, LOCK_REPLY_WAIT)
+            .unwrap_or(Err(LockRefusal::SendFailed))
+    }
+
+    /// Gives the output with registry name `output` a lock surface, drawn as the surface `id`.
+    /// Its `Created` and `Configure` events follow, or a `Failed` (the output stays blank).
+    pub(crate) fn lock_surface(&self, id: u64, output: u32) {
+        self.send(Command::LockSurface(id, output));
+    }
+
+    /// Acks the newest configure of the lock surface `id` if it has the logical size `expect`,
+    /// and sets its viewport destination to it. The loop thread calls this after it has
+    /// reconfigured its swapchain for `expect` and before it presents: it is the sole
+    /// committer of a lock surface. `AckIf::Failed` when the layer thread does not answer.
+    pub(crate) fn lock_ack(&self, id: u64, expect: (u32, u32)) -> AckIf {
+        self.ask(|reply| Command::LockAck(id, expect, reply), LOCK_REPLY_WAIT)
+            .unwrap_or(AckIf::Failed)
+    }
+
+    /// Unlocks the session: `unlock_and_destroy`, then a round trip to the compositor. Blocks
+    /// up to a few seconds with no lock of this process held; any failure to hear back is
+    /// [`UnlockOutcome::Unconfirmed`]. Crate-private: the host's way is `LockHandle::unlock`.
+    pub(crate) fn lock_unlock(&self) -> UnlockOutcome {
+        self.ask(Command::LockUnlock, UNLOCK_REPLY_WAIT)
+            .unwrap_or(UnlockOutcome::Unconfirmed)
+    }
 }
 
 /// The layer thread and its connection.
@@ -421,14 +502,18 @@ impl LayerHost {
         let thread = thread::Builder::new()
             .name("tre-layer".into())
             .spawn(move || {
-                run(
-                    display_ptr,
-                    on_event,
-                    command_rx,
-                    wake_rx,
-                    ready_tx,
-                    thread_frames,
-                )
+                // The layer thread owns the session lock: if its body panics or ends while a
+                // lock may be held, the process ends with status 70 (no destructor, no request).
+                let _ = guard_lock_thread(&process_phase(), &ProcessExit, move || {
+                    run(
+                        display_ptr,
+                        on_event,
+                        command_rx,
+                        wake_rx,
+                        ready_tx,
+                        thread_frames,
+                    )
+                });
             })
             .map_err(|e| LayerError::Unsupported(format!("no layer thread: {e}")))?;
         match ready_rx.recv() {
@@ -462,6 +547,9 @@ impl LayerHost {
 
 impl Drop for LayerHost {
     fn drop(&mut self) {
+        // A lock that may be held is never ended by a drop: the process leaves with its status
+        // (70, or 0 after a confirmed unlock) before the thread's teardown runs.
+        exit_if_lock_held();
         self.controller.send(Command::Shutdown);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -638,13 +726,19 @@ enum Role {
         /// geometry the compositor places is the body grown by it.
         edge: (i32, i32, i32, i32),
     },
+    /// A session-lock surface: no layer-shell role, never a bare commit, and never destroyed by
+    /// this thread's teardown (only the lock's own unlock or a dead process ends it).
+    Lock {
+        name: OutputName,
+        handle: SurfaceHandle,
+    },
 }
 
 impl Role {
     fn layer(&self) -> Option<&LayerSurface> {
         match self {
             Role::Layer(layer) => Some(layer),
-            Role::Popup { .. } => None,
+            Role::Popup { .. } | Role::Lock { .. } => None,
         }
     }
 }
@@ -668,6 +762,15 @@ struct Surf {
     cursor: CursorIcon,
 }
 
+impl Surf {
+    /// Whether a commit without a buffer is allowed on this surface. Never for a lock
+    /// surface: a bare commit there is the protocol error `null_buffer` (or
+    /// `commit_before_first_ack`).
+    fn may_commit_bare(&self) -> bool {
+        !matches!(self.role, Role::Lock { .. })
+    }
+}
+
 struct Repeat {
     code: u32,
     next: Instant,
@@ -678,7 +781,7 @@ struct State {
     outputs: OutputState,
     seats: SeatState,
     compositor: CompositorState,
-    layer_shell: LayerShell,
+    layer_shell: Option<LayerShell>,
     fractional_manager: Option<WpFractionalScaleManagerV1>,
     viewporter: Option<WpViewporter>,
     cursor_manager: Option<WpCursorShapeManagerV1>,
@@ -733,6 +836,16 @@ struct State {
     pending_move: PendingMove,
     pending_move_id: u64,
     alive: bool,
+    /// `ext_session_lock_manager_v1`, when the compositor has it.
+    lock_manager: Option<LockManager>,
+    /// Lock events and configures the dispatcher recorded, fed to the driver after each dispatch.
+    lock_proto: LockProtocolHandler,
+    /// The session lock, once requested. Owned by this thread alone.
+    lock: Option<LockDriver<State>>,
+    /// The surface id of each output's lock surface.
+    lock_ids: HashMap<OutputName, u64>,
+    /// The registry names of the outputs the loop was told about for the current lock.
+    lock_announced: HashSet<u32>,
 }
 
 /// A margin drag the layer thread is running: the engine moves the surface with the
@@ -977,8 +1090,16 @@ impl State {
                 }
             }
         };
+        let Some(shell) = &self.layer_shell else {
+            self.emit(LayerEvent::Failed {
+                id,
+                message: "this compositor has no zwlr_layer_shell_v1 (GNOME's Mutter has none)"
+                    .into(),
+            });
+            return;
+        };
         let surface = self.compositor.create_surface(qh);
-        let layer = self.layer_shell.create_layer_surface(
+        let layer = shell.create_layer_surface(
             qh,
             &surface,
             Layer::Top,
@@ -1044,6 +1165,12 @@ impl State {
                 "the popup's parent is not open (a popup needs its parent mapped first)",
             );
         };
+        if matches!(parent.role, Role::Lock { .. }) {
+            return fail(
+                self,
+                "a lock surface has no popups (menus are drawn inside the window)",
+            );
+        }
         let Ok(positioner) = XdgPositioner::new(xdg) else {
             return fail(self, "this compositor would not make an xdg_positioner");
         };
@@ -1084,6 +1211,12 @@ impl State {
                 surface.clone(),
                 xdg,
             ),
+            Role::Lock { .. } => {
+                return fail(
+                    self,
+                    "a lock surface has no popups (menus are drawn inside the window)",
+                );
+            }
         };
         let Ok(popup) = popup else {
             return fail(self, "this compositor would not make the popup surface");
@@ -1163,6 +1296,10 @@ impl State {
     }
 
     fn destroy(&mut self, id: u64) {
+        if let Some(&Role::Lock { name, handle }) = self.surfaces.get(&id).map(|s| &s.role) {
+            self.destroy_lock(id, name, handle);
+            return;
+        }
         self.frames
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1213,7 +1350,10 @@ impl State {
         if width == 0 || height == 0 {
             return;
         }
-        if let Some(viewport) = &surf.viewport {
+        if matches!(surf.role, Role::Lock { .. }) {
+            // A lock surface's viewport destination is set by the loop thread together with
+            // its ack (`lock_ack`), never here, and it gets no buffer scale.
+        } else if let Some(viewport) = &surf.viewport {
             viewport.set_destination(width as i32, height as i32);
         } else if surf.scale.fract() == 0.0 && surf.scale >= 1.0 {
             surf.surface.set_buffer_scale(surf.scale as i32);
@@ -1345,6 +1485,7 @@ impl OutputHandler for State {
     }
     fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, output: wl_output::WlOutput) {
         self.output_seen(&output, true);
+        self.lock_output_seen(&output);
     }
     fn update_output(
         &mut self,
@@ -1353,6 +1494,7 @@ impl OutputHandler for State {
         output: wl_output::WlOutput,
     ) {
         self.output_seen(&output, false);
+        self.lock_output_seen(&output);
     }
     fn output_destroyed(
         &mut self,
@@ -1360,6 +1502,8 @@ impl OutputHandler for State {
         _: &QueueHandle<Self>,
         output: wl_output::WlOutput,
     ) {
+        // Before the output's info is released: the registry name is read here.
+        self.lock_output_gone(&output);
         if let Some(info) = self.known_outputs.remove(&output.id())
             && self.outputs_ready
         {
@@ -2384,6 +2528,347 @@ fn shape_of(icon: CursorIcon) -> wp_cursor_shape_device_v1::Shape {
     }
 }
 
+impl State {
+    /// Whether the session lock is pending or held: outputs get lock surfaces.
+    fn lock_live(&self) -> bool {
+        self.lock
+            .as_ref()
+            .is_some_and(|lock| matches!(lock.state(), LockState::Pending | LockState::Locked))
+    }
+
+    /// Sends the lock request, then tells the loop about the outputs there are now (later ones
+    /// arrive through the output handler).
+    fn lock_request(
+        &mut self,
+        conn: &Connection,
+        qh: &QueueHandle<Self>,
+    ) -> Result<(), LockRefusal> {
+        let driver = LockDriver::request(
+            conn.clone(),
+            qh.clone(),
+            self.lock_manager.clone(),
+            self.compositor.wl_compositor().clone(),
+            self.viewporter.clone(),
+            self.fractional_manager.clone(),
+        )?;
+        self.lock_proto.clear();
+        self.lock_announced.clear();
+        self.lock_ids.clear();
+        self.lock = Some(driver);
+        let existing: Vec<wl_output::WlOutput> = self.outputs.outputs().collect();
+        for output in &existing {
+            self.lock_output_seen(output);
+        }
+        Ok(())
+    }
+
+    /// An output's data arrived: the loop is told once per output and lock.
+    fn lock_output_seen(&mut self, output: &wl_output::WlOutput) {
+        if !self.lock_live() {
+            return;
+        }
+        let Some(name) = self.outputs.info(output).map(|info| info.id) else {
+            return;
+        };
+        let Some(info) = output_info(&self.outputs, output) else {
+            return;
+        };
+        if self.lock_announced.insert(name) {
+            self.emit(LayerEvent::Lock(LockEvent::Output { name, info }));
+        }
+    }
+
+    /// An output's global is going away: the loop is told first that its lock surface is closed,
+    /// so it drops its GPU surface; the machine lets the surface go at once, but the sink keeps
+    /// the lock surface, its viewport and the `wl_surface` alive until the loop's `Destroy`
+    /// (after the wgpu surface is dropped), so no present meets a destroyed role object.
+    fn lock_output_gone(&mut self, output: &wl_output::WlOutput) {
+        let Some(raw_name) = self.outputs.info(output).map(|info| info.id) else {
+            return;
+        };
+        self.lock_announced.remove(&raw_name);
+        let name = OutputName(raw_name);
+        if let Some(id) = self.lock_ids.remove(&name) {
+            self.emit(LayerEvent::Closed {
+                id,
+                reason: CloseReason::OutputRemoved,
+            });
+        }
+        if let Some(lock) = self.lock.as_mut() {
+            let _ = lock.remove_output(name);
+        }
+    }
+
+    fn lock_failed(&mut self, id: u64, message: &str) {
+        self.emit(LayerEvent::Failed {
+            id,
+            message: message.to_string(),
+        });
+    }
+
+    /// The loop wants a lock surface for the output with registry name `name`, drawn as `id`.
+    fn lock_surface(&mut self, qh: &QueueHandle<Self>, id: u64, name: u32) {
+        if self.surfaces.contains_key(&id) {
+            // Lock surface ids are made by the loop from its own counter, apart from every
+            // layer surface's: an id in use is a bug or an attack, and no `Failed` is sent (it
+            // would close the surface that has the id).
+            let _ = std::io::stderr()
+                .write_all(b"tess_re: a lock surface id is in use by another surface: ignored\n");
+            return;
+        }
+        let found = self
+            .outputs
+            .outputs()
+            .find(|o| self.outputs.info(o).is_some_and(|info| info.id == name));
+        let Some(output) = found else {
+            return self.lock_failed(id, "the output is gone: its screen stays blank");
+        };
+        let Some(lock) = self.lock.as_mut() else {
+            return self.lock_failed(id, "there is no session lock to make a surface for");
+        };
+        let Some((handle, surface)) = lock.add_output(OutputName(name), output.clone()) else {
+            return self.lock_failed(
+                id,
+                "no lock surface was made for the output: it stays blank",
+            );
+        };
+        let name = OutputName(name);
+        self.by_surface.insert(surface.id(), id);
+        self.lock_ids.insert(name, id);
+        self.register_frames(id, &surface, qh);
+        self.surfaces.insert(
+            id,
+            Surf {
+                role: Role::Lock { name, handle },
+                config: LayerConfig::default(),
+                surface: surface.clone(),
+                viewport: None,
+                fractional: None,
+                output: Some(output),
+                size: (0, 0),
+                scale: 1.0,
+                announced: false,
+                edge_warned: false,
+                ime: None,
+                cursor: CursorIcon::Default,
+            },
+        );
+        self.emit(LayerEvent::Created {
+            id,
+            display: self.display,
+            surface: RawPtr(
+                NonNull::new(surface.id().as_ptr().cast::<c_void>()).expect("a live wl_surface"),
+            ),
+        });
+    }
+
+    /// Feeds what the dispatcher recorded to the lock, and tells the loop what changed. Called
+    /// after every dispatch.
+    fn pump_lock(&mut self) {
+        let Some(mut lock) = self.lock.take() else {
+            self.lock_proto.clear();
+            return;
+        };
+        let pumped = lock.pump(&mut self.lock_proto);
+        self.lock = Some(lock);
+        for state in pumped.states {
+            self.emit(LayerEvent::Lock(LockEvent::State(state)));
+            if state == LockState::Refused {
+                self.lock_refused();
+            }
+        }
+        for name in pumped.configured {
+            self.lock_configured(name);
+        }
+    }
+
+    /// The compositor refused the lock: the machine destroyed every lock surface. The loop is
+    /// told they are closed (it drops its GPU surfaces, then has the `wl_surface`s released).
+    fn lock_refused(&mut self) {
+        for (_, id) in std::mem::take(&mut self.lock_ids) {
+            self.emit(LayerEvent::Closed {
+                id,
+                reason: CloseReason::Compositor,
+            });
+        }
+    }
+
+    /// A newer configure of an output's lock surface was recorded: the loop hears its size. It
+    /// is acked later, by the loop's command, never here.
+    fn lock_configured(&mut self, name: OutputName) {
+        let Some(&id) = self.lock_ids.get(&name) else {
+            return;
+        };
+        let Some(size) = self.lock.as_ref().and_then(|lock| lock.pending_size(name)) else {
+            return;
+        };
+        if let Some(surf) = self.surfaces.get_mut(&id) {
+            surf.size = size;
+        }
+        self.announce(id, true);
+    }
+
+    /// The loop thread's ack command (see [`LayerController::lock_ack`]).
+    fn lock_ack(&mut self, id: u64, expect: (u32, u32)) -> AckIf {
+        let name = match self.surfaces.get(&id).map(|surf| &surf.role) {
+            Some(Role::Lock { name, .. }) => *name,
+            _ => return AckIf::Failed,
+        };
+        match self.lock.as_mut() {
+            Some(lock) => lock.ack_if(name, expect),
+            None => AckIf::Failed,
+        }
+    }
+
+    /// The fractional scale of an output's lock surface (in 120ths).
+    fn lock_preferred_scale(&mut self, name: OutputName, scale: u32) {
+        let Some(&id) = self.lock_ids.get(&name) else {
+            return;
+        };
+        if let Some(surf) = self.surfaces.get_mut(&id) {
+            surf.scale = f64::from(scale) / 120.0;
+        }
+        self.announce(id, false);
+    }
+
+    /// The loop dropped its GPU surface of the lock surface `id` and asks for it to go. A lock
+    /// surface that is still live is never destroyed from here (a lock ends only by unlock or
+    /// by the process dying); one the machine destroyed already (its output went away, the
+    /// lock was refused) has only its `wl_surface` left, which is released now.
+    fn destroy_lock(&mut self, id: u64, name: OutputName, handle: SurfaceHandle) {
+        let retired = self
+            .lock
+            .as_ref()
+            .is_some_and(|lock| lock.is_retired(handle));
+        if !retired {
+            return;
+        }
+        self.frames
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&id);
+        if self.ime_focus == Some(id) {
+            self.ime_lost_focus();
+        }
+        if let Some(surf) = self.surfaces.remove(&id) {
+            self.by_surface.remove(&surf.surface.id());
+            if self.pointer_focus == Some(id) {
+                self.pointer_focus = None;
+            }
+            if self.keyboard_focus == Some(id) {
+                self.keyboard_focus = None;
+                self.repeat = None;
+            }
+        }
+        if self.lock_ids.get(&name) == Some(&id) {
+            self.lock_ids.remove(&name);
+        }
+        if let Some(lock) = self.lock.as_mut() {
+            lock.release_retired(handle);
+        }
+    }
+}
+
+crate::session_lock::delegate_lock_dispatch!(State, lock_proto);
+
+/// The user data of the `wl_display.sync` that follows an unlock: set when the compositor answered.
+struct SyncDone(Arc<AtomicBool>);
+
+impl Dispatch<WlCallback, SyncDone> for State {
+    fn event(
+        _: &mut Self,
+        _: &WlCallback,
+        event: wl_callback::Event,
+        data: &SyncDone,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            data.0.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+/// A `wl_display.sync` on the layer thread's own queue, waited for at most `wait`: `true` when
+/// the compositor answered, i.e. it has processed every request sent before it.
+fn sync_with_deadline(
+    state: &mut State,
+    queue: &mut EventQueue<State>,
+    qh: &QueueHandle<State>,
+    conn: &Connection,
+    wait: Duration,
+) -> bool {
+    let done = Arc::new(AtomicBool::new(false));
+    let _callback = conn.display().sync(qh, SyncDone(Arc::clone(&done)));
+    let deadline = Instant::now() + wait;
+    loop {
+        if queue.flush().is_err() || queue.dispatch_pending(state).is_err() {
+            return false;
+        }
+        if done.load(Ordering::SeqCst) {
+            return true;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        let remaining = deadline
+            .saturating_duration_since(now)
+            .as_millis()
+            .min(i32::MAX as u128) as i32;
+        if let Some(guard) = queue.prepare_read() {
+            let mut fds = [libc::pollfd {
+                fd: guard.connection_fd().as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            }];
+            // SAFETY: one valid pollfd, live for the call.
+            unsafe { libc::poll(fds.as_mut_ptr(), 1, remaining.max(1)) };
+            if fds[0].revents & libc::POLLIN != 0 {
+                if guard.read().is_err() {
+                    return false;
+                }
+            } else {
+                drop(guard);
+            }
+        }
+    }
+}
+
+/// The unlock command: `unlock_and_destroy`, then a bounded `wl_display.sync` on this queue,
+/// then the confirmation to the machine. The driver is taken out of the state for the round
+/// trip (the dispatch needs the state); events that arrive meanwhile wait in the handler.
+fn unlock_and_sync(
+    state: &mut State,
+    queue: &mut EventQueue<State>,
+    qh: &QueueHandle<State>,
+    conn: &Connection,
+) -> UnlockOutcome {
+    state.pump_lock();
+    let Some(mut lock) = state.lock.take() else {
+        return UnlockOutcome::NotLocked(LockState::NotRequested);
+    };
+    let outcome = match lock.send_unlock() {
+        Err(UnlockError::NotLocked(current)) => UnlockOutcome::NotLocked(current),
+        Err(UnlockError::Send(_)) => UnlockOutcome::Unconfirmed,
+        Ok(sent) => {
+            let confirmed = sync_with_deadline(state, queue, qh, conn, UNLOCK_SYNC_WAIT);
+            lock.confirm_unlock(sent, confirmed);
+            if confirmed {
+                UnlockOutcome::Confirmed
+            } else {
+                UnlockOutcome::Unconfirmed
+            }
+        }
+    };
+    let after = lock.state();
+    state.lock = Some(lock);
+    if !matches!(outcome, UnlockOutcome::NotLocked(_)) {
+        state.emit(LayerEvent::Lock(LockEvent::State(after)));
+    }
+    outcome
+}
+
 fn run(
     display: RawPtr,
     on_event: impl Fn(LayerEvent) -> bool + Send + 'static,
@@ -2403,9 +2888,11 @@ fn run(
         return;
     };
     let qh = queue.handle();
-    let (Ok(compositor), Ok(layer_shell)) = (
+    let layer_shell = LayerShell::bind(&globals, &qh).ok();
+    let lock_manager = bind_lock_manager::<State>(&globals, &qh);
+    let (Ok(compositor), true) = (
         CompositorState::bind(&globals, &qh),
-        LayerShell::bind(&globals, &qh),
+        layer_shell.is_some() || lock_manager.is_some(),
     ) else {
         let _ = ready.send(Err(LayerError::Unsupported(
             "this compositor has no zwlr_layer_shell_v1 (GNOME's Mutter has none)".into(),
@@ -2454,6 +2941,11 @@ fn run(
         pending_move: PendingMove::default(),
         pending_move_id: 0,
         alive: true,
+        lock_manager,
+        lock_proto: LockProtocolHandler::default(),
+        lock: None,
+        lock_ids: HashMap::new(),
+        lock_announced: HashSet::new(),
     };
     // Learn the outputs and seats before anything is asked of them.
     let _ = queue.roundtrip(&mut state);
@@ -2494,7 +2986,9 @@ fn run(
                     }
                 }
                 Command::InputRegion(id, region) => {
-                    if let Some(surf) = state.surfaces.get_mut(&id) {
+                    if let Some(surf) = state.surfaces.get_mut(&id)
+                        && surf.may_commit_bare()
+                    {
                         set_region(&state.compositor, &surf.surface, &region);
                         surf.config.input_region = region;
                         surf.surface.commit();
@@ -2530,6 +3024,16 @@ fn run(
                 Command::ActivationToken(id, request, app_id) => {
                     state.request_activation_token(&qh, id, request, app_id)
                 }
+                Command::LockRequest(reply) => {
+                    let _ = reply.send(state.lock_request(&conn, &qh));
+                }
+                Command::LockSurface(id, output) => state.lock_surface(&qh, id, output),
+                Command::LockAck(id, expect, reply) => {
+                    let _ = reply.send(state.lock_ack(id, expect));
+                }
+                Command::LockUnlock(reply) => {
+                    let _ = reply.send(unlock_and_sync(&mut state, &mut queue, &qh, &conn));
+                }
                 Command::Destroy(id) => state.destroy(id),
                 Command::Shutdown => shutdown = true,
             }
@@ -2553,6 +3057,7 @@ fn run(
         if queue.dispatch_pending(&mut state).is_err() {
             break;
         }
+        state.pump_lock();
         state.flush_move();
         if !state.closing.is_empty() {
             let _ = queue.roundtrip(&mut state);
@@ -2592,6 +3097,7 @@ fn run(
         if queue.dispatch_pending(&mut state).is_err() {
             break;
         }
+        state.pump_lock();
         state.flush_move();
         if !state.closing.is_empty() {
             let _ = queue.roundtrip(&mut state);
@@ -2603,6 +3109,13 @@ fn run(
     // Every surface is destroyed before the thread (and its queue) goes.
     let ids: Vec<u64> = state.surfaces.keys().copied().collect();
     for id in ids {
+        // A lock surface is never destroyed by the thread's teardown.
+        if matches!(
+            state.surfaces.get(&id).map(|surf| &surf.role),
+            Some(Role::Lock { .. })
+        ) {
+            continue;
+        }
         state.destroy(id);
     }
     let _ = queue.flush();

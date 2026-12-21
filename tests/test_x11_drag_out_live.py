@@ -138,10 +138,22 @@ class Pointer:
         x11, xtst = self.x11, self.xtst
         self.dpy = x11.XOpenDisplay(None)
         assert self.dpy, "no X display"
+        # Xlib's default error handler ends the whole process (pytest included, with no summary): record
+        # the errors instead and let the test fail with them.
+        self.errors = []
+        handler = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+
+        def on_error(_display, event):
+            self.errors.append(f"X protocol error, event at {event}")
+            return 0
+
+        self._on_error = handler(on_error)
+        x11.XSetErrorHandler(self._on_error)
         self.root = x11.XDefaultRootWindow(self.dpy)
         x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
         x11.XKeysymToKeycode.restype = ctypes.c_ubyte
         x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
         x11.XQueryPointer.argtypes = [
             ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
             ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
@@ -167,12 +179,26 @@ class Pointer:
         self.x11.XSync(self.dpy, 0)
 
     def escape(self):
-        code = self.x11.XKeysymToKeycode(self.dpy, 0xFF1B)
+        # This connection was opened before Xwayland had the seat's keymap and Xlib caches the map it saw
+        # at connect time: look the key up on a fresh connection, retrying while the keymap arrives.
+        end = time.time() + 10
+        code = 0
+        while not code and time.time() < end:
+            fresh = self.x11.XOpenDisplay(None)
+            code = self.x11.XKeysymToKeycode(fresh, 0xFF1B)
+            self.x11.XCloseDisplay(fresh)
+            if not code:
+                time.sleep(0.2)
+        if not code:
+            import pytest
+
+            pytest.skip("Xwayland has no keymap with an Escape key: the private sway has no keyboard on its seat")
         self.xtst.XTestFakeKeyEvent(self.dpy, code, 1, 0)
         self.x11.XSync(self.dpy, 0)
         time.sleep(0.05)
         self.xtst.XTestFakeKeyEvent(self.dpy, code, 0, 0)
         self.x11.XSync(self.dpy, 0)
+        assert not self.errors, self.errors
 
     def origin(self, title):
         """The root coordinates of the top-left corner of the window named `title`, or None."""
@@ -320,9 +346,10 @@ def test_a_target_that_refuses_ends_the_drag_as_none_and_gets_no_bytes(scene_fac
     scene.drag_to(scene.target_center)
     scene.release()
     assert scene.app.wait("drag_end", 5) == {"ev": "drag_end", "action": "none"}
+    # The leave arrives a moment after the end of the drag on a loaded machine.
+    assert scene.target.wait("leave", 8), "the target never saw the pointer leave"
     kinds = [e["ev"] for e in scene.target.drain()]
     assert "drop" not in kinds and "data" not in kinds
-    assert "leave" in kinds
 
 
 def test_escape_cancels_the_drag(scene_factory):

@@ -122,7 +122,12 @@ margins.
 not take the keyboard from the window the user is typing in. `"on_demand"` lets the user
 focus it with a click, and it keeps keys until they click elsewhere; give the node that
 should receive them `focusable=True`. `"exclusive"` takes the keyboard when the surface
-opens and keeps it until it closes: for a lock screen or a launcher, not a bar.
+opens and keeps it until it closes: for a launcher or a panel that must take keys, not a bar.
+An exclusive keyboard does **not** make a lock screen: the compositor keeps running, and if
+the surface or the app dies the desktop is revealed. A screen that really locks the session
+needs the compositor's own lock protocol (`ext_session_lock_v1`), which a tre locker process
+uses through lock surfaces (see `docs/design/session-lock.md`; there is no Python API for it
+yet).
 
 ## Launching an app and giving it focus
 
