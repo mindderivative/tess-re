@@ -108,6 +108,11 @@ mod layer_surface;
 pub mod outputs;
 #[cfg(target_os = "linux")]
 mod session_lock;
+pub mod tablet;
+#[cfg(target_os = "linux")]
+mod tablet_translate;
+#[cfg(target_os = "linux")]
+mod tablet_wayland;
 #[cfg(target_os = "linux")]
 mod xdnd;
 #[cfg(target_os = "linux")]
@@ -587,6 +592,9 @@ enum PlatformEvent {
     /// New: a typed drag from another app over one of this client's surfaces (Wayland).
     #[cfg(target_os = "linux")]
     Dnd(dnd_wayland::DndEvent),
+    /// New: one report of a tablet tool (Wayland), see `tablet_wayland`.
+    #[cfg(target_os = "linux")]
+    Tablet(tablet_translate::Report),
     /// 0.5.8 (#202): start reporting output changes (`EventLoopWaker::watch_outputs`).
     #[cfg(target_os = "linux")]
     WatchOutputs,
@@ -925,6 +933,10 @@ where
         xdnd_host: None,
         #[cfg(target_os = "linux")]
         dnd_tried: false,
+        #[cfg(target_os = "linux")]
+        tablet_host: None,
+        #[cfg(target_os = "linux")]
+        tablet_tried: false,
     };
     let result = event_loop.run_app(&mut app);
     // The loop may end right after a wait began: take the lock back.
@@ -1114,6 +1126,12 @@ struct MultiWindowApp<C, F, A, N, X, L> {
     xdnd_host: Option<xdnd_x11::XdndHost>,
     #[cfg(target_os = "linux")]
     dnd_tried: bool,
+    /// New: the Wayland tablet reader (`tablet_wayland`), started on the first turn after the app
+    /// listens for `tablet` (`tablet::want`); `tablet_tried` so it is asked once.
+    #[cfg(target_os = "linux")]
+    tablet_host: Option<tablet_wayland::TabletHost>,
+    #[cfg(target_os = "linux")]
+    tablet_tried: bool,
 }
 
 impl<C, F, A, N, X, L> MultiWindowApp<C, F, A, N, X, L> {
@@ -1201,6 +1219,8 @@ impl<C, F, A, N, X, L> MultiWindowApp<C, F, A, N, X, L> {
     fn shutdown_layers(&mut self) {}
     fn ensure_dnd_host(&mut self, _: &ActiveEventLoop) {}
     fn stop_dnd(&mut self) {}
+    fn ensure_tablet_host(&mut self, _: &ActiveEventLoop) {}
+    fn stop_tablet(&mut self) {}
     fn start_output_watch(&mut self, _: &ActiveEventLoop) {}
     fn stop_layers(&mut self) {}
 }
@@ -1238,13 +1258,15 @@ where
         #[cfg(target_os = "linux")]
         session_lock::exit_if_lock_held();
         self.attach();
-        // The drop-target thread goes before `winit`'s connection does.
+        // The drop-target and tablet threads go before `winit`'s connection does.
+        self.stop_tablet();
         self.stop_dnd();
         self.shutdown_layers();
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         cursors::flush(event_loop);
+        self.ensure_tablet_host(event_loop);
         // The end of the batch: a move no later event or frame flushed is dispatched now.
         self.flush_moves();
         self.run_layer_frames(event_loop);
@@ -1560,6 +1582,8 @@ where
 
             #[cfg(target_os = "linux")]
             PlatformEvent::Dnd(event) => self.dnd_event(event),
+            #[cfg(target_os = "linux")]
+            PlatformEvent::Tablet(report) => self.tablet_event(report),
             #[cfg(target_os = "linux")]
             PlatformEvent::LockSession => self.lock_session(event_loop),
             #[cfg(target_os = "linux")]

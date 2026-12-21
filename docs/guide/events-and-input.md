@@ -187,9 +187,9 @@ tuned.
 
 A pen on a graphics tablet reports more than a position: how hard it presses, how far it
 leans, which of its buttons are held, and when it comes near the surface before it touches.
-One event, `tablet`, carries all of that (new). This part of the work adds the event and
-`window.simulate("tablet", ...)` to test with; the engine does not yet read a real tablet, so
-a pen is still the system's pointer until the Wayland part lands (below).
+One event, `tablet`, carries all of that (new). A real tablet reports it on Wayland (see
+[Real tablets](#real-tablets-wayland)); `window.simulate("tablet", ...)` makes the same event
+to test with.
 
 | Field | Meaning |
 | --- | --- |
@@ -227,12 +227,22 @@ How an event finds its node:
   the event itself; so every stroke ends with an `up` (unless the node it was on has left the tree).
 - The engine emulates nothing. A tablet event makes no `click`, `pointer_down` or scroll; an
   app that wants a pen to press buttons listens for `tablet` and does it.
-- **Pointer events alongside (decision for now).** A compositor also sends a pen's
-  movement and touch as ordinary pointer events, and the engine does not remove them: an app
-  that draws with `tablet` will also hear `pointer_down`, `pointer_move` and `pointer_up`
-  for the same pen until the Wayland part decides which of the two reports to drop; expect
-  both, and draw from only one of them. This part cannot tell, because nothing real reports
-  a tablet yet.
+- **Pointer events alongside.** What a compositor sends a client's pen depends on whether the
+  client asked for tablet events. sway's source shows that it simulates a pointer only for
+  surfaces whose client has not bound the tablet protocol (or while its floating-window
+  modifier is held), and sends tablet events otherwise, never both. KWin's source also has
+  emulation only for clients without tablet support, and only behind an environment variable
+  (`KWIN_WAYLAND_EMULATE_TABLET=1`), so it may not send such a pen as a pointer by default.
+  That is read from the sources; it was not run on KWin, and no real device was used with
+  either. So the engine asks for tablet events only once the app listens: until the first
+  `tablet` listener (on any node, in any window) it does not touch the compositor's pen
+  handling; from then on, over this app's windows and layer surfaces, expect the pen to send
+  `tablet` and, on a compositor that behaves like sway, no `pointer_down`, `pointer_move`,
+  `click` or scroll. Whether a pen still moves a pointer in an app that does not listen is the
+  compositor's business, not the engine's. Nothing is filtered or merged, and a real mouse is
+  never touched. An app that listens should let the pen press its own buttons (act on a `down`
+  and `up` over a control; the engine emulates nothing). The engine keeps reading the tablets
+  until the app ends; removing the listener does not hand the pen back.
 
 <!-- doctest -->
 ```python
@@ -263,9 +273,37 @@ assert len(ink) == 4
 none) and `node` and/or `x`, `y` for the position like a pointer event; a value out of its
 range, an unknown name, or a missing `phase` raises `ValueError`.
 
-**Real tablets.** The engine will read a real tablet through Wayland's tablet protocol (the next part of this
-work). Until then a `tablet` event comes from `simulate` only, and the live window gives a pen
-no pressure.
+### Real tablets (Wayland)
+
+On a Wayland compositor that has `zwp_tablet_v2` (the stable tablet protocol; sway and KWin advertise it),
+every tablet tool over one of the app's windows or layer surfaces reports as `tablet` events,
+through the same path `simulate` uses. A compositor without it, or any other platform, gives
+nothing and no error.
+
+- **When it starts.** On the loop's first turn after the first `tablet` listener
+  (`node.on("tablet", ...)`), whether the listener was added before the app ran or while it
+  runs. All seats are read; every tool is tracked on its own (two pens are two tools; as above,
+  one capture per kind of tool).
+- **One report per frame.** The tablet protocol groups a tool's changes into frames; the engine
+  delivers one event per frame, with the phase worked out from what changed (the protocol's
+  `down` and `up` and the tip button mean the same, and one change said twice counts once). A
+  frame in which nothing changed delivers nothing. A frame that holds two transitions delivers
+  both, in order: a tool that arrives with its tip down gives `proximity_in` then `down`, one
+  that goes out of range or is unplugged while touching gives `up` then `proximity_out`.
+- **Values.** `pressure` and `distance` are the protocol's 0 to 65535 as 0 to 1; `pressure` is
+  always 0 while the tip is up and `distance` 0 while it is down. `tilt_x`, `tilt_y` are held
+  to -90 to 90, and `twist` is the pen's rotation turned into 0 or more and under 360. The two
+  barrel buttons are `"barrel"` and `"barrel2"`; other buttons, the slider and the wheel are not
+  delivered, and neither are a tablet pad's buttons, rings, strips and dials.
+- **Position.** Window coordinates like a pointer's, at the window's scale (on a layer surface,
+  its scale), so `x`, `y`, `window_x` and `window_y` mean the same as in a pointer event.
+- **Layer surfaces** (panels, bars, overlays) report like windows. A session-lock surface
+  never does.
+- **The tool's cursor** is not set by the engine and the node `cursor` property does not apply
+  to a pen: what shows over a window is whatever the compositor does for a tool whose client
+  set no cursor.
+- **Not covered.** X11 (there a pen is the X server's pointer, and no tablet event arrives),
+  Windows and macOS, and touch screens (see the touch events above).
 
 ## Files dragged from the OS
 

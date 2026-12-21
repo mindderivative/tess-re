@@ -1692,8 +1692,9 @@ where
         self.xdnd_host = None;
     }
 
-    /// `PlatformEvent::Dnd`: one thing the drop-target thread reports, as the host's input.
-    pub(crate) fn dnd_event(&mut self, event: DndEvent) {
+    /// The window or layer surface whose `wl_surface` has `key` (see [`surface_key`]), with its
+    /// scale; `None` for a surface that is neither (a decoration subsurface, a lock surface).
+    pub(crate) fn surface_target(&self, key: usize) -> Option<(WindowId, f64)> {
         let candidates = self
             .windows
             .iter()
@@ -1711,7 +1712,12 @@ where
                     .filter(|(_, layer)| layer.opened)
                     .map(|(id, layer)| (*id, layer.surface.map(|s| surface_key(s.0)), layer.scale)),
             );
-        let Some((id, scale)) = find_target(event.surface, candidates) else {
+        find_target(key, candidates)
+    }
+
+    /// `PlatformEvent::Dnd`: one thing the drop-target thread reports, as the host's input.
+    pub(crate) fn dnd_event(&mut self, event: DndEvent) {
+        let Some((id, scale)) = self.surface_target(event.surface) else {
             return;
         };
         let input = match event.kind {

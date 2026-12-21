@@ -27,6 +27,12 @@ impl Node {
         if event == EventType::TextScroll {
             self.tree.borrow_mut().watch_text_scroll(self.id, true);
         }
+        // New: the first `tablet` listener has the platform read the tablets (Wayland): a
+        // compositor that is asked for them stops sending the pen as pointer events, so an app
+        // that never listens must not ask. Kept after the listener is gone (see the guide).
+        if event == EventType::Tablet {
+            engine_platform::tablet::want();
+        }
         Ok(())
     }
 
