@@ -474,6 +474,16 @@ characters exactly as above, without asking the shaped text, so a left-to-right 
 its two caret places show on screen. A static text selection (Shift+Arrow in a `text` node) and a terminal
 are not covered yet and still move through the text order.
 
+In a node whose `direction` is `"rtl"`, text with no strong character (digits, punctuation, an empty
+`text_input`) is placed on the right: `text_align="start"` is the right edge, `"end"` the left, and an
+empty input's caret waits at the right edge. The shaper takes a paragraph's direction from its first strong
+letter and has no setting for it, so such text is still *laid out* left to right: digits keep their order
+(which is right for them), but a neutral mark between them does not reorder as it would in a forced
+right-to-left paragraph. A forced base direction needs a patch to the shaper and is not done. Text that has a
+strong character (Latin or Arabic first) is exactly what it was, and a left-to-right node never changes. In a
+`text_input` the text moves as one block to the right edge while it fits the box (a line that scrolls does not
+move), and the placeholder follows it.
+
 Backspace and Delete remove one character before and after the caret, or the selection; at the
 start of a row they remove the last character of the row above (the space a wrap fell on, or the line
 break, which joins two lines), and nothing at the very start or end of the text.

@@ -74,6 +74,7 @@ impl Tree {
         if let Some(scroller) = node.kind.scroller_mut() {
             scroller.bar_mut().direction = resolved;
         }
+        node.kind.set_text_direction(resolved);
         self.push_style(id);
         for index in 0..self.nodes[id].children.len() {
             let child = self.nodes[id].children[index];
@@ -1198,5 +1199,48 @@ mod tests {
         // The nearest box edge: offset 90 from the right is 10 short of the next box's right
         // edge at 100.
         assert_eq!(tree.snap_target(view), Some(100.0));
+    }
+    fn text_node(tree: &mut Tree, parent: NodeId) -> NodeId {
+        let id = tree.insert(
+            NodeKind::Text(crate::node::TextState {
+                content: "123".to_string(),
+                font_family: "Roboto".to_string(),
+                font_weight: 400.0,
+                font_size: 16.0,
+                align: crate::node::TextAlign::Start,
+                line_height: None,
+                options: Default::default(),
+            }),
+            Style::default(),
+            paint(),
+        );
+        tree.add_child(parent, id);
+        id
+    }
+
+    fn text_direction(tree: &Tree, id: NodeId) -> Direction {
+        match &tree.get(id).unwrap().kind {
+            NodeKind::Text(state) => state.options.direction,
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn a_text_node_is_handed_its_resolved_direction() {
+        let mut tree = Tree::new();
+        let outer = row(&mut tree, 400.0);
+        let before = text_node(&mut tree, outer);
+        tree.set_direction(outer, Some(RTL));
+        let after = text_node(&mut tree, outer);
+        assert_eq!(text_direction(&tree, before), RTL, "set after it was added");
+        assert_eq!(
+            text_direction(&tree, after),
+            RTL,
+            "added under an rtl parent"
+        );
+        tree.set_direction(after, Some(LTR));
+        assert_eq!(text_direction(&tree, after), LTR);
+        tree.set_direction(outer, None);
+        assert_eq!(text_direction(&tree, before), LTR);
     }
 }

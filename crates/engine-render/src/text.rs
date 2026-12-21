@@ -680,6 +680,66 @@ fn break_and_align(
     layout.align(alignment, AlignmentOptions::default());
 }
 
+/// Whether `text` has a character of a strong bidirectional class (a letter of a left-to-right or
+/// right-to-left script). `parley` takes the paragraph's base direction from the first such
+/// character and has no setter, so text without one (digits, punctuation, an empty text) is
+/// always laid out left to right, whatever the node's `direction`.
+fn has_strong_char(text: &str) -> bool {
+    use icu_properties::props::BidiClass;
+    let classes = icu_properties::CodePointMapData::<BidiClass>::new();
+    text.chars().any(|c| {
+        matches!(
+            classes.get(c),
+            BidiClass::LeftToRight | BidiClass::RightToLeft | BidiClass::ArabicLetter
+        )
+    })
+}
+
+/// Whether neutral text (`text` has no strong character) sits on the right in a node of
+/// `direction`: `true` for a right-to-left node whose text `parley` lays out left to right.
+fn neutral_text_is_right_to_left(direction: engine_core::Direction, text: &str) -> bool {
+    direction.is_rtl() && !has_strong_char(text)
+}
+
+/// The alignment a text node shapes with: what it set, but with `Start` and `End` swapped when
+/// the node is right to left and its text has no strong character (`parley`'s `Start` is the
+/// paragraph's own, and such a paragraph is left to right). `Center` never moves. The result is
+/// what the layout cache and the shaping take, so a change of `direction` reshapes.
+fn effective_align(state: &engine_core::TextState) -> TextAlign {
+    if !neutral_text_is_right_to_left(state.options.direction, &state.content) {
+        return state.align;
+    }
+    match state.align {
+        TextAlign::Start => TextAlign::End,
+        TextAlign::End => TextAlign::Start,
+        TextAlign::Center => TextAlign::Center,
+    }
+}
+
+/// `aligned`, for a text input, which also moves the text to the right edge of its box when it
+/// is right to left and neutral (no strong character in what it holds or is composing, so
+/// `parley` laid it out left to right, at the left). The text is `layout_width` wide: a text
+/// that fills the box (one that scrolls) is not moved. Room is kept for the caret bar, so an
+/// empty input's caret is drawn at the edge, not past it. Paint, caret, selection, hit tests
+/// and the IME area all take their placement from here, so they agree.
+fn aligned_field(
+    at: TextPlacement,
+    state: &TextFieldState,
+    layout_width: f32,
+    layout_height: f32,
+) -> TextPlacement {
+    let mut at = aligned(at, state.effective_vertical_align(), layout_height);
+    let composing = state.preedit.as_deref().unwrap_or("");
+    if state.bar.direction.is_rtl()
+        && !has_strong_char(&state.content)
+        && !has_strong_char(composing)
+    {
+        let room = at.max_width - layout_width - state.caret_width.max(0.0);
+        at.x += f64::from(room.max(0.0));
+    }
+    at
+}
+
 /// How many of `layout`'s lines are shown.
 pub(crate) fn visible_lines(layout: &parley::Layout<[u8; 4]>, options: &TextOptions) -> usize {
     layout.len().min(options.max_lines.unwrap_or(usize::MAX))
@@ -1252,6 +1312,7 @@ impl TextRenderer {
             selection_fill: _,
             selection_foreground: _,
             selection_radius: _,
+            direction: _,
         } = options;
         let key = MeasureKey {
             content,
@@ -1621,7 +1682,7 @@ impl TextRenderer {
             state.font_weight,
             state.font_size,
             max_width,
-            state.align,
+            effective_align(state),
             state.line_height,
             &[],
             &state.options,
@@ -1691,7 +1752,7 @@ impl TextRenderer {
             state.font_weight,
             state.font_size,
             at.max_width,
-            state.align,
+            effective_align(state),
             state.line_height,
             &[],
             &state.options,
@@ -2152,7 +2213,7 @@ impl TextRenderer {
             &spans,
             Brushes::Any(&brushes),
         );
-        let at = aligned(at, state.effective_vertical_align(), layout.height());
+        let at = aligned_field(at, state, layout.width(), layout.height());
         let display_offset =
             Cursor::from_point(&layout, (point.x - at.x) as f32, (point.y - at.y) as f32).index();
         let folded_offset = if glyphs.active() {
@@ -2197,7 +2258,7 @@ impl TextRenderer {
             state.font_weight,
             state.font_size,
             at.max_width,
-            state.align,
+            effective_align(state),
             state.line_height,
             &[],
             &state.options,
@@ -2675,7 +2736,7 @@ impl TextRenderer {
             };
             &shared.layout
         };
-        let at = aligned(at, state.effective_vertical_align(), layout.height());
+        let at = aligned_field(at, state, layout.width(), layout.height());
 
         // Selection highlight, painted first (behind the glyphs below).
         // Real selection and a real active composition are mutually
@@ -3124,7 +3185,7 @@ impl TextRenderer {
         };
         let bounds = Cursor::from_byte_index(&layout, at_offset, caret_affinity(state))
             .geometry(&layout, state.caret_width.max(0.0));
-        let at = aligned(at, state.effective_vertical_align(), layout.height());
+        let at = aligned_field(at, state, layout.width(), layout.height());
         Rect::new(
             bounds.x0 + at.x,
             bounds.y0 + at.y,
@@ -3357,7 +3418,7 @@ impl TextRenderer {
         if rows.display.is_empty() {
             return None;
         }
-        let at = aligned(at, state.effective_vertical_align(), rows.layout.height());
+        let at = aligned_field(at, state, rows.layout.width(), rows.layout.height());
         let (x, y) = ((point.x - at.x) as f32, (point.y - at.y) as f32);
         let (cluster, _) = parley::layout::Cluster::from_point(&rows.layout, x, y)?;
         let character = cluster.text_range().start;
@@ -3568,7 +3629,7 @@ impl TextRenderer {
         end: usize,
     ) -> Vec<Rect> {
         let (layout, map, _) = self.field_geometry_layout(state, at, true);
-        let at = aligned(at, state.effective_vertical_align(), layout.height());
+        let at = aligned_field(at, state, layout.width(), layout.height());
         let at_offset =
             |offset: usize| Cursor::from_byte_index(&layout, map(offset), Affinity::Downstream);
         let selection = Selection::new(at_offset(start), at_offset(end));

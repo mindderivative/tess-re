@@ -1792,6 +1792,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `selection_fill` | `Option<Color>` | The highlight behind selected text; `None` is the scheme's `primary` at 30% while the text has no `fill` of its own, else the text color at 30%.… |
 | `selection_foreground` | `Option<Color>` | The color of the selected glyphs; `None` keeps each glyph's own color. |
 | `selection_radius` | `f32` | The corner radius of the highlight, in pixels (one rectangle per line); `0` is square. |
+| `direction` | `Direction` | The node's resolved `direction`, kept by the tree (`Tree::set_direction`; read it with `Tree::resolved_direction`, not from here). |
 
 | Method | Description |
 | --- | --- |

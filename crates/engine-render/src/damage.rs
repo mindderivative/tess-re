@@ -2276,7 +2276,10 @@ fn options_fingerprint(h: &mut impl Hasher, options: &TextOptions) {
         selection_fill,
         selection_foreground,
         selection_radius,
+        direction,
     } = options;
+    // Neutral text sits on the side the direction names.
+    direction.is_rtl().hash(h);
     italic.hash(h);
     font_settings.hash(h);
     letter_spacing.to_bits().hash(h);
@@ -2426,6 +2429,8 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
         // painted (the bullets, hashed here as `content`) depends on the character count only.
         secret: _,
     } = state;
+    // Neutral text sits on the side the direction names (the bar, off, never hashes it).
+    state.bar.direction.is_rtl().hash(h);
     if state.bar_on() {
         bar_fingerprint(h, state);
         num(h, content_extent.0);

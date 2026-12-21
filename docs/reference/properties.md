@@ -373,7 +373,7 @@ On `text` and `text_input` unless noted.
 | `font_size` | Pixels (also on a terminal) |
 | `line_height` | A multiple of the font size, or `None` for the font's own (`text`; and `text_input` since 0.6.11) |
 | `fill` | The glyph color, `(r, g, b, a)` or a `Gradient`. (0.6.11) `None` (the default for a node that was never given one) is the scheme's `on_surface`: `#1D1B20` light, `#E6E0E9` dark, resolved at paint time, so a window that switches scheme repaints it. `get("fill")` reads back the color in force (the scheme's, until set). A fill you set is never changed by the scheme |
-| `text_align` | `"start"`, `"center"`, or `"end"` (`text` only) |
+| `text_align` | `"start"`, `"center"`, or `"end"` (`text` only). In an `rtl` node, text with no strong character (digits, punctuation) is aligned from the right: `"start"` is the right edge |
 | `font_style` | `"normal"` or `"italic"` — slanted when the family has no italic face (`text` only) |
 | `letter_spacing` | Extra pixels after each character, default `0` (`text`; and `text_input` since 0.6.11) |
 | `font_features` | OpenType features: a dict `{"tnum": 1, "smcp": True, "liga": 0}` (4-character tag to an int `0`–`65535` or a bool) or a CSS-like string `"tnum, smcp, liga 0, ss01 2"`. Default `None` (the font's own defaults; `{}` and `""` mean the same). Read back as a dict sorted by tag, or `None`. A bad tag or value raises `ValueError` naming it. `text` and `text_input`; also a key of the `spans` and `style_spans` dicts. See [Font features and variations](../guide/text.md#font-features-and-variations) |

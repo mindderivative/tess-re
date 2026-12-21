@@ -114,6 +114,14 @@ impl NodeKind {
         }
     }
 
+    /// Hands a text node the direction its tree resolved for it (a text input reads its own
+    /// from its scrollbar's `direction`); any other kind ignores it.
+    pub(crate) fn set_text_direction(&mut self, direction: crate::direction::Direction) {
+        if let NodeKind::Text(state) = self {
+            state.options.direction = direction;
+        }
+    }
+
     pub fn scroller_mut(&mut self) -> Option<&mut dyn crate::scrollbar::Scroller> {
         match self {
             NodeKind::ScrollView(state) => Some(state),
@@ -2164,6 +2172,10 @@ pub struct TextOptions {
     /// 0.6.12 (P8): the corner radius of the highlight, in pixels (one rectangle per line);
     /// `0` is square.
     pub selection_radius: f32,
+    /// The node's resolved `direction`, kept by the tree (`Tree::set_direction`; read it with
+    /// `Tree::resolved_direction`, not from here). Text with no strong character takes its
+    /// side from it: see `TextAlign`. It moves lines and sizes none: not in `same_layout`.
+    pub direction: crate::direction::Direction,
 }
 
 /// 0.6.11 (P3): where text sits in the vertical room its node's content box
@@ -2224,6 +2236,7 @@ impl TextOptions {
             selection_fill: _,
             selection_foreground: _,
             selection_radius: _,
+            direction: _,
         } = self;
         *italic == other.italic
             && *letter_spacing == other.letter_spacing
@@ -2286,6 +2299,7 @@ impl Default for TextOptions {
             selection_fill: None,
             selection_foreground: None,
             selection_radius: 0.0,
+            direction: crate::direction::Direction::default(),
         }
     }
 }

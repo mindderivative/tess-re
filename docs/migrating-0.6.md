@@ -1122,3 +1122,6 @@ What an app should know:
 
 New crate `lock-auth` (library `lock_auth`, binary `tess-lock-auth`; dependency `libc` only, libpam loaded with `dlopen`; the test-only Cargo feature `confdir-tests` adds `pam_start_confdir`). `engine-platform`'s `Keymap::secret_text` takes `&mut self` and the repeat flag (it composes); `Keymap::reset_compose` runs on keyboard enter and leave. `engine-py` has `dispatch::type_into_secret`.
 
+## New: text follows the node's direction (text-follows-direction; not yet released)
+
+New: in a node whose `direction` is `"rtl"`, text with no strong character (digits, punctuation, an empty or all-neutral `text_input`) is placed from the right: `text_align="start"` is the right edge, `"end"` the left, `"center"` unchanged, and an empty input's caret sits at the right edge. Before, such text was aligned and its caret placed as if the node were left to right, because the shaper takes a paragraph's direction from its first strong letter. Text with a strong character (Latin or Arabic first) and every left-to-right node lay out exactly as before. No property or API was added. Neutral text keeps its left-to-right order (a forced base direction needs a patch to the shaper); see [Text](guide/text.md).
