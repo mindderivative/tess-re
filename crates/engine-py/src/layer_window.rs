@@ -1173,6 +1173,6 @@ impl PyLayerWindow {
 pub(crate) fn supports(feature: &str, refresh: bool) -> bool {
     match feature {
         "layer_shell" => availability_with(refresh) == Availability::Supported,
-        other => crate::lock_api::supports(other, refresh),
+        other => crate::toplevels::supports(other, refresh),
     }
 }

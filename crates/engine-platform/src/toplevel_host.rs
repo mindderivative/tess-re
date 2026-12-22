@@ -207,6 +207,50 @@ impl Drop for ToplevelHost {
     }
 }
 
+/// What the compositor offers for the window list: the list itself (`ext_foreign_toplevel_list_v1`)
+/// and the state and control manager (`zwlr_foreign_toplevel_manager_v1`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ToplevelSupport {
+    pub list: bool,
+    pub control: bool,
+}
+
+/// Which of the two the compositor advertises, found out on a connection of its own that binds
+/// nothing. The first answer is remembered; `refresh` asks the compositor again. Both `false`
+/// where there is no Wayland compositor.
+pub fn toplevel_available(refresh: bool) -> ToplevelSupport {
+    static ANSWER: Mutex<Option<ToplevelSupport>> = Mutex::new(None);
+    let mut remembered = ANSWER.lock().unwrap_or_else(PoisonError::into_inner);
+    if !refresh && let Some(answer) = *remembered {
+        return answer;
+    }
+    let answer = probe();
+    *remembered = Some(answer);
+    answer
+}
+
+fn probe() -> ToplevelSupport {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return ToplevelSupport::default();
+    }
+    let Ok(conn) = Connection::connect_to_env() else {
+        return ToplevelSupport::default();
+    };
+    let Ok((globals, _queue)) = registry_queue_init::<State>(&conn) else {
+        return ToplevelSupport::default();
+    };
+    let has = |interface: &str| {
+        globals
+            .contents()
+            .with_list(|list| list.iter().any(|global| global.interface == interface))
+    };
+    let list = has("ext_foreign_toplevel_list_v1");
+    ToplevelSupport {
+        list,
+        control: list && has("zwlr_foreign_toplevel_manager_v1"),
+    }
+}
+
 // ---- the thread ---------------------------------------------------------------------------
 
 struct State {

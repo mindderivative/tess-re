@@ -1973,3 +1973,9 @@ The owner's attended session-lock kit (a nested sway on his desktop, 13 checks) 
 
 **Not done (later PRs of the plan):** the Python API and `supports()` (PR 2), capture (PRs 3 and 4), `outputs` (needs `wl_output` names) and `set_rectangle` (needs a surface). **Tests:** 12 model unit tests, run locally; the thread has no test of its own in this PR (it needs a compositor: the live-sway list test comes with PR 2, as the plan says).
 
+
+## Window list in Python, PR 2 of the TRE-4 plan (branch `feat/toplevel-capture-2`; New, not yet released)
+
+`app.toplevels(*, on_open, on_change, on_close)` returns a `ToplevelWatch` (`windows`, `on`/`off`, `close`, `closed`; four per app) of `Toplevel` objects (`id`, `title`, `app_id`, `state` as a frozenset or `None`, `control`, `outputs` (always empty), `alive`; `activate()`, `close()`, `set_minimized(on)`, which raise `UnsupportedPlatform` without `control`). `tess_re.supports("toplevel_list")` and `"toplevel_control"` come from `engine_platform::toplevel_available` (a registry probe, remembered like `lock_available`). The host thread delivers through a bounded queue (2,048 changes; on overflow the watches resync from a snapshot) at the top of the frame and on wake, like the idle watch. `app.simulate_toplevels()` and `simulate("toplevel_open"|"toplevel_change"|"toplevel_close", watch=, id=, ...)` make it testable with no display. Guide: `docs/guide/window-list.md`.
+
+**Not done:** `outputs`, `set_rectangle`, capture (PRs 3 and 4), a KWin backend. **Tests:** `tests/test_toplevels.py` (headless) and `tests/test_toplevels_live.py` (a private sway, CI `live-sway` only: the CI sway may be too old for the ext list, in which case the test checks the unsupported path on a real connection instead of the window events). Only clippy and `cargo fmt` were run locally.

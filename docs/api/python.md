@@ -21,6 +21,8 @@ A quick reference to everything `import tess_re` gives you: each class with its 
 | [`Clipboard`](#clipboard) | The compositor's clipboard and primary selection: any format, read and write, with limits (`app.clipboard`). |
 | [`ClipboardEvent`](#clipboardevent) | What an `App.on("clipboard_changed", ...)` handler receives: the formats on offer, never the data. |
 | [`IdleWatch`](#idlewatch) | A watch on the user's activity: `idle` after a time without input, `resume` on the next input (`app.idle_watch`). |
+| [`Toplevel`](#toplevel) | (New) One window of the compositor's window list: title, app id, state, and requests to focus, close or minimize it. |
+| [`ToplevelWatch`](#toplevelwatch) | (New) A watch on the compositor's window list: `open`, `change` and `close` events (`app.toplevels`). |
 | [`Node`](#node) | A handle to one node in a window's tree: properties, animation, events, structure. |
 | [`Event`](#event) | What a listener receives when it takes one argument; never constructed directly. |
 | [`Painter`](#painter) | The drawing surface a canvas node's `draw` callback receives. |
@@ -65,7 +67,9 @@ Opens and drives one or more windows together in one blocking `run()`.
 | `set_defaults(kind: str \| Mapping[str, Mapping[str, Any]], **props: Any) -> None` | `Window.set_defaults` for every window of this app: the baseline look of the nodes its windows create afterwards, unless the… |
 | `simulate(event, **fields) -> None` | Delivers an output event as the compositor would, for tests with no display: `app.simulate("output_added", name="DP-2"… |
 | `simulate_idle_watch(seconds, *, respect_inhibitors, on_idle, on_resume) -> IdleWatch` | For tests with no display: an `IdleWatch` that no compositor is asked about (same checks and the same limit of 8 as `idle_watch`). |
+| `simulate_toplevels(*, on_open, on_change, on_close) -> ToplevelWatch` | (New) For tests with no display: a `ToplevelWatch` no compositor is asked about (same checks and limit as `toplevels`). |
 | `thread_handle() -> LoopHandle` | A thread-safe handle to this `App`'s event loop. |
+| `toplevels(*, on_open, on_change, on_close) -> ToplevelWatch` | (New) Watches the compositor's window list (Wayland `ext_foreign_toplevel_list_v1`, with state and control from… |
 
 **Events:** none.
 
@@ -383,6 +387,58 @@ A watch on the user's activity: `idle` after a time without input, `resume` on t
 | `close() -> None` | Stops the watch: no more events, its handlers are dropped and its slot (8 per app) is free. |
 | `off(event: Literal['idle', 'resume']) -> None` | Removes the handler for `"idle"` or `"resume"`. |
 | `on(event: Literal['idle', 'resume'], handler: Callable[..., object]) -> None` | Registers `handler(watch)` (or `handler()`) for `"idle"` or `"resume"`; a second replaces the first. |
+
+**Events:** none.
+
+## Toplevel { #toplevel }
+
+(New) One window of the compositor's window list: title, app id, state, and requests to focus, close or minimize it.
+
+**Inherits:** [`object`](https://docs.python.org/3/library/functions.html#object)  ·  **Details:** [Toplevel reference](../guide/window-list.md)
+
+**Properties:**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `id` | `str` | The compositor's identifier for the window (up to 32 printable ASCII characters), stable while the window lives and never reused… |
+| `title` | `str` | The window's title (untrusted text), empty until the compositor sends one. |
+| `app_id` | `str` | The application id of the window (untrusted text), empty if there is none. |
+| `state` | `frozenset[str] \| None` | A subset of `"maximized"`, `"minimized"`, `"activated"`, `"fullscreen"`, or `None` when the state is not known: there is no… |
+| `control` | `bool` | Whether `activate`, `close` and `set_minimized` work on this window (it has a wlr handle). |
+| `outputs` | `tuple[str, ...]` | Always empty in this version (reserved). |
+| `alive` | `bool` | `False` once the compositor reported the window closed. |
+
+**Methods:**
+
+| Method | Description |
+| --- | --- |
+| `activate() -> None` | Asks the compositor to focus the window. |
+| `close() -> None` | Asks the window to close (as the close button does; the program may refuse). |
+| `set_minimized(on: bool) -> None` | Minimizes (`True`) or restores (`False`) the window. |
+
+**Events:** none.
+
+## ToplevelWatch { #toplevelwatch }
+
+(New) A watch on the compositor's window list: `open`, `change` and `close` events (`app.toplevels`).
+
+**Inherits:** [`object`](https://docs.python.org/3/library/functions.html#object)  ·  **Details:** [ToplevelWatch reference](../guide/window-list.md)
+
+**Properties:**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `windows` | `list[Toplevel]` | The windows now, in the order the compositor sent them; empty after `close()`. |
+| `closed` | `bool` | Whether `close()` was called. |
+| `simulated_requests` | `list[tuple[str, str]]` | For a watch made by `simulate_toplevels`: the `(id, request)` pairs asked of its windows (`"activate"`, `"close"`, `"minimize"`… |
+
+**Methods:**
+
+| Method | Description |
+| --- | --- |
+| `close() -> None` | Stops the watch: no more events, handlers dropped, its slot (4 per app) is free. |
+| `off(event: Literal['open', 'change', 'close']) -> None` | Removes the handler for the event. |
+| `on(event: Literal['open', 'change', 'close'], handler: Callable[..., object]) -> None` | Registers `handler(toplevel)` (or `handler()`) for `"open"`, `"change"` or `"close"`; a second replaces the first. |
 
 **Events:** none.
 

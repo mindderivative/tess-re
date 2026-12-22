@@ -92,6 +92,10 @@ pub struct AppState {
     idle: Arc<crate::idle::IdleShared>,
     /// The watches `idle_watch` opened and nobody has closed.
     idle_watches: crate::idle::IdleWatches,
+    /// The window list thread's handle, shared with every `ToplevelWatch` (`toplevels.rs`); started on first use.
+    toplevels: Arc<crate::toplevels::ToplevelShared>,
+    /// The watches `toplevels` opened and nobody has closed.
+    toplevel_watches: crate::toplevels::ToplevelWatches,
     /// 0.6.11: the color scheme a window follows when it sets none (`App(scheme=...)`).
     scheme: Cell<crate::scheme::Setting>,
     /// 0.6.11 (P12): `App.set_defaults`, shared with every window added to the app.
@@ -911,6 +915,7 @@ impl App {
         };
         let calls = CallQueue::default();
         let idle = crate::idle::IdleShared::new(calls.clone());
+        let toplevels = crate::toplevels::ToplevelShared::new(calls.clone());
         Ok(Self(ThreadBound::new(AppState {
             windows: RefCell::new(Vec::new()),
             live: Rc::new(RefCell::new(None)),
@@ -921,6 +926,8 @@ impl App {
             clipboard_listener: Default::default(),
             idle,
             idle_watches: Default::default(),
+            toplevels,
+            toplevel_watches: Default::default(),
             scheme: Cell::new(scheme),
             defaults: Default::default(),
             #[cfg(target_os = "linux")]
@@ -1029,6 +1036,40 @@ impl App {
         crate::idle::open_simulated(py, &self.idle_watches, &self.idle, request)
     }
 
+    /// The window list of the compositor (Wayland `ext_foreign_toplevel_list_v1`; no window
+    /// needed): a `ToplevelWatch` holding a `Toplevel` for each window, kept up to date, with
+    /// `on_open`, `on_change` and `on_close` handlers (shortcuts for `watch.on(...)`). Raises
+    /// `UnsupportedPlatform` where the compositor has no such list (KWin and GNOME have none; ask
+    /// `tess_re.supports("toplevel_list")` first), `TypeError` for a handler that is not callable
+    /// and `RuntimeError` with 4 watches already open. The first call connects.
+    ///
+    /// **Privacy.** The list tells every client every window's title and application.
+    #[pyo3(signature = (*, on_open=None, on_change=None, on_close=None))]
+    fn toplevels(
+        &self,
+        py: Python<'_>,
+        on_open: Option<Py<PyAny>>,
+        on_change: Option<Py<PyAny>>,
+        on_close: Option<Py<PyAny>>,
+    ) -> PyResult<Py<crate::toplevels::PyToplevelWatch>> {
+        let request = crate::toplevels::Request::new(py, on_open, on_change, on_close)?;
+        crate::toplevels::open(py, &self.toplevel_watches, &self.toplevels, request)
+    }
+
+    /// For tests with no display: a `ToplevelWatch` that no compositor is asked about (same
+    /// checks and limit as `toplevels`), moved with `simulate("toplevel_open", watch=w, id=...)`.
+    #[pyo3(signature = (*, on_open=None, on_change=None, on_close=None))]
+    fn simulate_toplevels(
+        &self,
+        py: Python<'_>,
+        on_open: Option<Py<PyAny>>,
+        on_change: Option<Py<PyAny>>,
+        on_close: Option<Py<PyAny>>,
+    ) -> PyResult<Py<crate::toplevels::PyToplevelWatch>> {
+        let request = crate::toplevels::Request::new(py, on_open, on_change, on_close)?;
+        crate::toplevels::open_simulated(py, &self.toplevel_watches, request)
+    }
+
     /// 0.5.8 (#202): the screens the compositor has, top to bottom and left to right: name,
     /// position and size (logical pixels), scale and rotation. Read now, so it works
     /// before `run()`; empty where the platform cannot say (not Wayland).
@@ -1116,6 +1157,17 @@ impl App {
             crate::clipboard::deliver(&self.clipboard_listener, py, change);
             return Ok(());
         }
+        if event.starts_with("toplevel_") {
+            if !matches!(
+                event,
+                "toplevel_open" | "toplevel_change" | "toplevel_close"
+            ) {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "App.simulate: unknown event {event:?}"
+                )));
+            }
+            return crate::toplevels::simulate(py, &self.toplevel_watches, event, fields);
+        }
         if event == "idle" || event == "resume" {
             return crate::idle::simulate(py, &self.idle_watches, event == "idle", fields);
         }
@@ -1145,6 +1197,9 @@ impl App {
         for watch in self.idle_watches.borrow().iter() {
             visit.call(watch)?;
         }
+        for watch in self.toplevel_watches.borrow().iter() {
+            visit.call(watch)?;
+        }
         for dict in self.defaults.borrow().dicts() {
             visit.call(dict)?;
         }
@@ -1166,6 +1221,7 @@ impl App {
         *self.connection_lost.borrow_mut() = None;
         *self.clipboard_listener.borrow_mut() = None;
         self.idle_watches.borrow_mut().clear();
+        self.toplevel_watches.borrow_mut().clear();
         // Clearing cannot fail for `None`.
         let _ = self.defaults.borrow_mut().clear(None);
     }
@@ -1490,6 +1546,8 @@ impl App {
         let clipboard_for_wake = clipboard_for_frame.clone();
         let idle_for_frame = (self.idle.clone(), self.idle_watches.clone());
         let idle_for_wake = idle_for_frame.clone();
+        let toplevels_for_frame = (self.toplevels.clone(), self.toplevel_watches.clone());
+        let toplevels_for_wake = toplevels_for_frame.clone();
 
         // 0.4.0: why a window's GPU setup failed, raised once the loop
         // has stopped.
@@ -1912,6 +1970,11 @@ impl App {
                     py,
                 );
                 crate::idle::deliver_pending(&idle_for_frame.0, &idle_for_frame.1, py);
+                crate::toplevels::deliver_pending(
+                    &toplevels_for_frame.0,
+                    &toplevels_for_frame.1,
+                    py,
+                );
                 // #264: after this frame, a wake if it left another window's tree changed.
                 // Declared before `runtimes` below so it drops after that borrow is released.
                 let _cross_window = CrossWindowWake {
@@ -3306,6 +3369,11 @@ impl App {
                             py,
                         );
                         crate::idle::deliver_pending(&idle_for_wake.0, &idle_for_wake.1, py);
+                        crate::toplevels::deliver_pending(
+                            &toplevels_for_wake.0,
+                            &toplevels_for_wake.1,
+                            py,
+                        );
                         crate::node_handles::reclaim();
                         run_without_drawing(&runtimes_for_wake, py);
                     });

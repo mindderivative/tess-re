@@ -62,6 +62,7 @@ mod text_interaction;
 mod thread_bound;
 mod thread_handle;
 mod timers;
+mod toplevels;
 mod touch;
 mod trace;
 mod window;
@@ -114,6 +115,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<clipboard::PyClipboard>()?;
     m.add_class::<clipboard::PyClipboardEvent>()?;
     m.add_class::<idle::PyIdleWatch>()?;
+    m.add_class::<toplevels::PyToplevel>()?;
+    m.add_class::<toplevels::PyToplevelWatch>()?;
     m.add(
         "UnsupportedPlatform",
         m.py().get_type::<layer_window::UnsupportedPlatform>(),
