@@ -244,8 +244,8 @@ What follows the direction:
     Home, End and Page Up/Down are logical: Home is the start (the right), End the end (the left).
   - The horizontal scrollbar thumb is at the right at offset `0` and grows leftward; dragging it right, a press on
     the lane left of the thumb and the arrow buttons all follow the picture. `scrollbar_side_v` is as above.
-  - `scroll_into_view`, hit testing, `layout_x`, clipping use where the content is drawn. A sticky node (`position="sticky"`) still pins relative to the
-    LEFT edge of the scroll view in `"rtl"` too: sticky has no logical side yet.
+  - `scroll_into_view`, hit testing, `layout_x`, clipping use where the content is drawn. A sticky node (`sticky=inset`) in a sideways scroll view pins to the
+    start edge, which is the RIGHT edge in `"rtl"` (new: it used to pin to the left in both); a vertical view is unchanged.
     `scroll_snap` aligns `"start"` to an item's right edge in `"rtl"` and `"end"` to its left.
   - Changing `direction` while scrolled keeps the offset from the start, so the content mirrors with the view.
     Content narrower than the view stays where layout puts it (at the left); only an overflowing view is anchored
@@ -293,7 +293,7 @@ that asks. What it does not do:
 **What is not done.** `direction` does not force a base direction on text: a paragraph's direction comes from its first
 strong character, so neutral text (digits, punctuation) in an `"rtl"` node is aligned and given its caret from the right
 but still laid out left to right, and forcing it needs a patch to the text shaper (see [Text](text.md)). A sticky node
-pins to the left edge of its scroll view in `"rtl"` too. A terminal still moves
+pins to the right edge of a sideways `"rtl"` scroll view, its start. A terminal still moves
 through the text order, not by what is on screen (Shift+Arrow in a static `text` node goes by what is on screen). The arrow keys of a text input go by what is on screen in
 right-to-left text whatever `direction` says (see
 [Text](text.md#keys-rows-and-clicks-in-a-text-input-067)), and a text node's accessibility runs take their direction
@@ -666,6 +666,8 @@ See `examples/scroll_keys.py`.
 around it, as CSS's `position: sticky` does: it scrolls with its content until it
 reaches `inset` pixels from the top (the left, in a horizontal view), then stays
 there while its own parent scrolls past, and is pushed out by the end of that parent.
+In a sideways scroll view the start edge is the side the content starts from: the left in `"ltr"`, the right
+in `"rtl"` (new), and `inset` is measured from it; the node is then pushed out by the left end of its parent.
 Put a header in each section and give it `sticky=0`:
 
 ```python

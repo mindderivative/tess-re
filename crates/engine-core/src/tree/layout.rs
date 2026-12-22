@@ -960,12 +960,17 @@ impl Tree {
     /// scroller (it IS the content), or while it has not reached the edge.
     /// Transforms between the node and the scroller are not accounted for, and a
     /// sticky node inside another sticky one ignores the outer's shift.
+    ///
+    /// New: the start edge is the one the content starts from, so in a right-to-left
+    /// scroll view that scrolls horizontally it is the RIGHT edge: the node holds
+    /// `inset` pixels from the right, bounded by its parent's left edge. Vertical
+    /// scrollers are unchanged, whatever the direction.
     fn sticky_shift(&self, id: NodeId, inset: f64) -> (f64, f64) {
         // The node's place along the axis in the scroller's content, summed up
         // the chain to the scroller.
         let mut chain = Vec::new();
         let mut current = Some(id);
-        let (horizontal, offset) = loop {
+        let (horizontal, offset, right_edge) = loop {
             let Some(at) = current else {
                 return (0.0, 0.0);
             };
@@ -979,10 +984,16 @@ impl Tree {
                     } else {
                         state.scroll.current
                     };
-                    break (state.horizontal, main);
+                    // The right edge of the viewport in content coordinates, for a
+                    // right-to-left view that scrolls sideways; `None` pins to the start (top
+                    // or left) edge as before.
+                    let right_edge = (state.horizontal
+                        && self.physical_sign(at, crate::scrollbar::ScrollAxis::Horizontal) < 0.0)
+                        .then(|| main + f64::from(self.layout(at).size.width));
+                    break (state.horizontal, main, right_edge);
                 }
                 NodeKind::VirtualList(state) if at != id => {
-                    break (false, state.scroll_offset.current);
+                    break (false, state.scroll_offset.current, None);
                 }
                 _ => {}
             }
@@ -1004,8 +1015,15 @@ impl Tree {
         let natural: f64 = chain.iter().map(|&n| axis(n).0).sum();
         let (local, extent) = axis(id);
         let parent_extent = axis(chain[1]).1;
-        let room = (parent_extent - (local + extent)).max(0.0);
-        let shift = (offset + inset - natural).clamp(0.0, room);
+        let shift = if let Some(right) = right_edge {
+            // Hold `inset` from the right edge: how far the node's right side (natural + its
+            // width) is past it, no further left than its parent's left edge.
+            let room = local.max(0.0);
+            (right - inset - (natural + extent)).clamp(-room, 0.0)
+        } else {
+            let room = (parent_extent - (local + extent)).max(0.0);
+            (offset + inset - natural).clamp(0.0, room)
+        };
         if horizontal {
             (shift, 0.0)
         } else {

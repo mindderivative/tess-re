@@ -1930,3 +1930,8 @@ The owner's attended session-lock kit (a nested sway on his desktop, 13 checks) 
 **Tests.** The shaping golden `thai_falls_back_to_an_installed_thai_font` runs again (it was ignored with this bug as the reason). Unit tests in `script_fallback.rs` cover an empty collection, a script with no fallback, an unreadable or non-covering pick being replaced, a working pick kept, and the once-per-script rule.
 
 **Not exercised.** Machines without the bitmap fonts take the unchanged path: the system's pick is usable and is kept.
+
+## RTL sticky edges (branch `feat/rtl-sticky-edges`; New, not yet released)
+
+**A sticky node in a sideways `"rtl"` scroll view holds the right edge**, its start, `inset` pixels in from it, and is pushed out by its parent's left end; before, it held the left edge whatever the direction ("sticky has no logical side yet"). `Tree::sticky_shift` (`engine-core/src/tree/layout.rs`) takes the viewport's right edge in content coordinates (the physical offset plus the view's width) when `physical_sign(view, Horizontal)` is negative and clamps the node's right side to it, no further left than its parent's left edge. Left-to-right views, vertical scrolling and virtual lists are unchanged (an existing test pins the left-to-right case); paint, hit testing, window coordinates and accessibility bounds follow because they all read `scroll_shift`. Guide: "Right-to-left layout" and "Sticky headers" no longer say sticky is left-only. **Tests:** three new `sticky` tests in `tree/tests.rs` (right edge held, inset from the right, left-to-right unchanged), run locally.
+
