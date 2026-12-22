@@ -26,6 +26,17 @@
 //!   `color_lookups_per_frame`
 //!   (`TerminalCounters::color_lookups`), `shapes_per_frame` (runs the run cache missed) and
 //!   `damage_area_fraction_per_frame`;
+//! - `editor_line_blink` (F4 of the 2026-12-07 renderer audit): the same blink on a one-line
+//!   input 28 pixels tall across the window's width: the damage of a blink there is the field's box,
+//!   not a strip as wide as the window;
+//! - `editor_drag` (F1): 100 steps of what a selection drag, a double click and Home ask of the text
+//!   renderer (`hit_test_position`, `field_unit_at`, `field_rows`), each followed by the follow step and
+//!   a frame, in the 400-line input: how many layouts they build (`field_builds_per_frame`) and how
+//!   many the layout memo answers (`memo_hits`);
+//! - `editor_list_scroll` (F6): 100 wheel steps over the 600-row scroll view of the background tree
+//!   (about 2000 nodes), a frame after each. Prints `frames`, `nodes`, `nodes_fingerprinted_per_frame`,
+//!   `full_walks_per_frame` and `incremental_walks_per_frame` (`DamageTracker::stats`): whether
+//!   scrolling falls back to a full damage walk;
 //! - `editor_pointer`: 100 pointer moves over the input (undo history on) in a window that also
 //!   holds a background tree of about 2000 nodes (see below). It draws no frames, it counts hit testing.
 //!
@@ -297,6 +308,34 @@ impl<'a> Rig<'a> {
         Self::assemble(device, queue, tree, root, terminal)
     }
 
+    /// A window holding one single-line text input, 28 pixels tall and as wide as the window
+    /// less its margins, focused. `field` is the input.
+    fn single_line(device: &'a wgpu::Device, queue: &'a wgpu::Queue) -> Self {
+        let mut tree = Tree::new();
+        let root = tree.insert(
+            NodeKind::Container,
+            Style {
+                size: Size {
+                    width: length(f32::from(WIDTH)),
+                    height: length(f32::from(HEIGHT)),
+                },
+                ..Default::default()
+            },
+            PaintProperties::new(Color::from_rgba8(0x1C, 0x1B, 0x1F, 0xFF), 0.0, 1.0),
+        );
+        let mut state = TextFieldState::new("let answer = 42;", "Roboto", 400.0, 14.0);
+        state.text_tint = engine_core::Animated::new(Color::from_rgba8(0xEE, 0xEE, 0xEE, 0xFF));
+        state.cursor = 4;
+        let field = tree.insert(
+            NodeKind::TextField(Box::new(state)),
+            support::placed(20.0, 20.0, f32::from(WIDTH) - 40.0, 28.0),
+            PaintProperties::new(Color::from_rgba8(0x25, 0x24, 0x29, 0xFF), 0.0, 1.0),
+        );
+        tree.add_child(root, field);
+        tree.set_focus_to(field);
+        Self::assemble(device, queue, tree, root, field)
+    }
+
     fn build(
         device: &'a wgpu::Device,
         queue: &'a wgpu::Queue,
@@ -540,6 +579,32 @@ impl<'a> Rig<'a> {
         }
     }
 
+    /// What a selection drag, a double click and Home ask of the text renderer for one step:
+    /// the byte under the pointer, the word under it and the row's start. They take the input's
+    /// state and a placement and build or reuse a layout of the whole text.
+    fn drag_step(&mut self, i: usize) {
+        let layout = self.tree.layout(self.field);
+        let viewport = (layout.size.width, layout.size.height);
+        let at = TextPlacement {
+            x: 0.0,
+            y: 0.0,
+            max_width: viewport.0,
+            color: Color::TRANSPARENT,
+            box_height: Some(viewport.1),
+        };
+        let point = Point::new(
+            20.0 + ((i * 11) % 600) as f64,
+            20.0 + ((i * 17) % 600) as f64,
+        );
+        let NodeKind::TextField(state) = &self.tree.get(self.field).unwrap().kind else {
+            unreachable!()
+        };
+        let text = self.renderer.text();
+        text.hit_test_position(state, at, point);
+        text.field_unit_at(state, at, point);
+        text.field_rows(state, viewport, engine_core::RowQuery::Start);
+    }
+
     fn dispatch(&mut self, event: InputEvent) {
         let now = self.now();
         self.tree.dispatch(self.root, event, now);
@@ -753,6 +818,36 @@ fn editor_bench() {
     });
     report("editor_scroll", &m);
 
+    // editor_line_blink: the caret of a one-line input flips, nothing else.
+    let mut rig = Rig::single_line(&device, &queue);
+    let field = rig.field;
+    let m = rig.measure(200, |rig, i| {
+        if let NodeKind::TextField(state) = &mut rig.tree.get_mut(field).unwrap().kind {
+            state.caret_on = i % 2 == 1;
+        }
+    });
+    report("editor_line_blink", &m);
+
+    // editor_drag: what a drag, a double click and Home ask of the text renderer, 100 steps.
+    let mut rig = Rig::new(&device, &queue, lines);
+    let m = rig.measure(100, |rig, i| rig.drag_step(i));
+    report("editor_drag", &m);
+
+    // editor_list_scroll: 100 wheel steps over the background tree's 600-row scroll view.
+    let mut rig = Rig::with_background(&device, &queue, lines);
+    let nodes = rig.tree.node_count();
+    let over_list = Point::new(f64::from(FIELD_WIDTH) + 60.0, 360.0);
+    let before = rig.renderer.damage_stats();
+    let m = rig.measure(100, |rig, i| {
+        let dy = if i % 20 < 10 { -40.0 } else { 40.0 };
+        rig.dispatch(InputEvent::Scroll {
+            delta: ScrollDelta::Pixels(0.0, dy),
+            position: over_list,
+        });
+    });
+    let after = rig.renderer.damage_stats();
+    report_walks("editor_list_scroll", nodes, &m, before, after);
+
     // editor_pointer: 100 pointer moves over the input, with 2000 more nodes in the window.
     let mut rig = Rig::with_background(&device, &queue, lines);
     let m = rig.pointer(100);
@@ -769,7 +864,7 @@ fn editor_bench() {
         rig.available = (f32::from(WIDTH) - step, f32::from(HEIGHT) - step);
     });
     let after = rig.renderer.damage_stats();
-    report_resize(nodes, &m, before, after);
+    report_walks("editor_resize", nodes, &m, before, after);
 
     // editor_events: 200 events over the input, half pointer moves and half arrow keys (which
     // move the caret and edit nothing), each followed by the window's follow step and a frame,
@@ -912,21 +1007,28 @@ fn report_terminal(scenario: &str, m: &TerminalMeasured) {
     );
 }
 
-fn report_resize(nodes: usize, m: &Measured, before: DamageStats, after: DamageStats) {
+/// The damage tracker's walk counts over a scenario's frames.
+fn report_walks(
+    scenario: &str,
+    nodes: usize,
+    m: &Measured,
+    before: DamageStats,
+    after: DamageStats,
+) {
     let frames = f64::from(m.frames);
     let per = |n: u64| n as f64 / frames;
-    println!("BENCH editor_resize frames {}", m.frames);
-    println!("BENCH editor_resize nodes {nodes}");
+    println!("BENCH {scenario} frames {}", m.frames);
+    println!("BENCH {scenario} nodes {nodes}");
     println!(
-        "BENCH editor_resize nodes_fingerprinted_per_frame {:.1}",
+        "BENCH {scenario} nodes_fingerprinted_per_frame {:.1}",
         per(after.nodes_fingerprinted - before.nodes_fingerprinted)
     );
     println!(
-        "BENCH editor_resize full_walks_per_frame {:.3}",
+        "BENCH {scenario} full_walks_per_frame {:.3}",
         per(after.full_walks - before.full_walks)
     );
     println!(
-        "BENCH editor_resize incremental_walks_per_frame {:.3}",
+        "BENCH {scenario} incremental_walks_per_frame {:.3}",
         per(after.incremental_walks - before.incremental_walks)
     );
 }
