@@ -42,7 +42,8 @@ somewhere in what was spoken since the key was sent):
   Tab      focus reaches the `secret_input` "Secret" and then the `obscured` text input "Masked"; a sentinel (`hunter2xyz`) is typed
            into each with `kwin-input key`: Orca must speak NO typed character (no lone `h`, `u`, `n`, `t`, `e`, `r`, `2`, `x`, `y`,
            `z`) and not the word `hunter`; it may say "password", "edit" or the label. A plain text input is the positive control:
-           the same keys typed into "Name" show whether Orca echoes typed characters in this session at all (printed, not asserted:
+           the same keys typed into "Notes" (the control runs there, right after the Tab that focuses it; a first version typed into
+           Masked again, because the AT-SPI lookup of "Name" used the wrong role) show whether Orca echoes typed characters in this session at all (printed, not asserted:
            if it does not, the password result proves nothing here).
 """
 import glob
@@ -359,26 +360,83 @@ def secret_cases() -> int:
         say("FAIL", "the AT-SPI tree names or shows what was typed into a password field")
     else:
         say("PASS", "the AT-SPI tree (roles and names) holds no typed character sequence")
-    # Positive control: the same keys in a plain text input, which has a value on AT-SPI. Not asserted: Orca's key echo depends on
-    # the session (on Wayland it may not see keys), but a silent control means the password result above is only as good as "Orca was quiet".
-    say("INFO", "control: atspi-focus Name: " + run(["/usr/bin/python3", ATSPI, "--role", "text", "--name", "Name", "--timeout", "5"]).strip())
-    time.sleep(1.5)
+    return failed
+
+
+ORCA_DEBUG = os.path.join(KWIN_DIR, "orca-debug.log")
+ORCA_SERVICE = "org.gnome.Orca.Service"
+SETTING_NAME = re.compile(r"echo|caret|speakcaret|typing", re.IGNORECASE)
+
+
+def tune_orca() -> None:
+    """Prints what Orca's session offers for echo and caret speech and turns on every writable boolean that looks like one
+    (key echo, echo by character, word echo, caret movement). Everything is printed and nothing fails: run 3455 showed Orca receiving
+    object:text-caret-moved and speaking nothing, so the first need is to see which settings exist here. The settings registry is
+    GSettings (in memory here), so a setting is changed through Orca's D-Bus service, the only handle another process has."""
+    say("----", "Orca settings: GSettings schemas and D-Bus service")
+    say(run(["bash", "-c", "gsettings list-schemas 2>&1 | grep -i orca | head -40"], 15).strip() or "(no Orca GSettings schema listed)")
+    tree = run(["busctl", "--user", "tree", ORCA_SERVICE], 15)
+    say(tree.strip()[:3000] or "(no D-Bus tree)")
+    paths = re.findall(r"(/org/gnome/Orca\S*)", tree)
+    for path in paths[:60]:
+        info = run(["busctl", "--user", "introspect", ORCA_SERVICE, path], 15)
+        iface = ""
+        for line in info.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[1] == "interface":
+                iface = parts[0]
+            elif len(parts) >= 3 and parts[1] == "property" and SETTING_NAME.search(parts[0]):
+                say("INFO", f"orca property {path} {iface} {line.strip()}")
+                if parts[2] == "b" and "writable" in line:
+                    out = run(["busctl", "--user", "set-property", ORCA_SERVICE, path, iface, parts[0].lstrip("."), "b", "true"], 15)
+                    say("INFO", f"  set {parts[0]} true: {out.strip() or 'ok'}")
+            elif len(parts) >= 2 and parts[1] == "method" and SETTING_NAME.search(parts[0]):
+                say("INFO", f"orca method {path} {iface} {line.strip()}")
+
+
+def orca_debug_mark() -> int:
+    try:
+        return os.path.getsize(ORCA_DEBUG)
+    except OSError:
+        return 0
+
+
+NOISE = re.compile(r"AXUtilities|FOCUS MANAGER|AXObject: Clearing|SCRIPT UTILITIES|GSETTINGS REGISTRY|Active window")
+
+
+def orca_debug_since(mark: int, limit: int = 30) -> list[str]:
+    """What Orca logged after `mark`, without the focus bookkeeping; the last `limit` lines (why it spoke nothing, if it did not)."""
+    try:
+        with open(ORCA_DEBUG, "rb") as f:
+            f.seek(mark)
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return []
+    return [line[:240] for line in lines if not NOISE.search(line)][-limit:]
+
+
+def text_control() -> bool:
+    """The positive control, in `Notes` (a plain text input with a value on AT-SPI, focused by the Tab step before): the sentinel typed
+    there. True when Orca spoke any typed character, which is what makes the password silence mean something."""
     before = len(app_lines())
+    mark = orca_debug_mark()
     heard = type_sentinel()
-    say("INFO", f"control (plain text input): the window saw {len(key_lines_since(before))} key line(s); Orca spoke {heard}")
+    say("INFO", f"control (plain text input Notes): the window saw {len(key_lines_since(before))} key line(s); Orca spoke {heard}")
     if echoed(heard):
         say("INFO", f"CONTROL ECHOES: Orca does speak typed characters of a plain field here, so its silence for the password fields means something: {echoed(heard)}")
-    else:
-        say("WARN", "control did not echo: Orca spoke no typed character of the plain field either, so the password result only shows the same silence")
-    return failed
+        return True
+    say("WARN", "control did not echo: Orca spoke no typed character of the plain field either, so the password result only shows the same silence")
+    say("INFO", "Orca debug after the control keys: " + " | ".join(orca_debug_since(mark, 25)))
+    return False
 
 
 def text_cases() -> int:
     """Orca for a text input's caret and selection and for `Window.announce` (TRE-7): the keys move the caret in `Notes`, F5
     selects its first word, Return on `Announce` raises a live announcement; the Tab and Return steps need theirs, the caret and selection steps are print-only. Returns the failures."""
     failed = 0
-    for action, groups, asserted in TEXT_STEPS:
-        mark, before = len(spoken()), app_lines()
+    tune_orca()
+    for n, (action, groups, asserted) in enumerate(TEXT_STEPS):
+        mark, before, dbg = len(spoken()), app_lines(), orca_debug_mark()
         run(["kwin-input", *action], 15)
         end = time.monotonic() + 8
         missing = groups
@@ -394,8 +452,11 @@ def text_cases() -> int:
             say("FAIL", f"{want}: missing {[' / '.join(g) for g in missing]}; spoken: {new}; app: {app_lines()[len(before):]}; {stage(before, action, missing)}")
         elif missing:
             say("INFO", f"{want} (print-only): Orca spoke {new}, expected one of {[' / '.join(g) for g in missing]}; app: {app_lines()[len(before):][:3]}")
+            say("INFO", f"  Orca debug after {want}: " + " | ".join(orca_debug_since(dbg)))
         else:
             say("PASS", f"{want}: {new}")
+        if n == 0:
+            text_control()
     return failed
 
 
