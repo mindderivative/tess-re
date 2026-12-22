@@ -6,9 +6,8 @@ the private one of the `compositor` fixture.
 
 **This test skips on a compositor without the protocols, and says why.** Window capture needs
 `ext_foreign_toplevel_list_v1` and `ext_image_copy_capture_v1` with its toplevel source: sway 1.10 and
-later (wlroots 0.18). The CI image (`localhost/tess-ci:24.04`, Ubuntu 24.04) has sway 1.9, so there this
-test is skipped, never passed: **the full-protocol path (the list on the host thread, and capture) is
-unproven in CI until that image has sway 1.10 or later.** The skip reason is printed by `pytest -rs`.
+later (wlroots 0.18). The CI sway shards run on `localhost/tess-ci:26.04` (sway 1.11), so there it runs; an
+older sway (the 24.04 image's 1.9) skips it, never passes it. The skip reason is printed by `pytest -rs`.
 
 Unverified before it first runs on a new enough sway: that its headless backend composites the window so
 that a frame holds the painted color. The test asserts it (a frame of mostly the color), so a failure
