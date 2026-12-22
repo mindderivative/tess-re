@@ -175,6 +175,52 @@ class AtspiEnvironment:
         data = self.call(destination, path, "org.a11y.atspi.Action", "DoAction", "i", str(index))
         return bool(data and data[0])
 
+    def _property(self, destination, path, interface, name):
+        data = self.call(destination, path, "org.freedesktop.DBus.Properties", "Get", "ss", interface, name)
+        return data[0]["data"] if data else None
+
+    def interfaces(self, destination, path):
+        """The AT-SPI interfaces a node offers (`GetInterfaces`), short names."""
+        data = self.call(destination, path, "org.a11y.atspi.Accessible", "GetInterfaces")
+        return sorted(i.rsplit(".", 1)[-1] for i in data[0]) if data else []
+
+    def text(self, destination, path, start=0, end=-1):
+        """What `org.a11y.atspi.Text.GetText` says for `start..end` in characters (`-1` = to the end), or `None`
+        when the node has no `Text` interface (the call fails)."""
+        data = self.call(destination, path, "org.a11y.atspi.Text", "GetText", "ii", str(start), str(end))
+        return data[0] if data else None
+
+    def character_count(self, destination, path):
+        return self._property(destination, path, "org.a11y.atspi.Text", "CharacterCount")
+
+    def caret_offset(self, destination, path):
+        return self._property(destination, path, "org.a11y.atspi.Text", "CaretOffset")
+
+    def character_extents(self, destination, path, offset, coord_type=0):
+        """`(x, y, width, height)` of one character; `coord_type` 0 is screen, 1 window, 2 parent."""
+        data = self.call(destination, path, "org.a11y.atspi.Text", "GetCharacterExtents", "iu",
+                         str(offset), str(coord_type))
+        return tuple(data) if data and len(data) == 4 else None
+
+    def offset_at_point(self, destination, path, x, y, coord_type=0):
+        data = self.call(destination, path, "org.a11y.atspi.Text", "GetOffsetAtPoint", "iiu",
+                         str(x), str(y), str(coord_type))
+        return data[0] if data else None
+
+    def selections(self, destination, path):
+        """`[(start, end), ...]` of the text selections."""
+        count = self.call(destination, path, "org.a11y.atspi.Text", "GetNSelections")
+        out = []
+        for index in range(count[0] if count else 0):
+            data = self.call(destination, path, "org.a11y.atspi.Text", "GetSelection", "i", str(index))
+            if data and len(data) == 2:
+                out.append(tuple(data))
+        return out
+
+    def set_selection(self, destination, path, start, end):
+        data = self.call(destination, path, "org.a11y.atspi.Text", "SetSelection", "iii", "0", str(start), str(end))
+        return bool(data and data[0])
+
     def tree(self, destination, path, depth=0, limit=6):
         """`[(depth, role, name, destination, path), ...]` of a subtree, for finding a node."""
         out = [(depth, self.role(destination, path), self.name(destination, path), destination, path)]
