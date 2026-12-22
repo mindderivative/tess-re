@@ -55,9 +55,14 @@ A visible, non-obscured text field is exposed as a text container, built like a 
   label, description, `Focus` action, `invalid`, `required` and the like are unchanged.
 * **Obscured fields.** Unchanged: the role `PasswordInput`, no value, no length, no runs, so no text interface and
   no caret offset (a caret offset is a length). Silence for a password stays a CI check.
-* **Large text.** A field of more than 5000 shaped lines is exposed as today (value only, no runs), and the guide
-  says so, so an editor with a very long file cannot make every update build a tree that large. The number is a
-  first guess; the live test with a 100000-line field decides it.
+* **Large text (decided).** A field of more than 5000 shaped lines is exposed as today (value only, no runs), with
+  a truncation note, so an editor with a very long file cannot make every update build a tree that large and a
+  reader is told the text is not fully exposed. The cap is 5000; the live test with a 100000-line field checks
+  the cost.
+* **Which fields (decided).** Every visible, non-obscured field, focused or not, because a screen reader reads
+  fields it has no focus on (flat review, browse). The runs are built lazily, on the first AT-SPI access to the
+  field, and cached until its text, layout or placement changes, so an application with no screen reader connected
+  pays nothing.
 
 **Cost.** The runs use the shaped layout the field already memoizes for hit tests and the caret (#401), and
 are made again only when the field's layout, placement or text changed, the rule `text` nodes follow (#153). A
@@ -100,11 +105,7 @@ test, not assumed).
 
 CI proves 1 and 2 (the `live-sway` job and the Rust job); 3 only by a manual dispatch.
 
-## Open questions
+## Decisions
 
-* Is 5000 lines the right cut for "value only"? (The 100000-line test measures the cost of building and of
-  sending the update.)
-* Should the runs of a field that is not focused be built at all? A reader asks for text only of a field it has
-  focus on or is reviewing, but a flat review can read any field, so this design builds them for every visible
-  field. If the measurement says that costs too much, the fallback is to build the focused field's runs and a
-  one-line `value` for the others.
+* The 5000-line cap stays, with a truncation note past it (owner and Orchestrator, 2026-12-22).
+* Runs are built for unfocused fields too, lazily and cached (same date).
