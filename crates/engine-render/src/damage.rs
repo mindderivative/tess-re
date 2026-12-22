@@ -3469,7 +3469,7 @@ mod tests {
     mod layout_epoch {
         use super::*;
         use engine_core::{
-            Anchored, CalcLen, OverlayMeta, Placement, ScrollViewState, TextAlign, TextState,
+            Align, Anchored, CalcLen, OverlayMeta, Placement, ScrollViewState, TextAlign, TextState,
         };
         use std::collections::HashMap;
         use taffy::prelude::percent;
@@ -3910,6 +3910,7 @@ mod tests {
                     anchor: target,
                     placement: Placement::Below,
                     offset: (0.0, 0.0),
+                    align: Align::Start,
                 }),
             ));
             scene.frame();
@@ -4016,6 +4017,7 @@ mod tests {
                     anchor: a,
                     placement: Placement::Below,
                     offset: (2.0, 2.0),
+                    align: Align::Start,
                 }),
             );
             // A layer, placed against a group at every layout.

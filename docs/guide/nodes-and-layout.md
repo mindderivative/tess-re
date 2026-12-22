@@ -227,8 +227,9 @@ What follows the direction:
   start and end corners (`"top_start"`, ...) follow the *anchor's* resolved direction, and an `offset`'s +x is toward
   the end (left in `"rtl"`). The physical names `"left"`, `"right"`, `"top_left"`, `"top_right"`, `"bottom_left"`
   and `"bottom_right"` never change. `layer_placement` reads back the logical name for a logical request. The
-  layer's `align` (`"start"` is the anchor's left edge for `"below"` and `"above"`) is still physical. A layer
-  *window*'s `anchor` edges and the dock sides stay physical too.
+  `align` of a layer (`layer_align`) and of an anchored node (`anchor_align`) is logical too: below or above the
+  anchor, `"start"` is the anchor's right edge in `"rtl"`, and `"left"` and `"right"` are the physical edges. A
+  layer *window*'s `anchor` edges and the dock sides stay physical.
 - **Scrollbars.** `scrollbar_side_v="end"` (the default) is the left edge in `"rtl"` and `"start"` the right; `"left"`
   and `"right"` stay where they say.
 - **Horizontal scrolling.** A scroll view that resolves to `"rtl"` and scrolls sideways (`"horizontal"` or
@@ -361,6 +362,18 @@ the anchor's right side and +x goes left); `"left"`, `"right"`, `"top_left"`, `"
 `"bottom_left"` and `"bottom_right"` are the physical names, with a physical offset.
 `anchor=None` puts the node back in the flow.
 
+`anchor_align` (`"start"` by default, `"center"`, `"end"`, or the physical `"left"` and `"right"`) says which edge
+of the anchor a node placed `"below"` or `"above"` lines up with, and which end a node placed `"start"` or
+`"end"` (beside the anchor) lines up with, there top or bottom. It is logical: `"start"` is the anchor's start edge,
+so the right edge when the anchor resolves to `"rtl"`; the node is exact in the same layout pass, with no later
+correction. A point placement (`"top_end"`, `"center"`, ...) ignores it. It needs an `anchor`, like `placement`
+and `offset`.
+
+```python
+tag = window.create("box", width=40, height=10, anchor=button, placement="below", anchor_align="end")
+assert tag.get("anchor_align") == "end"
+```
+
 Rules: setting an anchor makes the node absolute, and the tree writes its insets
 after every layout, so `x`, `right` and the like on it have no lasting effect.
 Unlike a layer it is never flipped or shifted to fit. A node cannot be anchored to
@@ -369,7 +382,7 @@ have no answer, so they are put back in the flow and a warning is logged; a chai
 (A to B to C) works. If the anchor is removed the node stays where it was. The
 node's own `translate_*`, `scale` and `rotation_deg` apply on top of the place it
 is put. The anchor's box is the bounds of its laid-out box through its transform.
-`placement` and `offset` need an `anchor`, in the same call or before.
+`placement`, `offset` and `anchor_align` need an `anchor`, in the same call or before.
 
 ## Reading the layout
 

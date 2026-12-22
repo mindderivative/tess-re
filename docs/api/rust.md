@@ -157,6 +157,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `anchor` | `NodeId` |  |
 | `placement` | `Placement` |  |
 | `offset` | `(f64, f64)` |  |
+| `align` | `Align` | Which edge of the anchor the node lines up with along the anchor's side (`anchor_align`): logical `Start` (the default) is the anchor's start edge… |
 
 ### Animated { #animated }
 
@@ -2263,7 +2264,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 ### Align { #align }
 
-*enum.* Which edge of the anchor a layer placed on one of its sides lines up with, on the axis along that side: `Start` (left or top, the default and what…
+*enum.* Which edge of the anchor a layer or anchored node placed on one of its sides lines up with, on the axis along that side.
 
 **Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
 
@@ -2272,6 +2273,8 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `Start` |  |  |
 | `Center` |  |  |
 | `End` |  |  |
+| `Left` |  |  |
+| `Right` |  |  |
 
 ### Arrows { #arrows }
 
@@ -3010,7 +3013,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn is_point(self) -> bool` | Whether this names a point of the anchor (a corner or its center) rather than a side of it. |
 | `fn opposite(self) -> Self` | Returns the placement on the opposite side of the anchor. |
 | `fn origin(self, anchor: AnchorBox, w: f64, h: f64) -> (f64, f64)` | Where a node `w` x `h` goes against `anchor`, as its top-left corner, before any offset. |
-| `fn origin_aligned(self, anchor: AnchorBox, w: f64, h: f64, align: Align) -> (f64, f64)` | `origin` with the node aligned to the anchor's `align` edge (or its middle) on the axis along the anchor's side; a point ignores it. |
+| `fn origin_aligned(self, anchor: AnchorBox, w: f64, h: f64, align: Align, rtl: bool) -> (f64, f64)` | `origin` with the node aligned to the anchor's `align` edge (or its middle) on the axis along the anchor's side; a point ignores it. |
 | `fn physical(self, rtl: bool) -> Self` | The physical placement a logical one means in an anchor of the given direction (`rtl`); every other placement is returned as is. |
 
 ### PointerButton { #pointerbutton }

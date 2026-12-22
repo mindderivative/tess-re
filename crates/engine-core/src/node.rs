@@ -2865,6 +2865,10 @@ pub struct Anchored {
     pub anchor: NodeId,
     pub placement: crate::overlay::Placement,
     pub offset: (f64, f64),
+    /// Which edge of the anchor the node lines up with along the anchor's side (`anchor_align`):
+    /// logical `Start` (the default) is the anchor's start edge, so the right edge in a
+    /// right-to-left anchor.
+    pub align: crate::overlay::Align,
 }
 
 /// 0.5.7 (#176, #177): which sides of a text node are the size of its text, written

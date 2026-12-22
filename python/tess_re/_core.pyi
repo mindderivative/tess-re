@@ -470,7 +470,8 @@ class Node:
         reads `history` (as set, default `False`) and, read only, `can_undo` and `can_redo` (`False`
         while `history` is off). (0.6.12) A shown layer also reads
         `layer_viewport_margin`, `layer_flip_threshold`, `layer_align`, `layer_flip`
-        and `layer_shift` (the values in force, `None` on a node that is not a layer).
+        and `layer_shift` (the values in force, `None` on a node that is not a layer). (New) A node
+        placed with `anchor` also reads `anchor_align`, `"start"` by default (`None` with no anchor).
         Raises `ValueError` for an unknown name.
         """
         ...
@@ -1272,7 +1273,7 @@ class Window:
         flip: bool = True,
         viewport_margin: float | tuple[float, float, float, float] | None = None,
         flip_threshold: float | None = None,
-        align: Literal["start", "center", "end"] | None = None,
+        align: Literal["start", "center", "end", "left", "right"] | None = None,
         shift: bool | None = None,
     ) -> None:
         """M96: shows `node` over the window's content, above every layer
@@ -1291,7 +1292,9 @@ class Window:
         `(top, right, bottom, left)`) is the distance a flipped or shifted layer keeps from the window's
         edges and `flip_threshold` the free space beyond its size the preferred side needs to keep it;
         `None` (the default) follows `Window.set(layer_viewport_margin=, layer_flip_threshold=)` (both 0).
-        `align` lines the layer up with the anchor's `"start"`, `"center"` or `"end"` edge, and `shift=False`
+        `align` lines the layer up with the anchor's `"start"`, `"center"` or `"end"` edge (logical: below or
+        above the anchor `"start"` is its right edge when the anchor resolves to right to left; (new) `"left"`
+        and `"right"` are the physical edges), and `shift=False`
         stops it being moved inside the window (`None` follows `flip`). Once shown, `node.set`/`get` take
         `layer_viewport_margin`, `layer_flip_threshold`, `layer_align`, `layer_flip` and `layer_shift`.
         `modal` blocks input beneath it and moves focus
