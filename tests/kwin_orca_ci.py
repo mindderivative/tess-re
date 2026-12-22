@@ -61,6 +61,7 @@ SPEECH = os.environ["SR_SPEECH"]
 KWIN_DIR = os.environ.get("KWIN_CI_DIR") or os.path.dirname(SPEECH)
 ATSPI = os.path.join(ROOT, "tools", "ci", "kwin", "atspi-focus.py")
 APP_OUT = os.path.join(KWIN_DIR, "kwin-orca-app.log")
+ORCA_DEBUG = os.path.join(KWIN_DIR, "orca-debug.log")
 CAPTION = "kwin-orca-app"
 
 # (what we do, [group of alternatives, ...]); every group needs one hit in the speech after the action.
@@ -107,7 +108,22 @@ def say(tag: str, text: str = "") -> None:
     print(f"{tag} {text}".rstrip(), flush=True)
 
 
+# What Orca sent to its speech server, read from its debug log. The kit's speech.txt (screenreader.sh) filters single lines of the form
+# `SPEECH OUTPUT: '<text>'{...}`, but Orca wraps the voice dict over several lines for some utterances (a lone character, as the caret
+# steps speak, and a key echo), so those never reached speech.txt: runs 3455, 3516 and 3553 showed Orca speaking 'h', 'e' and 'l' in its
+# log while the capture said []. A key echo goes to speech-dispatcher without a SPEECH OUTPUT line (`Speaking '<speak>..F5</speak>'`).
+SPOKEN = re.compile(r"^[0-9:.]+ - (?:SPEECH OUTPUT: '(?P<out>.*)'\{|SPEECH DISPATCHER: Speaking '<speak>(?:<mark[^>]*/>)?(?P<ssml>.*?)</speak>')", re.MULTILINE)
+
+
 def spoken() -> list[str]:
+    try:
+        with open(ORCA_DEBUG, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        text = ""
+    heard = [m.group("out") if m.group("out") is not None else m.group("ssml") for m in SPOKEN.finditer(text)]
+    if heard:
+        return heard
     try:
         with open(SPEECH, encoding="utf-8", errors="replace") as f:
             return f.read().splitlines()
@@ -363,37 +379,6 @@ def secret_cases() -> int:
     return failed
 
 
-ORCA_DEBUG = os.path.join(KWIN_DIR, "orca-debug.log")
-ORCA_SERVICE = "org.gnome.Orca.Service"
-SETTING_NAME = re.compile(r"echo|caret|speakcaret|typing", re.IGNORECASE)
-
-
-def tune_orca() -> None:
-    """Prints what Orca's session offers for echo and caret speech and turns on every writable boolean that looks like one
-    (key echo, echo by character, word echo, caret movement). Everything is printed and nothing fails: run 3455 showed Orca receiving
-    object:text-caret-moved and speaking nothing, so the first need is to see which settings exist here. The settings registry is
-    GSettings (in memory here), so a setting is changed through Orca's D-Bus service, the only handle another process has."""
-    say("----", "Orca settings: GSettings schemas and D-Bus service")
-    say(run(["bash", "-c", "gsettings list-schemas 2>&1 | grep -i orca | head -40"], 15).strip() or "(no Orca GSettings schema listed)")
-    tree = run(["busctl", "--user", "tree", ORCA_SERVICE], 15)
-    say(tree.strip()[:3000] or "(no D-Bus tree)")
-    paths = re.findall(r"(/org/gnome/Orca\S*)", tree)
-    for path in paths[:60]:
-        info = run(["busctl", "--user", "introspect", ORCA_SERVICE, path], 15)
-        iface = ""
-        for line in info.splitlines():
-            parts = line.split()
-            if len(parts) >= 2 and parts[1] == "interface":
-                iface = parts[0]
-            elif len(parts) >= 3 and parts[1] == "property" and SETTING_NAME.search(parts[0]):
-                say("INFO", f"orca property {path} {iface} {line.strip()}")
-                if parts[2] == "b" and "writable" in line:
-                    out = run(["busctl", "--user", "set-property", ORCA_SERVICE, path, iface, parts[0].lstrip("."), "b", "true"], 15)
-                    say("INFO", f"  set {parts[0]} true: {out.strip() or 'ok'}")
-            elif len(parts) >= 2 and parts[1] == "method" and SETTING_NAME.search(parts[0]):
-                say("INFO", f"orca method {path} {iface} {line.strip()}")
-
-
 def orca_debug_mark() -> int:
     try:
         return os.path.getsize(ORCA_DEBUG)
@@ -434,7 +419,6 @@ def text_cases() -> int:
     """Orca for a text input's caret and selection and for `Window.announce` (TRE-7): the keys move the caret in `Notes`, F5
     selects its first word, Return on `Announce` raises a live announcement; the Tab and Return steps need theirs, the caret and selection steps are print-only. Returns the failures."""
     failed = 0
-    tune_orca()
     for n, (action, groups, asserted) in enumerate(TEXT_STEPS):
         mark, before, dbg = len(spoken()), app_lines(), orca_debug_mark()
         run(["kwin-input", *action], 15)
