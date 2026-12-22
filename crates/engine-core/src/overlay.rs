@@ -124,20 +124,27 @@ impl Placement {
     /// the anchor, aligned to the anchor's start edge; a point puts the node's
     /// center on that point.
     pub fn origin(self, anchor: AnchorBox, w: f64, h: f64) -> (f64, f64) {
-        self.origin_aligned(anchor, w, h, Align::Start)
+        self.origin_aligned(anchor, w, h, Align::Start, false)
     }
 
     /// 0.6.12 (P10): [`origin`](Self::origin) with the node aligned to the anchor's `align` edge
     /// (or its middle) on the axis along the anchor's side; a point ignores it.
-    pub fn origin_aligned(self, anchor: AnchorBox, w: f64, h: f64, align: Align) -> (f64, f64) {
+    pub fn origin_aligned(
+        self,
+        anchor: AnchorBox,
+        w: f64,
+        h: f64,
+        align: Align,
+        rtl: bool,
+    ) -> (f64, f64) {
         let AnchorBox { x, y, w: aw, h: ah } = anchor;
         let centered = |cx: f64, cy: f64| (cx - w / 2.0, cy - h / 2.0);
         match self {
-            Self::Below => (align.along(x, aw, w), y + ah),
-            Self::Above => (align.along(x, aw, w), y - h),
+            Self::Below => (align.along(x, aw, w, true, rtl), y + ah),
+            Self::Above => (align.along(x, aw, w, true, rtl), y - h),
             // Without a direction the logical names read left to right.
-            Self::Start | Self::Left => (x - w, align.along(y, ah, h)),
-            Self::End | Self::Right => (x + aw, align.along(y, ah, h)),
+            Self::Start | Self::Left => (x - w, align.along(y, ah, h, false, rtl)),
+            Self::End | Self::Right => (x + aw, align.along(y, ah, h, false, rtl)),
             Self::TopStart | Self::TopLeft => centered(x, y),
             Self::TopEnd | Self::TopRight => centered(x + aw, y),
             Self::BottomStart | Self::BottomLeft => centered(x, y + ah),
@@ -147,26 +154,47 @@ impl Placement {
     }
 }
 
-/// 0.6.12 (P10): which edge of the anchor a layer placed on one of its sides lines up with, on
-/// the axis along that side: `Start` (left or top, the default and what layers always did),
-/// `Center` or `End` (right or bottom).
+/// 0.6.12 (P10): which edge of the anchor a layer or anchored node placed on one of its sides lines
+/// up with, on the axis along that side. `Start`, `Center` and `End` are logical: on the
+/// horizontal axis (a node below or above its anchor) `Start` is the anchor's start edge, left in
+/// a left-to-right anchor and right in a right-to-left one; on the vertical axis (a node beside
+/// its anchor) `Start` is the top, there being no vertical direction. `Left` and `Right` name
+/// the physical edges; on the vertical axis they read as `Start` and `End`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Align {
     #[default]
     Start,
     Center,
     End,
+    Left,
+    Right,
 }
 
 impl Align {
+    /// How far along the free space `anchor_extent - extent` the node begins: `0` at the low
+    /// edge (left or top), `1` at the high one. `horizontal` is the axis along a below or above
+    /// side; `rtl` is the anchor's direction, which only the horizontal axis follows.
+    fn fraction(self, horizontal: bool, rtl: bool) -> f64 {
+        match self {
+            Self::Center => 0.5,
+            Self::Left => 0.0,
+            Self::Right => 1.0,
+            Self::Start => f64::from(u8::from(horizontal && rtl)),
+            Self::End => f64::from(u8::from(!(horizontal && rtl))),
+        }
+    }
+
     /// Where a node of `extent` begins along an axis, against an anchor spanning
     /// `[start, start + anchor_extent]`.
-    fn along(self, start: f64, anchor_extent: f64, extent: f64) -> f64 {
-        match self {
-            Self::Start => start,
-            Self::Center => start + (anchor_extent - extent) / 2.0,
-            Self::End => start + anchor_extent - extent,
-        }
+    fn along(
+        self,
+        start: f64,
+        anchor_extent: f64,
+        extent: f64,
+        horizontal: bool,
+        rtl: bool,
+    ) -> f64 {
+        start + (anchor_extent - extent) * self.fraction(horizontal, rtl)
     }
 }
 
@@ -268,7 +296,7 @@ pub fn place(input: &PlaceInput) -> (f64, f64, Placement) {
     } else {
         preferred
     };
-    let (x, y) = side.origin_aligned(target, w, h, align);
+    let (x, y) = side.origin_aligned(target, w, h, align, rtl);
     // An offset's +x is toward the end: mirrored in a right-to-left anchor, except for a
     // physical placement, which is physical throughout.
     let dx = if rtl && !requested.is_physical() {
@@ -461,6 +489,43 @@ mod tests {
     }
 
     #[test]
+    fn alignment_is_logical_and_left_right_are_physical() {
+        let at = |align, rtl, placement| {
+            let mut i = input(100.0, 20.0, placement);
+            i.align = align;
+            i.rtl = rtl;
+            place(&i)
+        };
+        // Below the anchor the horizontal axis aligns: start is the right edge in rtl.
+        for (align, ltr_x, rtl_x) in [
+            (Align::Start, 100.0, 70.0),
+            (Align::End, 70.0, 100.0),
+            (Align::Center, 85.0, 85.0),
+            (Align::Left, 100.0, 100.0),
+            (Align::Right, 70.0, 70.0),
+        ] {
+            assert_eq!(at(align, false, Placement::Below).0, ltr_x, "{align:?} ltr");
+            assert_eq!(at(align, true, Placement::Below).0, rtl_x, "{align:?} rtl");
+        }
+        // Beside the anchor the vertical axis aligns, and no direction moves it.
+        for align in [Align::Start, Align::End, Align::Left, Align::Right] {
+            assert_eq!(
+                at(align, false, Placement::End).1,
+                at(align, true, Placement::End).1,
+                "{align:?}"
+            );
+        }
+        assert_eq!(
+            at(Align::Left, false, Placement::End).1,
+            at(Align::Start, false, Placement::End).1
+        );
+        assert_eq!(
+            at(Align::Right, false, Placement::End).1,
+            at(Align::End, false, Placement::End).1
+        );
+    }
+
+    #[test]
     fn alignment_lines_the_layer_up_with_the_anchor_edge() {
         let at = |align| {
             let mut i = input(100.0, 20.0, Placement::Below);
@@ -557,10 +622,16 @@ mod tests {
             at(100.0, 20.0, Placement::BottomEnd, true, (4.0, 0.0)),
             (71.0, 10.0, Placement::BottomEnd)
         );
-        // Below, above and the center have no side to mirror (their offset still does).
+        // Below, above and the center have no side to mirror (their offset still does). The
+        // default alignment is the anchor's start edge, so in right to left the node's right edge is
+        // on the anchor's right edge (100 + 20 - 50 = 70), less the offset's 5.
         assert_eq!(
             at(100.0, 20.0, Placement::Below, true, (5.0, 0.0)),
-            (95.0, 30.0, Placement::Below)
+            (65.0, 30.0, Placement::Below)
+        );
+        assert_eq!(
+            at(100.0, 20.0, Placement::Below, false, (5.0, 0.0)),
+            (105.0, 30.0, Placement::Below)
         );
     }
 

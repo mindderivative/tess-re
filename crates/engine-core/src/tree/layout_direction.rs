@@ -648,6 +648,7 @@ mod tests {
                 anchor: target,
                 placement: crate::overlay::Placement::Below,
                 offset: (0.0, 0.0),
+                align: crate::overlay::Align::Start,
             }),
         ));
         lay(&mut tree, root);

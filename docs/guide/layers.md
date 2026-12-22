@@ -85,7 +85,9 @@ from the edge (a number, or `(top, right, bottom, left)`), and `layer_flip_thres
 for that much room beyond the layer's size before it stays. One layer can differ:
 `show_layer(menu, anchor=b, viewport_margin=4, flip_threshold=12, align="end")`, or later
 `menu.set(layer_viewport_margin=...)`. `align` lines the layer up with the anchor's `"start"` (default),
-`"center"` or `"end"` edge; `shift=False` stops it being moved inside the window. See
+`"center"` or `"end"` edge, which are logical (below or above the anchor, `"start"` is its right edge when the
+anchor resolves to `"rtl"`; `"left"` and `"right"` are the physical edges); an anchored node has the same in
+[`anchor_align`](nodes-and-layout.md#anchored-layout). `shift=False` stops it being moved inside the window. See
 [Layer placement policy](../reference/properties.md#layer-placement-policy-0612).
 
 **Corners, the center, and an offset (0.5.7).** `placement` can also name a
