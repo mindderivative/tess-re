@@ -568,6 +568,9 @@ strong character (Latin or Arabic first) is exactly what it was, and a left-to-r
 `text_input` the text moves as one block to the right edge while it fits the box (a line that scrolls does not
 move), and the placeholder follows it.
 
+The direction a text's paragraph runs is `text_direction`: the first strong character by default, or the node's
+`direction`, or a fixed one; see [Text direction](nodes-and-layout.md#text-direction).
+
 A `text_input` whose text is right to left starts it at the right edge whatever the node's `direction`, and
 whether or not it wraps: Hebrew or Arabic in a field that does not wrap (a single line with `overflow`, a multiline
 with `wrap="none"`) used to start at the left edge of the box, with the caret at the start of the text a few
