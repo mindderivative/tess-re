@@ -41,7 +41,7 @@ use peniko::kurbo::{Affine, ParamCurveNearest, Point, Rect};
 
 mod access;
 mod container_selection;
-pub use access::{AccessLine, TextPart};
+pub use access::{AccessLine, LONG_TEXT_NOTE, TextPart};
 mod dispatch;
 mod field_bar;
 mod focus;
@@ -227,6 +227,9 @@ pub struct Tree {
     static_selection: text_editing::StaticSelection,
     /// 0.5.4 (#153): the shaped lines of text nodes, for their accessibility runs.
     text_lines: std::collections::HashMap<NodeId, Vec<access::AccessLine>>,
+    /// TRE-7: the text inputs the renderer left without lines for being too long, whose accessibility
+    /// node says so (see `set_text_access_cut`).
+    text_lines_cut: std::collections::HashSet<NodeId>,
     /// 0.5.4 (#103): the nodes the last full scan found animating, and the
     /// `animations_started` count it was taken at. See `tick_all`.
     animating: Vec<NodeId>,
@@ -395,6 +398,7 @@ impl Tree {
             animating: Vec::new(),
             static_selection: Default::default(),
             text_lines: Default::default(),
+            text_lines_cut: Default::default(),
             last_layout: None,
             scanned_at: None,
             shader_epoch_seen: 0,
@@ -1030,6 +1034,7 @@ impl Tree {
         }
         // 0.5.4 (#131, #153): a removed text node keeps no selection or lines.
         self.text_lines.remove(&id);
+        self.text_lines_cut.remove(&id);
         if self.static_selection.involves(id) {
             self.clear_text_selection();
         }

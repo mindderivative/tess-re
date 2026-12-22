@@ -263,8 +263,16 @@ impl Tree {
         if let Some(label) = &node.access.label {
             access_node.set_label(label.clone());
         }
-        if let Some(description) = &node.access.description {
-            access_node.set_description(description.clone());
+        // TRE-7: a text input too long to expose by character says so; its value still holds all
+        // of it. An app's own description comes first.
+        let cut = matches!(node.kind, NodeKind::TextField(_)) && self.text_lines_cut.contains(&id);
+        match (&node.access.description, cut) {
+            (Some(description), false) => access_node.set_description(description.clone()),
+            (Some(description), true) => {
+                access_node.set_description(format!("{description}. {LONG_TEXT_NOTE}"));
+            }
+            (None, true) => access_node.set_description(LONG_TEXT_NOTE),
+            (None, false) => {}
         }
         for action in node.access.offered_actions() {
             access_node.add_action(action);
@@ -423,11 +431,13 @@ impl Tree {
         let mut children: Vec<accesskit::NodeId> = visible_children().map(to_access_id).collect();
         // 0.5.4 (#151): text with a selection or links is a text container.
         let mut text_nodes = Vec::new();
-        if let NodeKind::Text(state) = &node.kind
-            && !node.access.hidden
-            && exposes_text(state)
+        if !node.access.hidden
+            && let Some(source) = self.text_source(id)
         {
-            children = self.text_access(id, state, (x, y, w, h), &mut access_node, &mut text_nodes);
+            children =
+                self.text_access(id, &source, (x, y, w, h), &mut access_node, &mut text_nodes);
+            // TRE-7: a text input has its value and its runs; a role that says it is text needs no
+            // more.
         }
         access_node.set_children(children);
 
@@ -490,13 +500,68 @@ fn exposes_text(state: &crate::TextState) -> bool {
         || state.options.spans.iter().any(|s| s.link.is_some())
 }
 
+/// What a reader is told about a text input too long to be read by character (US English, like every
+/// string the engine makes; an app that translates sets its own `description`, which comes first).
+pub const LONG_TEXT_NOTE: &str = "Long text: it can be read whole, not character by character";
+
+/// What a text container's runs are made from: a `text` node's own text, or a text input's (TRE-7).
+struct TextSource<'a> {
+    content: &'a str,
+    /// The spans (only those with a `link` matter).
+    spans: &'a [crate::node::TextSpan],
+    /// (anchor, focus) as byte offsets: a text node's selection, or a text input's caret and
+    /// anchor (a caret is an empty selection).
+    selection: Option<(usize, usize)>,
+    selectable: bool,
+    /// A text input: an empty one still has one (empty) run, so that a reader has a place for
+    /// its caret.
+    field: bool,
+}
+
+impl Tree {
+    /// The text of `id` as a container of runs, if it is one: a `text` node that is selectable,
+    /// has a selection or has links; a visible text input that is not a password field and that
+    /// the renderer gave lines for (`set_text_access_lines`: it gives none for a field of more
+    /// than `FIELD_ACCESS_LINE_CAP` shaped rows, nor when there is no renderer).
+    fn text_source(&self, id: NodeId) -> Option<TextSource<'_>> {
+        let node = self.nodes.get(id)?;
+        match &node.kind {
+            NodeKind::Text(state) if exposes_text(state) => Some(TextSource {
+                content: &state.content,
+                spans: &state.options.spans,
+                selection: state.options.selection,
+                selectable: state.options.selectable,
+                field: false,
+            }),
+            NodeKind::TextField(state)
+                if !state.password() && self.text_lines.contains_key(&id) =>
+            {
+                Some(TextSource {
+                    content: &state.content,
+                    spans: &[],
+                    selection: Some((
+                        state
+                            .selection_anchor
+                            .unwrap_or(state.cursor)
+                            .min(state.content.len()),
+                        state.cursor.min(state.content.len()),
+                    )),
+                    selectable: true,
+                    field: true,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
 /// A text node's content cut at link boundaries: `(start, end, link)` byte
 /// ranges that cover it, each either wholly inside one link or outside any.
-fn text_segments(state: &crate::TextState) -> Vec<(usize, usize, Option<&str>)> {
-    let content = &state.content;
+fn text_segments<'a>(state: &'a TextSource<'a>) -> Vec<(usize, usize, Option<&'a str>)> {
+    let content = state.content;
     let snap = |offset: usize| Tree::char_boundary(content, offset);
     let mut cuts = vec![0, content.len()];
-    for span in state.options.spans.iter().filter(|s| s.link.is_some()) {
+    for span in state.spans.iter().filter(|s| s.link.is_some()) {
         cuts.push(snap(span.start));
         cuts.push(snap(span.end));
     }
@@ -504,7 +569,6 @@ fn text_segments(state: &crate::TextState) -> Vec<(usize, usize, Option<&str>)> 
     cuts.dedup();
     let link_at = |offset: usize| {
         state
-            .options
             .spans
             .iter()
             .rev()
@@ -539,7 +603,7 @@ struct Piece<'a> {
 
 /// Cuts a text node into runs: each link-boundary segment further cut at the
 /// shaped lines, when there are any that fit the content.
-fn text_pieces<'a>(state: &'a crate::TextState, lines: Option<&'a [AccessLine]>) -> Vec<Piece<'a>> {
+fn text_pieces<'a>(state: &'a TextSource<'a>, lines: Option<&'a [AccessLine]>) -> Vec<Piece<'a>> {
     let usable = lines.filter(|lines| {
         !lines.is_empty()
             && lines.iter().all(|l| {
@@ -570,6 +634,17 @@ fn text_pieces<'a>(state: &'a crate::TextState, lines: Option<&'a [AccessLine]>)
                 }
             }
         }
+    }
+    if out.is_empty() && state.field {
+        // An empty text input: one empty run, where a reader puts its caret.
+        out.push(Piece {
+            start: 0,
+            end: 0,
+            segment: 0,
+            link: None,
+            line: None,
+            rtl: false,
+        });
     }
     out
 }
@@ -631,7 +706,7 @@ impl Tree {
     fn text_access(
         &self,
         id: NodeId,
-        state: &crate::TextState,
+        state: &TextSource<'_>,
         (x, y, w, h): (f64, f64, f64, f64),
         container: &mut accesskit::Node,
         out: &mut Vec<(accesskit::NodeId, accesskit::Node)>,
@@ -760,9 +835,9 @@ impl Tree {
                 link_runs.clear();
             }
         }
-        if let Some((a, b)) = state.options.selection {
+        if let Some((a, b)) = state.selection {
             let position = |offset: usize| {
-                let offset = Tree::char_boundary(&state.content, offset);
+                let offset = Tree::char_boundary(state.content, offset);
                 let (start, _, run) = runs
                     .iter()
                     .find(|(s, e, _)| *s <= offset && offset < *e)
@@ -776,7 +851,7 @@ impl Tree {
                 container.set_text_selection(accesskit::TextSelection { anchor, focus });
             }
         }
-        if state.options.selectable {
+        if state.selectable {
             container.add_action(accesskit::Action::SetTextSelection);
         }
         top
@@ -794,6 +869,13 @@ impl Tree {
         self.text_lines = lines;
     }
 
+    /// TRE-7: the text inputs the renderer made no lines for because they are too long
+    /// (`FIELD_ACCESS_LINE_CAP` shaped rows): each is exposed by its value alone, and its
+    /// description says the text is not available by character. Replaces any it had.
+    pub fn set_text_access_cut(&mut self, cut: std::collections::HashSet<NodeId>) {
+        self.text_lines_cut = cut;
+    }
+
     /// The text nodes that are exposed as text containers, which are the ones
     /// [`set_text_access_lines`](Self::set_text_access_lines) wants lines for.
     pub fn text_nodes_needing_access_lines(&self) -> Vec<NodeId> {
@@ -802,7 +884,12 @@ impl Tree {
             .filter(|(_, n)| {
                 n.visible
                     && !n.access.hidden
-                    && matches!(&n.kind, NodeKind::Text(s) if exposes_text(s))
+                    && match &n.kind {
+                        NodeKind::Text(s) => exposes_text(s),
+                        // TRE-7: a text input that is not a password field.
+                        NodeKind::TextField(s) => !s.password(),
+                        _ => false,
+                    }
             })
             .map(|(id, _)| id)
             .collect()
@@ -816,13 +903,11 @@ impl Tree {
         }
         let key = (id.0 >> 16) & OWNER_MASK;
         let part = (id.0 & 0xFFFF) as usize;
-        let (owner, node) = self.nodes.iter().find(|(nid, node)| {
-            matches!(&node.kind, NodeKind::Text(s) if exposes_text(s))
-                && to_access_id(*nid).0 & OWNER_MASK == key
+        let (owner, _) = self.nodes.iter().find(|(nid, _)| {
+            to_access_id(*nid).0 & OWNER_MASK == key && self.text_source(*nid).is_some()
         })?;
-        let NodeKind::Text(state) = &node.kind else {
-            return None;
-        };
+        let state = self.text_source(owner)?;
+        let state = &state;
         let lines = self.text_lines.get(&owner).map(Vec::as_slice);
         if part.is_multiple_of(2) {
             let piece = text_pieces(state, lines).into_iter().nth(part / 2)?;
@@ -848,10 +933,8 @@ impl Tree {
             let TextPart::Run { owner, start, end } = tree.resolve_text_part(position.node)? else {
                 return None;
             };
-            let NodeKind::Text(state) = &tree.nodes.get(owner)?.kind else {
-                return None;
-            };
-            let text = &state.content[start..end];
+            let source = tree.text_source(owner)?;
+            let text = &source.content[start..end];
             let offset = text
                 .char_indices()
                 .nth(position.character_index)
@@ -864,6 +947,15 @@ impl Tree {
         ) else {
             return false;
         };
+        // A text input's selection is its own caret and anchor, set as a click would.
+        if a_owner == f_owner
+            && matches!(
+                self.nodes.get(a_owner).map(|n| &n.kind),
+                Some(NodeKind::TextField(_))
+            )
+        {
+            return self.set_text_field_selection(a_owner, anchor, focus);
+        }
         self.select_across((a_owner, anchor), (f_owner, focus))
     }
 }

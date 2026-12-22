@@ -241,6 +241,23 @@ every character is where it is drawn. Plain text with none of these is unchanged
 children, and the role you set. This is built and checked against AccessKit's
 own consumer; it has not been tried with NVDA, VoiceOver or Orca.
 
+### Text inputs
+
+A `text_input` is read by character too (TRE-7): its text is a run per shaped row, with each character's
+place, so a screen reader can read it, follow the caret, find the character under a point and say what it
+passes over. The caret is the text selection (an empty one; with a selection, its two ends), and a reader
+can place the caret or select a range (`SetTextSelection`), which does what a click or a drag does. It tells
+the reader when the caret or the selection moves. The `value` is still there. What is shown is mapped back to
+the text you edit: a tab is one character as wide as it is drawn, a character a fold hides has no width,
+and a composition (input method) is not in the text until it is committed. An empty input has one empty
+run, so there is a place for its caret.
+
+A password field (`obscured`, `secret_input`) is unchanged: no value, no length, no runs. An input of more
+than 5000 shaped rows is read by its value alone, and its description says so (your own `description`
+comes first). The runs are made when a screen reader asks for the window's tree, and again only when the
+text, its layout or its place changes, so a window nobody reads pays nothing. Typing and editing from the
+reader (`InsertText`, `SetTextContents`) are not offered. Checked over a private AT-SPI bus; not yet with Orca.
+
 ## Announcing and hiding
 
 `live="polite"` or `"assertive"` makes a node a live region: a screen reader

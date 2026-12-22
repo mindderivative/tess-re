@@ -2161,10 +2161,12 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn set_scheme_colors(&mut self, colors: SchemeColors) -> bool` | Sets the scheme colors; `true` when they changed, in which case every node is repainted at the next frame. |
 | `fn set_sticky(&mut self, id: NodeId, inset: Option<f64>)` | Advances every running animation to `now`. |
 | `fn set_terminal_selection_start(&mut self, id: NodeId, row: u16, col: u16) -> bool` | Starts a terminal selection at a cell, collapsing any existing selection. |
+| `fn set_text_access_cut(&mut self, cut: HashSet<NodeId>)` | TRE-7: the text inputs the renderer made no lines for because they are too long (`FIELD_ACCESS_LINE_CAP` shaped rows): each is exposed by its value… |
 | `fn set_text_access_lines(&mut self, lines: HashMap<NodeId, Vec<AccessLine>>)` | Hands the tree the shaped lines of its text nodes, for their runs' bounds and character positions (the text renderer makes them; see `AccessLine`). |
 | `fn set_text_field_cursor(&mut self, field: NodeId, offset: usize) -> bool` | Moves a text field's cursor to a character offset and clears its selection. |
 | `fn set_text_field_extent(&mut self, id: NodeId, extent: (f64, f64), stamp: u64)` | Sets how big the shaped text of input `id` is, `(width, height)` in pixels, and the stamp of what it was measured from… |
 | `fn set_text_field_scroll(&mut self, id: NodeId, horizontal: f64, vertical: f64, stamp: u64)` | Sets text input `id`'s scroll offsets (and the stamp of what they were worked out from) and ends its `scroll_anchor`. |
+| `fn set_text_field_selection(&mut self, field: NodeId, anchor: usize, focus: usize) -> bool` | TRE-7: a screen reader's selection in text input `field`: `anchor` and `focus` are byte offsets of `content` (moved to a character boundary). |
 | `fn set_text_measure(&mut self, measure: TextMeasure)` | Sets how text is measured for `FitContent`. |
 | `fn set_text_selection(&mut self, id: NodeId, anchor: usize, focus: usize) -> bool` | Selects `anchor..focus` (bytes, either order, clamped to character boundaries) in a text node, clearing any other selection first. |
 | `fn set_text_selection_from_access(&mut self, selection: &TextSelection) -> bool` | A screen reader's `SetTextSelection`: selects the range it names in the one text node both ends are in. |
@@ -3712,6 +3714,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `HORIZONTAL_SIDE_NAMES` | `[&str; 4]` | The names `scrollbar_side_h` takes. |
 | `KEY_LINE` | `f64` | How far an arrow key, or a click on an arrow button, scrolls: `key_line`, `scrollbar_arrow_step`. |
 | `KEY_SCROLL_LINE` | `f64` | How far an arrow key scrolls a scroll view, in pixels. |
+| `LONG_TEXT_NOTE` | `&str` | What a reader is told about a text input too long to be read by character (US English, like every string the engine makes; an app that translates… |
 | `MAX_SCROLL_MILLIS` | `f64` | The most a time property takes: an hour, in milliseconds. |
 | `MAX_TAB_WIDTH` | `u32` | New (TRE-9): the widest `tab_width` a text input takes. |
 | `OBSCURED_GLYPH` | `char` | The character an obscured (password) text input paints for every character of its content. |
@@ -4104,6 +4107,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn draw_terminal(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TerminalState, at: TextPlacement, show_caret: bool, node_id: NodeId)` | Draws a terminal's cell grid with backgrounds, glyphs and optionally the cursor. |
 | `fn draw_terminal_with(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TerminalState, at: TextPlacement, show_caret: bool, node_id: NodeId, palette: &ResolvedPalette)` | `draw_terminal` with the palette resolved by the caller: the terminal's own colors and, where it has none, its window's scheme… |
 | `fn evict_stale_layouts(&mut self, tree: &Tree)` | Drops cached text layouts belonging to nodes that no longer exist in the tree. |
+| `fn field_access_lines(&mut self, node_id: NodeId, state: &TextFieldState, at: TextPlacement) -> Option<Vec<AccessLine>>` | TRE-7: the shown lines of text input `state`, for its accessibility runs: one per shaped row with where each character of `content` sits, so a… |
 | `fn field_caret_rect(&mut self, state: &TextFieldState, at: TextPlacement) -> Rect` | The caret's rectangle in the field's own coordinates (`at` placing the text in the node, scroll offsets already in it): the bar's, with… |
 | `fn field_content_extent(&mut self, state: &TextFieldState, viewport: (f32, f32)) -> Option<((f64, f64), u64)>` | How big the shaped text of input `state` is, `(width, height)` in pixels, for a content box `viewport` wide (a wrapped input's lines break at it)… |
 | `fn field_line_fills(&mut self, node_id: NodeId, state: &TextFieldState, at: TextPlacement, focused: bool) -> Vec<(f64, f64, Color)>` | The fills text input `node_id` paints behind its lines, as `(y, height, color)` in the node's own coordinates, in paint order: its… |
@@ -4242,6 +4246,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 
 | Constant | Type | Description |
 | --- | --- | --- |
+| `FIELD_ACCESS_LINE_CAP` | `usize` | The most shaped rows of a text input that are exposed to a screen reader by character; a longer one is exposed by its value alone. |
 | `INITIAL_COLOR` | `Color` | The purple used as the starting fill color of the demo scene. |
 | `MAX_IMAGE_DIMENSION` | `u32` | The largest image side, in pixels, that is uploaded to the GPU. |
 | `MAX_RECTS` | `usize` | The most damage rects kept before the closest pairs are merged. |

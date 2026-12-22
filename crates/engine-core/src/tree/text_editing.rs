@@ -975,6 +975,30 @@ impl Tree {
         true
     }
 
+    /// TRE-7: a screen reader's selection in text input `field`: `anchor` and `focus` are byte
+    /// offsets of `content` (moved to a character boundary). Equal ends place the caret. Done as a
+    /// click or a drag does it: the caret is kept in view and the caret change noted. `false` if
+    /// `field` is not a text input.
+    pub fn set_text_field_selection(&mut self, field: NodeId, anchor: usize, focus: usize) -> bool {
+        let before = self.caret_of(field);
+        self.dirty = true;
+        let Some(NodeKind::TextField(state)) = self.nodes.get_mut(field).map(|n| &mut n.kind)
+        else {
+            return false;
+        };
+        let len = state.content.len();
+        let anchor = Self::char_boundary(&state.content, anchor.min(len));
+        let focus = Self::char_boundary(&state.content, focus.min(len));
+        state.selection_anchor = (anchor != focus).then_some(anchor);
+        state.cursor = focus;
+        state.caret_upstream = None;
+        state.goal_column = None;
+        state.goal_x = None;
+        self.scroll_text_field_caret_into_view(field);
+        self.note_caret(field, before);
+        true
+    }
+
     /// M15 Phase 3 (§16.7): deletes a real, active selection (`anchor
     /// != cursor`) and leaves `cursor` at the deleted range's own
     /// start -- returns `true` if it did, `false` (a true no-op) if no

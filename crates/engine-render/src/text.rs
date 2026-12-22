@@ -734,6 +734,205 @@ fn aligned_field(
     at
 }
 
+/// The accessibility lines of the first `shown` lines of `layout`, shaped from `content` (the text
+/// the layout was built from), placed by `at`: each line's box, where each character sits and the
+/// stretches that run right to left. Byte offsets are in `content`.
+fn shaped_access_lines(
+    layout: &parley::Layout<[u8; 4]>,
+    content: &str,
+    shown: usize,
+    at: &TextPlacement,
+) -> Vec<engine_core::AccessLine> {
+    let mut out = Vec::new();
+    for line in layout.lines().take(shown) {
+        let range = line.text_range();
+        let (start, end) = (range.start.min(content.len()), range.end.min(content.len()));
+        if start >= end || !content.is_char_boundary(start) || !content.is_char_boundary(end) {
+            continue;
+        }
+        let metrics = line.metrics();
+        // (byte offset, left edge, advance) per character, from the clusters.
+        let mut placed: Vec<(usize, f32, f32)> = Vec::new();
+        // The right-to-left runs of the line, as the line shows them (left to right); cut
+        // into text order and joined below.
+        let mut rtl_runs: Vec<Range<usize>> = Vec::new();
+        for item in line.items() {
+            let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
+                continue;
+            };
+            let mut x = glyph_run.offset();
+            let rtl = glyph_run.run().is_rtl();
+            if rtl {
+                let range = glyph_run.run().text_range();
+                let (a, b) = (range.start.max(start), range.end.min(end));
+                if a < b {
+                    rtl_runs.push(a..b);
+                }
+            }
+            for cluster in glyph_run.run().visual_clusters() {
+                let cluster_range = cluster.text_range();
+                if cluster_range.start < start || cluster_range.end > end {
+                    continue;
+                }
+                let advance = cluster.advance();
+                let chars: Vec<usize> = content[cluster_range.clone()]
+                    .char_indices()
+                    .map(|(i, _)| cluster_range.start + i)
+                    .collect();
+                let each = advance / chars.len().max(1) as f32;
+                let count = chars.len();
+                for (k, byte) in chars.into_iter().enumerate() {
+                    // The characters of a right-to-left cluster follow each other leftward.
+                    let slot = if rtl { count - 1 - k } else { k };
+                    placed.push((byte, x + each * slot as f32, each));
+                }
+                x += advance;
+            }
+        }
+        placed.sort_by_key(|p| p.0);
+        rtl_runs.sort_by_key(|r| r.start);
+        let mut joined: Vec<Range<usize>> = Vec::with_capacity(rtl_runs.len());
+        for run in rtl_runs {
+            match joined.last_mut() {
+                Some(last) if last.end >= run.start => last.end = last.end.max(run.end),
+                _ => joined.push(run),
+            }
+        }
+        let rtl_runs = joined;
+        // One entry per character of the line; a character no cluster
+        // placed (a trailing newline) sits at the line's end, no wide.
+        let line_end = metrics.offset + metrics.advance;
+        let chars: Vec<(f32, f32)> = content[start..end]
+            .char_indices()
+            .map(|(i, _)| {
+                placed
+                    .binary_search_by_key(&(start + i), |p| p.0)
+                    .map_or((line_end, 0.0), |at| (placed[at].1, placed[at].2))
+            })
+            .collect();
+        out.push(engine_core::AccessLine {
+            start,
+            end,
+            x0: at.x,
+            y0: at.y + f64::from(metrics.block_min_coord),
+            x1: at.x + f64::from(line_end),
+            y1: at.y + f64::from(metrics.block_max_coord),
+            chars,
+            rtl: rtl_runs,
+        });
+    }
+    out
+}
+
+/// The most shaped rows of a text input that are exposed to a screen reader by character; a longer
+/// one is exposed by its value alone.
+pub const FIELD_ACCESS_LINE_CAP: usize = 5000;
+
+/// Lines made over the shaped text (`display`) as lines over the text the user edits (`content`):
+/// `to_display` maps a byte offset of `content` to one of `display`. A character of `content`
+/// is on the line its display offset is on; it takes the left edge of the first character it
+/// shows and the width of all it shows (a tab, a whitespace marker), and none if a fold hides it
+/// (then it sits where the fold's marker is). Lines with no character of `content` are dropped.
+fn remap_access_lines(
+    shaped: Vec<engine_core::AccessLine>,
+    display: &str,
+    content: &str,
+    to_display: &dyn Fn(usize) -> usize,
+) -> Vec<engine_core::AccessLine> {
+    // Each character of `content` as (its byte, where it starts in `display`, where it ends).
+    let chars: Vec<(usize, usize, usize)> = {
+        let mut out: Vec<(usize, usize, usize)> = content
+            .char_indices()
+            .map(|(i, c)| {
+                (
+                    i,
+                    to_display(i).min(display.len()),
+                    to_display(i + c.len_utf8()),
+                )
+            })
+            .collect();
+        for entry in &mut out {
+            entry.2 = entry.2.min(display.len()).max(entry.1);
+        }
+        out
+    };
+    let mut out = Vec::with_capacity(shaped.len());
+    let mut next = 0usize;
+    for line in shaped {
+        // The first character of `content` that shows at or after this line's start and starts
+        // before its end.
+        let first = next;
+        let mut last = first;
+        while last < chars.len() && chars[last].1 < line.end {
+            last += 1;
+        }
+        next = last;
+        if first >= last {
+            continue;
+        }
+        // The line's display characters: their byte offsets, to find a character by its offset.
+        let offsets: Vec<usize> = display[line.start..line.end]
+            .char_indices()
+            .map(|(i, _)| line.start + i)
+            .collect();
+        let width_of = |from: usize, to: usize| -> (f32, f32) {
+            let a = offsets.partition_point(|&o| o < from);
+            let b = offsets.partition_point(|&o| o < to).max(a);
+            let slots = &line.chars[a.min(line.chars.len())..b.min(line.chars.len())];
+            match slots.first() {
+                Some(first) => {
+                    let left = slots.iter().map(|c| c.0).fold(first.0, f32::min);
+                    let right = slots
+                        .iter()
+                        .map(|c| c.0 + c.1)
+                        .fold(first.0 + first.1, f32::max);
+                    (left, right - left)
+                }
+                // Nothing shown for it: it is where the next shown character is.
+                None => (
+                    line.chars
+                        .get(a)
+                        .or(line.chars.last())
+                        .map_or(0.0, |c| if a < line.chars.len() { c.0 } else { c.0 + c.1 }),
+                    0.0,
+                ),
+            }
+        };
+        let placed: Vec<(f32, f32)> = chars[first..last]
+            .iter()
+            .map(|&(_, from, to)| width_of(from, to))
+            .collect();
+        let (start, end) = (
+            chars[first].0,
+            chars[last - 1].0
+                + content[chars[last - 1].0..]
+                    .chars()
+                    .next()
+                    .map_or(0, char::len_utf8),
+        );
+        // A right-to-left stretch of the display is the characters of `content` that show in it.
+        let mut rtl: Vec<Range<usize>> = Vec::new();
+        for range in &line.rtl {
+            let inside: Vec<&(usize, usize, usize)> = chars[first..last]
+                .iter()
+                .filter(|c| c.1 >= range.start && c.1 < range.end)
+                .collect();
+            if let (Some(a), Some(b)) = (inside.first(), inside.last()) {
+                let b_end = b.0 + content[b.0..].chars().next().map_or(0, char::len_utf8);
+                rtl.push(a.0..b_end);
+            }
+        }
+        out.push(engine_core::AccessLine {
+            start,
+            end,
+            chars: placed,
+            rtl,
+            ..line
+        });
+    }
+    out
+}
+
 /// How many of `layout`'s lines are shown.
 pub(crate) fn visible_lines(layout: &parley::Layout<[u8; 4]>, options: &TextOptions) -> usize {
     layout.len().min(options.max_lines.unwrap_or(usize::MAX))
@@ -2401,86 +2600,7 @@ impl TextRenderer {
     ) -> Vec<engine_core::AccessLine> {
         let (layout, _) = self.static_layout(node_id, state, *at);
         let shown = visible_lines(layout, &state.options);
-        let content = &state.content;
-        let mut out = Vec::new();
-        for line in layout.lines().take(shown) {
-            let range = line.text_range();
-            let (start, end) = (range.start.min(content.len()), range.end.min(content.len()));
-            if start >= end || !content.is_char_boundary(start) || !content.is_char_boundary(end) {
-                continue;
-            }
-            let metrics = line.metrics();
-            // (byte offset, left edge, advance) per character, from the clusters.
-            let mut placed: Vec<(usize, f32, f32)> = Vec::new();
-            // The right-to-left runs of the line, as the line shows them (left to right); cut
-            // into text order and joined below.
-            let mut rtl_runs: Vec<Range<usize>> = Vec::new();
-            for item in line.items() {
-                let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
-                    continue;
-                };
-                let mut x = glyph_run.offset();
-                let rtl = glyph_run.run().is_rtl();
-                if rtl {
-                    let range = glyph_run.run().text_range();
-                    let (a, b) = (range.start.max(start), range.end.min(end));
-                    if a < b {
-                        rtl_runs.push(a..b);
-                    }
-                }
-                for cluster in glyph_run.run().visual_clusters() {
-                    let cluster_range = cluster.text_range();
-                    if cluster_range.start < start || cluster_range.end > end {
-                        continue;
-                    }
-                    let advance = cluster.advance();
-                    let chars: Vec<usize> = content[cluster_range.clone()]
-                        .char_indices()
-                        .map(|(i, _)| cluster_range.start + i)
-                        .collect();
-                    let each = advance / chars.len().max(1) as f32;
-                    let count = chars.len();
-                    for (k, byte) in chars.into_iter().enumerate() {
-                        // The characters of a right-to-left cluster follow each other leftward.
-                        let slot = if rtl { count - 1 - k } else { k };
-                        placed.push((byte, x + each * slot as f32, each));
-                    }
-                    x += advance;
-                }
-            }
-            placed.sort_by_key(|p| p.0);
-            rtl_runs.sort_by_key(|r| r.start);
-            let mut joined: Vec<Range<usize>> = Vec::with_capacity(rtl_runs.len());
-            for run in rtl_runs {
-                match joined.last_mut() {
-                    Some(last) if last.end >= run.start => last.end = last.end.max(run.end),
-                    _ => joined.push(run),
-                }
-            }
-            let rtl_runs = joined;
-            // One entry per character of the line; a character no cluster
-            // placed (a trailing newline) sits at the line's end, no wide.
-            let line_end = metrics.offset + metrics.advance;
-            let chars: Vec<(f32, f32)> = content[start..end]
-                .char_indices()
-                .map(|(i, _)| {
-                    placed
-                        .binary_search_by_key(&(start + i), |p| p.0)
-                        .map_or((line_end, 0.0), |at| (placed[at].1, placed[at].2))
-                })
-                .collect();
-            out.push(engine_core::AccessLine {
-                start,
-                end,
-                x0: at.x,
-                y0: at.y + f64::from(metrics.block_min_coord),
-                x1: at.x + f64::from(line_end),
-                y1: at.y + f64::from(metrics.block_max_coord),
-                chars,
-                rtl: rtl_runs,
-            });
-        }
-        out
+        shaped_access_lines(layout, &state.content, shown, at)
     }
 
     /// 0.5.4 (#154): where the selection's moving end goes when moved `delta`
@@ -3056,6 +3176,17 @@ impl TextRenderer {
         at: TextPlacement,
         placeholder: bool,
     ) -> FieldGeometry {
+        let (layout, map, caret_at, _) = self.field_geometry_full(state, at, placeholder);
+        (layout, map, caret_at)
+    }
+
+    /// `field_geometry_layout` and the text that was shaped.
+    fn field_geometry_full(
+        &mut self,
+        state: &TextFieldState,
+        at: TextPlacement,
+        placeholder: bool,
+    ) -> FieldGeometryShown {
         let preedit = state.preedit.as_deref().filter(|p| !p.is_empty());
         let marker = marker_of(state);
         let folded_content =
@@ -3143,7 +3274,48 @@ impl TextRenderer {
             Some(preedit) => state.cursor + preedit.len(),
             None => state.cursor,
         };
-        (layout, map, caret_at)
+        (layout, map, caret_at, display)
+    }
+
+    /// TRE-7: the shown lines of text input `state`, for its accessibility runs: one per shaped row
+    /// with where each character of `content` sits, so a screen reader can read the text, follow
+    /// the caret and find a character. `at` places the text in the node (scroll offsets
+    /// included), as for `field_caret_rect`. Byte offsets are in `content`; what the display
+    /// changes (a fold, a whitespace marker, a tab's width, a composition) is mapped back, so a
+    /// character a fold hides has no width and a tab is one character as wide as it is drawn.
+    /// `None` for an obscured input (it has no text to a reader) and for one of more than
+    /// `FIELD_ACCESS_LINE_CAP` shaped rows. Kept until the text, its layout or its place changes.
+    pub fn field_access_lines(
+        &mut self,
+        node_id: NodeId,
+        state: &TextFieldState,
+        at: TextPlacement,
+    ) -> Option<Vec<engine_core::AccessLine>> {
+        if state.obscured {
+            return None;
+        }
+        let (layout, map, _, display) = self.field_geometry_full(state, at, false);
+        if layout.len() > FIELD_ACCESS_LINE_CAP {
+            return None;
+        }
+        let placed = aligned_field(at, state, layout.width(), layout.height());
+        // The layout is shared and only replaced when its inputs change; the content is in the
+        // key as well because two contents can show the same text (a tab and the spaces it shows).
+        let key = (
+            Arc::as_ptr(&layout) as usize as u64 ^ state.content.hash64().rotate_left(17),
+            placed.x.to_bits(),
+            placed.y.to_bits(),
+        );
+        if let Some((cached, lines)) = self.access_cache.get(&node_id)
+            && *cached == key
+        {
+            return Some(lines.clone());
+        }
+        self.access_builds += 1;
+        let shaped = shaped_access_lines(&layout, &display, layout.len(), &placed);
+        let lines = remap_access_lines(shaped, &display, &state.content, &*map);
+        self.access_cache.insert(node_id, (key, lines.clone()));
+        Some(lines)
     }
 
     /// 0.6.17: where each logical line of text input `node_id` sits, shaped like the text it paints
@@ -4568,6 +4740,14 @@ fn f64_x(layout: &parley::Layout<[u8; 4]>, d: usize) -> f32 {
 
 /// 0.5.6 (#165): a field's shaped layout, the map from a byte offset in its
 /// content to one in what is shaped, and where the caret is (in content bytes).
+/// `FieldGeometry` and the text that was shaped.
+type FieldGeometryShown = (
+    Arc<parley::Layout<[u8; 4]>>,
+    Box<dyn Fn(usize) -> usize>,
+    usize,
+    String,
+);
+
 type FieldGeometry = (
     Arc<parley::Layout<[u8; 4]>>,
     Box<dyn Fn(usize) -> usize>,

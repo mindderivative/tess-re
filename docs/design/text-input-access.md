@@ -1,6 +1,6 @@
 # Text inputs and the screen reader: the design (TRE-7)
 
-**Status: proposed, not built.** No public API changes: no new property, event or Python name. A screen reader
+**Status: built (TRE-7 PR b), the Orca transcripts (PR c) are not.** No public API changes: no new property, event or Python name. A screen reader
 gets more from a `text_input` than it does today. Source: the TRE-7 verification of 2026-12-22 (a real Orca on
 a headless KWin, the `kwin-orca.yml` lane).
 
