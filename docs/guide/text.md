@@ -145,7 +145,10 @@ A node whose text mixes scripts then needs no special handling: with
 `font_family="Roboto"`, Latin comes from Roboto and the rest from a system font
 chosen for its script, so `"Hello 漢字 😀 שלום"` shows all of it. A right-to-left
 paragraph (Arabic, Hebrew) lays out right to left and aligns its start on the
-right. The switch is off by default because it makes text depend on the machine:
+right. The system's pick for a script is checked once: when it is a font the
+renderer cannot draw (an X11 bitmap font can rank level with the real ones), an
+installed outline font of that script, a Noto family for example, is used
+instead. The switch is off by default because it makes text depend on the machine:
 the same app shows different pixels where different fonts are installed, and
 where no installed font has a script it still shows boxes. Text the bundled
 fonts cover is unaffected either way, and turning the switch off again returns

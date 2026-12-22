@@ -1918,3 +1918,13 @@ New: `window.start_drag(..., image=<Node>)` renders a node of the window offscre
 ## Session-lock attended kit: replaced by machine proof
 
 The owner's attended session-lock kit (a nested sway on his desktop, 13 checks) was retired. Its checks are covered as far as CI can: the real root install, the packaged PAM stack with `pam_unix`, the private faillock, helper kills and install breakages by `tools/ci_lock_system_test.py` (88 and 31 assertions, with a per-phase floor); dead keys and compose through the layer path, exact bytes and character counts by two live-sway scenarios; Orca silence for a `secret_input` by the manual `kwin-orca.yml` run (weak evidence, see the guide). Not covered and left for a later small kit when tess-shell enables the lock: the owner's own keymap, real password and PAM stack, and a real GPU or multi-monitor session lock. The development timer and the real-session guard stay until that kit passes.
+
+## System fonts: Thai text drew as boxes when the system's pick was a bitmap font (branch `fix/thai-fallback`; fix, not yet released)
+
+**What.** With system fonts on and a Latin family such as Roboto, Thai text drew as one `.notdef` box per character on a machine that has both a TrueType Thai font and the X11 misc bitmap fonts, although the Thai font worked when named as the family. The system fallback for a script is one family, the best fontconfig match to a sample of the script; for Thai that match is a bitmap font (`7x13.pcf.gz`) ranked level with Noto Sans Thai. The renderer cannot read it, so the script had no usable fallback at all and nothing tried the next font.
+
+**Fix.** Before text is first shaped in a script, the renderer now checks the system's fallback for it once (`engine-render/src/script_fallback.rs`). When no family in the list has outlines for at least half of the script's sample characters, the list is replaced by the families of a short per-script preference list (Noto first; Thai, Hebrew, Arabic, the Indic scripts, Lao, Khmer, Myanmar, Georgian, Armenian, Ethiopic) that do have them. A pick that works is left alone, as is a script the list does not know, and nothing is checked with system fonts off. The check reads one font file per candidate family, once per script and collection.
+
+**Tests.** The shaping golden `thai_falls_back_to_an_installed_thai_font` runs again (it was ignored with this bug as the reason). Unit tests in `script_fallback.rs` cover an empty collection, a script with no fallback, an unreadable or non-covering pick being replaced, a working pick kept, and the once-per-script rule.
+
+**Not exercised.** Machines without the bitmap fonts take the unchanged path: the system's pick is usable and is kept.

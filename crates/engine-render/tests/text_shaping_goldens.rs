@@ -712,12 +712,6 @@ fn system_fallback_finds_a_glyph_for_each_script() {
 }
 
 #[test]
-#[ignore = "engine/fontique finding, seen on a machine with Noto Sans Thai AND the X11 misc bitmap \
-            fonts (7x13.pcf.gz) installed: Thai with a Roboto family and system fonts on is shaped \
-            as Roboto's .notdef box for every character (advance 8.8671875 each, so 'ที่' is 3 \
-            boxes wide) although a TrueType Thai font is installed and works when named as the \
-            family. Suspected cause: the fontconfig script match picks a font skrifa cannot read; \
-            not confirmed"]
 fn thai_falls_back_to_an_installed_thai_font() {
     let text = "\u{E17}\u{E35}\u{E48}";
     if font_for("thai_fallback", text, THAI_FONTS, THAI_PACKAGE).is_none() {

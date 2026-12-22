@@ -29,6 +29,7 @@ use vello_gpu::{Resources, Scene};
 
 use crate::fonts;
 use crate::measure_cache::{MeasureCache, MeasureKey};
+use crate::script_fallback::ScriptFallbacks;
 use crate::underline;
 
 const ROBOTO_REGULAR: &[u8] = include_bytes!("../assets/fonts/Roboto-Regular.ttf");
@@ -1054,6 +1055,9 @@ pub struct TextRenderer {
     /// `fonts::set_system_fonts` changes.
     bundled: Vec<Blob<u8>>,
     system_fonts: bool,
+    /// The scripts whose system fallback font has been checked in this collection (see
+    /// `script_fallback`); cleared when the collection is replaced.
+    script_fallbacks: ScriptFallbacks,
 }
 
 impl Default for TextRenderer {
@@ -1125,6 +1129,7 @@ impl TextRenderer {
             registered_font_count,
             bundled,
             system_fonts,
+            script_fallbacks: ScriptFallbacks::default(),
         }
     }
 
@@ -1217,6 +1222,7 @@ impl TextRenderer {
             let (font_generation, registered_font_count, all) = fonts::registered_since(0);
             self.font_cx.collection = Self::collection(&self.bundled, &all, system_fonts);
             self.system_fonts = system_fonts;
+            self.script_fallbacks.reset();
             self.font_tag = font_set_tag(&self.bundled, system_fonts);
             self.font_generation = font_generation;
             self.registered_font_count = registered_font_count;
@@ -1343,6 +1349,9 @@ impl TextRenderer {
     /// `measure` without its memo: shapes and breaks `content` at `width` and reads the size of
     /// the lines shown. The only place a measurement is made; tests compare the memo with it.
     fn shape_measure(&mut self, content: &str, font: &FontSpec<'_>, width: f32) -> Measured {
+        if self.system_fonts {
+            self.script_fallbacks.vet(&mut self.font_cx, content);
+        }
         let layout = build_text_layout(
             &mut self.font_cx,
             &mut self.layout_cx,
@@ -1473,7 +1482,8 @@ impl TextRenderer {
             font_generation: _,
             registered_font_count: _,
             bundled: _,
-            system_fonts: _,
+            system_fonts,
+            script_fallbacks,
             field_stamps: _,
             caret_paints: _,
             stamp_hash_bytes: _,
@@ -1487,6 +1497,9 @@ impl TextRenderer {
         if stale {
             *shapes += 1;
             *shaped_bytes += content.len() as u64;
+            if *system_fonts {
+                script_fallbacks.vet(font_cx, content);
+            }
             let font = FontSpec {
                 family: font_family,
                 weight: font_weight,
@@ -1933,6 +1946,9 @@ impl TextRenderer {
     ) -> parley::Layout<[u8; 4]> {
         self.field_builds += 1;
         self.shaped_bytes += content.len() as u64;
+        if self.system_fonts {
+            self.script_fallbacks.vet(&mut self.font_cx, content);
+        }
         let mut builder = self
             .layout_cx
             .ranged_builder(&mut self.font_cx, content, 1.0, true);

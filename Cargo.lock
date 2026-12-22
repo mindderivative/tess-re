@@ -974,6 +974,7 @@ dependencies = [
  "engine-platform",
  "foldhash 0.2.0",
  "glifo",
+ "icu_properties",
  "kurbo",
  "parley",
  "peniko",

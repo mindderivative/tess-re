@@ -33,6 +33,7 @@ mod outline;
 mod persistent_target;
 mod present;
 mod profile;
+mod script_fallback;
 mod shader_pass;
 mod snapshot;
 mod text;
