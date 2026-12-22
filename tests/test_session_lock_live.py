@@ -44,6 +44,18 @@ installed `tess_re`, so they need the wheel and not the probe:
                            reaches the test's socket as exactly `u32 length + bytes` (no key-repeat duplicates),
                            and no handler of the locker saw a character: only named keys, `character`, and
                            lengths. Holding a key repeats through the same path.
+  py_secret_dead_keys      the layout `us(intl)` (apostrophe is `dead_acute`, Shift+apostrophe `dead_diaeresis`): dead key
+                           then `e` types one `é`, dead_diaeresis then `a` one `ä`, dead_acute then space one `'`, and
+                           dead_acute then `x` types nothing at all (libxkbcommon cancels the sequence and the key that
+                           broke it is swallowed; the next key is plain). The socket gets exactly the UTF-8 bytes of
+                           the composed characters (`u32 length + bytes`), the `input` lengths count characters, not
+                           key presses, no handler saw a character, and a dead key left dangling by Enter does not
+                           leak into the next password. The compose table is the system's `en_US.UTF-8` one (locale
+                           route: `LC_ALL` set for the locker only), or a small file named by `XCOMPOSEFILE` where
+                           the image has none (the scenario prints which).
+  py_secret_compose_key    the layout `us` with option `compose:ralt` (Right Alt is `Multi_key`): Multi_key ' e types
+                           `é`, Multi_key o c `©`, Multi_key s s `ß`, Multi_key q e types only the `e` (`q` broke the
+                           sequence); the same assertions.
   py_auth_ok               the template's real `--auth` flow (the test locker with `--auth`: the password field
                            on every output, `Authenticator`, `lockauth.Attempt`) with a TEST helper (a script at the
                            monkeypatched `lockauth.HELPER_PATH`) that records the exact bytes it receives: a sentinel
@@ -97,6 +109,8 @@ SCENARIOS = [
     "py_recovery_retries",
     "py_template_dev_unlock",
     "py_secret_input",
+    "py_secret_dead_keys",
+    "py_secret_compose_key",
     "py_auth_ok",
     "py_auth_denied_and_forged",
     "py_takeover",
@@ -730,14 +744,7 @@ def scenario_py_secret_input(path: str, work: Path) -> None:
         locker.wait_for("event submit", timeout=10)
         # Nothing a handler heard is a character: named keys, `character`, no text, only lengths.
         events = secret_events(locker)
-        assert events, locker.lines
-        for event in events:
-            assert event["text"] == "None", event
-            if event["type"] in ("key_down", "key_up"):
-                assert event["key"] in NAMED_KEYS, event
-                assert event["length"] == "None", event
-            else:
-                assert event["key"] == "None", event
+        assert_no_character_in_events(events)
         lengths = [int(e["length"]) for e in events if e["type"] == "input"]
         assert lengths[:len(SENTINEL)] == list(range(1, len(SENTINEL) + 1)), lengths
         assert [e for e in events if e["type"] == "submit"][0]["length"] == str(len(SENTINEL)), events
@@ -759,6 +766,149 @@ def scenario_py_secret_input(path: str, work: Path) -> None:
         locker.finish()
         mine.close()
         theirs.close()
+
+
+#: evdev codes of the keys the compose scenarios press (what `xkbcli` calls <AC11> and so on, minus 8)
+KEY_A, KEY_Q, KEY_E, KEY_O, KEY_S, KEY_X, KEY_C = 30, 16, 18, 24, 31, 45, 46
+KEY_APOSTROPHE, KEY_RIGHTALT, KEY_SPACE = 40, 100, 57
+
+#: the sequences the scenarios use, in the standard `en_US.UTF-8/Compose` file's spelling, for an image without one
+FALLBACK_COMPOSE = (
+    '<dead_acute> <e> : "\u00e9" eacute\n'
+    '<dead_acute> <space> : "\'" apostrophe\n'
+    '<dead_diaeresis> <a> : "\u00e4" adiaeresis\n'
+    '<Multi_key> <apostrophe> <e> : "\u00e9" eacute\n'
+    '<Multi_key> <o> <c> : "\u00a9" copyright\n'
+    '<Multi_key> <s> <s> : "\u00df" ssharp\n'
+)
+
+
+def compose_env(work: Path) -> tuple[dict[str, str], str]:
+    """What only the locker needs to compose: libxkbcommon takes the table from `XCOMPOSEFILE`, `~/.XCompose`, or the
+    locale's file under `XLOCALEDIR`. The standard file when the image has it (the locale route, as a real session
+    does it); else a file of the used sequences written here. Never set for anything but the locker."""
+    locale_dir = Path(os.environ.get("XLOCALEDIR") or "/usr/share/X11/locale")
+    system = locale_dir / "en_US.UTF-8" / "Compose"
+    if system.is_file():
+        return {"LC_ALL": "en_US.UTF-8"}, f"locale en_US.UTF-8, table {system}"
+    path = work / "Compose"
+    path.write_text(FALLBACK_COMPOSE, encoding="utf-8")
+    return {"XCOMPOSEFILE": str(path)}, f"XCOMPOSEFILE {path} (no {system} in this image)"
+
+
+def assert_no_character_in_events(events: list[dict]) -> None:
+    """Nothing a handler heard is a character: named keys, `character`, no text, only lengths."""
+    assert events
+    for event in events:
+        assert event["text"] == "None", event
+        if event["type"] in ("key_down", "key_up"):
+            assert event["key"] in NAMED_KEYS, event
+            assert event["length"] == "None", event
+        else:
+            assert event["key"] == "None", event
+
+
+def typed_through_compose(
+    work: Path,
+    *,
+    variant: str | None,
+    options: str | None,
+    steps: list,
+    expected: str,
+    dangling_dead_key: bool,
+) -> None:
+    """Types raw key codes on a virtual keyboard of another layout into a lock window's `secret_input`, presses
+    Enter, and checks that the socket gets exactly `expected` (the composed characters) and nothing else."""
+    import socket
+
+    import live_compositor
+
+    env, source = compose_env(work)
+    warnings.warn(f"SESSION_LOCK compose table: {source}", stacklevel=1)
+    mine, theirs = socket.socketpair()
+    locker = Probe(
+        "",
+        argv=[sys.executable, str(LOCKER), "--secret"],
+        pass_fds=(theirs.fileno(),),
+        extra_env={"TESS_LOCK_SECRET_FD": str(theirs.fileno()), **env},
+    )
+    try:
+        py_locked_and_drawn(locker)
+        keyboard = live_compositor.SwayInput(layout="us", variant=variant, options=options)
+        time.sleep(1.0)  # the new keymap reached the lock surface, which has the keyboard focus
+        keyboard.press_codes(*steps)
+        time.sleep(0.5)
+        keyboard.key("Enter")
+        body = expected.encode("utf-8")
+        frame = read_exactly(mine, 4 + len(body))
+        assert int.from_bytes(frame[:4], "little") == len(body), (frame, "bytes of", expected)
+        assert frame[4:] == body, f"the engine wrote {frame[4:]!r}, not the UTF-8 of {expected!r}"
+        assert_nothing_more(mine)
+        locker.wait_for("event submit", timeout=10)
+        events = secret_events(locker)
+        assert_no_character_in_events(events)
+        # One `input` per composed character, and the field holds characters: a dead key, a compose key and a
+        # swallowed key made none (an `input` that follows the submit is the wipe, length 0).
+        lengths = [int(e["length"]) for e in events if e["type"] == "input"]
+        count = len(expected)
+        assert lengths[:count] == list(range(1, count + 1)) and max(lengths) == count, (lengths, expected)
+        assert [e for e in events if e["type"] == "submit"][0]["length"] == str(len(expected)), events
+        text = "\n".join(locker.lines) + Path(locker.stderr_path).read_text(errors="replace")
+        for char in set(expected) - set(expected.encode("ascii", "ignore").decode()):
+            assert char not in text, f"{char!r} reached the locker's stdout or stderr"
+        if dangling_dead_key:
+            # A dead key left half-typed by Enter is forgotten: Enter breaks the sequence (nothing is sent, the
+            # field was empty), and the next password starts plain.
+            keyboard.press_codes(KEY_APOSTROPHE)
+            keyboard.key("Enter")
+            assert_nothing_more(mine)
+            keyboard.press_codes(KEY_E)
+            time.sleep(0.3)
+            keyboard.key("Enter")
+            assert read_exactly(mine, 5) == (1).to_bytes(4, "little") + b"e"
+            assert_nothing_more(mine)
+        locker.send("unlock")
+        locker.wait_for("unlocked")
+        assert locker.wait_exit() == 0, locker.lines
+    finally:
+        locker.finish()
+        mine.close()
+        theirs.close()
+
+
+def scenario_py_secret_dead_keys(path: str, work: Path) -> None:
+    typed_through_compose(
+        work,
+        variant="intl",
+        options=None,
+        steps=[
+            KEY_A,  # a
+            KEY_APOSTROPHE, KEY_E,  # dead_acute e -> é
+            (KEY_APOSTROPHE, "Shift"), KEY_A,  # dead_diaeresis a -> ä
+            KEY_APOSTROPHE, KEY_SPACE,  # dead_acute space -> '
+            KEY_APOSTROPHE, KEY_X,  # dead_acute x: no such sequence, both keys swallowed
+            KEY_E,  # e
+        ],
+        expected="a\u00e9\u00e4'e",
+        dangling_dead_key=True,
+    )
+
+
+def scenario_py_secret_compose_key(path: str, work: Path) -> None:
+    typed_through_compose(
+        work,
+        variant=None,
+        options="compose:ralt",
+        steps=[
+            KEY_A,  # a
+            KEY_RIGHTALT, KEY_APOSTROPHE, KEY_E,  # Multi_key apostrophe e -> é
+            KEY_RIGHTALT, KEY_O, KEY_C,  # Multi_key o c -> ©
+            KEY_RIGHTALT, KEY_S, KEY_S,  # Multi_key s s -> ß
+            KEY_RIGHTALT, KEY_Q, KEY_E,  # Multi_key q: no such sequence, q swallowed; e plain
+        ],
+        expected="a\u00e9\u00a9\u00dfe",
+        dangling_dead_key=False,
+    )
 
 
 FAKE_HELPER = """#!{python}

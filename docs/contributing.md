@@ -66,7 +66,7 @@ created only after Forgejo CI is green on that commit (the Orchestrator checks b
 **The clipboard on a real KWin.** `kwin-clipboard.yml` (manual dispatch only, not a required check) builds the branch's wheel, installs it in the
 `localhost/tess-ci-kwin:arch` image, starts a throwaway KWin (`--virtual`) with Klipper (`tools/ci/kwin/`) and runs `tests/kwin_clipboard_ci.py`:
 `app.clipboard` against `ext_data_control`, `wl-copy`/`wl-paste` and Klipper's history (a password-hinted write must not be kept). No real clipboard is touched.
-`kwin-orca.yml` (manual, an experiment) runs `tests/kwin_orca_app.py` in the same kind of session on lavapipe with Orca and checks what Orca speaks for it (`tests/kwin_orca_ci.py`); it prints the app's output and the AT-SPI tree before asserting.
+`kwin-orca.yml` (manual, an experiment) runs `tests/kwin_orca_app.py` in the same kind of session on lavapipe with Orca and checks what Orca speaks for it (`tests/kwin_orca_ci.py`); it prints the app's output and the AT-SPI tree before asserting. It also types a sentinel (`hunter2xyz`, with `kwin-input key`) into a `secret_input` and an `obscured` text input and fails if Orca speaks any typed character or the word `hunter`; a plain text input typed the same way is a printed control (if Orca echoes nothing there either, the result is only as strong as that silence). Written blind: not run yet.
 `kwin-dnd.yml` (manual) drags between two tre windows on a real KWin with the real pointer (`kwin-input move ... press ... release`; `tests/kwin_dnd_ci.py` with `tests/kwin_dnd_app.py` as `source` and `target`): drop with exact bytes and `drag_end("copy")`, release over empty space (`"none"`), a Node icon, and `start_drag` outside a handler; it prints KWin's window list and both logs before asserting. Written blind: not run yet.
 
 ## The GitHub project
@@ -377,13 +377,15 @@ Behavior CI does **not** cover, so a change there is checked by hand:
   and the test cannot press one. The Escape-cancel of an X11 drag-out is therefore *not* covered by CI; run the
   test by hand on a desktop with an X11 session (or Xwayland with a keyboard) before changing `xdnd_x11.rs`.
 * **Session lock on a real GPU and a real keyboard.** The lock tests (`test_session_lock_live.py`) run on lavapipe in a private
-  sway with no keyboard, so they never type a password; a screen reader on a lock surface and the secret input are
-  not covered either.
+  sway whose only keyboard is a virtual one: they type a password (the `us` layout), dead keys (`us(intl)`) and a compose key
+  (`compose:ralt`) into the secret input and check the exact bytes the engine writes, and the manual `kwin-orca.yml` run checks
+  that Orca speaks none of the characters of a password field in an ordinary window. Not covered: the owner's own keymap, a real
+  GPU and a real multi-monitor session lock, and a screen reader on a lock surface (KWin has no `ext_session_lock_v1`).
 * **Session lock's authentication on the owner's own machine.** `tools/ci_lock_system_test.py` runs in CI, as root in the job
   container, with a throwaway account: the real `install.sh`, the packaged PAM file with the real `pam_unix` and
   `pam_faillock`, the failure counters, the helper killed mid-attempt and a broken install. It cannot prove the PAM
-  stack and account of the owner's own system (password aging, other modules, a different hash), the owner's keyboard
-  layout and dead keys, a compositor session, or suspend and resume: those stay with the owner (`--verify` and a
+  stack and account of the owner's own system (password aging, other modules, a different hash), the owner's own keymap, a
+  compositor session on real hardware, or suspend and resume: those stay with the owner (`--verify` and a
   real session). The test is written to refuse to run outside the CI container.
 
 ## Runners
@@ -421,7 +423,7 @@ they write, and the ones that change something (`pr_chain.py`, `board.py move`/`
 | `tools/graphify_agents.py`, `tools/graphify_refresh.sh` | Write the graphify section of `AGENTS.md` after a graphify upgrade; refresh the code graph when sources are newer (the `Stop` hook). |
 | `tools/gen_python_api.py`, `tools/gen_rust_api.py` | Regenerate `docs/api/python.md` (from `python/tess_re/_core.pyi`) and `docs/api/rust.md` (from rustdoc JSON); the CI docs job fails when either page is stale. |
 | `tools/doc_examples.py` | Runs the examples marked `<!-- doctest -->` in `docs/guide/*.md` headless against the built extension, one namespace per page; a failing block prints `page:line` and the error and the run exits 1 after every page ran. CI runs it after "Run every example"; [how to mark a block](#examples-in-the-guide-pages). Its logic is tested by `tests/test_doc_examples.py`, which needs no extension. |
-| `tools/ci_lock_system_test.py` | **CI only; it refuses to run anywhere else** (needs `TESS_RE_CI_SYSTEM=1`, root and a container). The session lock's real-root, real-PAM proof: runs the real `install.sh`, authenticates a throwaway account through the packaged PAM stack, counts failures in the private tally directory, kills the helper and breaks the install; removes the account and the files afterwards. Wired into the Rust job (everything but the template CLI) and the Python job (the template CLI exits 64 on a broken install). Its pure parts are tested by `tests/test_ci_lock_system_test.py`. |
+| `tools/ci_lock_system_test.py` | **CI only; it refuses to run anywhere else** (needs `TESS_RE_CI_SYSTEM=1`, root and a container). The session lock's real-root, real-PAM proof: runs the real `install.sh`, authenticates a throwaway account through the packaged PAM stack, counts failures in the private tally directory, kills the helper and breaks the install; removes the account and the files afterwards. Each phase has a floor of assertions that must run and pass (`PHASE_FLOORS`; a degraded run exits 1). Wired into the Rust job (everything but the template CLI) and the Python job (the template CLI exits 64 on a broken install). Its pure parts, the floor included, are tested by `tests/test_ci_lock_system_test.py`. |
 
 ## Examples in the guide pages
 

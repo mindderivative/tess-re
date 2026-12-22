@@ -219,7 +219,8 @@ reader's memory. A process of the same user can read this process's memory or ty
 keyboard. The number of bullets and the rhythm of typing are on the screen. The compositor's keymap is the one that types
 the password, and it is the keymap in force when the lock surface gets the keyboard focus: a layout change
 before locking changes which password the keys type. Dead keys and compose sequences work on a lock surface
-(the carrier path composes with the compose table of the locale in `LC_ALL`, `LC_CTYPE` or `LANG`, else `C`):
+(the carrier path composes with the compose table libxkbcommon finds for the locale: `XCOMPOSEFILE`, then
+`~/.XCompose`, then the locale's file under `XLOCALEDIR`, the locale being `LC_ALL`, `LC_CTYPE` or `LANG`, else `C`):
 a dead key types nothing until the next key completes the sequence, one that breaks a sequence is swallowed,
 and a repeat tick during a sequence is ignored; a half-typed sequence is forgotten when the keyboard focus
 moves. An input method (CJK and the like) is never enabled there, so a password that needs one cannot be typed
@@ -372,7 +373,7 @@ counter, which the lock screen never shares). A supervisor that restarts a dead 
 | Lockout (the owner cannot unlock) | the install check and `--selftest` before locking (64, nothing locked); `no_new_privs` refused; a self-contained stack; `NEW_AUTHTOK_REQD` accepted; a takeover tool for a TTY; the development timer and real-session guard until the owner's run passes | a stack on the owner's own machine that rejects the right password (the CI system test proves the shipped file with `pam_unix` for a throwaway account only): caught by `--verify` and the owner's run |
 | Same-user attacker | out of scope: can kill or replace the locker, read the accessibility bus, type into the field with a virtual keyboard, ptrace where `ptrace_scope` allows, reset the failure counter (its directory is owned by the user the helper runs as) and ask the setuid `unix_chkpwd` for password answers directly. The stack's counter and the UI wait limit someone at the screen, not a process of yours | `dumpable=0` and no core dumps only |
 | Shoulder surfing | none beyond bullets | the bullet count and the typing rhythm are on screen and the caret rectangle goes to the compositor |
-| Input method, Orca key echo, clipboard | an input method is never enabled on a lock surface; no copy or paste; no accessibility value | Orca key echo on a screen reader is for the owner to check |
+| Input method, Orca key echo, clipboard | an input method is never enabled on a lock surface; no copy or paste; no accessibility value | a screen reader on a lock surface is not covered; the manual `kwin-orca.yml` run checks that Orca speaks none of the characters typed into a `secret_input` and an `obscured` input in an ordinary window |
 | Several seats | one keyboard focus and one buffer serve all seats | a virtual keyboard of the same user types into the field |
 | Hibernation | none: the kernel writes RAM regardless of `mlock` | the password may reach the swap file only while it is typed and not yet wiped |
 
@@ -382,7 +383,8 @@ The template keeps the development auto-unlock and the real-session guard until 
 real machine and says to remove them. What the owner's run must still show, because no machine in CI can:
 `--verify` passes first (real password, layout, keyboard) on the owner's own account and PAM stack; a right
 password unlocks with `unlocked by=auth` (never `dev_timer`) in a real session and a wrong one does not; an
-expired or ageing account; a password with non-ASCII and dead-key characters on the owner's keyboard; lengths
+expired or ageing account; a password typed on the owner's own keymap (CI covers only the `us(intl)` layout and a
+`compose:ralt` Multi_key; a layout with other dead keys or compose rules is the owner's to try); lengths
 1024 and 1025; a password with trailing spaces; the helper replaced while locked; suspend and resume; and, with
 the timer effectively off (`--dev-unlock-after 3600`: the template needs no other flag), an external watchdog
 (`tools/lock_takeover.py` run after N minutes by a separate process) that never had to rescue it.
@@ -401,9 +403,22 @@ ordinary user (the right password is exactly byte `0xA5` and exit 0, a wrong one
 counted in `/var/lib/tess-lock/faillock` and not in the system counter; the right password after four wrong
 ones; five wrong ones locking the account for two minutes, until `unlock_time` or `faillock --reset`; the helper
 killed while armed, mid-frame and inside PAM, never a grant, and a later right password working; a hostile
-environment or argument vector refused; the helper unprivileged, not dumpable and without `no_new_privs`. It
+environment or argument vector refused; the helper unprivileged, not dumpable and without `no_new_privs`. Each phase has a
+floor of assertions that must run and pass, so a run that quietly checks less fails instead of staying green. It
 cannot prove your own system's PAM stack and account, your keyboard, a compositor session or what is on the
 screen.
+
+Typing is proved in CI as well: the live sway scenarios `py_secret_input`, `py_auth_ok` and `py_auth_denied_and_forged` type
+a password on a virtual keyboard into the lock window, and the helper or the test's socket receives exactly `u32 length +
+bytes` with no key-repeat duplicates and no character in any handler. `py_secret_dead_keys` (layout `us(intl)`: dead acute,
+dead diaeresis, dead acute and space; a dead key then a key with no sequence types nothing at all, as libxkbcommon
+cancels it; a dead key left half-typed by Enter does not leak into the next password) and `py_secret_compose_key` (`compose:ralt`: Multi_key
+sequences for `é`, `©` and `ß`, and one that breaks) assert that the socket gets exactly the UTF-8 bytes of the composed
+characters and that the field counts characters, not key presses. The compose table is the system's `en_US.UTF-8`
+file; an image without one gets a small file with the same sequences through `XCOMPOSEFILE` (the scenario prints which).
+In the manual KWin lane (`kwin-orca.yml`, a real Orca in a headless session, not a required check) a sentinel typed into a
+`secret_input` and an `obscured` text input must not be spoken by Orca as characters. What stays unproven: the owner's own keymap, a real GPU and
+a real multi-monitor session lock (the live scenarios use a headless sway on lavapipe).
 
 ## Errors
 
@@ -429,7 +444,9 @@ its unlock hook is not for copying: a real locker unlocks only after it authenti
 runs the template's own authentication with a **test** helper (a script at the monkeypatched
 `lockauth.HELPER_PATH`) that records what it receives; `tests/test_lockauth.py` and
 `tests/test_tess_lock_template.py` cover the attempt and the template headless, and `tools/lock_takeover.py`
-has its own live scenario.
+has its own live scenario. The same file types dead-key and compose sequences on a virtual keyboard with another keymap
+(`SwayInput(layout=..., variant=..., options=...)` and `press_codes`, raw evdev codes), and the
+`--secret` mode of the test locker hands the test the socket the engine writes the password to.
 
 The protocol layer and the lock surfaces underneath are described in
 [the design note](../design/session-lock.md).

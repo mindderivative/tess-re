@@ -2,7 +2,8 @@
 """The window `tests/kwin_orca_ci.py` runs under Orca on a private KWin: one of each widget a screen reader must speak.
 
 Keyboard order (Tab): Save (button), Subscribe (checkbox), Name (text input), Item 1, 2, 3 (a list), Fruit (a tree row,
-collapsed; Enter opens it and shows Apple). Names and roles come from docs/guide/accessibility.md. Prints, one per line on stdout (the CI driver
+collapsed; Enter opens it and shows Apple), Secret (a `secret_input`) and Masked (a text input with `obscured=True`): the two
+password fields the driver types a sentinel into, to show Orca never speaks it. Names and roles come from docs/guide/accessibility.md. Prints, one per line on stdout (the CI driver
 reads them to tell which stage of key -> focus -> speech broke): `STARTED`, `SIZE <w> <h>`, `WINDOW_FOCUS true|false` (the OS gave
 or took the window's focus), `FOCUS <name>` (a node gained keyboard focus), `KEY <key>` (a key reached the tree), `CLICK <name>`.
 Runs until it is killed or 300 s pass.
@@ -84,8 +85,14 @@ def open_close(_event=None):
 
 fruit.on("click", open_close)
 
+# Two password fields after the tree (nothing the driver does earlier tabs into them): neither has a value or a length in the
+# accessibility tree (docs/guide/accessibility.md, issue #441), so Orca has nothing to read of what is typed.
+secret = add(w.create("secret_input", width=240, height=36, flex_shrink=0, label="Secret", focusable=True))
+masked = add(w.create("text_input", width=240, height=36, flex_shrink=0, label="Masked", obscured=True, focusable=True))
+
 save.on("click", lambda e: log("CLICK Save"))
-for _node in [save, subscribe, name_input, *items, fruit, apple]:
+secret.on("input", lambda e: log("SECRET_INPUT", e.length))  # a secret_input hides its keys from key handlers: only the length
+for _node in [save, subscribe, name_input, *items, fruit, apple, secret, masked]:
     _node.on("focus", lambda e, n=_node: log("FOCUS", n.get("label")))
 
 threading.Thread(target=lambda: (time.sleep(300), os._exit(0)), daemon=True).start()

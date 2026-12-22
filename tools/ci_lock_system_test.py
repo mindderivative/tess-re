@@ -41,11 +41,12 @@ printed or logged):
   `faillock --reset`) (kit checks 1, 2 and 7 as far as a machine can).
 
 **What this cannot prove** (still the owner's, on a real machine): the PAM stack and account of the
-owner's own system (aging, a fingerprint module, a different password hash), the owner's keyboard layout
-and dead keys, a compositor session and what is on the screen, suspend and resume. A rootless-podman
+owner's own system (aging, a fingerprint module, a different password hash), the owner's own keymap, a compositor
+session on real hardware and what is on the screen, suspend and resume. A rootless-podman
 container is not a desktop: `unix_chkpwd` here is the container image's.
 
-Exit status: 0 all assertions passed (skips are printed loudly), 1 an assertion or a phase failed,
+Exit status: 0 all assertions passed (skips are printed loudly), 1 an assertion or a phase failed or a phase ran fewer
+assertions than its floor (`PHASE_FLOORS`: a degraded run is not a pass),
 2 refused by a guard, 3 the whole test was skipped because the container cannot run `unix_chkpwd` (a
 skipped proof is not a pass; `TESS_RE_CI_SYSTEM_ALLOW_SKIP=1` turns that into 0). Standard library only;
 importable without running anything.
@@ -103,6 +104,13 @@ UNLOCK_TIME = 120
 
 PHASES = ("install", "negative", "template", "hostile", "kill", "pam")
 DEFAULT_PHASES = ("install", "negative", "hostile", "kill", "pam")
+
+#: The fewest assertions each phase must run AND pass, a little below what a full run gives today (install 22,
+#: negative 17, template 9, hostile 14, kill 9 (8 when PAM leaves no failure-delay window to kill in), pam 26: 88 for the
+#: default phases, 31 for install + template). A phase that quietly runs fewer checks (a skipped branch, a loop over
+#: an empty list, a helper that stopped answering early) must not stay green; lower a floor only on purpose, with the
+#: phase that shrank.
+PHASE_FLOORS = {"install": 20, "negative": 16, "template": 8, "hostile": 13, "kill": 8, "pam": 24}
 
 
 # -- guards (pure parts) ----------------------------------------------------------------------------
@@ -1194,6 +1202,15 @@ def create_account(ctx_password: bytes) -> tuple[int, int]:
     return info.pw_uid, info.pw_gid
 
 
+def floor_problems(passed_by_phase: Mapping[str, int], phases: Sequence[str]) -> list[str]:
+    """One line per requested phase whose passed assertions are below its floor (a phase that never ran has 0)."""
+    return [
+        f"phase {name}: {passed_by_phase.get(name, 0)} assertions passed, the floor is {PHASE_FLOORS[name]}"
+        for name in phases
+        if passed_by_phase.get(name, 0) < PHASE_FLOORS[name]
+    ]
+
+
 PHASE_FUNCTIONS: dict[str, Callable[[Ctx], None]] = {
     "install": phase_install,
     "negative": phase_negative,
@@ -1236,6 +1253,7 @@ def main(argv: Sequence[str], env: Mapping[str, str] | None = None) -> int:
         )
         return 0 if allowed else 3
 
+    passed_by_phase: dict[str, int] = {}
     work: str | None = None
     ctx: Ctx | None = None
     signal.signal(signal.SIGTERM, _raise_interrupted)
@@ -1254,6 +1272,7 @@ def main(argv: Sequence[str], env: Mapping[str, str] | None = None) -> int:
         for name in args.phases:
             say(f"--- phase {name}")
             failed_before = len(REPORT.failed)
+            passed_before = REPORT.passed
             try:
                 PHASE_FUNCTIONS[name](ctx)
             except SystemTestError as why:
@@ -1262,6 +1281,7 @@ def main(argv: Sequence[str], env: Mapping[str, str] | None = None) -> int:
             except Exception:
                 REPORT.failed.append(f"phase {name} crashed")
                 say(f"FAIL  phase {name} crashed: {traceback.format_exc()[-1500:]}")
+            passed_by_phase[name] = REPORT.passed - passed_before
             if name == "install" and len(REPORT.failed) > failed_before:
                 break
     except Interrupted as why:
@@ -1277,6 +1297,10 @@ def main(argv: Sequence[str], env: Mapping[str, str] | None = None) -> int:
         for line in left:
             REPORT.failed.append(f"cleanup: {line}")
             say(f"FAIL  cleanup: {line}")
+    for line in floor_problems(passed_by_phase, args.phases):
+        REPORT.failed.append(f"assertion floor: {line}")
+        say(f"FAIL  assertion floor: {line}")
+    say("assertions passed per phase: " + ", ".join(f"{name} {passed_by_phase.get(name, 0)} (floor {PHASE_FLOORS[name]})" for name in args.phases))
     say(f"system test: {REPORT.passed} passed, {len(REPORT.failed)} failed, {len(REPORT.skipped)} skipped")
     for line in REPORT.skipped:
         say(f"SKIPPED: {line}")

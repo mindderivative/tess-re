@@ -210,3 +210,34 @@ def test_faillock_output_counts_only_valid_failures():
     assert system_test.count_valid_failures(text) == 2
     assert system_test.count_valid_failures("tesslocksys:\nWhen Type Source Valid\n") == 0
     assert system_test.count_valid_failures("") == 0
+
+
+TODAYS_COUNTS = {"install": 22, "negative": 17, "template": 9, "hostile": 14, "kill": 9, "pam": 26}  # the real CI runs
+
+
+def test_every_phase_has_a_floor_below_what_a_real_run_gives():
+    assert set(system_test.PHASE_FLOORS) == set(system_test.PHASES) == set(TODAYS_COUNTS)
+    for name, floor in system_test.PHASE_FLOORS.items():
+        assert 0 < floor < TODAYS_COUNTS[name], name
+    # the sums the real runs reported (88 for the default phases, 31 for install + template) stay above the floors
+    assert sum(TODAYS_COUNTS[n] for n in system_test.DEFAULT_PHASES) == 88
+    assert TODAYS_COUNTS["install"] + TODAYS_COUNTS["template"] == 31
+
+
+def test_a_full_run_meets_the_floors_and_a_degraded_phase_does_not():
+    assert system_test.floor_problems(TODAYS_COUNTS, system_test.PHASES) == []
+    # kill with no failure-delay window to kill in (8, one check skipped) is still a pass
+    assert system_test.floor_problems({**TODAYS_COUNTS, "kill": 8}, system_test.PHASES) == []
+    floors = system_test.PHASE_FLOORS
+    assert system_test.floor_problems({**TODAYS_COUNTS, "pam": floors["pam"] - 1}, system_test.PHASES) == [
+        f"phase pam: {floors['pam'] - 1} assertions passed, the floor is {floors['pam']}"
+    ]
+    exactly = {name: floors[name] for name in system_test.PHASES}
+    assert system_test.floor_problems(exactly, system_test.PHASES) == []
+
+
+def test_a_phase_that_never_ran_is_below_its_floor_and_an_unrequested_one_is_not_checked():
+    found = system_test.floor_problems({"install": 22}, ["install", "kill"])
+    assert len(found) == 1 and found[0].startswith("phase kill: 0 assertions passed")
+    assert system_test.floor_problems({"install": 22}, ["install"]) == []
+    assert system_test.floor_problems({}, []) == []

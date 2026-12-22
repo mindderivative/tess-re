@@ -39,6 +39,11 @@ somewhere in what was spoken since the key was sent):
   Tab      "Fruit" + "collapsed"
   Return   "expanded"
   Return   "collapsed"
+  Tab      focus reaches the `secret_input` "Secret" and then the `obscured` text input "Masked"; a sentinel (`hunter2xyz`) is typed
+           into each with `kwin-input key`: Orca must speak NO typed character (no lone `h`, `u`, `n`, `t`, `e`, `r`, `2`, `x`, `y`,
+           `z`) and not the word `hunter`; it may say "password", "edit" or the label. A plain text input is the positive control:
+           the same keys typed into "Name" show whether Orca echoes typed characters in this session at all (printed, not asserted:
+           if it does not, the password result proves nothing here).
 """
 import glob
 import json
@@ -258,6 +263,91 @@ def stop_listener(proc, path: str) -> None:
     say(read_file(path))
 
 
+SENTINEL = "hunter2xyz"
+
+
+def echoed(utterances: list[str]) -> list[str]:
+    """The utterances that speak what was typed: a lone typed character (letter or digit, any case, punctuation ignored), a
+    spelling-out or a word echo of the sentinel, or the word `hunter`. Orca saying "password", "edit" or "star" is allowed."""
+    found = []
+    for utterance in utterances:
+        plain = re.sub(r"[^a-z0-9 ]", "", utterance.lower()).strip()
+        if plain in set(SENTINEL) or "hunter" in plain or SENTINEL in plain.replace(" ", ""):
+            found.append(utterance)
+    return found
+
+
+def type_sentinel() -> list[str]:
+    """Types the sentinel with `kwin-input key`, one key per character; returns what Orca spoke from the first key on until it was quiet."""
+    mark = len(spoken())
+    for char in SENTINEL:
+        run(["kwin-input", "key", char], 15)
+        time.sleep(0.15)
+    time.sleep(3)
+    return spoken()[mark:]
+
+
+def key_lines_since(before: int) -> list[str]:
+    return [line for line in app_lines()[before:] if line.startswith("KEY")]
+
+
+def secret_cases() -> int:
+    """Orca never reads the characters of a password field, in an ordinary window (an `obscured` text input and a `secret_input`
+    expose no value and no length on AT-SPI: docs/guide/accessibility.md). Each field gets the keyboard focus by Tab and the sentinel typed;
+    the keys must have reached the window (else the check proves nothing and fails), and what Orca spoke must not echo them.
+    Returns the number of failed checks."""
+    failed = 0
+    for field in ("Secret", "Masked"):
+        before = len(app_lines())
+        run(["kwin-input", "key", "Tab"], 15)
+        end = time.monotonic() + 8
+        while time.monotonic() < end and f"FOCUS {field}" not in app_lines()[before:]:
+            time.sleep(0.25)
+        if f"FOCUS {field}" not in app_lines()[before:]:
+            failed += 1
+            say("FAIL", f"{field}: Tab did not give the field the keyboard focus; app: {app_lines()[before:]}")
+            continue
+        time.sleep(1.5)
+        before = len(app_lines())
+        heard = type_sentinel()
+        if field == "Secret":
+            # A secret_input shows no key to key handlers; the window's proof of delivery is the length it reports.
+            lengths = [int(line.split()[1]) for line in app_lines()[before:] if line.startswith("SECRET_INPUT")]
+            keys = ["x"] * (max(lengths) if lengths else 0)
+        else:
+            keys = key_lines_since(before)
+        say("INFO", f"{field}: the window saw {len(keys)} key line(s): {keys}")
+        say("INFO", f"{field}: Orca spoke {heard}")
+        if len(keys) < len(SENTINEL):
+            failed += 1
+            say("FAIL", f"{field}: only {len(keys)} of {len(SENTINEL)} typed keys reached the window, so the silence below proves nothing")
+            continue
+        leaked = echoed(heard)
+        if leaked:
+            failed += 1
+            say("FAIL", f"{field}: Orca spoke typed characters of the password field: {leaked}")
+        else:
+            say("PASS", f"{field}: Orca spoke none of the typed characters ({len(heard)} other utterance(s))")
+    tree = atspi_dump()
+    if "hunter" in tree:
+        failed += 1
+        say("FAIL", "the AT-SPI tree names or shows what was typed into a password field")
+    else:
+        say("PASS", "the AT-SPI tree (roles and names) holds no typed character sequence")
+    # Positive control: the same keys in a plain text input, which has a value on AT-SPI. Not asserted: Orca's key echo depends on
+    # the session (on Wayland it may not see keys), but a silent control means the password result above is only as good as "Orca was quiet".
+    say("INFO", "control: atspi-focus Name: " + run(["/usr/bin/python3", ATSPI, "--role", "text", "--name", "Name", "--timeout", "5"]).strip())
+    time.sleep(1.5)
+    before = len(app_lines())
+    heard = type_sentinel()
+    say("INFO", f"control (plain text input): the window saw {len(key_lines_since(before))} key line(s); Orca spoke {heard}")
+    if echoed(heard):
+        say("INFO", f"CONTROL ECHOES: Orca does speak typed characters of a plain field here, so its silence for the password fields means something: {echoed(heard)}")
+    else:
+        say("WARN", "control did not echo: Orca spoke no typed character of the plain field either, so the password result only shows the same silence")
+    return failed
+
+
 def attempt(env: dict) -> int:
     """One run of the app: 0 pass, 1 a check failed, 2 the window never appeared."""
     failed = 0
@@ -361,6 +451,7 @@ def attempt(env: dict) -> int:
             say(states("Subscribe"))
             say("INFO", "AT-SPI events so far:")
             say(read_file(events_log))
+    failed += secret_cases()
     say("----", "everything spoken")
     say("\n".join(spoken()))
     say("----", "app output at the end")

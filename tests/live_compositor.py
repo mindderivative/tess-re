@@ -512,14 +512,16 @@ class LayoutPointer:
 class SwayInput(_Wayland):
     """The same for the private sway: a persistent virtual pointer (`zwlr_virtual_pointer_v1`) and a persistent
     virtual keyboard (`zwp_virtual_keyboard_v1`, keymap from `xkbcli`), which are also what give the headless
-    seat a pointer and a keyboard for the whole test (a `wtype` per key would add and remove the keyboard)."""
+    seat a pointer and a keyboard for the whole test (a `wtype` per key would add and remove the keyboard).
+    `layout`, `variant` and `options` are `xkbcli compile-keymap`'s (the default `us` is what `CHAR_KEYS` and `KEYS`
+    are for; another layout is driven by raw evdev codes through `press_codes`)."""
 
     CREATE_VIRTUAL_POINTER = 0
     MOTION_ABSOLUTE, BUTTON, FRAME = 1, 2, 4
     CREATE_VIRTUAL_KEYBOARD = 0
     KEYMAP, KEY, MODIFIERS = 0, 1, 2
 
-    def __init__(self) -> None:
+    def __init__(self, layout: str = "us", variant: str | None = None, options: str | None = None) -> None:
         if active() != "sway":
             raise RuntimeError("SwayInput needs the private sway")
         if not shutil.which("xkbcli"):
@@ -533,9 +535,12 @@ class SwayInput(_Wayland):
         keyboards = self.bind("zwp_virtual_keyboard_manager_v1", 1)
         self.keyboard = self._new()
         self.request(keyboards, self.CREATE_VIRTUAL_KEYBOARD, struct.pack("<II", seat, self.keyboard))
-        keymap = subprocess.run(
-            ["xkbcli", "compile-keymap", "--layout", "us"], capture_output=True, check=True, timeout=20
-        ).stdout + b"\0"
+        command = ["xkbcli", "compile-keymap", "--layout", layout]
+        if variant:
+            command += ["--variant", variant]
+        if options:
+            command += ["--options", options]
+        keymap = subprocess.run(command, capture_output=True, check=True, timeout=20).stdout + b"\0"
         fd = os.memfd_create("tre-keymap")
         try:
             os.write(fd, keymap)
@@ -572,6 +577,19 @@ class SwayInput(_Wayland):
     def release(self) -> None:
         self.request(self.pointer, self.BUTTON, struct.pack("<III", self._time(), BTN_LEFT, 0))
         self.request(self.pointer, self.FRAME)
+
+    def press_codes(self, *keys: int | tuple[int, str], gap: float = 0.03) -> None:
+        """Presses and releases raw evdev key codes in order, whatever the keymap makes of them (a dead key, a compose
+        key). An item is a code, or `(code, "Shift")`: the modifier named (`MOD_MASK`) is held for that key only."""
+        for item in keys:
+            code, modifier = (item, None) if isinstance(item, int) else item
+            if modifier is not None:
+                self.request(self.keyboard, self.MODIFIERS, struct.pack("<IIII", MOD_MASK[modifier], 0, 0, 0))
+            for state in (1, 0):
+                self.request(self.keyboard, self.KEY, struct.pack("<III", self._time(), code, state))
+            if modifier is not None:
+                self.request(self.keyboard, self.MODIFIERS, struct.pack("<IIII", 0, 0, 0, 0))
+            time.sleep(gap)
 
     def key(self, name: str) -> None:
         """A key press and release, by name (`KEYS`)."""
