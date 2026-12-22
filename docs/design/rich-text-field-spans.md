@@ -66,10 +66,9 @@ selection drag across a link does not click it; a press taken from the pointer d
 Keyboard activation is the app's (it knows the caret offset). AccessKit: a text input with link
 spans gets link nodes like a `text` node.
 
-Open decision, owner or Orchestrator: whether a plain click in an editable field should activate a
-link, or only a click with Ctrl held (the convention in word processors). Proposal: a plain click
-fires `link` only when the field is `read_only`; when editable, only Ctrl+click does. The app can
-also read the offset (step 3) and decide.
+Decided (owner): in an editable field a link is activated by Ctrl+click only; a plain click just
+places the caret. In a `read_only` field a plain click activates it. The app can also read the
+offset (step 3) and decide for itself.
 
 ## Step 3: `offset_at(x, y)`
 
