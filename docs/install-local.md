@@ -33,12 +33,13 @@ as the index host: the credentials then go to the same host for the index and fo
     echo "NETRC=[$NETRC]"     # must print NETRC=[]
     ```
 
-4. Create the virtual environment in `~/tesserae-venv` (never `~/.venv` in the home root, never a global environment).
+4. Create the shared virtual environment for the Tesserae libraries (the owner's layout: `/home/phil/Projects/pyDev/pyEnvs/tesserae-venv`; this path is an example, any
+   absolute path of your own works, and the commands below use it throughout). Never `~/.venv` in the home root, never a global environment.
    Dev builds are built for CPython 3.14 with the GIL (`cp314`). Plain `3.14` can be the free-threaded build here, so ask for the GIL one:
 
     ```bash
-    uv venv --python 3.14+gil ~/tesserae-venv
-    ~/tesserae-venv/bin/python -c "import sysconfig; print(sysconfig.get_config_var('Py_GIL_DISABLED'))"   # 0 (or None)
+    uv venv --python 3.14+gil /home/phil/Projects/pyDev/pyEnvs/tesserae-venv
+    /home/phil/Projects/pyDev/pyEnvs/tesserae-venv/bin/python -c "import sysconfig; print(sysconfig.get_config_var('Py_GIL_DISABLED'))"   # 0 (or None)
     ```
 
 ## Install a tagged release (the wheel from the release)
@@ -48,7 +49,7 @@ the LAN address; `curl -n` reads `~/.netrc`:
 
 ```bash
 curl -n -L -O "http://192.168.4.202:3000/phil/tess-re/releases/download/v0.6.17/tesserae_engine-0.6.17-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
-uv pip install --python ~/tesserae-venv/bin/python ./tesserae_engine-0.6.17-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+uv pip install --python /home/phil/Projects/pyDev/pyEnvs/tesserae-venv/bin/python ./tesserae_engine-0.6.17-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
 ```
 
 Releases carry wheels for CPython 3.12 to 3.15 (and the free-threaded 3.14); take the file that matches your interpreter.
@@ -56,7 +57,7 @@ Releases carry wheels for CPython 3.12 to 3.15 (and the free-threaded 3.14); tak
 ## Install the latest dev build
 
 ```bash
-uv pip install --python ~/tesserae-venv/bin/python \
+uv pip install --python /home/phil/Projects/pyDev/pyEnvs/tesserae-venv/bin/python \
   --allow-insecure-host 192.168.4.202 \
   --prerelease allow \
   --index-strategy unsafe-best-match \
@@ -80,7 +81,7 @@ A dev version can never be overwritten in the registry, so a fix always arrives 
 ## Check what you got
 
 ```bash
-~/tesserae-venv/bin/python -c "import importlib.metadata as m, tess_re; print(m.version('tesserae-engine'))"
+/home/phil/Projects/pyDev/pyEnvs/tesserae-venv/bin/python -c "import importlib.metadata as m, tess_re; print(m.version('tesserae-engine'))"
 ```
 
 The newest version in the registry (same credentials):
@@ -96,7 +97,7 @@ or in the browser, signed in: the packages of the `tesserae` organization on `fo
 The engine is a library; there is nothing to start. The check that it imports and where it came from:
 
 ```bash
-~/tesserae-venv/bin/python -c "import tess_re; print(tess_re.__file__)"
+/home/phil/Projects/pyDev/pyEnvs/tesserae-venv/bin/python -c "import tess_re; print(tess_re.__file__)"
 ```
 
 The first steps with it are in [Getting Started](getting-started.md).
@@ -106,7 +107,7 @@ The first steps with it are in [Getting Started](getting-started.md).
 Run the dev command again with `--upgrade` (a newer `.devN` replaces the older one), then the version check:
 
 ```bash
-uv pip install --python ~/tesserae-venv/bin/python --upgrade \
+uv pip install --python /home/phil/Projects/pyDev/pyEnvs/tesserae-venv/bin/python --upgrade \
   --allow-insecure-host 192.168.4.202 --prerelease allow --index-strategy unsafe-best-match \
   --extra-index-url http://192.168.4.202:3000/api/packages/tesserae/pypi/simple tesserae-engine
 ```
@@ -114,19 +115,19 @@ uv pip install --python ~/tesserae-venv/bin/python --upgrade \
 ## Go back to PyPI
 
 ```bash
-uv pip install --python ~/tesserae-venv/bin/python --reinstall tesserae-engine
-~/tesserae-venv/bin/python -c "import importlib.metadata as m; print(m.version('tesserae-engine'))"   # the release, e.g. 0.6.17
+uv pip install --python /home/phil/Projects/pyDev/pyEnvs/tesserae-venv/bin/python --reinstall tesserae-engine
+/home/phil/Projects/pyDev/pyEnvs/tesserae-venv/bin/python -c "import importlib.metadata as m; print(m.version('tesserae-engine'))"   # the release, e.g. 0.6.17
 ```
 
 Without `--prerelease allow` and without the local index this takes the latest release from PyPI. To throw the whole
-environment away, remove it by its absolute path (and only that): `rm -rf /home/<you>/tesserae-venv`, typed out in full. Never
+environment away, remove it by its absolute path (and only that): `rm -rf /home/phil/Projects/pyDev/pyEnvs/tesserae-venv`, typed out in full (and only if that directory exists and is yours). Never
 `rm -rf` from a relative path or from a variable that may be empty.
 
 ## Troubleshooting
 
 | Symptom (search for it) | Cause | Fix |
 | --- | --- | --- |
-| `has no wheels with a free-threading compatible ABI tag` (with a pinned `==0.6.18.devN`), or an unpinned install quietly gives the release | `uv venv --python 3.14` made a free-threaded environment; dev wheels are `cp314` only | `uv venv --python 3.14+gil ~/tesserae-venv`, check `Py_GIL_DISABLED` is `0` |
+| `has no wheels with a free-threading compatible ABI tag` (with a pinned `==0.6.18.devN`), or an unpinned install quietly gives the release | `uv venv --python 3.14` made a free-threaded environment; dev wheels are `cp314` only | `uv venv --python 3.14+gil /home/phil/Projects/pyDev/pyEnvs/tesserae-venv`, check `Py_GIL_DISABLED` is `0` |
 | The dev install silently gives `0.6.17` | `--prerelease allow` missing, or the registry could not be read (the next two rows) | Add the flag; look for a `401` with `-v` |
 | `An index URL (...) could not be queried due to a lack of valid authentication credentials (401 Unauthorized)` and `tesserae-engine was not found in the package registry` | The token has no `read:package` (a repository-only token gets 401 on the registry), or `.netrc` is not read | Create the token with both scopes; check the `machine 192.168.4.202` line and `chmod 600` |
 | A downloaded wheel is 18 bytes and contains `scopedAccessCheck` | A package-only token cannot read release files | The token also needs `read:repository` |
