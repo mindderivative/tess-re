@@ -2473,6 +2473,7 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
         goal_x: _,         // where a vertical run holds the caret, not what is drawn
         vertical_align: _, // hashed below, resolved against `multiline`
         letter_spacing,
+        tab_width,
         line_height,
         font_settings,
         // 0.6.13: the bar's settings and fades are hashed below (while it is on), and how big
@@ -2564,6 +2565,8 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
     // 0.6.11 (P3): where the lines sit, and their spacing.
     state.effective_vertical_align().hash(h);
     letter_spacing.to_bits().hash(h);
+    // New (TRE-9): a tab's width moves everything after it.
+    tab_width.hash(h);
     line_height.map(f32::to_bits).hash(h);
     font_settings.hash(h);
 }

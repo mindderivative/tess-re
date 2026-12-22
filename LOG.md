@@ -1939,3 +1939,11 @@ The owner's attended session-lock kit (a nested sway on his desktop, 13 checks) 
 
 **Not done (follow-up).** A pointer fallback for nodes that do not listen: it needs the engine to know which events the compositor still sends as pointer events, which was not observed on any device; left out as not clearly safe.
 
+## Tab stops for a text input (TRE-9; branch `feat/tre-9-tab-stops-impl`, on the spec PR; New, not yet released)
+
+**`tab_width` on `text_input`** (int 1 to 32, default 8; `ValueError` for anything else, bool and `None` included; settable at creation, readable). A tab ends at the next multiple of it from its line's start; columns by `unicode-width` per character (wide = 2, combining mark = 0, a line break resets). Paint and layout only: `content` keeps `"\t"`. In `engine-render/src/text.rs` `Glyphs` gets `tab` (the width while the text has a tab and is not obscured, else 0) and the one-for-one substitution becomes `Columns`/`Shown`: a tab is shaped as that many no-break spaces (the first the arrow when `show_whitespace` is on), so it never splits across rows. `substitute`, `to_display_offset`, `from_display_offset` and the `DisplayMap` sums go through it; a click inside a tab's width goes to the nearer end (the first on a tie). `tab_width` is in the layout stamps and the damage fingerprint. `unicode-width` 0.2.2 (already in the lock) is a direct dependency of `engine-render`.
+
+**Not done:** `text` nodes (the spec's other target: their selection and hit-test have no display map yet), `tab_stops`, the terminal; while an input method composes the tabs show unexpanded (the composition path shapes raw text, as it does for `show_whitespace`); a proportional font gets "this many spaces", not pixel stops.
+
+**Tests:** six `text.rs` unit tests (columns, a tab at a stop, a line break, wide and combining characters, the arrow, offsets and the snap, the display map, obscured and no-tab text), `tests/test_tab_stops.py` (default, validation, `text` refuses it, the caret moves with the width, Right and Backspace take a tab whole, stops per line) and a guide doctest block; the CI runs them. Only the Rust unit tests were run locally.
+

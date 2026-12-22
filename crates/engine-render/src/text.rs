@@ -4215,6 +4215,7 @@ fn extent_stamp(state: &TextFieldState, width: f32) -> u64 {
     state.fold_marker().hash(&mut h);
     hash_style_shapes(state, &mut h);
     (state.show_whitespace, state.obscured, state.multiline).hash(&mut h);
+    state.tab_width.hash(&mut h);
     state.font_family.hash(&mut h);
     state.font_weight.to_bits().hash(&mut h);
     (state.font_size.to_bits(), state.caret_width.to_bits()).hash(&mut h);
@@ -4499,6 +4500,9 @@ type FieldGeometry = (
 struct Glyphs {
     whitespace: bool,
     obscured: bool,
+    /// New (TRE-9): the tab width in columns while the text has a tab to expand, else 0. Unlike the
+    /// two substitutions above, a tab becomes several characters, so the text it makes is longer.
+    tab: u32,
 }
 
 impl Glyphs {
@@ -4506,11 +4510,18 @@ impl Glyphs {
         Self {
             whitespace: state.show_whitespace,
             obscured: state.obscured,
+            // The scan is a `memchr`, and the text may only have the tab inside a fold: the width
+            // is then used for nothing, which is harmless.
+            tab: if !state.obscured && state.content.contains('\t') {
+                state.tab_width.clamp(1, engine_core::MAX_TAB_WIDTH)
+            } else {
+                0
+            },
         }
     }
 
     fn active(self) -> bool {
-        self.whitespace || self.obscured
+        self.whitespace || self.obscured || self.tab > 0
     }
 
     fn glyph(self, c: char) -> char {
@@ -4528,7 +4539,94 @@ impl Glyphs {
 /// is never touched (`TextFieldState.show_whitespace`'s own doc
 /// comment); this only ever changes what gets shaped and painted.
 fn substitute(content: &str, glyphs: Glyphs) -> String {
-    content.chars().map(|c| glyphs.glyph(c)).collect()
+    if glyphs.tab == 0 {
+        return content.chars().map(|c| glyphs.glyph(c)).collect();
+    }
+    let mut columns = Columns::new(glyphs);
+    let mut out = String::with_capacity(content.len() + 8);
+    for c in content.chars() {
+        columns.show(c).push_to(&mut out);
+    }
+    out
+}
+
+/// New (TRE-9): what one character of the text becomes as it is shaped. Everything but a tab is
+/// one character for one (see `Glyphs::glyph`); a tab is the characters that fill it to its stop.
+#[derive(Clone, Copy)]
+enum Shown {
+    One(char),
+    /// `cells` columns wide: no-break spaces (U+00A0, which never collapse or wrap), the first
+    /// an arrow when `show_whitespace` is on.
+    Tab {
+        cells: usize,
+        arrow: bool,
+    },
+}
+
+impl Shown {
+    const NO_BREAK_SPACE: char = '\u{A0}';
+
+    /// Its length in the shaped text, in bytes.
+    fn len(self) -> usize {
+        match self {
+            Shown::One(c) => c.len_utf8(),
+            Shown::Tab { cells, arrow } => {
+                let first = if arrow {
+                    whitespace_glyph('\t').len_utf8()
+                } else {
+                    Self::NO_BREAK_SPACE.len_utf8()
+                };
+                first + (cells - 1) * Self::NO_BREAK_SPACE.len_utf8()
+            }
+        }
+    }
+
+    fn push_to(self, out: &mut String) {
+        match self {
+            Shown::One(c) => out.push(c),
+            Shown::Tab { cells, arrow } => {
+                out.push(if arrow {
+                    whitespace_glyph('\t')
+                } else {
+                    Self::NO_BREAK_SPACE
+                });
+                out.extend(std::iter::repeat_n(Self::NO_BREAK_SPACE, cells - 1));
+            }
+        }
+    }
+}
+
+/// New (TRE-9): the column a walk along the text has reached, to say how wide each tab is. A column
+/// is a cell of a monospace grid: a character takes its `unicode-width` (2 for a wide East Asian
+/// one, 0 for a combining mark or a control), and a line break starts the count again. Characters
+/// joined by a zero-width joiner count each part.
+struct Columns {
+    glyphs: Glyphs,
+    column: usize,
+}
+
+impl Columns {
+    fn new(glyphs: Glyphs) -> Self {
+        Self { glyphs, column: 0 }
+    }
+
+    fn show(&mut self, c: char) -> Shown {
+        if c == '\t' && self.glyphs.tab > 0 {
+            let width = self.glyphs.tab as usize;
+            let cells = width - self.column % width;
+            self.column += cells;
+            return Shown::Tab {
+                cells,
+                arrow: self.glyphs.whitespace,
+            };
+        }
+        if c == '\n' {
+            self.column = 0;
+        } else {
+            self.column += unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        }
+        Shown::One(self.glyphs.glyph(c))
+    }
 }
 
 /// Maps a real byte offset into `content` to the corresponding byte
@@ -4539,6 +4637,17 @@ fn substitute(content: &str, glyphs: Glyphs) -> String {
 /// selection byte offsets can't be used against the substituted
 /// `Layout` directly without this.
 fn to_display_offset(content: &str, original_offset: usize, glyphs: Glyphs) -> usize {
+    if glyphs.tab > 0 {
+        let mut columns = Columns::new(glyphs);
+        let mut shown = 0;
+        for (i, c) in content.char_indices() {
+            if i >= original_offset {
+                break;
+            }
+            shown += columns.show(c).len();
+        }
+        return shown;
+    }
     content
         .char_indices()
         .take_while(|&(i, _)| i < original_offset)
@@ -4551,6 +4660,26 @@ fn to_display_offset(content: &str, original_offset: usize, glyphs: Glyphs) -> u
 /// offset back into `content`'s real byte space before it's stored as
 /// `TextFieldState.cursor`.
 fn from_display_offset(content: &str, display_offset: usize, glyphs: Glyphs) -> usize {
+    if glyphs.tab > 0 {
+        // A spot inside a tab's width goes to the nearer end of the tab (the first on a tie): a
+        // caret is never inside a character. Elsewhere as below: inside a character, past it.
+        let mut columns = Columns::new(glyphs);
+        let mut acc = 0;
+        for (i, c) in content.char_indices() {
+            if acc >= display_offset {
+                return i;
+            }
+            let shown = columns.show(c);
+            let end = acc + shown.len();
+            if display_offset < end {
+                let nearer_start = matches!(shown, Shown::Tab { .. })
+                    && display_offset - acc <= end - display_offset;
+                return if nearer_start { i } else { i + c.len_utf8() };
+            }
+            acc = end;
+        }
+        return content.len();
+    }
     let mut acc = 0;
     for (i, c) in content.char_indices() {
         if acc >= display_offset {
@@ -4816,8 +4945,13 @@ impl<'a> DisplayMap<'a> {
         let sums = self.sums.get_or_init(|| {
             let mut sums = vec![0; self.folded.len() + 1];
             let mut shaped = 0;
+            let mut columns = Columns::new(self.glyphs);
             for (at, c) in self.folded.char_indices() {
-                shaped += self.glyphs.glyph(c).len_utf8();
+                shaped += if self.glyphs.tab > 0 {
+                    columns.show(c).len()
+                } else {
+                    self.glyphs.glyph(c).len_utf8()
+                };
                 for sum in &mut sums[at + 1..=at + c.len_utf8()] {
                     *sum = shaped;
                 }
@@ -5012,6 +5146,7 @@ fn lines_stamp(state: &TextFieldState, width: f32) -> u64 {
     state.folded_ranges.hash(&mut h);
     state.fold_marker().hash(&mut h);
     (state.show_whitespace, state.obscured, state.multiline).hash(&mut h);
+    state.tab_width.hash(&mut h);
     state.font_family.hash(&mut h);
     state.font_weight.to_bits().hash(&mut h);
     state.font_size.to_bits().hash(&mut h);
@@ -5408,6 +5543,7 @@ mod tests {
     const WHITESPACE: Glyphs = Glyphs {
         whitespace: true,
         obscured: false,
+        tab: 0,
     };
     use crate::FrameRenderer;
     use engine_core::{NodeKind, PaintProperties, Tree};
@@ -6015,6 +6151,7 @@ mod tests {
         let obscured = Glyphs {
             whitespace: true,
             obscured: true,
+            tab: 0,
         };
         assert_eq!(substitute("pé s", obscured), "\u{2022}".repeat(4));
         // 'é' is two bytes; its bullet is three -- offsets still map.
@@ -6030,6 +6167,102 @@ mod tests {
             substitute("café", WHITESPACE),
             "café",
             "a real non-whitespace character must never be substituted"
+        );
+    }
+
+    /// TRE-9: `Glyphs` for tab stops of `width` columns.
+    fn tabs(width: u32, whitespace: bool) -> Glyphs {
+        Glyphs {
+            whitespace,
+            obscured: false,
+            tab: width,
+        }
+    }
+
+    /// The shaped text with each no-break space shown as `_`.
+    fn shown(content: &str, glyphs: Glyphs) -> String {
+        substitute(content, glyphs).replace('\u{A0}', "_")
+    }
+
+    #[test]
+    fn a_tab_fills_to_the_next_multiple_of_the_width_from_the_line_start() {
+        assert_eq!(shown("a\tb", tabs(4, false)), "a___b");
+        assert_eq!(shown("\tb", tabs(4, false)), "____b");
+        // At a stop already: a whole width.
+        assert_eq!(shown("abcd\tb", tabs(4, false)), "abcd____b");
+        assert_eq!(shown("abc\t|", tabs(4, false)), "abc_|");
+        assert_eq!(
+            shown("a\t\tb", tabs(4, false)),
+            "a___".to_string() + "____b"
+        );
+        // Width 1: every tab is one column.
+        assert_eq!(shown("a\tb", tabs(1, false)), "a_b");
+        // A line break starts the count again.
+        assert_eq!(shown("abc\n\tx", tabs(4, false)), "abc\n____x");
+    }
+
+    #[test]
+    fn a_wide_character_takes_two_columns_and_a_combining_mark_none() {
+        assert_eq!(shown("漢\tx", tabs(4, false)), "漢__x");
+        assert_eq!(shown("e\u{301}\tx", tabs(4, false)), "e\u{301}___x");
+    }
+
+    #[test]
+    fn show_whitespace_draws_the_arrow_in_a_tabs_first_cell() {
+        assert_eq!(shown("a\tb", tabs(4, true)), "a\u{2192}__b");
+        assert_eq!(shown("a b", tabs(4, true)), "a\u{B7}b");
+    }
+
+    #[test]
+    fn display_offsets_map_across_a_tab_and_a_click_inside_it_goes_to_the_nearer_end() {
+        let g = tabs(4, false);
+        let content = "a\tb";
+        // 'a' is one byte, the tab three no-break spaces of two bytes each.
+        assert_eq!(to_display_offset(content, 0, g), 0);
+        assert_eq!(to_display_offset(content, 1, g), 1);
+        assert_eq!(to_display_offset(content, 2, g), 7);
+        assert_eq!(to_display_offset(content, 3, g), 8);
+        assert_eq!(from_display_offset(content, 0, g), 0);
+        assert_eq!(from_display_offset(content, 1, g), 1);
+        assert_eq!(from_display_offset(content, 7, g), 2);
+        assert_eq!(from_display_offset(content, 8, g), 3);
+        // Inside the tab (display bytes 1 to 7): the middle (4) is a tie and goes to the start.
+        assert_eq!(from_display_offset(content, 3, g), 1);
+        assert_eq!(from_display_offset(content, 4, g), 1);
+        assert_eq!(from_display_offset(content, 5, g), 2);
+        assert_eq!(from_display_offset(content, 6, g), 2);
+        // Every real boundary round trips.
+        for offset in [0, 1, 2, 3] {
+            let display = to_display_offset(content, offset, g);
+            assert_eq!(from_display_offset(content, display, g), offset);
+        }
+    }
+
+    #[test]
+    fn the_display_map_counts_a_tabs_expansion() {
+        let g = tabs(4, false);
+        let content = "a\tb";
+        let map = DisplayMap::new(content.len(), &[], FOLD_MARKER, Cow::Borrowed(content), g);
+        assert!(!map.is_identity());
+        assert_eq!(
+            (0..=content.len()).map(|o| map.map(o)).collect::<Vec<_>>(),
+            [0, 1, 7, 8]
+        );
+    }
+
+    #[test]
+    fn a_tab_is_expanded_only_when_there_is_one_and_not_in_an_obscured_field() {
+        let mut state = TextFieldState::new("plain", "Roboto", 400.0, 14.0);
+        assert_eq!(Glyphs::of(&state).tab, 0, "no tab in the text");
+        state.content = "a\tb".into();
+        state.tab_width = 4;
+        assert_eq!(Glyphs::of(&state).tab, 4);
+        assert!(Glyphs::of(&state).active());
+        state.obscured = true;
+        assert_eq!(
+            Glyphs::of(&state).tab,
+            0,
+            "a password shows bullets, not tabs"
         );
     }
 
@@ -6066,14 +6299,17 @@ mod tests {
         let whitespace = Glyphs {
             whitespace: true,
             obscured: false,
+            tab: 0,
         };
         let obscured = Glyphs {
             whitespace: false,
             obscured: true,
+            tab: 0,
         };
         let none = Glyphs {
             whitespace: false,
             obscured: false,
+            tab: 0,
         };
         let fold_sets: [Vec<Range<usize>>; 5] = [
             vec![],
@@ -6148,6 +6384,7 @@ mod tests {
         let none = Glyphs {
             whitespace: false,
             obscured: false,
+            tab: 0,
         };
         for content in ["", "abc", "a b\u{e9}\tc\n\u{22EF}x"] {
             let map = DisplayMap::new(content.len(), &[], "x", Cow::Borrowed(content), none);
@@ -6170,6 +6407,7 @@ mod tests {
         let whitespace = Glyphs {
             whitespace: true,
             obscured: false,
+            tab: 0,
         };
         assert!(!DisplayMap::new(6, &[], "x", Cow::Borrowed("a b"), whitespace).is_identity());
     }

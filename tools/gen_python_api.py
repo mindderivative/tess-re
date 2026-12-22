@@ -188,6 +188,7 @@ NODE_PROPERTIES = [
         ("`line_height`, `text_align`, `font_style`, `letter_spacing`, `wrap`, `max_lines`, `overflow`", "see the text guide", "Text layout (`text` nodes; `line_height` and `letter_spacing` on `text_input` too, 0.6.11)."),
         ("`vertical_align`", "`\"start\"`, `\"center\"`, `\"end\"`", "Where the lines sit in the content box (`text`, `text_input`; 0.6.11)."),
         ("`multiline`, `selection`, `show_whitespace`, `syntax_spans`, `folded_ranges`", "—", "Text input editing and decoration."),
+        ("`tab_width` (text input)", "`int`", "The columns a tab character fills to, 1 to 32, counted from its line's start; layout only, the text keeps the tab. Default 8 (TRE-9)."),
         ("`tab_navigates` (text input)", "`bool`", "Tab and Shift+Tab move focus out of a multiline input instead of typing a tab character (0.6.8). Off by default."),
         ("`overwrite` (text input)", "`bool`", "Overwrite mode: a typed character replaces the one after the caret; Insert toggles it (0.6.7)."),
         ("`wrap`, `overflow` (text input)", "`\"word\"`/`\"none\"`; `\"scroll\"`/`\"ellipsis\"`/`\"clip\"`; or `None`", "How a text input shows a long line: `wrap` for a multiline input, `overflow` for a single-line one; `None` is as before (0.6.6)."),
