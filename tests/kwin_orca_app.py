@@ -99,7 +99,7 @@ announce = add(w.create("box", width=120, height=36, flex_shrink=0, fill=(0x67, 
 
 
 def notes_key(e):
-    if getattr(e, "key", "") == "F5":
+    if str(getattr(e, "key", "")).lower() == "f5":  # the tree reports the key lowercase (`KEY f5`)
         log("SELECT hello")
         notes.set(selection_start=0, selection_end=5)
 
