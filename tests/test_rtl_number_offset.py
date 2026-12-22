@@ -18,7 +18,7 @@ ARABIC = "\u0645\u0631\u062d\u0628\u0627 123 \u0639\u0627\u0644\u0645"
 def measure(text: str, overflow: str | None) -> tuple[float, float, list[tuple[float, float, float, float]]]:
     window = tess_re.Window(600, 300, "rtl number")
     window.root.set(direction="rtl", padding=0, gap=0)
-    column = window.create("box", flex_direction="column", width="100%")
+    column = window.create("box", flex_direction="vertical", width="100%")
     window.root.add_child(column)
     field = window.create(
         "text_input",
