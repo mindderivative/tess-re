@@ -2744,13 +2744,11 @@ impl App {
                     let runtime = runtimes
                         .get_mut(&window_id)
                         .expect("build_access_update requested for a window with no runtime state");
-                    let lines =
+                    let (lines, cut) =
                         text_access_lines(&runtime.handles.tree, runtime.gpu.renderer.text());
-                    runtime
-                        .handles
-                        .tree
-                        .borrow_mut()
-                        .set_text_access_lines(lines);
+                    let mut tree = runtime.handles.tree.borrow_mut();
+                    tree.set_text_access_lines(lines);
+                    tree.set_text_access_cut(cut);
                     lines_fresh = true;
                 }
                 let runtimes = runtimes_for_access.borrow();
@@ -2760,11 +2758,9 @@ impl App {
                 if !lines_fresh {
                     // Without a renderer to ask, drop the last frame's lines (they
                     // may not fit the text any more) so the one-run shape applies.
-                    runtime
-                        .handles
-                        .tree
-                        .borrow_mut()
-                        .set_text_access_lines(Default::default());
+                    let mut tree = runtime.handles.tree.borrow_mut();
+                    tree.set_text_access_lines(Default::default());
+                    tree.set_text_access_cut(Default::default());
                 }
                 // 0.5.4 (#102): bounds in physical pixels, like the window.
                 // A window names its root after its title (a screen reader reads the window's

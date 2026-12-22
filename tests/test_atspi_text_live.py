@@ -1,10 +1,9 @@
 """TRE-7: what a screen reader gets from the AT-SPI `Text` interface, read over a private bus (`atspi_env`).
 
 A selectable `text` node is a text container with runs, so Orca can read it, find a character's place, ask which
-character is under a point and select a range. A `text_input` is not: it has a value and no runs, so it has no `Text`
-interface at all and a reader cannot follow its caret (`docs/design/text-input-access.md`). That gap is pinned here
-as a strict `xfail`: the engine change that closes it makes the test pass, which makes the run fail until the
-marker is removed.
+character is under a point and select a range. A `text_input` is one too (TRE-7, `docs/design/text-input-access.md`):
+a reader reads its text and its caret, finds a character, places the caret and selects a range, and is told when the
+caret or the selection moves.
 
 Needs a Wayland compositor (run it with `tools/sway_live.sh`), `dbus-daemon`, `busctl`, `at-spi2-registryd` and
 `dbus-fast`; skips without them. Positions are compared with each other, never with a screen position, because
@@ -39,6 +38,9 @@ w.root.add_child(w.create("box", width=300, height=24, fill=(60, 60, 60, 255), r
 for text in (%a, %a):
     w.root.add_child(w.create("text", text=text, selectable=True, width=300, height=28, flex_shrink=0))
 w.root.add_child(w.create("text_input", text=%a, label="Field", width=300, height=30, flex_shrink=0))
+w.root.add_child(w.create("text_input", text="", label="Empty", width=300, height=30, flex_shrink=0))
+w.root.add_child(w.create("text_input", text="hunter2", obscured=True, label="Secret", width=300, height=30,
+                          flex_shrink=0))
 app.add_window(w)
 threading.Thread(
     target=lambda: (time.sleep(2.0), print(json.dumps({"kind": "ready"}), flush=True), time.sleep(60), os._exit(0)),
@@ -150,10 +152,117 @@ def test_a_reader_can_select_a_range_and_read_it_back(seen):
     assert seen.env.selections(*node) == [(6, 11)]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="a text_input has a value and no text runs, so AccessKit offers no text interface for it "
-    "(docs/design/text-input-access.md); remove this marker with the engine change that adds them",
-)
 def test_a_text_input_has_a_text_interface_with_its_text(seen):
-    assert seen.env.text(*seen.nodes["Field"]) == FIELD_TEXT
+    field = _node(seen, FIELD_TEXT)
+    assert seen.env.character_count(*field) == len(FIELD_TEXT)
+    assert seen.env.text(*field, 0, 5) == "typed"
+
+
+def test_each_character_of_a_text_input_has_a_box_in_order_and_is_found_by_its_point(seen):
+    field = _node(seen, FIELD_TEXT)
+    boxes = _extents(seen, FIELD_TEXT)
+    assert None not in boxes, boxes
+    xs = [b[0] for b in boxes]
+    assert xs == sorted(xs) and len(set(xs)) == len(xs), xs
+    for i, (x, y, w, h) in enumerate(boxes):
+        assert seen.env.offset_at_point(*field, x + w // 2, y + h // 2) == i, (i, (x, y, w, h))
+
+
+def test_a_reader_places_the_caret_and_selects_a_range_in_a_text_input(seen):
+    field = _node(seen, FIELD_TEXT)
+    assert seen.env.set_selection(*field, 2, 2)
+    deadline = time.time() + 10
+    while time.time() < deadline and seen.env.caret_offset(*field) != 2:
+        time.sleep(0.3)
+    assert seen.env.caret_offset(*field) == 2
+    assert seen.env.set_selection(*field, 1, 5)
+    deadline = time.time() + 10
+    while time.time() < deadline and seen.env.selections(*field) != [(1, 5)]:
+        time.sleep(0.3)
+    assert seen.env.selections(*field) == [(1, 5)]
+
+
+def test_an_empty_text_input_has_a_text_interface_for_its_caret(seen):
+    empty = seen.nodes["Empty"]
+    assert seen.env.character_count(*empty) == 0
+    assert seen.env.caret_offset(*empty) == 0
+
+
+def test_a_password_input_has_no_text_interface(seen):
+    assert seen.env.character_count(*seen.nodes["Secret"]) is None
+    assert seen.env.text(*seen.nodes["Secret"], 0, 1) is None
+
+
+CARET_CHILD = """
+import json, os, threading, time
+from tess_re import App, Window
+app = App()
+w = Window(width=400, height=120, title="atspi-caret")
+w.root.set(flex_direction="vertical")
+field = w.create("text_input", text=%a, label="Caret field", width=300, height=30, flex_shrink=0)
+w.root.add_child(field)
+app.add_window(w)
+handle = app.thread_handle()
+active = threading.Event()
+w.on("active", lambda e: active.set() if e.active else None)
+
+def say(kind, **kw):
+    print(json.dumps({"kind": kind, **kw}), flush=True)
+
+def go():
+    time.sleep(2.0)
+    say("ready")
+    time.sleep(6.0)  # the screen reader is connected by now
+    say("active", value=active.wait(15.0))
+    handle.call_soon(field.focus)
+    time.sleep(1.5)
+    handle.call_soon(lambda: field.set(selection_start=3, selection_end=3))
+    time.sleep(1.5)
+    handle.call_soon(lambda: field.set(selection_start=1, selection_end=5))
+    time.sleep(1.5)
+    say("done")
+    time.sleep(25)
+    os._exit(0)
+
+threading.Thread(target=go, daemon=True).start()
+app.run()
+""" % (FIELD_TEXT,)
+
+
+def test_a_reader_is_told_when_the_caret_and_the_selection_of_a_text_input_move():
+    sys.path.insert(0, os.path.dirname(__file__))
+    import atspi_env
+
+    if not atspi_env.available():
+        pytest.skip("needs dbus-daemon, busctl, at-spi2-registryd and dbus-fast (pip install dbus-fast)")
+    env = atspi_env.AtspiEnvironment()
+    caret = env.monitor("TextCaretMoved")
+    selection = env.monitor("TextSelectionChanged")
+    child = subprocess.Popen([sys.executable, "-c", CARET_CHILD], env=env.env(), stdout=subprocess.PIPE, text=True)
+    try:
+        def event(kind):
+            while True:
+                line = child.stdout.readline()
+                assert line, "the child exited before it said %r" % kind
+                data = json.loads(line)
+                if data["kind"] == kind:
+                    return data
+
+        event("ready")
+        env.enable()
+        assert event("active")["value"], "the compositor never gave the window the keyboard focus"
+        event("done")
+        root = ("org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root")
+        path = None
+        for destination, p in env.children(*root):
+            for _, _, name, _, node_path in env.tree(destination, p):
+                if name == "Caret field":
+                    path = node_path
+        assert path, "the field was never on the a11y bus"
+        carets = [(detail, where) for _, detail, where in caret.signals()]
+        selections = [where for _, _, where in selection.signals()]
+    finally:
+        child.kill()
+        env.close()
+    assert (3, path) in carets and (5, path) in carets, carets
+    assert path in selections, selections

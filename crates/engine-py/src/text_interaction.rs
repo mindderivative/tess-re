@@ -454,22 +454,44 @@ pub(crate) fn text_key_input(
 }
 
 /// 0.5.4 (#153): the shaped lines of every text node the accessibility tree
-/// will expose as text, keyed by node.
+/// will expose as text, keyed by node. TRE-7: and of every text input that is not a password
+/// field, placed as it paints (scroll offsets in); the inputs too long to expose by character come
+/// back in the second set instead.
 pub(crate) fn text_access_lines(
     tree: &Rc<RefCell<Tree>>,
     text_renderer: &mut TextRenderer,
-) -> std::collections::HashMap<NodeId, Vec<engine_core::AccessLine>> {
+) -> (
+    std::collections::HashMap<NodeId, Vec<engine_core::AccessLine>>,
+    std::collections::HashSet<NodeId>,
+) {
     let tree = tree.borrow();
-    tree.text_nodes_needing_access_lines()
-        .into_iter()
-        .filter_map(|id| {
-            let NodeKind::Text(state) = &tree.get(id)?.kind else {
-                return None;
-            };
-            let lines = text_renderer.access_lines(id, state, text_placement(&tree, id));
-            Some((id, lines))
-        })
-        .collect()
+    let mut lines = std::collections::HashMap::new();
+    let mut cut = std::collections::HashSet::new();
+    for id in tree.text_nodes_needing_access_lines() {
+        match &tree.get(id).map(|n| &n.kind) {
+            Some(NodeKind::Text(state)) => {
+                lines.insert(
+                    id,
+                    text_renderer.access_lines(id, state, text_placement(&tree, id)),
+                );
+            }
+            Some(NodeKind::TextField(state)) => {
+                let Some(at) = field_placement(&tree, id) else {
+                    continue;
+                };
+                match text_renderer.field_access_lines(id, state, at) {
+                    Some(field_lines) => {
+                        lines.insert(id, field_lines);
+                    }
+                    None => {
+                        cut.insert(id);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (lines, cut)
 }
 
 /// 0.5.4 (#131): the pointer shape text asks for under `position`: a pointer

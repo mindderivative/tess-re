@@ -126,7 +126,7 @@ pub use svg::{
 pub use tablet::{TabletButtons, TabletPhase, TabletRoute, TabletRouter, TabletTool};
 pub use tree::{
     AccessLine, AccessSummary, CancelledGesture, FIT_CONTENT_SLACK, FieldRows, FocusDirection,
-    KEY_SCROLL_LINE, LayoutAnimError, LayoutChange, ListKey, RowAnswer, RowQuery, RowSubject,
-    ScrollAlign, ScrollChange, SecretTick, SelectionChange, SweepStats, TextMeasure, TextPart,
-    TextScrollChange, Touched, Tree, from_access_id, node_id_as_u64, to_access_id,
+    KEY_SCROLL_LINE, LONG_TEXT_NOTE, LayoutAnimError, LayoutChange, ListKey, RowAnswer, RowQuery,
+    RowSubject, ScrollAlign, ScrollChange, SecretTick, SelectionChange, SweepStats, TextMeasure,
+    TextPart, TextScrollChange, Touched, Tree, from_access_id, node_id_as_u64, to_access_id,
 };
