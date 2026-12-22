@@ -3186,12 +3186,7 @@ impl TextRenderer {
         state: &TextFieldState,
         at: TextPlacement,
         placeholder: bool,
-    ) -> (
-        Arc<parley::Layout<[u8; 4]>>,
-        Box<dyn Fn(usize) -> usize>,
-        usize,
-        String,
-    ) {
+    ) -> FieldGeometryShown {
         let preedit = state.preedit.as_deref().filter(|p| !p.is_empty());
         let marker = marker_of(state);
         let folded_content =
@@ -4745,6 +4740,14 @@ fn f64_x(layout: &parley::Layout<[u8; 4]>, d: usize) -> f32 {
 
 /// 0.5.6 (#165): a field's shaped layout, the map from a byte offset in its
 /// content to one in what is shaped, and where the caret is (in content bytes).
+/// `FieldGeometry` and the text that was shaped.
+type FieldGeometryShown = (
+    Arc<parley::Layout<[u8; 4]>>,
+    Box<dyn Fn(usize) -> usize>,
+    usize,
+    String,
+);
+
 type FieldGeometry = (
     Arc<parley::Layout<[u8; 4]>>,
     Box<dyn Fn(usize) -> usize>,

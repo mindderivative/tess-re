@@ -18,6 +18,8 @@ import time
 
 import pytest
 
+import live_compositor
+
 pytestmark = pytest.mark.skipif(
     not sys.platform.startswith("linux") or not os.environ.get("TESS_RE_PRIVATE_COMPOSITOR"),
     reason="needs a private compositor: tools/sway_live.sh -- pytest ...",
@@ -250,6 +252,9 @@ def test_a_reader_is_told_when_the_caret_and_the_selection_of_a_text_input_move(
 
         event("ready")
         env.enable()
+        if live_compositor.active() == "sway":
+            # A new window is focused by default; this makes it so when the compositor's rules say otherwise.
+            subprocess.run(["swaymsg", '[title="atspi-caret"] focus'], capture_output=True, check=False, timeout=10)
         assert event("active")["value"], "the compositor never gave the window the keyboard focus"
         event("done")
         root = ("org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root")

@@ -117,7 +117,8 @@ fn a_tab_is_one_character_as_wide_as_it_is_drawn() {
 fn a_character_a_fold_hides_has_no_width() {
     let mut state = field("ab cdef gh");
     state.multiline = true;
-    state.folded_ranges = vec![3..7];
+    let fold = 3..7;
+    state.folded_ranges.push(fold);
     let lines = lines(&state, WIDTH);
     let line = &lines[0];
     assert_eq!((line.start, line.end), (0, 10));
