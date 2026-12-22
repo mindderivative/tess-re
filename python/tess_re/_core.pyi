@@ -523,7 +523,9 @@ class Node:
         lines in a taller content box: `text` defaults to `"start"`, a
         `text_input` to `None`, which is `"center"` single-line and `"start"`
         multiline. `letter_spacing` and `line_height` work on a `text_input`
-        too.
+        too. (New) `tab_width` on a `text_input` (an int 1 to 32, default 8) is
+        the columns a tab character fills to, counted from its line's start;
+        see the text guide's "Tab stops".
 
         OpenType features and variable-font axes shape text, on a `text` and
         a `text_input` and as keys of their span dicts (`spans`,

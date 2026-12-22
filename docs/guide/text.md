@@ -382,6 +382,7 @@ field.on("change", lambda e: validate(e.new_value))
 | `text` | the content; setting it fires no `change` |
 | `placeholder`, `placeholder_fill` | the hint shown while it's empty |
 | `multiline` | Enter inserts a newline, and Tab a tab character |
+| `tab_width` | New: the columns a tab character fills to, 1 to 32, default 8. See [Tab stops](#tab-stops-new) |
 | `tab_navigates` | (0.6.8) a multiline input: `True` makes Tab and Shift+Tab move focus out of it, typing nothing, as they do from a single-line input; `False` (the default) keeps Tab as indentation. A keyboard user is otherwise held in the field, with Escape the only way out |
 | `wrap` | (0.6.6) a multiline input: `"word"` breaks lines at its width, `"none"` keeps each line whole and scrolls sideways; `None` (the default) is as before. See [Long lines](#long-lines-in-a-text-input-066) |
 | `overflow` | (0.6.6) a single-line input: `"scroll"`, `"ellipsis"` or `"clip"` for a line longer than the box, which then stays one line; `None` (the default) is as before |
@@ -447,6 +448,41 @@ assert name.get("overflow") == "ellipsis" and note.get("wrap") == "word"
   behavior; changing either starts the scroll from the top left.
 - `caret_rect()` and `text_rects()` read the scroll as it is, so they are right straight
   after you set `selection` or `text`.
+
+### Tab stops (new)
+
+A tab character ends at the next **tab stop**: the next multiple of `tab_width` columns, counted from the
+start of its line (`tab_width` is an int from 1 to 32, default 8, as a terminal's). A tab already at a stop
+moves a whole `tab_width`. Only what is drawn and where the caret goes changes: `text`, copy, paste, undo and the
+events keep the single `"\t"`.
+
+<!-- doctest -->
+```python
+code = window.create("text_input", multiline=True, text="a\tb\n\tc")
+assert code.get("tab_width") == 8
+code.set(tab_width=4)
+assert code.get("tab_width") == 4
+assert code.get("text") == "a\tb\n\tc"          # the text is untouched
+for bad in (0, 33, 2.5, True, "4", None):
+    try:
+        code.set(tab_width=bad)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(bad)
+assert code.get("tab_width") == 4                  # a refused value changes nothing
+```
+
+A column is one cell of a monospace grid: a wide East Asian character takes two, a combining mark none (a
+sequence joined by a zero-width joiner counts each part), and a line break starts the count again. A tab is
+laid out as no-break spaces, so it never splits across rows when the line wraps: it moves to the next row whole.
+It is one character for the caret, selection and Backspace; a click inside its width goes to the nearer end;
+with `show_whitespace` the arrow is drawn at the start of it.
+
+Limits: the stops are exact in a monospace font; in a proportional one they are "this many spaces from where
+the tab starts", counted in characters. While an input method has text in composition the tabs show unexpanded
+until it is committed. A `text` node, a terminal and explicit stops (`tab_stops`) are not covered yet.
+It is a property of `text_input` only for now; `text` follows.
 
 ### A scrollbar on a multiline input (0.6.13)
 

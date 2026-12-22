@@ -837,6 +837,10 @@ impl ScrollViewState {
 /// paint -- `SCROLLBAR_MARGIN`/`SCROLLBAR_MIN_LENGTH` are used by
 /// `thumb_geometry` above directly, the shared real geometry both
 /// painting and hit-testing read.
+/// New (TRE-9): a text input's default tab width, in columns (a terminal's).
+pub const DEFAULT_TAB_WIDTH: u32 = 8;
+/// New (TRE-9): the widest `tab_width` a text input takes.
+pub const MAX_TAB_WIDTH: u32 = 32;
 pub const SCROLLBAR_THICKNESS: f64 = 4.0;
 pub const SCROLLBAR_MARGIN: f64 = 2.0;
 pub const SCROLLBAR_MIN_LENGTH: f64 = 32.0;
@@ -1283,6 +1287,10 @@ pub struct TextFieldState {
     pub vertical_align: Option<VerticalAlign>,
     /// 0.6.11 (P3): extra space after each character, in pixels (as on a `text` node).
     pub letter_spacing: f32,
+    /// New (TRE-9): a tab ends at the next multiple of this many columns from its line's start
+    /// (1 to 32, default 8, see `DEFAULT_TAB_WIDTH`). Paint and layout only: the tab stays one
+    /// `"\t"` in `content`.
+    pub tab_width: u32,
     /// OpenType features and variation-axis values of the input's text (see `FontSettings`).
     pub font_settings: FontSettings,
     /// 0.6.11 (P3): a line height as a multiple of the font size (as on a `text` node); `None`
@@ -1849,6 +1857,7 @@ impl TextFieldState {
             secret: None,
             vertical_align: None,
             letter_spacing: 0.0,
+            tab_width: DEFAULT_TAB_WIDTH,
             font_settings: FontSettings::default(),
             line_height: None,
             bar: Box::default(),

@@ -984,6 +984,7 @@ dependencies = [
  "taffy",
  "tracing",
  "unicode-segmentation",
+ "unicode-width",
  "vello_common",
  "vello_gpu",
  "wgpu",

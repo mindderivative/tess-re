@@ -21,6 +21,9 @@ install a pre-built wheel, or build one yourself from source.
     `libxkbcommon` at run time, which a Wayland desktop already has. Pasting on Wayland works
     without XWayland (0.5.8).
 
+Working on the owner's local network? See [Install from the local Forgejo](install-local.md) for the latest dev builds and the
+release files there.
+
 ## Option 1: install from PyPI
 
 ```bash

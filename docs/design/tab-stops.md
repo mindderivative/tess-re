@@ -1,6 +1,6 @@
 # Tab stops: the design (TRE-9)
 
-**Status: decided (the three open questions below are answered), being built.** Text tab stops for `text` and `text_input`: a tab character
+**Status: decided; built for `text_input` first (the implementation PR), `text` next.** Text tab stops for `text` and `text_input`: a tab character
 (`"\t"`) advances to the next tab stop instead of being one ordinary-width character. Source: the
 researcher's gap list (P3, size L, marked unverified); the editing mechanics here are generic (a
 standalone code editor is planned), with no assumption about any file format.
@@ -23,7 +23,7 @@ So tab stops do not work today; this spec adds them.
 ## Behavior
 
 A tab ends at the next multiple of `tab_width` **columns**, counted from the start of its line (the
-character after the last `"\n"`). A column is one cell of a monospace grid: a grapheme cluster takes the `unicode-width` of its text (2 for a wide East Asian character or an emoji presentation, 1 for most, 0 for a lone combining mark); a tab itself takes the columns
+character after the last `"\n"`). A column is one cell of a monospace grid: a character takes its `unicode-width` (2 for a wide East Asian character, 1 for most, 0 for a combining mark or a control; a sequence joined by a zero-width joiner counts each part); a tab itself takes the columns
 from where it stands to the next stop (always at least one: a tab at a stop moves a whole
 `tab_width`). `content`, `value`, copy, paste, undo and the events keep the single `"\t"`: the
 expansion is paint and layout only.
