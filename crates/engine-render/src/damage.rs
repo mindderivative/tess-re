@@ -2039,6 +2039,8 @@ fn node_fingerprint_with(
         // position (layout), and as a bar's edge (hashed with the bar's metrics below).
         direction: _,
         resolved_direction: _,
+        text_direction: _,
+        resolved_text_direction: _,
         logical_edges: _,
     } = node;
     visible.hash(h);
@@ -2332,12 +2334,15 @@ fn options_fingerprint(h: &mut impl Hasher, options: &TextOptions) {
         selection_foreground,
         selection_radius,
         direction,
+        base_direction,
         tab_width,
     } = options;
     // TRE-9: tabs expand to this many columns.
     tab_width.hash(h);
     // Neutral text sits on the side the direction names.
     direction.is_rtl().hash(h);
+    // Which way the paragraph runs decides which edge the lines start at.
+    base_direction.name().hash(h);
     italic.hash(h);
     font_settings.hash(h);
     letter_spacing.to_bits().hash(h);
@@ -2424,6 +2429,7 @@ fn text_fingerprint(h: &mut impl Hasher, state: &TextState) {
 
 fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
     let TextFieldState {
+        base_direction,
         content,
         font_family,
         font_weight,
@@ -2490,6 +2496,7 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
     } = state;
     // Neutral text sits on the side the direction names (the bar, off, never hashes it).
     state.bar.direction.is_rtl().hash(h);
+    base_direction.name().hash(h);
     if state.bar_on() {
         bar_fingerprint(h, state);
         num(h, content_extent.0);

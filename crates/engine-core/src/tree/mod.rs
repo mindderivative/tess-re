@@ -611,6 +611,8 @@ impl Tree {
             reorder_row: Default::default(),
             direction: None,
             resolved_direction: crate::direction::Direction::default(),
+            text_direction: None,
+            resolved_text_direction: crate::direction::TextDirection::default(),
             logical_edges: None,
         });
         self.taffy_nodes.insert(id, taffy_node);
@@ -693,6 +695,7 @@ impl Tree {
         self.nodes[child].parent = Some(parent);
         self.collectible.remove(&child);
         self.refresh_direction(child);
+        self.refresh_text_direction(child);
         self.refresh_auto_directions_above(parent);
         self.resync_logical(child);
     }
@@ -832,6 +835,7 @@ impl Tree {
         self.nodes[parent].children.retain(|&c| c != child);
         self.nodes[child].parent = None;
         self.refresh_direction(child);
+        self.refresh_text_direction(child);
         self.refresh_auto_directions_above(parent);
         self.resync_logical(child);
     }

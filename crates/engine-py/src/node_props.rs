@@ -30,7 +30,7 @@ use crate::node_layout::{
 
 /// Every property `set` accepts besides the layout ones
 /// (`node_layout::LAYOUT_PROPS`), in the order its error lists them.
-pub(crate) const SETTABLE: [&str; 100] = [
+pub(crate) const SETTABLE: [&str; 101] = [
     // 0.5.7 (#179): placed against another node.
     "anchor",
     "placement",
@@ -40,6 +40,8 @@ pub(crate) const SETTABLE: [&str; 100] = [
     "visible",
     // The layout direction, inherited down the tree.
     "direction",
+    // How a text node or input chooses its paragraph direction, inherited down the tree.
+    "text_direction",
     // Paint the node flipped left to right under a right-to-left direction.
     "mirror_in_rtl",
     // 0.6.13: whether a container that chooses its children can choose this one.
@@ -294,6 +296,7 @@ pub(crate) enum Change {
     LogicalEdge(LogicalEdit),
     /// `direction`: `None` inherits the parent's, `auto` reads the node's text.
     Direction(Option<DirectionSetting>),
+    TextDirection(Option<engine_core::TextDirection>),
     /// `mirror_in_rtl`.
     MirrorInRtl(bool),
     /// 0.5.7 (#176, #177, #178): a `width` or `height`, and which kind of
@@ -1390,6 +1393,20 @@ fn parse(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Change> {
                 ),
             })
         }
+        // `None` inherits the parent's; the root's is `"auto"`: the text's first strong
+        // character, else the node's `direction`.
+        "text_direction" => {
+            let wanted: Option<String> =
+                optional(value, name, "\"auto\", \"node\", \"ltr\", \"rtl\", or None")?;
+            Change::TextDirection(match wanted {
+                None => None,
+                Some(text) => Some(
+                    crate::node_layout::lookup(&engine_core::TextDirection::ALL, &text).map_err(
+                        |expected| invalid(name, &format!("{expected}, or None to inherit")),
+                    )?,
+                ),
+            })
+        }
         name if crate::state_layer_props::NAMES.contains(&name) => {
             Change::StateLayer(crate::state_layer_props::parse(name, value)?)
         }
@@ -2333,6 +2350,18 @@ impl Node {
                     .into_pyobject(py)?
                     .into_any()
                     .unbind(),
+                "text_direction" => node
+                    .text_direction
+                    .map(engine_core::TextDirection::name)
+                    .into_pyobject(py)?
+                    .into_any()
+                    .unbind(),
+                "resolved_text_direction" => node
+                    .resolved_text_direction
+                    .name()
+                    .into_pyobject(py)?
+                    .into_any()
+                    .unbind(),
                 "layout_x" | "layout_y" | "layout_width" | "layout_height" => {
                     drop(tree);
                     let (x, y, w, h) = self.layout_box(py);
@@ -3036,6 +3065,7 @@ impl Node {
         let mut logical: Option<LogicalEdges> = None;
         let mut direction: Option<Option<DirectionSetting>> = None;
         let mut mirror: Option<bool> = None;
+        let mut text_direction: Option<Option<engine_core::TextDirection>> = None;
         let mut direction_now = node.resolved_direction;
         for change in changes {
             let access = &mut node.access;
@@ -3102,6 +3132,7 @@ impl Node {
                     node.logical_edges.as_deref().cloned().unwrap_or_default()
                 })),
                 Change::MirrorInRtl(on) => mirror = Some(on),
+                Change::TextDirection(wanted) => text_direction = Some(wanted),
                 Change::Direction(wanted) => {
                     direction_now = match wanted {
                         None => inherited_direction,
@@ -3441,6 +3472,9 @@ impl Node {
         }
         if let Some(mirror) = mirror {
             tree.set_mirror_in_rtl(self.id, mirror);
+        }
+        if let Some(wanted) = text_direction {
+            tree.set_text_direction(self.id, wanted);
         }
         // 0.5.7 (#176, #177): a side that fits the text depends on the text,
         // its font and its wrapping, so a change to any of them lays it out again.

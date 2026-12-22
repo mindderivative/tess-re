@@ -673,6 +673,8 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `reorder_row` | `ReorderRow` | What the node says about being a row of such a list (`reorder_row`, `reorder_exempt`, `reorder_handle`). |
 | `direction` | `Option<DirectionSetting>` | The `direction` the node was given; `None` inherits its parent's, `Auto` takes it from the node's text. |
 | `resolved_direction` | `Direction` | The direction the node is laid out in: its own `direction`, else its parent's resolved one, else left to right. |
+| `text_direction` | `Option<TextDirection>` | The `text_direction` the node was given; `None` inherits its parent's. |
+| `resolved_text_direction` | `TextDirection` | The `text_direction` that applies: the node's own, else its parent's, else `Auto`. |
 | `logical_edges` | `Option<Box<LogicalEdges>>` | `padding_start`/`padding_end`, `margin_start`/`margin_end` and `inset_start`/`inset_end`: kept apart from `layout_style` because which physical side… |
 
 | Method | Description |
@@ -1837,6 +1839,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `follow_stamp` | `u64` | What `follow_caret` last saw, so a field that did not change is not shaped again. |
 | `scroll_anchor` | `Option<ScrollAnchor>` | A multiline input's scroll as it was before a `wrap` or `overflow` change, until the window's text renderer has put the same text at the top of the… |
 | `overwrite` | `bool` | Overwrite mode (the Insert key toggles it): a typed character replaces the one after the caret instead of being added before it. |
+| `base_direction` | `TextDirection` | The node's resolved `text_direction`, kept by the tree: how the paragraph direction of the input's text is chosen (its first strong character, the… |
 | `tab_navigates` | `bool` | T-018 (TRE-REQ-018): Tab and Shift+Tab move focus out of a multi-line input instead of typing a tab character, as they do from a single-line one. |
 | `goal_x` | `Option<f32>` | The x (in pixels along the text) Up, Down, Page Up and Page Down hold across a run of vertical moves, so passing a short row does not lose the column. |
 | `vertical_align` | `Option<VerticalAlign>` | Where the lines sit in the content box when it is taller than they are. |
@@ -1912,6 +1915,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `selection_foreground` | `Option<Color>` | The color of the selected glyphs; `None` keeps each glyph's own color. |
 | `selection_radius` | `f32` | The corner radius of the highlight, in pixels (one rectangle per line); `0` is square. |
 | `direction` | `Direction` | The node's resolved `direction`, kept by the tree (`Tree::set_direction`; read it with `Tree::resolved_direction`, not from here). |
+| `base_direction` | `TextDirection` | The node's resolved `text_direction`, kept by the tree (`Tree::set_text_direction`): how the paragraph direction is chosen. |
 | `tab_width` | `u32` | TRE-9: how many columns a tab stop spans in this text (1 to 32, default 8, see `DEFAULT_TAB_WIDTH`). |
 
 | Method | Description |
@@ -2114,6 +2118,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn resolve_list_focus(&mut self) -> Vec<(Option<NodeId>, Option<NodeId>)>` | Moves focus into the rows `focus_list_row` was waiting for and that are built now (call it after layout), as long as focus is still in their list or… |
 | `fn resolve_text_part(&self, id: NodeId) -> Option<TextPart>` | What the synthetic accessibility id `id` stands for, if it is the run or link of one of this tree's text nodes (0.5.4, #151). |
 | `fn resolved_direction(&self, id: NodeId) -> Direction` | The direction `id` is laid out in: its own `direction`, else its parent's resolved one, else left to right. |
+| `fn resolved_text_direction(&self, id: NodeId) -> TextDirection` | The `text_direction` that applies to `id`: its own, else its parent's, else `Auto`. |
 | `fn root_of(&self, id: NodeId) -> NodeId` | Returns the top of a node's tree, or the node itself if it has no parent. |
 | `fn scheme_colors(&self) -> &SchemeColors` | The scheme colors a node with no color of its own paints in. |
 | `fn scheme_revision(&self) -> u64` | How many times the scheme colors changed. |
@@ -2164,6 +2169,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn set_terminal_selection_start(&mut self, id: NodeId, row: u16, col: u16) -> bool` | Starts a terminal selection at a cell, collapsing any existing selection. |
 | `fn set_text_access_cut(&mut self, cut: HashSet<NodeId>)` | TRE-7: the text inputs the renderer made no lines for because they are too long (`FIELD_ACCESS_LINE_CAP` shaped rows): each is exposed by its value… |
 | `fn set_text_access_lines(&mut self, lines: HashMap<NodeId, Vec<AccessLine>>)` | Hands the tree the shaped lines of its text nodes, for their runs' bounds and character positions (the text renderer makes them; see `AccessLine`). |
+| `fn set_text_direction(&mut self, id: NodeId, setting: Option<TextDirection>)` | Gives `id` a `text_direction` (`None` inherits its parent's) and resolves it for the node and the descendants that inherit it. |
 | `fn set_text_field_cursor(&mut self, field: NodeId, offset: usize) -> bool` | Moves a text field's cursor to a character offset and clears its selection. |
 | `fn set_text_field_extent(&mut self, id: NodeId, extent: (f64, f64), stamp: u64)` | Sets how big the shaped text of input `id` is, `(width, height)` in pixels, and the stamp of what it was measured from… |
 | `fn set_text_field_scroll(&mut self, id: NodeId, horizontal: f64, vertical: f64, stamp: u64)` | Sets text input `id`'s scroll offsets (and the stamp of what they were worked out from) and ends its `scroll_anchor`. |
@@ -3535,6 +3541,23 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `Start` |  | Aligns to the left for left-to-right text and the right for right-to-left. |
 | `Center` |  | Centers the text. |
 | `End` |  | Aligns to the right for left-to-right text and the left for right-to-left. |
+
+### TextDirection { #textdirection }
+
+*enum.* How the paragraph direction of a text node or text input is chosen (`text_direction`): the direction its text is laid out against, which decides…
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Variant | Payload | Description |
+| --- | --- | --- |
+| `Auto` |  | The first strong character of the text decides; text with none takes the node's `direction`. |
+| `Node` |  | The node's resolved `direction`, whatever the text. |
+| `Fixed` | `(Direction)` | This direction, whatever the node's and the text's. |
+
+| Method | Description |
+| --- | --- |
+| `fn name(self) -> &'static str` | The name the `text_direction` property reads back as. |
+| `fn paragraph(self, node: Direction, strong: Option<Direction>) -> Direction` | The paragraph direction: for a node of `node` direction whose text's first strong character is `strong` (`None` when it has none). |
 
 ### TextPart { #textpart }
 

@@ -333,6 +333,30 @@ Content that floats over the whole window — menus, dialogs, tooltips — goes
 in a [layer](layers.md) instead, which also handles placement, input, and
 focus.
 
+### Text direction
+
+A text's direction is not always its node's. The shaper takes a paragraph's direction from its first strong letter, so
+`"12 ms"` (Latin letters) is a left-to-right paragraph and starts at the left even in a right-to-left node, and Hebrew
+in a left-to-right node starts at the right. `text_direction` chooses which way a `text` node's or `text_input`'s
+paragraph runs, and with it which edge `text_align="start"` means and where an input's text begins:
+
+| `text_direction` | The paragraph runs |
+| --- | --- |
+| `"auto"` (the default) | by the first strong character of the text; text with none follows the node's `direction`. What text always did |
+| `"node"` | by the node's resolved `direction`, whatever the text |
+| `"ltr"`, `"rtl"` | that way |
+
+It is inherited, like `direction`: `window.root.set(direction="rtl", text_direction="node")` makes every number,
+unit and Latin word in a right-to-left window start at the right, and a subtree can set its own. `None` inherits again;
+`get("resolved_text_direction")` reads what applies.
+
+This moves lines, it does not reorder mixed text: Latin text in a right-to-left paragraph is right aligned, but a
+full stop that ends it stays at its Latin end, as it would in a left-to-right paragraph (reordering needs a change
+to the shaper and is not done). Caret, selection, hit tests and the screen reader's positions come from the same
+shaped text and follow it. In a `text_input` that wraps, the lines of a text that is moved to the other side stay
+flush to the block's own edge, and a right-to-left text forced left to right by `"ltr"` stays at the right
+(these two need the shaper's alignment per line).
+
 ## Anchored layout
 
 **Placing a node against another node (0.5.7).** To put a badge on the corner of
