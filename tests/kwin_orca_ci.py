@@ -85,16 +85,17 @@ STEPS = [
 # line; the transcript is printed either way. Tab from Masked goes to Notes (`hello world`, the caret at the end).
 TEXT_STEPS = [
     (["key", "Tab"], [["Notes"], ["text", "edit", "entry"]], True),
-    (["key", "Home"], [["=h", "hello world", "hello"]], False),
-    (["key", "Right"], [["=e", "=h"]], False),
-    (["key", "Right"], [["=l", "=e"]], False),
+    (["key", "Home"], [["=h", "hello world", "hello"]], True),
+    (["key", "Right"], [["=e", "=h"]], True),
+    (["key", "Right"], [["=l", "=e"]], True),
     (["key", "F5"], [["hello"], ["selected"]], False),
     (["key", "Tab"], [["Announce"], ["button"]], True),
     (["key", "Return"], [["Saved all"]], True),
 ]
-# The third field says whether a miss fails the run. The caret and selection steps are print-only: in kwin-orca run 3455 Orca received
-# object:text-caret-moved for them but spoke nothing, and even the plain-field control echoed nothing, so Orca's session settings (not
-# the engine) are the suspect; they turn into assertions once a run shows Orca speaking the plain field.
+# The third field says whether a miss fails the run. Home, Right and Right are asserted since run 3659 (Orca spoke h, e, l, and the plain-field
+# control echoed all ten typed characters, so the lane hears Orca). F5 stays print-only: the app selects `hello` from its key handler and run
+# 3659 saw no object:text-selection-changed (and no caret event) on the bus for it, only Orca's key echo of F5, so that is an engine finding
+# to chase, not an Orca one.
 
 
 def missing_groups(groups: list, utterances: list[str]) -> list:
