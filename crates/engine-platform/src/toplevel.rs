@@ -261,6 +261,15 @@ impl Model {
             .collect()
     }
 
+    /// The ext handle (its key) of the listed window `id`, if it is listed.
+    pub fn ext_key(&self, id: &str) -> Option<u64> {
+        self.order.iter().copied().find(|key| {
+            self.ext
+                .get(key)
+                .is_some_and(|e| e.done && e.id.as_deref() == Some(id))
+        })
+    }
+
     /// The wlr handle (its key) joined to window `id`, if any.
     pub fn wlr_key(&self, id: &str) -> Option<u64> {
         self.links.get(id).copied()
@@ -492,6 +501,18 @@ mod tests {
         m.wlr_title(10, "Term: ls");
         let changes = m.wlr_done(10);
         assert!(matches!(&changes[..], [ToplevelChange::Changed(w)] if w.control));
+    }
+
+    #[test]
+    fn the_ext_key_of_a_listed_window_is_found_until_it_closes() {
+        let mut m = Model::new();
+        ext(&mut m, 7, "a1", "T", "x");
+        ext(&mut m, 9, "a2", "U", "x");
+        assert_eq!(m.ext_key("a2"), Some(9));
+        assert_eq!(m.ext_key("nope"), None);
+        m.ext_closed(9);
+        assert_eq!(m.ext_key("a2"), None);
+        assert_eq!(m.ext_key("a1"), Some(7));
     }
 
     #[test]

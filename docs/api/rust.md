@@ -4565,6 +4565,10 @@ The `winit` event loop, window creation, platform input translation and the acce
 | --- | --- |
 | `fn activate(&self, id: &str) -> bool` | Asks the compositor to activate window `id` on the first seat. |
 | `fn alive(&self) -> bool` | Whether the thread is still running (the compositor has not gone away). |
+| `fn capture_frame(&self, capture: u64) -> bool` | Asks for one picture of the window. |
+| `fn capture_start(&self, window: &str, paint_cursors: bool, on_event: impl Fn(CaptureEvent) + Send + 'static) -> Result<u64, CaptureError>` | Opens a capture session on window `id` (shared-memory buffers; `paint_cursors` asks the compositor to draw the pointer into the frames). |
+| `fn capture_stop(&self, capture: u64)` | Ends a capture; no event follows. |
+| `fn capture_supported(&self) -> bool` | Whether the compositor has what window capture needs (`ext_image_copy_capture_manager_v1`, `ext_foreign_toplevel_image_capture_source_manager_v1`… |
 | `fn close(&self, id: &str) -> bool` | Asks the window to close itself; it may refuse. |
 | `fn control_supported(&self) -> bool` | Whether the compositor has the wlr manager, so state and control can be had at all (a window still needs a unique match to have them). |
 | `fn set_minimized(&self, id: &str, minimized: bool) -> bool` | Asks to minimize (`true`) or restore (`false`) the window. |
@@ -4581,6 +4585,7 @@ The `winit` event loop, window creation, platform input translation and the acce
 | --- | --- | --- |
 | `list` | `bool` |  |
 | `control` | `bool` |  |
+| `capture` | `bool` | The list, the copy-capture manager, the toplevel source manager and `wl_shm`. |
 
 ### WindowConfig { #windowconfig }
 

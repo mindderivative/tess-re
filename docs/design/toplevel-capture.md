@@ -1,6 +1,6 @@
 # Window lists and window previews for a shell: the design (TRE-4)
 
-**Status: decided (capture opt-in and off by default; shm only for the first version; names as below; the KWin question is the owner's and does not block). Built so far: PR 1 (`engine-platform`: `ToplevelHost` and the window model, no Python) and PR 2 (`App.toplevels`, `Toplevel`, `ToplevelWatch`, `supports("toplevel_list"|"toplevel_control")`, [guide](../guide/window-list.md)).** For the gap list's TRE-4 ("Wayland protocols for the
+**Status: decided (capture opt-in and off by default; shm only for the first version; names as below; the KWin question is the owner's and does not block). Built so far: PR 1 (`engine-platform`: `ToplevelHost` and the window model, no Python) PR 2 (`App.toplevels`, `Toplevel`, `ToplevelWatch`, `supports("toplevel_list"|"toplevel_control")`, [guide](../guide/window-list.md)) and PR 3 (`engine-platform`: `capture.rs` and capture sessions on `ToplevelHost`, shm only, no Python).** For the gap list's TRE-4 ("Wayland protocols for the
 shell") this page covers the three protocols a task bar or window switcher with previews needs:
 `ext-foreign-toplevel-list-v1`, `wlr-foreign-toplevel-management-unstable-v1` and
 `ext-image-copy-capture-v1` (with its companion `ext-image-capture-source-v1`). Idle watching
