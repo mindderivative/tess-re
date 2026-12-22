@@ -1363,6 +1363,19 @@ impl TextRenderer {
     /// `measure` without its memo: shapes and breaks `content` at `width` and reads the size of
     /// the lines shown. The only place a measurement is made; tests compare the memo with it.
     fn shape_measure(&mut self, content: &str, font: &FontSpec<'_>, width: f32) -> Measured {
+        // TRE-9: `measure` expands first, so the memo is keyed on what is shaped; a caller that
+        // comes here direct (the tests' oracle) gets the same answer.
+        if content.contains('\t') {
+            let glyphs = Glyphs::tabs(font.options.tab_width);
+            let shown = substitute(content, glyphs);
+            let mut options = font.options.clone();
+            remap_options(&mut options, content, glyphs);
+            let font = FontSpec {
+                options: &options,
+                ..*font
+            };
+            return self.shape_measure(&shown, &font, width);
+        }
         if self.system_fonts {
             self.script_fallbacks.vet(&mut self.font_cx, content);
         }
