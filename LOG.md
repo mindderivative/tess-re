@@ -1914,3 +1914,7 @@ New: `window.start_drag(..., image=<Node>)` renders a node of the window offscre
 **Docs.** `docs/guide/session-lock.md` and `docs/contributing.md` now say the dead-key, compose and screen-reader proof is CI; what stays with the owner is the owner's own keymap and a real GPU and multi-monitor session lock.
 
 **Not exercised.** Written blind: no sway, KWin, Orca or test run locally (owner rule). Checked locally only: compile, the pure floor function, `tools/check_workflows.py`.
+
+## Session-lock attended kit: replaced by machine proof
+
+The owner's attended session-lock kit (a nested sway on his desktop, 13 checks) was retired. Its checks are covered as far as CI can: the real root install, the packaged PAM stack with `pam_unix`, the private faillock, helper kills and install breakages by `tools/ci_lock_system_test.py` (88 and 31 assertions, with a per-phase floor); dead keys and compose through the layer path, exact bytes and character counts by two live-sway scenarios; Orca silence for a `secret_input` by the manual `kwin-orca.yml` run (weak evidence, see the guide). Not covered and left for a later small kit when tess-shell enables the lock: the owner's own keymap, real password and PAM stack, and a real GPU or multi-monitor session lock. The development timer and the real-session guard stay until that kit passes.

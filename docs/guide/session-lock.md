@@ -417,7 +417,10 @@ sequences for `é`, `©` and `ß`, and one that breaks) assert that the socket g
 characters and that the field counts characters, not key presses. The compose table is the system's `en_US.UTF-8`
 file; an image without one gets a small file with the same sequences through `XCOMPOSEFILE` (the scenario prints which).
 In the manual KWin lane (`kwin-orca.yml`, a real Orca in a headless session, not a required check) a sentinel typed into a
-`secret_input` and an `obscured` text input must not be spoken by Orca as characters. What stays unproven: the owner's own keymap, a real GPU and
+`secret_input` and an `obscured` text input must not be spoken by Orca as characters. This is weak evidence: in that run the
+positive control did not echo either (Orca spoke no typed character of a plain field), so it shows Orca stays silent for those
+keys, not that it would speak them if it could; the strong evidence for "no characters" is the byte and handler checks above.
+What stays unproven: the owner's own keymap, a real GPU and
 a real multi-monitor session lock (the live scenarios use a headless sway on lavapipe).
 
 ## Errors
