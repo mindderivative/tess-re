@@ -4555,6 +4555,22 @@ The `winit` event loop, window creation, platform input translation and the acce
 | --- | --- | --- |
 | `0` | `NonNull<c_void>` |  |
 
+### ToplevelHost { #toplevelhost }
+
+*struct.* The app's handle to the window list thread.
+
+**Implements:** [`Drop`](https://doc.rust-lang.org/std/ops/trait.Drop.html)
+
+| Method | Description |
+| --- | --- |
+| `fn activate(&self, id: &str) -> bool` | Asks the compositor to activate window `id` on the first seat. |
+| `fn alive(&self) -> bool` | Whether the thread is still running (the compositor has not gone away). |
+| `fn close(&self, id: &str) -> bool` | Asks the window to close itself; it may refuse. |
+| `fn control_supported(&self) -> bool` | Whether the compositor has the wlr manager, so state and control can be had at all (a window still needs a unique match to have them). |
+| `fn set_minimized(&self, id: &str, minimized: bool) -> bool` | Asks to minimize (`true`) or restore (`false`) the window. |
+| `fn start(on_change: impl Fn(ToplevelChange) + Send + 'static) -> Result<Self, ToplevelError>` | Starts the thread. |
+| `fn windows(&self) -> Result<Vec<Window>, ToplevelError>` | The windows now, in the order the compositor sent them. |
+
 ### WindowConfig { #windowconfig }
 
 *struct.* The title, size, frame limit and creation options for a window.
