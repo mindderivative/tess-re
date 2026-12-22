@@ -23,6 +23,8 @@ A quick reference to everything `import tess_re` gives you: each class with its 
 | [`IdleWatch`](#idlewatch) | A watch on the user's activity: `idle` after a time without input, `resume` on the next input (`app.idle_watch`). |
 | [`Toplevel`](#toplevel) | (New) One window of the compositor's window list: title, app id, state, and requests to focus, close or minimize it. |
 | [`ToplevelWatch`](#toplevelwatch) | (New) A watch on the compositor's window list: `open`, `change` and `close` events (`app.toplevels`). |
+| [`Capture`](#capture) | (New) A live capture of one window (`toplevel.capture(on_frame=...)`); needs `App(allow_window_capture=True)`. |
+| [`CaptureFrame`](#captureframe) | (New) One picture of a window: `width`, `height`, `rgba`. |
 | [`Node`](#node) | A handle to one node in a window's tree: properties, animation, events, structure. |
 | [`Event`](#event) | What a listener receives when it takes one argument; never constructed directly. |
 | [`Painter`](#painter) | The drawing surface a canvas node's `draw` callback receives. |
@@ -41,13 +43,14 @@ Opens and drives one or more windows together in one blocking `run()`.
 
 **Inherits:** [`object`](https://docs.python.org/3/library/functions.html#object)  ·  **Details:** [App reference](../reference/app.md)
 
-**Constructor:** `App(scheme: Literal['light', 'dark', 'auto'] | None=None)`
+**Constructor:** `App(scheme: Literal['light', 'dark', 'auto'] | None=None, *, allow_window_capture: bool=False)`
 
 **Properties:**
 
 | Property | Type | Description |
 | --- | --- | --- |
 | `clipboard` | `Clipboard` | The compositor's clipboard and primary selection: any format, an image included, and no keyboard focus needed (Wayland… |
+| `captures` | `list[Capture]` | (New) The captures open now (`Toplevel.capture`), oldest first, so a shell can show that windows are being captured. |
 
 **Methods:**
 
@@ -413,6 +416,7 @@ A watch on the user's activity: `idle` after a time without input, `resume` on t
 | Method | Description |
 | --- | --- |
 | `activate() -> None` | Asks the compositor to focus the window. |
+| `capture(*, on_frame, on_error, max_fps, max_size, cursor) -> Capture` | (New) Opens a capture of the window: `on_frame(frame)` gets a `CaptureFrame` (upright RGBA pixels) at most `max_fps` times a… |
 | `close() -> None` | Asks the window to close (as the close button does; the program may refuse). |
 | `set_minimized(on: bool) -> None` | Minimizes (`True`) or restores (`False`) the window. |
 
@@ -439,6 +443,49 @@ A watch on the user's activity: `idle` after a time without input, `resume` on t
 | `close() -> None` | Stops the watch: no more events, handlers dropped, its slot (4 per app) is free. |
 | `off(event: Literal['open', 'change', 'close']) -> None` | Removes the handler for the event. |
 | `on(event: Literal['open', 'change', 'close'], handler: Callable[..., object]) -> None` | Registers `handler(toplevel)` (or `handler()`) for `"open"`, `"change"` or `"close"`; a second replaces the first. |
+
+**Events:** none.
+
+## Capture { #capture }
+
+(New) A live capture of one window (`toplevel.capture(on_frame=...)`); needs `App(allow_window_capture=True)`.
+
+**Inherits:** [`object`](https://docs.python.org/3/library/functions.html#object)  ·  **Details:** [Capture reference](../guide/window-list.md#window-previews)
+
+**Properties:**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `window` | `Toplevel` | The window being captured. |
+| `closed` | `bool` | Whether `close()` was called or the session ended (the window closed, an error). |
+| `max_fps` | `float` | The frame rate ceiling it was made with. |
+| `max_size` | `tuple[int, int] \| None` | The size frames are scaled down to fit, or `None`. |
+| `cursor` | `bool` | Whether the compositor was asked to paint the pointer into the frames. |
+| `frames` | `int` | Frames handed to `on_frame` so far. |
+| `dropped` | `int` | Frames replaced by a newer one before the loop took them. |
+
+**Methods:**
+
+| Method | Description |
+| --- | --- |
+| `close() -> None` | Ends the capture: no more frames, its slot (8 per app) is free. |
+
+**Events:** none.
+
+## CaptureFrame { #captureframe }
+
+(New) One picture of a window: `width`, `height`, `rgba`.
+
+**Inherits:** [`object`](https://docs.python.org/3/library/functions.html#object)  ·  **Details:** [CaptureFrame reference](../guide/window-list.md#window-previews)
+
+**Properties:**
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `width` | `int` | Width in pixels. |
+| `height` | `int` | Height in pixels. |
+| `size` | `tuple[int, int]` | `(width, height)`. |
+| `rgba` | `bytes` | `width * height * 4` bytes: R, G, B, A for each pixel, row by row, top row first, upright (the compositor's transform is undone). |
 
 **Events:** none.
 

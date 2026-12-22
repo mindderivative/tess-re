@@ -37,7 +37,7 @@ use engine_platform::{
 use engine_render::{GpuReport, GpuWatch, PresentChoice, WindowRenderer};
 use peniko::kurbo::Point;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyList};
 use taffy::prelude::{AvailableSpace, Size};
 use winit::window::{Window, WindowId};
 
@@ -907,15 +907,15 @@ impl App {
     /// `scheme` is the color scheme every window follows that sets none of its own: `"light"`,
     /// `"dark"` or `"auto"` (the default: the OS appearance, light while it is unknown).
     #[new]
-    #[pyo3(signature = (scheme=None))]
-    fn new(scheme: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+    #[pyo3(signature = (scheme=None, *, allow_window_capture=false))]
+    fn new(scheme: Option<&Bound<'_, PyAny>>, allow_window_capture: bool) -> PyResult<Self> {
         let scheme = match scheme.filter(|v| !v.is_none()) {
             Some(value) => crate::scheme::Setting::parse(value, "App")?,
             None => crate::scheme::Setting::Auto,
         };
         let calls = CallQueue::default();
         let idle = crate::idle::IdleShared::new(calls.clone());
-        let toplevels = crate::toplevels::ToplevelShared::new(calls.clone());
+        let toplevels = crate::toplevels::ToplevelShared::new(calls.clone(), allow_window_capture);
         Ok(Self(ThreadBound::new(AppState {
             windows: RefCell::new(Vec::new()),
             live: Rc::new(RefCell::new(None)),
@@ -1036,6 +1036,14 @@ impl App {
         crate::idle::open_simulated(py, &self.idle_watches, &self.idle, request)
     }
 
+    /// (New) The captures open now (`Toplevel.capture`), oldest first, so a shell can show that
+    /// windows are being captured. Empty unless the app was made with
+    /// `allow_window_capture=True`.
+    #[getter]
+    fn captures<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        crate::window_capture::list(py, &self.toplevels)
+    }
+
     /// The window list of the compositor (Wayland `ext_foreign_toplevel_list_v1`; no window
     /// needed): a `ToplevelWatch` holding a `Toplevel` for each window, kept up to date, with
     /// `on_open`, `on_change` and `on_close` handlers (shortcuts for `watch.on(...)`). Raises
@@ -1067,7 +1075,7 @@ impl App {
         on_close: Option<Py<PyAny>>,
     ) -> PyResult<Py<crate::toplevels::PyToplevelWatch>> {
         let request = crate::toplevels::Request::new(py, on_open, on_change, on_close)?;
-        crate::toplevels::open_simulated(py, &self.toplevel_watches, request)
+        crate::toplevels::open_simulated(py, &self.toplevel_watches, &self.toplevels, request)
     }
 
     /// 0.5.8 (#202): the screens the compositor has, top to bottom and left to right: name,
@@ -1156,6 +1164,17 @@ impl App {
             let change = crate::clipboard::simulated(fields)?;
             crate::clipboard::deliver(&self.clipboard_listener, py, change);
             return Ok(());
+        }
+        if event.starts_with("capture_") {
+            if !matches!(
+                event,
+                "capture_frame" | "capture_failed" | "capture_stopped"
+            ) {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "App.simulate: unknown event {event:?}"
+                )));
+            }
+            return crate::window_capture::simulate(py, &self.toplevels, event, fields);
         }
         if event.starts_with("toplevel_") {
             if !matches!(

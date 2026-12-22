@@ -49,6 +49,8 @@ CLASS_DESCRIPTIONS = {
     "ClipboardEvent": "What an `App.on(\"clipboard_changed\", ...)` handler receives: the formats on offer, never the data.",
     "IdleWatch": "A watch on the user's activity: `idle` after a time without input, `resume` on the next input (`app.idle_watch`).",
     "Toplevel": "(New) One window of the compositor's window list: title, app id, state, and requests to focus, close or minimize it.",
+    "Capture": "(New) A live capture of one window (`toplevel.capture(on_frame=...)`); needs `App(allow_window_capture=True)`.",
+    "CaptureFrame": "(New) One picture of a window: `width`, `height`, `rgba`.",
     "ToplevelWatch": "(New) A watch on the compositor's window list: `open`, `change` and `close` events (`app.toplevels`).",
     "UnsupportedPlatform": "Raised where a feature needs a platform this process is not on (a `LayerWindow` without a layer shell).",
     "LockWindow": "One output's lock screen: a window whose surface the compositor sizes to the output, made by `App.lock_session`'s factory.",
@@ -68,6 +70,8 @@ GUIDE = {
     "IdleWatch": "guide/events-and-input.md#idle-watch",
     "Toplevel": "guide/window-list.md",
     "ToplevelWatch": "guide/window-list.md",
+    "Capture": "guide/window-list.md#window-previews",
+    "CaptureFrame": "guide/window-list.md#window-previews",
     "UnsupportedPlatform": "reference/layer-window.md#errors",
     "LockWindow": "guide/session-lock.md",
     "SessionLock": "guide/session-lock.md",
@@ -497,7 +501,7 @@ def main() -> int:
     tree = ast.parse(STUB.read_text())
     classes = {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
     funcs = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
-    order = ["App", "LoopHandle", "StatsHandle", "TimerHandle", "Window", "LayerWindow", "PopupWindow", "LockWindow", "SessionLock", "Output", "Clipboard", "ClipboardEvent", "IdleWatch", "Toplevel", "ToplevelWatch", "Node", "Event", "Painter", "Gradient", "CursorImage", "Shader", "ShaderError", "UnsupportedPlatform", "LockError", "LockStateError", "UnlockUnconfirmed"]
+    order = ["App", "LoopHandle", "StatsHandle", "TimerHandle", "Window", "LayerWindow", "PopupWindow", "LockWindow", "SessionLock", "Output", "Clipboard", "ClipboardEvent", "IdleWatch", "Toplevel", "ToplevelWatch", "Capture", "CaptureFrame", "Node", "Event", "Painter", "Gradient", "CursorImage", "Shader", "ShaderError", "UnsupportedPlatform", "LockError", "LockStateError", "UnlockUnconfirmed"]
     missing = set(classes) - set(order)
     if missing:
         print(f"classes not in the page order: {sorted(missing)}", file=sys.stderr)

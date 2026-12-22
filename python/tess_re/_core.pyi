@@ -39,6 +39,8 @@ __all__ = [
     "IdleWatch",
     "Toplevel",
     "ToplevelWatch",
+    "Capture",
+    "CaptureFrame",
     "LayerWindow",
     "LockWindow",
     "SessionLock",
@@ -2077,6 +2079,27 @@ class Toplevel:
     def alive(self) -> bool:
         """`False` once the compositor reported the window closed."""
         ...
+    def capture(self, *, on_frame: Callable[..., object], on_error: Callable[..., object] | None = None, max_fps: float = 5.0, max_size: tuple[int, int] | None = None, cursor: bool = False) -> Capture:
+        """(New) Opens a capture of the window: `on_frame(frame)` gets a `CaptureFrame` (upright
+        RGBA pixels) at most `max_fps` times a second (above 0, at most 60), scaled down to fit
+        `max_size` (two whole numbers, 1 to 16384) if given; `cursor=True` asks the compositor to
+        paint the pointer into the frames. `on_error(reason)` gets `"unsupported"` (the compositor
+        offers no shared-memory picture), `"stopped"` (the window closed, or the compositor ended
+        the session; the capture is over) or `"failed"` (one frame failed; the capture goes on).
+        Handlers run on the loop's thread while `run()` is going; a slow `on_frame` makes frames
+        drop (the newest is kept), never pile up. The first frame comes after the compositor has
+        sent the window's size.
+
+        Raises `PermissionError` unless the app was made with `App(allow_window_capture=True)`,
+        `UnsupportedPlatform` where `tess_re.supports("window_capture")` is `False`, `TypeError`
+        for a handler that is not callable, `ValueError` for a bad `max_fps` or `max_size`, and
+        `RuntimeError` for a window that is gone or with 8 captures already open. A second
+        capture of the same window opens a session of its own.
+
+        **Privacy.** The picture is whatever the window shows: a password manager, a private
+        browsing window. Nothing is captured before this call, nothing is written to disk or
+        logged by tess_re, and every open capture is listed in `App.captures`."""
+        ...
     def activate(self) -> None:
         """Asks the compositor to focus the window. Does nothing for a window that is gone;
         `UnsupportedPlatform` when `control` is `False`. The compositor may ignore the request."""
@@ -2121,6 +2144,67 @@ class ToplevelWatch:
         Calling it again does nothing."""
         ...
 
+@final
+class CaptureFrame:
+    """(New) One picture of a window, given to the `on_frame` handler of a `Capture`."""
+
+    @property
+    def width(self) -> int:
+        """Width in pixels."""
+        ...
+    @property
+    def height(self) -> int:
+        """Height in pixels."""
+        ...
+    @property
+    def size(self) -> tuple[int, int]:
+        """`(width, height)`."""
+        ...
+    @property
+    def rgba(self) -> bytes:
+        """`width * height * 4` bytes: R, G, B, A for each pixel, row by row, top row first, upright
+        (the compositor's transform is undone). Alpha is as the compositor wrote it (premultiplied
+        for formats with alpha, 255 for the others). A copy the program owns. Untrusted: another
+        program drew it."""
+        ...
+
+@final
+class Capture:
+    """(New) A live capture of one window, made by `Toplevel.capture`; `close()` ends it."""
+
+    @property
+    def window(self) -> Toplevel:
+        """The window being captured."""
+        ...
+    @property
+    def closed(self) -> bool:
+        """Whether `close()` was called or the session ended (the window closed, an error)."""
+        ...
+    @property
+    def max_fps(self) -> float:
+        """The frame rate ceiling it was made with."""
+        ...
+    @property
+    def max_size(self) -> tuple[int, int] | None:
+        """The size frames are scaled down to fit, or `None`."""
+        ...
+    @property
+    def cursor(self) -> bool:
+        """Whether the compositor was asked to paint the pointer into the frames."""
+        ...
+    @property
+    def frames(self) -> int:
+        """Frames handed to `on_frame` so far."""
+        ...
+    @property
+    def dropped(self) -> int:
+        """Frames replaced by a newer one before the loop took them."""
+        ...
+    def close(self) -> None:
+        """Ends the capture: no more frames, its slot (8 per app) is free. Calling it again does
+        nothing."""
+        ...
+
 class UnsupportedPlatform(RuntimeError):
     """A feature this platform does not have: `LayerWindow` needs a Wayland compositor with
     the layer-shell protocol."""
@@ -2130,7 +2214,9 @@ def supports(feature: str, refresh: bool = False) -> bool:
     with `zwlr_layer_shell_v1`) and `"session_lock"` (a Wayland compositor with
     `ext_session_lock_v1` and `wp_viewporter`: sway, niri, Hyprland, river; not KWin),
     (New) `"toplevel_list"` (`ext_foreign_toplevel_list_v1`: sway 1.10 and later, Hyprland, river,
-    labwc; not KWin or GNOME) and `"toplevel_control"` (the list and `zwlr_foreign_toplevel_manager_v1`); an
+    labwc; not KWin or GNOME), `"toplevel_control"` (the list and `zwlr_foreign_toplevel_manager_v1`)
+    and (New) `"window_capture"` (the list with `ext_image_copy_capture_v1`, its toplevel source and
+    `wl_shm`; whether an app may use it is `App(allow_window_capture=True)`); an
     unknown name is `False`. The first
     answer is remembered, a "no" included; `refresh=True` asks the compositor again (0.6.10),
     so a program started before its compositor can poll until it is there."""
@@ -2143,10 +2229,14 @@ class App:
     one blocking call.
     """
 
-    def __new__(cls, scheme: Literal["light", "dark", "auto"] | None = None) -> App:
+    def __new__(cls, scheme: Literal["light", "dark", "auto"] | None = None, *, allow_window_capture: bool = False) -> App:
         """(0.6.11) `scheme` is the color scheme every window follows that sets none of
         its own (`Window(scheme=...)`, `window.set(scheme=...)`): `"light"`, `"dark"`, or
-        `"auto"` (the default: the OS appearance, light while it is unknown)."""
+        `"auto"` (the default: the OS appearance, light while it is unknown).
+
+        (New) `allow_window_capture=True` lets this app take pictures of other programs'
+        windows with `Toplevel.capture`; it is off by default, and without it `capture()`
+        raises `PermissionError`."""
         ...
     def set(self, *, scheme: Literal["light", "dark", "auto"] = ...) -> None:
         """(0.6.11) Sets `scheme`, live: every window that sets none of its own repaints in
@@ -2281,6 +2371,11 @@ class App:
         checks and the same limit of 8 as `idle_watch`). Move it with
         `app.simulate("idle", watch=w)` and `app.simulate("resume", watch=w)`."""
         ...
+    @property
+    def captures(self) -> list[Capture]:
+        """(New) The captures open now (`Toplevel.capture`), oldest first, so a shell can show that
+        windows are being captured."""
+        ...
     def toplevels(self, *, on_open: Callable[..., object] | None = None, on_change: Callable[..., object] | None = None, on_close: Callable[..., object] | None = None) -> ToplevelWatch:
         """(New) Watches the compositor's window list (Wayland `ext_foreign_toplevel_list_v1`, with
         state and control from `zwlr_foreign_toplevel_manager_v1` where there is one; no window
@@ -2294,7 +2389,7 @@ class App:
         """(New) For tests with no display: a `ToplevelWatch` no compositor is asked about (same
         checks and limit as `toplevels`). Move it with `app.simulate("toplevel_open", watch=w, id=...)`."""
         ...
-    def simulate(self, event: Literal["output_added", "output_removed", "output_updated", "clipboard_changed", "idle", "resume", "toplevel_open", "toplevel_change", "toplevel_close"], **fields: Any) -> None:
+    def simulate(self, event: Literal["output_added", "output_removed", "output_updated", "clipboard_changed", "idle", "resume", "toplevel_open", "toplevel_change", "toplevel_close", "capture_frame", "capture_failed", "capture_stopped"], **fields: Any) -> None:
         """(0.5.8) Delivers an output event as the compositor would, for tests with no
         display: `app.simulate("output_added", name="DP-2", width=2560, height=1440)`.
         Fields: `name` (required), `description`, `x`, `y`, `width`, `height`,
@@ -2311,7 +2406,13 @@ class App:
         (New) `"toplevel_open"`, `"toplevel_change"` and `"toplevel_close"` take `watch` (a
         `ToplevelWatch` of this app) and `id` (required), and for open and change `title`,
         `app_id`, `state` (a list of state names, or `None`; a list gives the window control) and
-        `control` (`bool`, default `False`). Handlers are called as for a real change."""
+        `control` (`bool`, default `False`). Handlers are called as for a real change.
+
+        (New) `"capture_frame"`, `"capture_failed"` and `"capture_stopped"` take `capture` (a
+        `Capture` of this app, made with `Toplevel.capture` on a window of `simulate_toplevels`).
+        `"capture_frame"` also takes `width` and `height` (required) and `rgba` (`bytes` of
+        `width * height * 4`, default mid-gray); `"capture_stopped"` takes `reason` (`"stopped"`,
+        the default, or `"unsupported"`). The handlers are called as for a real frame or error."""
         ...
 
 @final

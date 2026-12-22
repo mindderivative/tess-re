@@ -436,6 +436,55 @@ pub fn upright(rgba: Vec<u8>, width: u32, height: u32, transform: u32) -> (u32, 
     (uw as u32, uh as u32, out)
 }
 
+/// Scales a picture down (never up) so it fits `max_width` by `max_height`, keeping the aspect
+/// ratio, by averaging the source pixels each new pixel covers. A side of 0 in the limit means
+/// "no limit" on that side. Returns the new size and pixels; a picture that already fits is
+/// returned as it is.
+pub fn fit(
+    rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+    max_width: u32,
+    max_height: u32,
+) -> (u32, u32, Vec<u8>) {
+    let limit_w = if max_width == 0 { width } else { max_width };
+    let limit_h = if max_height == 0 { height } else { max_height };
+    if width == 0 || height == 0 || (width <= limit_w && height <= limit_h) {
+        return (width, height, rgba);
+    }
+    // The larger reduction wins; both sides stay at least 1.
+    let scale = (f64::from(limit_w) / f64::from(width)).min(f64::from(limit_h) / f64::from(height));
+    let new_w = ((f64::from(width) * scale).floor() as u32).clamp(1, width);
+    let new_h = ((f64::from(height) * scale).floor() as u32).clamp(1, height);
+    let (w, h, nw, nh) = (
+        width as usize,
+        height as usize,
+        new_w as usize,
+        new_h as usize,
+    );
+    let mut out = Vec::with_capacity(nw * nh * 4);
+    for ny in 0..nh {
+        let y0 = ny * h / nh;
+        let y1 = ((ny + 1) * h / nh).max(y0 + 1).min(h);
+        for nx in 0..nw {
+            let x0 = nx * w / nw;
+            let x1 = ((nx + 1) * w / nw).max(x0 + 1).min(w);
+            let mut sum = [0u64; 4];
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let at = (y * w + x) * 4;
+                    for (c, total) in sum.iter_mut().enumerate() {
+                        *total += u64::from(rgba[at + c]);
+                    }
+                }
+            }
+            let count = ((y1 - y0) * (x1 - x0)) as u64;
+            out.extend(sum.iter().map(|total| ((total + count / 2) / count) as u8));
+        }
+    }
+    (new_w, new_h, out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -739,5 +788,44 @@ mod tests {
             .collect();
         let (w, h, out) = upright(buffer, 2, 3, 7);
         assert_eq!((w, h, reds(&out)), (3, 2, vec![1, 2, 3, 4, 5, 6]));
+    }
+
+    #[test]
+    fn a_picture_that_fits_is_left_alone_and_zero_means_no_limit() {
+        let (w, h, out) = fit(picture(), 3, 2, 3, 2);
+        assert_eq!((w, h, reds(&out)), (3, 2, vec![1, 2, 3, 4, 5, 6]));
+        let (w, h, _) = fit(picture(), 3, 2, 0, 0);
+        assert_eq!((w, h), (3, 2));
+        let (w, h, _) = fit(picture(), 3, 2, 100, 0);
+        assert_eq!((w, h), (3, 2));
+    }
+
+    #[test]
+    fn fit_keeps_the_aspect_ratio_and_never_scales_up() {
+        let big: Vec<u8> = (0..40 * 20).flat_map(|_| [10, 20, 30, 255]).collect();
+        let (w, h, out) = fit(big.clone(), 40, 20, 10, 10);
+        assert_eq!((w, h), (10, 5));
+        assert_eq!(out.len(), 10 * 5 * 4);
+        assert!(
+            out.as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [10, 20, 30, 255])
+        );
+        let (w, h, _) = fit(big, 40, 20, 1000, 5);
+        assert_eq!((w, h), (10, 5));
+        // A thin picture keeps at least one pixel on each side.
+        let thin: Vec<u8> = (0..100).flat_map(|_| [0, 0, 0, 255]).collect();
+        let (w, h, _) = fit(thin, 100, 1, 10, 10);
+        assert_eq!((w, h), (10, 1));
+    }
+
+    #[test]
+    fn fit_averages_the_pixels_it_merges() {
+        // 2 x 1: black and white, scaled to 1 x 1 is the mean.
+        let two = vec![0, 0, 0, 255, 255, 255, 255, 255];
+        let (w, h, out) = fit(two, 2, 1, 1, 1);
+        assert_eq!((w, h), (1, 1));
+        assert_eq!(out, vec![128, 128, 128, 255]);
     }
 }

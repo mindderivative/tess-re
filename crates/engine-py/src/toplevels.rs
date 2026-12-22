@@ -38,11 +38,11 @@ const MAX_WATCHES: usize = 4;
 const MAX_QUEUED: usize = 2048;
 
 #[cfg(target_os = "linux")]
-use engine_platform::ToplevelHost as Host;
+pub(crate) use engine_platform::ToplevelHost as Host;
 
 /// Off Linux there is no window list: `toplevels` raises `UnsupportedPlatform`.
 #[cfg(not(target_os = "linux"))]
-struct Host;
+pub(crate) struct Host;
 
 #[cfg(not(target_os = "linux"))]
 impl Host {
@@ -64,6 +64,22 @@ impl Host {
     fn set_minimized(&self, _: &str, _: bool) -> bool {
         false
     }
+    fn capture_supported(&self) -> bool {
+        false
+    }
+    fn capture_start(
+        &self,
+        _: &str,
+        _: bool,
+        _: impl Fn(engine_platform::capture::CaptureEvent) + Send + 'static,
+    ) -> Result<u64, engine_platform::capture::CaptureError> {
+        Err(engine_platform::capture::CaptureError::NoProtocol)
+    }
+    fn capture_frame(&self, _: u64) -> bool {
+        false
+    }
+    fn capture_frame_in(&self, _: u64, _: std::time::Duration) {}
+    fn capture_stop(&self, _: u64) {}
 }
 
 enum Slot {
@@ -85,15 +101,54 @@ pub(crate) struct ToplevelShared {
     slot: Mutex<Slot>,
     pending: Arc<Mutex<Queue>>,
     calls: CallQueue,
+    /// `App(allow_window_capture=True)`.
+    allow_capture: bool,
+    /// The open captures (`window_capture.rs`) and what the host thread queued for them.
+    captures: Mutex<Vec<Py<crate::window_capture::PyCapture>>>,
+    capture_events: Arc<Mutex<Vec<engine_platform::capture::CaptureEvent>>>,
 }
 
 impl ToplevelShared {
-    pub(crate) fn new(calls: CallQueue) -> Arc<Self> {
+    pub(crate) fn new(calls: CallQueue, allow_capture: bool) -> Arc<Self> {
         Arc::new(Self {
             slot: Mutex::new(Slot::Idle),
             pending: Arc::default(),
             calls,
+            allow_capture,
+            captures: Mutex::default(),
+            capture_events: Arc::default(),
         })
+    }
+
+    pub(crate) fn allow_capture(&self) -> bool {
+        self.allow_capture
+    }
+
+    pub(crate) fn captures(&self) -> MutexGuard<'_, Vec<Py<crate::window_capture::PyCapture>>> {
+        self.captures.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn take_capture_events(&self) -> Vec<engine_platform::capture::CaptureEvent> {
+        std::mem::take(
+            &mut *self
+                .capture_events
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
+    /// What the host thread calls for each capture event: queue it (a frame replaces the one
+    /// not yet taken, which `dropped` counts) and wake the loop.
+    pub(crate) fn capture_sink(
+        &self,
+        dropped: Arc<std::sync::atomic::AtomicU64>,
+    ) -> impl Fn(engine_platform::capture::CaptureEvent) + Send + 'static {
+        let queue = self.capture_events.clone();
+        let calls = self.calls.clone();
+        move |event| {
+            crate::window_capture::push_event(&queue, event, &dropped);
+            calls.wake();
+        }
     }
 
     /// The running host, starting it on first use; `None` when there is none. May take a moment
@@ -147,9 +202,26 @@ pub struct PyToplevel {
     host: Option<Arc<Host>>,
     /// A simulated watch's record of the requests made.
     simulated: Option<Requests>,
+    shared: Arc<ToplevelShared>,
 }
 
 impl PyToplevel {
+    pub(crate) fn host(&self) -> Option<Arc<Host>> {
+        self.host.clone()
+    }
+
+    pub(crate) fn shared(&self) -> &Arc<ToplevelShared> {
+        &self.shared
+    }
+
+    pub(crate) fn id_string(&self) -> String {
+        self.data().id.clone()
+    }
+
+    pub(crate) fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::Acquire)
+    }
+
     fn data(&self) -> MutexGuard<'_, Window> {
         self.data.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -252,6 +324,33 @@ impl PyToplevel {
         })
     }
 
+    /// (New) Opens a capture of the window: `on_frame(frame)` gets a `CaptureFrame` (upright RGBA
+    /// pixels) at most `max_fps` times a second, scaled down to fit `max_size` if given;
+    /// `on_error(reason)` gets `"unsupported"` (the compositor offers no shared-memory picture),
+    /// `"stopped"` (the window closed or the compositor ended it) or `"failed"` (one frame
+    /// failed; the capture goes on). Handlers run on the loop's thread. Needs
+    /// `App(allow_window_capture=True)` (else `PermissionError`) and
+    /// `tess_re.supports("window_capture")` (else `UnsupportedPlatform`).
+    #[pyo3(signature = (*, on_frame, on_error=None, max_fps=5.0, max_size=None, cursor=false))]
+    fn capture(
+        slf: &Bound<'_, Self>,
+        py: Python<'_>,
+        on_frame: Py<PyAny>,
+        on_error: Option<Py<PyAny>>,
+        max_fps: f64,
+        max_size: Option<&Bound<'_, PyAny>>,
+        cursor: bool,
+    ) -> PyResult<Py<crate::window_capture::PyCapture>> {
+        let options = crate::window_capture::Options {
+            on_frame,
+            on_error,
+            max_fps,
+            max_size: crate::window_capture::parse_max_size(max_size)?,
+            cursor,
+        };
+        crate::window_capture::start(py, slf, options)
+    }
+
     fn __repr__(&self) -> String {
         let data = self.data();
         format!(
@@ -293,6 +392,7 @@ pub struct PyToplevelWatch {
     windows: Mutex<Vec<Py<PyToplevel>>>,
     host: Option<Arc<Host>>,
     simulated: Option<Requests>,
+    shared: Arc<ToplevelShared>,
 }
 
 impl PyToplevelWatch {
@@ -455,6 +555,7 @@ fn new_toplevel(
     window: Window,
     host: &Option<Arc<Host>>,
     simulated: &Option<Requests>,
+    shared: &Arc<ToplevelShared>,
 ) -> PyResult<Py<PyToplevel>> {
     Py::new(
         py,
@@ -463,6 +564,7 @@ fn new_toplevel(
             alive: AtomicBool::new(true),
             host: host.clone(),
             simulated: simulated.clone(),
+            shared: shared.clone(),
         },
     )
 }
@@ -474,10 +576,11 @@ fn register(
     initial: Vec<Window>,
     host: Option<Arc<Host>>,
     simulated: Option<Requests>,
+    shared: &Arc<ToplevelShared>,
 ) -> PyResult<Py<PyToplevelWatch>> {
     let windows = initial
         .into_iter()
-        .map(|w| new_toplevel(py, w, &host, &simulated))
+        .map(|w| new_toplevel(py, w, &host, &simulated, shared))
         .collect::<PyResult<Vec<_>>>()?;
     let watch = Py::new(
         py,
@@ -487,6 +590,7 @@ fn register(
             windows: Mutex::new(windows),
             host,
             simulated,
+            shared: shared.clone(),
         },
     )?;
     watches.borrow_mut().push(watch.clone_ref(py));
@@ -519,13 +623,14 @@ pub(crate) fn open(
         py.detach(move || host.windows())
     };
     let windows = windows.map_err(|_| unsupported())?;
-    register(py, watches, request, windows, Some(host), None)
+    register(py, watches, request, windows, Some(host), None, shared)
 }
 
 /// `App.simulate_toplevels`: a watch no compositor is asked about, for tests with no display.
 pub(crate) fn open_simulated(
     py: Python<'_>,
     watches: &ToplevelWatches,
+    shared: &Arc<ToplevelShared>,
     request: Request,
 ) -> PyResult<Py<PyToplevelWatch>> {
     make_room(watches)?;
@@ -536,12 +641,14 @@ pub(crate) fn open_simulated(
         Vec::new(),
         None,
         Some(Arc::new(Mutex::new(Vec::new()))),
+        shared,
     )
 }
 
 /// Calls the handlers for each change the host thread queued. Runs on the loop thread with the
 /// GIL held.
 pub(crate) fn deliver_pending(shared: &ToplevelShared, watches: &ToplevelWatches, py: Python<'_>) {
+    crate::window_capture::deliver_pending(shared, py);
     let queue = shared.take_pending();
     if queue.changes.is_empty() && !queue.overflowed {
         return;
@@ -639,7 +746,9 @@ pub(crate) fn apply(py: Python<'_>, watch: &Py<PyToplevelWatch>, change: Topleve
                     *data = window;
                 }
                 call(py, inner, "change", &existing);
-            } else if let Ok(created) = new_toplevel(py, window, &inner.host, &inner.simulated) {
+            } else if let Ok(created) =
+                new_toplevel(py, window, &inner.host, &inner.simulated, &inner.shared)
+            {
                 inner.windows().push(created.clone_ref(py));
                 call(py, inner, "open", &created);
             }
@@ -662,6 +771,8 @@ pub(crate) fn supports(feature: &str, refresh: bool) -> bool {
         "toplevel_list" => engine_platform::toplevel_available(refresh).list,
         #[cfg(target_os = "linux")]
         "toplevel_control" => engine_platform::toplevel_available(refresh).control,
+        #[cfg(target_os = "linux")]
+        "window_capture" => engine_platform::toplevel_available(refresh).capture,
         other => crate::lock_api::supports(other, refresh),
     }
 }
