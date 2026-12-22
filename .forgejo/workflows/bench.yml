@@ -36,3 +36,18 @@ jobs:
         run: tools/with_adapter.sh lvp -- cargo test -p engine-render --test editor_bench --release -- --ignored --nocapture 2>&1 | tee bench.txt
       - name: The BENCH lines
         run: grep '^BENCH ' bench.txt
+      - name: Trend against docs/bench-baseline.json (informational, never fails)
+        env:
+          REF: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          python3 tools/bench_trend.py compare bench.txt --out bench.json --history bench-history.jsonl --ref "$REF" --sha "$SHA"
+      - name: The results as JSON (copy into docs/bench-baseline.json to update the baseline)
+        # No artifact upload: no workflow here uses actions/upload-artifact, so the JSON is printed in the log.
+        run: |
+          echo "=====BENCH-JSON-BEGIN====="
+          cat bench.json
+          echo "=====BENCH-JSON-END====="
+          echo "=====BENCH-HISTORY-BEGIN====="
+          cat bench-history.jsonl
+          echo "=====BENCH-HISTORY-END====="

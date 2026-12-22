@@ -1,0 +1,95 @@
+{
+  "editor_bar_fade": {
+    "damage_area_fraction_per_damaged_frame": 0.01029,
+    "damage_area_fraction_per_frame": 0.00326,
+    "fade_frames": 19,
+    "frames": 60
+  },
+  "editor_blink": {
+    "damage_area_fraction_per_frame": 0.00016,
+    "display_span_maps_per_frame": 0.0,
+    "field_builds_per_frame": 0.0,
+    "frames": 200,
+    "glyphs_emitted_per_frame": 2568.0,
+    "memo_hits": 200,
+    "paint_shapes_per_frame": 0.0,
+    "shaped_bytes_per_frame": 0.0,
+    "shapes_per_frame": 0.0
+  },
+  "editor_events": {
+    "events": 200,
+    "nodes": 2005,
+    "shaped_fields_calls_per_event": 1.0,
+    "shaped_fields_nodes_visited_per_event": 1.0,
+    "stamp_hash_bytes_per_event": 0.0
+  },
+  "editor_keystroke": {
+    "damage_area_fraction_per_frame": 1.0,
+    "display_span_maps_per_frame": 0.0,
+    "field_builds_per_frame": 1.0,
+    "frames": 50,
+    "glyphs_emitted_per_frame": 2593.5,
+    "memo_hits": 150,
+    "paint_shapes_per_frame": 0.0,
+    "shaped_bytes_per_frame": 23667.5,
+    "shapes_per_frame": 1.0
+  },
+  "editor_labels": {
+    "labels": 300,
+    "layouts": 10,
+    "measure_calls_per_layout": 990.0,
+    "measure_hits_per_layout": 990.0,
+    "measure_shapes_per_layout": 0.0
+  },
+  "editor_pointer": {
+    "hit_reused_per_move": 3.0,
+    "hit_tests_per_move": 1.0,
+    "hit_visits_per_move": 405.0,
+    "moves": 100,
+    "nodes": 2005
+  },
+  "editor_resize": {
+    "frames": 20,
+    "full_walks_per_frame": 0.0,
+    "incremental_walks_per_frame": 1.0,
+    "nodes": 2005,
+    "nodes_fingerprinted_per_frame": 0.0
+  },
+  "editor_scroll": {
+    "damage_area_fraction_per_frame": 1.0,
+    "display_span_maps_per_frame": 0.0,
+    "field_builds_per_frame": 0.0,
+    "frames": 100,
+    "glyphs_emitted_per_frame": 2522.8,
+    "memo_hits": 110,
+    "paint_shapes_per_frame": 0.0,
+    "shaped_bytes_per_frame": 0.0,
+    "shapes_per_frame": 0.0
+  },
+  "editor_select_all": {
+    "damage_area_fraction_per_frame": 1.0,
+    "display_span_maps_per_frame": 0.0,
+    "field_builds_per_frame": 0.0,
+    "frames": 20,
+    "glyphs_emitted_per_frame": 2429.0,
+    "memo_hits": 21,
+    "paint_shapes_per_frame": 0.0,
+    "selection_rect_tests_per_frame": 2429.0,
+    "shaped_bytes_per_frame": 0.0,
+    "shapes_per_frame": 0.0
+  },
+  "terminal_idle": {
+    "color_lookups_per_frame": 800.0,
+    "damage_area_fraction_per_frame": 0.0003,
+    "frames": 50,
+    "run_strings_per_frame": 0.0,
+    "shapes_per_frame": 0.0
+  },
+  "terminal_output": {
+    "color_lookups_per_frame": 800.0,
+    "damage_area_fraction_per_frame": 1.0,
+    "frames": 200,
+    "run_strings_per_frame": 400.0,
+    "shapes_per_frame": 400.0
+  }
+}

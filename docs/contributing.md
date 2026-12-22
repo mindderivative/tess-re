@@ -225,6 +225,12 @@ Expected `terminal_output` and `terminal_idle` numbers after `perf/terminal-pain
 
 They are deterministic: same code, same numbers, on any machine (the text is generated from a fixed seed and the clock is synthetic). The follow step the window runs after each event is included, on the window renderer's own `TextRenderer`; the app's IME path shapes on a second, thread-local one, which these numbers do not count. Without a GPU adapter the test prints a message and passes.
 
+### Bench trend
+
+The Bench workflow ends by running `tools/bench_trend.py compare` on its `BENCH` lines against the committed `docs/bench-baseline.json` (`{scenario: {metric: number}}`) and printing a table: scenario, metric, baseline, now, delta, percent and a status (`new` without a baseline entry, `ok`, `improved`, `REGRESSION`: a counter that rose by more than 5 percent, or any rise from a baseline of 0). It is informational: the step exits 0 even with a regression (`--strict` makes the script exit 1; the workflow does not use it). The job log then holds the results as JSON between `=====BENCH-JSON-BEGIN=====` and `=====BENCH-JSON-END=====`, plus one history line (`{ref, sha, date, results}`) between the `BENCH-HISTORY` markers. No workflow here uploads artifacts, so the log is the record.
+
+To update the baseline (an empty `{}` means every counter shows as `new`): dispatch Bench on `main`, copy the JSON block into `docs/bench-baseline.json`, or save the `BENCH` lines to a file and run `python3 tools/bench_trend.py update bench.txt`. A PR that changes counters on purpose commits the new baseline the same way, from a Bench run of its branch. The output is sorted and stable, so the diff shows only changed counters.
+
 ## Live tests that touch the desktop
 
 **Safety first.** `tests/conftest.py` keeps a test run away from your real session: on Linux, unless
