@@ -60,3 +60,70 @@ def test_right_to_left_text_in_an_input_that_does_not_wrap_starts_at_the_right_e
     x, _, width, _ = node.caret_rect()
     assert x > 100
     assert x + width <= 200 + 0.01
+
+
+def label(direction: str, text_direction: str | None, text: str) -> tess_re.Node:
+    window = tess_re.Window(400, 300, "text direction")
+    window.root.set(padding=0, gap=0)
+    node = window.create("text", text=text, width=300, direction=direction)
+    if text_direction is not None:
+        node.set(text_direction=text_direction)
+    window.root.add_child(node)
+    window.advance(16)
+    return node
+
+
+def test_text_direction_defaults_to_auto_and_reads_back() -> None:
+    node = label("rtl", None, "12 ms")
+    assert node.get("text_direction") is None
+    assert node.get("resolved_text_direction") == "auto"
+    node.set(text_direction="node")
+    assert node.get("text_direction") == "node"
+    assert node.get("resolved_text_direction") == "node"
+    node.set(text_direction=None)
+    assert node.get("resolved_text_direction") == "auto"
+
+
+def test_text_direction_is_inherited_and_a_child_can_override_it() -> None:
+    window = tess_re.Window(400, 300, "text direction")
+    outer = window.create("box", text_direction="node")
+    inner = window.create("box")
+    leaf = window.create("text", text="12 ms")
+    window.root.add_child(outer)
+    outer.add_child(inner)
+    inner.add_child(leaf)
+    assert leaf.get("resolved_text_direction") == "node"
+    inner.set(text_direction="rtl")
+    assert leaf.get("resolved_text_direction") == "rtl"
+    assert outer.get("resolved_text_direction") == "node"
+    inner.set(text_direction=None)
+    assert leaf.get("resolved_text_direction") == "node"
+
+
+def test_text_direction_rejects_an_unknown_value() -> None:
+    node = label("ltr", None, "x")
+    for bad in ("both", "", 3):
+        with pytest.raises(ValueError, match="text_direction"):
+            node.set(text_direction=bad)
+
+
+def test_a_number_with_a_unit_in_an_input_starts_at_the_right_edge_with_node() -> None:
+    def rect(text_direction: str) -> tuple[float, float, float, float]:
+        window = tess_re.Window(400, 300, "text direction")
+        window.root.set(padding=0, gap=0)
+        node = window.create(
+            "text_input",
+            text="12 ms",
+            width=300,
+            height=32,
+            direction="rtl",
+            text_direction=text_direction,
+        )
+        window.root.add_child(node)
+        window.advance(16)
+        return node.text_rects(0, 5)[0]
+
+    assert rect("auto")[0] < 20
+    node_x, _, width, _ = rect("node")
+    assert node_x > 150
+    assert node_x + width <= 300 + 0.01

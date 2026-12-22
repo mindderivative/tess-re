@@ -2039,6 +2039,8 @@ fn node_fingerprint_with(
         // position (layout), and as a bar's edge (hashed with the bar's metrics below).
         direction: _,
         resolved_direction: _,
+        text_direction: _,
+        resolved_text_direction: _,
         logical_edges: _,
     } = node;
     visible.hash(h);

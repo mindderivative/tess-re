@@ -3,7 +3,9 @@
 //! and to the scrollbar (which side `start` and `end` name). See `crate::direction`.
 
 use super::*;
-use crate::direction::{Direction, DirectionSetting, LogicalEdges, first_strong_direction};
+use crate::direction::{
+    Direction, DirectionSetting, LogicalEdges, TextDirection, first_strong_direction,
+};
 
 impl Tree {
     /// The direction `id` is laid out in: its own `direction`, else its parent's resolved
@@ -102,6 +104,53 @@ impl Tree {
             }
         }
         self.nodes.set_direction_settling(false);
+    }
+
+    /// The `text_direction` that applies to `id`: its own, else its parent's, else `Auto`.
+    pub fn resolved_text_direction(&self, id: NodeId) -> TextDirection {
+        self.nodes
+            .get(id)
+            .expect("resolved_text_direction: NodeId not found in this Tree")
+            .resolved_text_direction
+    }
+
+    /// Gives `id` a `text_direction` (`None` inherits its parent's) and resolves it for the node
+    /// and the descendants that inherit it.
+    pub fn set_text_direction(&mut self, id: NodeId, setting: Option<TextDirection>) {
+        self.nodes
+            .get_mut(id)
+            .expect("set_text_direction: NodeId not found in this Tree")
+            .text_direction = setting;
+        self.refresh_text_direction(id);
+    }
+
+    /// Brings `id`'s resolved `text_direction` in line with its own setting and its parent's,
+    /// hands it to a text node or input, and does the same for the children when it changed.
+    /// A node whose value did not change leaves its subtree alone.
+    pub(super) fn refresh_text_direction(&mut self, id: NodeId) {
+        let Some(node) = self.nodes.get(id) else {
+            return;
+        };
+        let inherited = node
+            .parent
+            .and_then(|parent| self.nodes.get(parent))
+            .map_or(TextDirection::default(), |parent| {
+                parent.resolved_text_direction
+            });
+        let resolved = node.text_direction.unwrap_or(inherited);
+        if resolved == node.resolved_text_direction {
+            return;
+        }
+        let node = &mut self.nodes[id];
+        node.resolved_text_direction = resolved;
+        node.kind.set_base_direction(resolved);
+        if matches!(node.kind, NodeKind::Text(_) | NodeKind::TextField(_)) {
+            self.push_style(id);
+        }
+        for index in 0..self.nodes[id].children.len() {
+            let child = self.nodes[id].children[index];
+            self.refresh_text_direction(child);
+        }
     }
 
     /// Resolves again each `auto` node among `id` and its ancestors: the tree changed shape
@@ -1799,5 +1848,36 @@ mod tests {
         assert_eq!(tree.resolved_direction(outer), RTL, "first again");
         tree.settle_directions();
         assert_eq!(tree.resolved_direction(outer), RTL);
+    }
+
+    #[test]
+    fn text_direction_is_inherited_overridden_and_handed_to_text() {
+        let mut tree = Tree::new();
+        let outer = row(&mut tree, 400.0);
+        let mid = row(&mut tree, 400.0);
+        tree.add_child(outer, mid);
+        let kid = text_of(&mut tree, mid, "12 ms");
+        let base = |tree: &Tree, id| match &tree.get(id).unwrap().kind {
+            NodeKind::Text(state) => state.options.base_direction,
+            _ => unreachable!(),
+        };
+        assert_eq!(tree.resolved_text_direction(kid), TextDirection::Auto);
+        tree.set_text_direction(outer, Some(TextDirection::Node));
+        assert_eq!(tree.resolved_text_direction(mid), TextDirection::Node);
+        assert_eq!(base(&tree, kid), TextDirection::Node);
+        assert_eq!(tree.get(mid).unwrap().text_direction, None, "inherited");
+        tree.set_text_direction(mid, Some(TextDirection::Fixed(RTL)));
+        assert_eq!(tree.resolved_text_direction(outer), TextDirection::Node);
+        assert_eq!(base(&tree, kid), TextDirection::Fixed(RTL));
+        tree.set_text_direction(mid, None);
+        assert_eq!(base(&tree, kid), TextDirection::Node);
+        // A text node moved under another parent takes that parent's.
+        let other = row(&mut tree, 400.0);
+        tree.detach(mid, kid);
+        assert_eq!(base(&tree, kid), TextDirection::Auto);
+        tree.add_child(other, kid);
+        assert_eq!(base(&tree, kid), TextDirection::Auto);
+        tree.add_child(outer, other);
+        assert_eq!(base(&tree, kid), TextDirection::Node);
     }
 }

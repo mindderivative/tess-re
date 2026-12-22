@@ -90,6 +90,50 @@ impl From<Direction> for DirectionSetting {
     }
 }
 
+/// How the paragraph direction of a text node or text input is chosen (`text_direction`): the
+/// direction its text is laid out against, which decides which edge `Start` alignment means and
+/// where an input's text begins. Inherited down the tree like `direction`; the root has `Auto`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextDirection {
+    /// The first strong character of the text decides; text with none takes the node's
+    /// `direction`. What text always did.
+    #[default]
+    Auto,
+    /// The node's resolved `direction`, whatever the text.
+    Node,
+    /// This direction, whatever the node's and the text's.
+    Fixed(Direction),
+}
+
+impl TextDirection {
+    /// The names the `text_direction` property takes, as `(name, setting)`.
+    pub const ALL: [(&'static str, TextDirection); 4] = [
+        ("auto", TextDirection::Auto),
+        ("node", TextDirection::Node),
+        ("ltr", TextDirection::Fixed(Direction::LeftToRight)),
+        ("rtl", TextDirection::Fixed(Direction::RightToLeft)),
+    ];
+
+    /// The name the `text_direction` property reads back as.
+    pub fn name(self) -> &'static str {
+        match self {
+            TextDirection::Auto => "auto",
+            TextDirection::Node => "node",
+            TextDirection::Fixed(direction) => direction.name(),
+        }
+    }
+
+    /// The paragraph direction: for a node of `node` direction whose text's first strong
+    /// character is `strong` (`None` when it has none).
+    pub fn paragraph(self, node: Direction, strong: Option<Direction>) -> Direction {
+        match self {
+            TextDirection::Auto => strong.unwrap_or(node),
+            TextDirection::Node => node,
+            TextDirection::Fixed(direction) => direction,
+        }
+    }
+}
+
 /// The direction of the first strong character of `text` (bidirectional class L, R or AL; digits,
 /// punctuation, spaces and marks are skipped): right to left for R and AL, left to right for L;
 /// `None` when there is none. Stops at the first strong character, so a long text costs what

@@ -497,6 +497,15 @@ class Node:
         right and left in `"rtl"`; a later physical write (`padding_left`, ...) to
         a side takes it back. `get("resolved_direction")` reads what applies.
 
+        (New) `text_direction` (`"auto"`, `"node"`, `"ltr"`, `"rtl"`, or `None` to inherit the
+        parent's; the root is `"auto"`) is inherited down the tree and says which way a `text`
+        node's or `text_input`'s paragraph runs, and so which edge `text_align="start"` means and
+        where an input's text begins. `"auto"` (what text always did): the first strong
+        character of the text, else the node's `direction`. `"node"`: the node's resolved
+        `direction`, whatever the text, so a number with a unit sits on the right in a right-to-left
+        node. `"ltr"` and `"rtl"` fix it. It moves lines and sizes none, and does not reorder
+        mixed text (that needs the shaper); `get("resolved_text_direction")` reads what applies.
+
         (New) `mirror_in_rtl` (`bool`, default `False`) paints the node and its whole
         subtree flipped left to right about the node's own center while its
         resolved direction is `"rtl"`: for a back arrow, a chevron or an icon that

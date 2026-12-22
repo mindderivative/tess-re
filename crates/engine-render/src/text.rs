@@ -681,26 +681,34 @@ fn break_and_align(
     layout.align(alignment, AlignmentOptions::default());
 }
 
-/// Whether `text` has a character of a strong bidirectional class (a letter of a left-to-right or
-/// right-to-left script). `parley` takes the paragraph's base direction from the first such
-/// character and has no setter, so text without one (digits, punctuation, an empty text) is
-/// always laid out left to right, whatever the node's `direction`.
-fn has_strong_char(text: &str) -> bool {
-    engine_core::first_strong_direction(text).is_some()
+/// The paragraph direction of a text node of `direction` holding `text`, as its `text_direction`
+/// chooses it: the first strong character (else the node's direction), the node's direction, or
+/// a fixed one.
+fn paragraph_direction(
+    base: engine_core::TextDirection,
+    direction: engine_core::Direction,
+    text: &str,
+) -> engine_core::Direction {
+    base.paragraph(direction, engine_core::first_strong_direction(text))
 }
 
-/// Whether neutral text (`text` has no strong character) sits on the right in a node of
-/// `direction`: `true` for a right-to-left node whose text `parley` lays out left to right.
-fn neutral_text_is_right_to_left(direction: engine_core::Direction, text: &str) -> bool {
-    direction.is_rtl() && !has_strong_char(text)
+/// The direction `parley` lays `text` out in: that of its first strong character, else left to
+/// right. It takes a paragraph's direction from there and has no setting for it.
+fn shaped_direction(text: &str) -> engine_core::Direction {
+    engine_core::first_strong_direction(text).unwrap_or(engine_core::Direction::LeftToRight)
 }
 
-/// The alignment a text node shapes with: what it set, but with `Start` and `End` swapped when
-/// the node is right to left and its text has no strong character (`parley`'s `Start` is the
-/// paragraph's own, and such a paragraph is left to right). `Center` never moves. The result is
-/// what the layout cache and the shaping take, so a change of `direction` reshapes.
+/// The alignment a text node shapes with: what it set, but with `Start` and `End` swapped when the
+/// node's paragraph direction (`text_direction`) is not the one `parley` laid the text out in
+/// (`Start` is the shaped paragraph's own side). `Center` never moves. The result is what the
+/// layout cache and the shaping take, so a change of `direction` or `text_direction` reshapes.
 fn effective_align(state: &engine_core::TextState) -> TextAlign {
-    if !neutral_text_is_right_to_left(state.options.direction, &state.content) {
+    let wanted = paragraph_direction(
+        state.options.base_direction,
+        state.options.direction,
+        &state.content,
+    );
+    if wanted == shaped_direction(&state.content) {
         return state.align;
     }
     match state.align {
@@ -712,8 +720,8 @@ fn effective_align(state: &engine_core::TextState) -> TextAlign {
 
 /// `aligned`, for a text input, which also moves the text to the right edge of its box when its
 /// paragraph is right to left and it would otherwise sit at the left. The paragraph direction is
-/// the first strong character of what the input holds or is composing, else the node's
-/// `direction`. `parley` lays a line out against the width the layout was broken at: a wrapping
+/// the input's `text_direction`: by default the first strong character of what it holds or is
+/// composing, else the node's `direction`. `parley` lays a line out against the width the layout was broken at: a wrapping
 /// input breaks at the box width, so a right-to-left line is already flush right, unless it has
 /// no strong character (`parley` then lays it out left to right); an input that does not wrap is
 /// laid out whole and a line is aligned to the widest one, so its text, strong or not, starts at
@@ -732,7 +740,10 @@ fn aligned_field(
     let composing = state.preedit.as_deref().unwrap_or("");
     let strong = engine_core::first_strong_direction(&state.content)
         .or_else(|| engine_core::first_strong_direction(composing));
-    let paragraph_rtl = strong.map_or(state.bar.direction.is_rtl(), |d| d.is_rtl());
+    let paragraph_rtl = state
+        .base_direction
+        .paragraph(state.bar.direction, strong)
+        .is_rtl();
     let laid_out_rtl = strong.is_some_and(|d| d.is_rtl());
     if paragraph_rtl && (!laid_out_rtl || !state.wraps()) {
         let room = at.max_width - layout_width - state.caret_width.max(0.0);
@@ -1530,6 +1541,7 @@ impl TextRenderer {
             selection_foreground: _,
             selection_radius: _,
             direction: _,
+            base_direction: _,
             // Expanded into `content` above.
             tab_width: _,
         } = options;
