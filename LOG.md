@@ -1958,3 +1958,8 @@ The owner's attended session-lock kit (a nested sway on his desktop, 13 checks) 
 **Not done:** a `tab_width` argument for `measure_text`, `tab_stops`, the terminal.
 
 **Tests:** three `text.rs` unit tests (the shown copy and the snap, the measure, accessibility lines and the point queries), five more in `tests/test_tab_stops.py` for `text`; CI runs them. Only the Rust unit tests were run locally.
+
+## Counters for audit items F1, F4 and F6 (branch `feat/audit-counters`; tests and docs only)
+
+`editor_bench` (`crates/engine-render/tests/editor_bench.rs`, run by the manual Bench workflow, never gating) gets three scenarios: `editor_line_blink` (a blink on a one-line input: damage area, F4), `editor_drag` (`hit_test_position`, `field_unit_at` and `field_rows` per step in the 400-line input: layouts built and memo hits, F1) and `editor_list_scroll` (wheel over the 600-row scroll view in the 2,000-node window: damage walks, F6). `report_resize` became `report_walks` with the scenario's name. The keystroke, blink, resize and terminal scenarios (F1, F4, F6, F10) already existed with a committed baseline. No engine code changed, and nothing is asserted; `docs/bench-baseline.json` gets the new scenarios after the first Bench run.
+
