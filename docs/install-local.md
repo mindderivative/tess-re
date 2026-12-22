@@ -54,12 +54,10 @@ uv pip install --python .venv/bin/python \
 
 `--allow-insecure-host` is needed because the index is plain HTTP on the LAN. `--prerelease allow` lets the `.devN`
 build win over the last release. `--index-strategy unsafe-best-match` is needed because the package also exists on PyPI,
-and uv would otherwise stop at the first index that has the name. For plain pip:
+and uv would otherwise stop at the first index that has the name.
 
-```bash
-python -m pip install --pre --extra-index-url http://192.168.4.202:3000/api/packages/tesserae/pypi/simple \
-  --trusted-host 192.168.4.202 tesserae-engine
-```
+Use uv for this: plain `pip` did not pick up the `~/.netrc` entry for this index in a test (it got a `401` and saw no dev versions),
+so its dev-build install is not documented here.
 
 ## (c) What the engine needs
 
