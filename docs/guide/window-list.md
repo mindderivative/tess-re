@@ -12,7 +12,7 @@ minimize a window. It runs on a connection of its own.
 
 | Compositor | `supports("toplevel_list")` | `supports("toplevel_control")` |
 |---|---|---|
-| sway 1.10 and later, Hyprland, river, labwc | yes | yes (wlr manager) |
+| sway 1.10 and later (checked on 1.11), Hyprland, river, labwc | yes | yes (wlr manager) |
 | COSMIC | yes | no (no wlr manager) |
 | KWin (6.7), GNOME | **no** | **no** |
 | X11, headless | no | no |
@@ -83,8 +83,9 @@ assert not window.alive and watch.windows == []
 overview with thumbnails. (New) It is **off unless the app asks for it**: `App(allow_window_capture=True)`.
 Without that, `capture()` raises `PermissionError`, so a library running in your app cannot look at other
 windows by surprise. `tess_re.supports("window_capture")` says whether the compositor can do it at all
-(`ext_image_copy_capture_v1` with its toplevel source, and the window list: sway 1.10 and later, Hyprland,
-river, labwc; **not** KWin or GNOME).
+(`ext_image_copy_capture_v1` with its toplevel source `ext_foreign_toplevel_image_capture_source_manager_v1`,
+and the window list). **Not** sway 1.11 (it offers copy capture but only an output source, no toplevel source),
+KWin or GNOME; by the compositors' registries Hyprland, river, labwc and COSMIC offer it, which is unchecked.
 
 <!-- doctest skip -->
 ```python
@@ -145,12 +146,20 @@ input to whatever decodes or displays it further.
 ## Verified so far
 
 The list and capture were built against the protocols' definitions and unit tested from recorded event
-sequences, with the Python side tested by `simulate`. **The full-protocol path (the window list on the host
-thread, and capture, against a real compositor) is unproven:** the CI image's sway is 1.9, which lacks
-`ext_foreign_toplevel_list_v1` and `ext_image_copy_capture_v1`, so the live tests there pass or skip through
-their "unsupported" branches only. The live capture test skips with that reason until the image has sway 1.10
-or later; the first run on one is what proves it (and may show that the headless backend does not composite a
-window for capture).
+sequences, with the Python side tested by `simulate`.
+
+- **The window list is verified on a real compositor** (2026-12-22): the live test
+  `test_the_window_list_on_a_private_sway[sway]` passed in the CI `live-sway` job on sway 1.11 (Ubuntu
+  1.11-3, wlroots 0.19.2, image `tess-ci:26.04`; PR 488's CI), with no skip or fallback, so
+  `ext_foreign_toplevel_list_v1` and the host thread ran against a real sway.
+- **Window capture is still unproven on a real compositor.** Its live test
+  `test_a_window_is_captured_on_a_private_sway[sway]` skips on that sway: sway 1.11 offers
+  `ext_image_copy_capture_manager_v1` (version 1) and only `ext_output_image_capture_source_manager_v1` (an
+  output source), but no `ext_foreign_toplevel_image_capture_source_manager_v1`, and capture of a window needs
+  that one. It needs a compositor that offers it (a sway newer than 1.11; which release adds it is unchecked;
+  KWin 6.7 has none). Until a run passes there, capture rests on the unit tests and `simulate`; the first real
+  run may also show that a headless backend does not composite a window for capture. An earlier version of
+  this page and of the spec said that sway 1.11 has what window capture needs; that was wrong.
 
 ## Privacy, untrusted text, accessibility
 
