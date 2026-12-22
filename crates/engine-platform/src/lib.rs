@@ -80,6 +80,7 @@
 
 mod access_log;
 pub mod appearance;
+pub mod capture;
 pub mod clipboard;
 #[cfg(target_os = "linux")]
 mod clipboard_host;
