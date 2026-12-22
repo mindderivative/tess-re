@@ -204,5 +204,5 @@ def test_the_switch_forbids_removed_names_and_keeps_the_rest() -> None:
     assert results["hasattr add_button"] is False
     assert results["__all__"] == [
         "App", "Clipboard", "ClipboardEvent", "Painter", "CursorImage", "Event", "Gradient", "IdleWatch", "Toplevel", "ToplevelWatch", "Capture", "CaptureFrame", "LayerWindow", "LockError", "LockStateError", "LockWindow", "LoopHandle", "MONOSPACE_FONT_FAMILY", "Node", "Output", "PopupWindow", "SessionLock", "Shader", "ShaderError", "StatsHandle", "TimerHandle", "UnlockUnconfirmed", "UnsupportedPlatform", "Window",
-        "lock_exit", "lock_exit_status", "png_bytes", "register_font", "scheme_colors", "set_system_fonts", "supports", "system_fonts", "write_png",
+        "lock_exit", "lock_exit_status", "pdf_bytes", "png_bytes", "register_font", "scheme_colors", "set_system_fonts", "supports", "system_fonts", "write_pdf", "write_png",
     ]  # fmt: skip
