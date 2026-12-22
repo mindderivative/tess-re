@@ -49,8 +49,9 @@ app.run()
 
 
 class Seen:
-    def __init__(self, env, texts, nodes):
+    def __init__(self, env, texts, nodes, dump):
         self.env = env
+        self.dump = dump  # (depth, role, name, interfaces) of every node, for a failure message
         self.texts = texts  # the text of each node that has a Text interface -> (bus name, path)
         self.nodes = nodes  # accessible name -> (bus name, path)
 
@@ -68,33 +69,42 @@ def seen():
         assert json.loads(child.stdout.readline())["kind"] == "ready"
         env.enable()
         root = ("org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root")
-        texts, nodes = {}, {}
+        texts, nodes, dump = {}, {}, []
         deadline = time.time() + 20
         while time.time() < deadline and not nodes:
             for destination, path in env.children(*root):
                 tree = env.tree(destination, path)
                 if any(node[2] == "Ready marker" for node in tree):
-                    for _, _, name, d, p in tree:
+                    for depth, role, name, d, p in tree:
                         nodes[name] = (d, p)
-                        text = env.text(d, p)
+                        interfaces = env.interfaces(d, p)
+                        dump.append((depth, role, name, interfaces))
+                        # The Text interface, whatever GetText says for a range: ask for the whole of its text.
+                        count = env.character_count(d, p) if "Text" in interfaces else None
+                        text = env.text(d, p, 0, count) if count is not None else None
                         if text is not None:
                             texts.setdefault(text, (d, p))
             time.sleep(0.5)
         assert nodes, "the window's tree was never published on the a11y bus"
-        yield Seen(env, texts, nodes)
+        yield Seen(env, texts, nodes, dump)
     finally:
         child.kill()
         env.close()
 
 
+def _node(seen, text):
+    assert text in seen.texts, (text, sorted(seen.texts), seen.dump)
+    return seen.texts[text]
+
+
 def _extents(seen, text):
-    node = seen.texts[text]
+    node = _node(seen, text)
     return [seen.env.character_extents(*node, i) for i in range(len(text))]
 
 
 def test_a_selectable_text_node_has_a_text_interface_with_its_text(seen):
-    assert LATIN in seen.texts and MIXED in seen.texts, sorted(seen.texts)
-    node = seen.texts[LATIN]
+    assert LATIN in seen.texts and MIXED in seen.texts, (sorted(seen.texts), seen.dump)
+    node = _node(seen, LATIN)
     assert seen.env.text(*node, 6, 11) == "world"
     assert seen.env.character_count(*node) == len(LATIN)
 
@@ -108,7 +118,7 @@ def test_each_character_has_a_box_and_they_run_left_to_right_in_latin_text(seen)
 
 
 def test_the_character_under_a_point_is_the_one_whose_box_holds_it(seen):
-    node = seen.texts[LATIN]
+    node = _node(seen, LATIN)
     for i, (x, y, w, h) in enumerate(_extents(seen, LATIN)):
         assert seen.env.offset_at_point(*node, x + w // 2, y + h // 2) == i, (i, (x, y, w, h))
 
@@ -126,13 +136,13 @@ def test_a_right_to_left_word_runs_right_to_left_inside_left_to_right_text(seen)
 
 
 def test_the_character_under_a_point_in_a_right_to_left_word_is_found_too(seen):
-    node = seen.texts[MIXED]
+    node = _node(seen, MIXED)
     for i, (x, y, w, h) in enumerate(_extents(seen, MIXED)):
         assert seen.env.offset_at_point(*node, x + w // 2, y + h // 2) == i, (i, (x, y, w, h))
 
 
 def test_a_reader_can_select_a_range_and_read_it_back(seen):
-    node = seen.texts[LATIN]
+    node = _node(seen, LATIN)
     assert seen.env.set_selection(*node, 6, 11)
     deadline = time.time() + 10
     while time.time() < deadline and seen.env.selections(*node) != [(6, 11)]:

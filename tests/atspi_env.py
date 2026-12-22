@@ -179,6 +179,11 @@ class AtspiEnvironment:
         data = self.call(destination, path, "org.freedesktop.DBus.Properties", "Get", "ss", interface, name)
         return data[0]["data"] if data else None
 
+    def interfaces(self, destination, path):
+        """The AT-SPI interfaces a node offers (`GetInterfaces`), short names."""
+        data = self.call(destination, path, "org.a11y.atspi.Accessible", "GetInterfaces")
+        return sorted(i.rsplit(".", 1)[-1] for i in data[0]) if data else []
+
     def text(self, destination, path, start=0, end=-1):
         """What `org.a11y.atspi.Text.GetText` says for `start..end` in characters (`-1` = to the end), or `None`
         when the node has no `Text` interface (the call fails)."""
