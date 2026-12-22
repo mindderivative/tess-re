@@ -286,6 +286,7 @@ impl ShaderPasses {
         height: u16,
         time: f32,
         scale: f64,
+        origin: Option<(f64, f64)>,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         gpu: Gpu<'_>,
@@ -310,7 +311,17 @@ impl ShaderPasses {
             nodes: Vec::new(),
             skip: None,
         };
-        walk::walk(tree, root, Affine::scale(scale), visible, &mut collect);
+        match origin {
+            // A snapshot of a node: the node is the whole scene, its corner at `origin`.
+            Some(at) => walk::walk_root_in(
+                tree,
+                root,
+                Affine::translate(at) * Affine::scale(scale),
+                Some(visible),
+                &mut collect,
+            ),
+            None => walk::walk(tree, root, Affine::scale(scale), visible, &mut collect),
+        }
         let mut frame = Frame {
             tree,
             time,

@@ -46,6 +46,7 @@ mod node_layout;
 mod node_props;
 mod outline_props;
 mod outputs;
+mod page_breaks;
 mod pointer_settings;
 mod popup_window;
 mod reorder;

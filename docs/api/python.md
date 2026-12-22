@@ -203,7 +203,8 @@ Owns a node tree and its size and title; creates nodes, shows layers, docks pane
 | `set_defaults(kind: str \| Mapping[str, Mapping[str, Any]], **props: Any) -> None` | Declares the baseline look of the nodes this window creates afterwards, once, so `create` and `build` need not repeat it. |
 | `show_layer(node, anchor, placement, modal, dismissible, offset, flip, viewport_margin, flip_threshold, align, shift) -> None` | Shows `node` over the window's content, above every layer already open. |
 | `simulate(event: str, node: Node \| None=None, **fields: Any) -> None` | Delivers a synthetic event as real input would, for tests with no display. |
-| `snapshot(width, height, scale, time) -> tuple[bytes, int, int]` | What the window draws, as `(rgba, width, height)`: straight-alpha RGBA8 bytes, `width * height * 4` of them, top row first. |
+| `snapshot(width, height, scale, time, node) -> tuple[bytes, int, int]` | What the window draws, as `(rgba, width, height)`: straight-alpha RGBA8 bytes, `width * height * 4` of them, top row first. |
+| `snapshot_pages(node, page_height, width, scale, time) -> list[tuple[bytes, int, int]]` | (new) `node` cut into pages of `page_height` logical pixels, as a list of `(rgba, width, height)` like `snapshot`, top page… |
 | `start_drag(payload, actions, image, hotspot) -> bool` | Starts a drag of a `{mime: bytes}` payload out of the window, from a pointer handler with the button held, with an optional drag icon (an RGBA tuple or a `Node`); `False` if refused (new). |
 | `start_panel_drag(panel: Node) -> None` | Starts dragging `panel`, a docked panel. |
 | `start_trace(path: str) -> None` | Writes every frame this window draws from now on to `path` as a Chrome / Perfetto trace (open it at ui.perfetto.dev or… |
@@ -953,5 +954,7 @@ An operation the lock's state does not allow, such as `unlock()` before `locked`
 | `scheme_colors(scheme: Literal['light', 'dark']) -> dict[str, tuple[int, int, int, int]]` | The baseline color roles of `scheme`, `{role: (r, g, b, a)}`: the 49 roles of the Material 3 baseline (seed `#6750A4`, standard… |
 | `write_png(path, rgba, width, height) -> None` | Saves `Window.snapshot()` pixels as a PNG file (0.5.4). |
 | `png_bytes(rgba, width, height) -> bytes` | The PNG file's bytes for straight-alpha RGBA8 pixels, for a framework that stores or sends them (0.5.4). |
+| `write_pdf(path, pages, dpi=96.0, title=None) -> None` | Saves snapshot pages (`Window.snapshot_pages()`) as a PDF, one image per page (new). |
+| `pdf_bytes(pages, dpi=96.0, title=None) -> bytes` | The PDF file's bytes for `(rgba, width, height)` pages, one image each, with no date or id in the file (new). |
 | `MONOSPACE_FONT_FAMILY` | The bundled monospace family a terminal always shapes with. |
 | `Color` | A type alias: an `(r, g, b, a)` tuple of ints, 0–255, straight alpha. |

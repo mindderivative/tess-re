@@ -289,6 +289,56 @@ deadline. From 0.6.12 the same works for a bar, a panel or a menu: `LayerWindow(
 [First present and background](../reference/window.md#first-present-and-background-0611) and
 [First present and ready](../reference/layer-window.md#first-present-and-ready).
 
+## Snapshots, pages and PDF (new)
+
+`Window.snapshot()` draws the window offscreen and returns its pixels, as `(rgba, width, height)`
+(see [`snapshot`](../reference/window.md#snapshot)). Two additions print what does not fit in a
+window: a long document inside a scroll view is one node taller than the window, and the window
+shows only the part the scroll view clips.
+
+```python
+document = window.root.children[0]               # the node holding the whole text
+
+shot = window.snapshot(node=document)            # the node alone, at its own height
+tess_re.write_png("document.png", *shot)
+
+pages = window.snapshot_pages(document, page_height=1100, scale=2)
+tess_re.write_pdf("document.pdf", pages, dpi=192, title="Annual report")
+```
+
+- `snapshot(node=...)` draws that node as if it were the whole window: its corner is the image's, its
+  own opacity and transform are left out, and so is what its ancestors clip or scroll. A node taller
+  than one GPU texture is drawn in tiles and stitched, so the height is limited only by memory (an image over
+  1 GiB of pixels is a `RuntimeError`: take pages). `width` lays the window out at that width first, so a
+  document wraps for the page rather than for the window; `height` is not allowed with `node`.
+- `snapshot_pages(node, page_height, width=None, scale=None)` cuts the node into pages of `page_height`
+  logical pixels. A page ends where a block ends, so a paragraph or a card is not sliced through: the latest
+  edge of one of the node's descendants (six levels down at most) that fits the page and leaves it at least a
+  quarter full. A block that fits a page moves whole to the next; one taller than a page is cut between its
+  own children; and where there is no edge, the page ends at its last row. Every page is the same size, and the
+  rows a page ends before are clear.
+- `write_pdf(path, pages, dpi=96.0, title=None)` and `pdf_bytes(...)` put pages in a PDF, one image per page,
+  `width * 72 / dpi` points wide (pass `dpi=96 * scale`). Pixels that are not opaque stay see-through, so they
+  print as paper. Written with the standard library alone, and the same pages give the same bytes.
+
+The PDF is a picture: its text is **not selectable, searchable or read by a screen reader**, and a filter, a
+shader or a gradient is as the window draws it, at the pixels you asked for, not sharp at any zoom. Use a
+`scale` that suits the printer (2 is 192 dpi). Limits: a virtual list draws only the rows it has made (a
+list is not scrolled for you), a backdrop blur inside the node is not drawn, and the node's width must fit
+one GPU texture.
+
+The pure-Python half needs no window: this is a one-page PDF of a 2 x 2 pixel image.
+
+<!-- doctest -->
+```python
+import tess_re
+
+page = (bytes([255, 0, 0, 255]) * 4, 2, 2)       # (rgba, width, height), as snapshot returns
+pdf = tess_re.pdf_bytes([page], dpi=96)
+assert pdf.startswith(b"%PDF-1.4") and pdf.rstrip().endswith(b"%%EOF")
+assert b"/MediaBox [0 0 1.5 1.5]" in pdf          # 2 px at 96 dpi: 1.5 points
+```
+
 ## What Tesserae Engine leaves to you
 
 The colors Tesserae Engine draws for you all have properties: a text's and a text input's `fill`, a text input's

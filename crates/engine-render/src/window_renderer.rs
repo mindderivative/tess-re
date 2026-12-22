@@ -22,7 +22,7 @@ use vello_gpu::{RenderTargetConfig, Scene};
 
 use crate::{
     Damage, DamageTracker, FrameRenderer, GeometryCache, PersistentTarget, ShaderTextures,
-    SharedRenderer, Shift, TextRenderer, build_tree_scene_shaded,
+    SharedRenderer, Shift, TextRenderer, build_node_scene, build_tree_scene_shaded,
 };
 
 /// The redrawn-areas overlay's colors (0.4.1 M8): a translucent fill and a
@@ -329,6 +329,7 @@ impl WindowRenderer {
                 height,
                 self.time,
                 self.scale,
+                None,
                 device,
                 queue,
                 &mut self.text,
@@ -366,6 +367,55 @@ impl WindowRenderer {
         if let Some(target) = &self.target {
             target.copy_to(encoder, surface);
         }
+    }
+
+    /// A node as the whole scene, drawn in full into `view` (a `width` x `height` target, no
+    /// kept frame involved): its top-left corner lands at `origin` physical pixels, so a
+    /// negative `origin` puts a lower part of a node taller than the target in view. Shader
+    /// passes it needs are submitted on their own first, as in `draw`; the scene's render is
+    /// recorded into `encoder`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_node(
+        &mut self,
+        tree: &Tree,
+        node: NodeId,
+        origin: (f64, f64),
+        width: u16,
+        height: u16,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+    ) {
+        self.frame_renderer.sync_image_textures(tree, device, queue);
+        self.text.evict_stale_layouts(tree);
+        self.geometry.evict_stale(tree);
+        let shaders = self.frame_renderer.run_shader_passes(
+            tree,
+            node,
+            width,
+            height,
+            self.time,
+            self.scale,
+            Some(origin),
+            device,
+            queue,
+            &mut self.text,
+            &mut self.geometry,
+        );
+        let scene = build_node_scene(
+            tree,
+            node,
+            width,
+            height,
+            origin,
+            &shaders,
+            self.scale,
+            &mut self.frame_renderer.resources_mut(),
+            &mut self.text,
+            &mut self.geometry,
+        );
+        self.frame_renderer.render_into(&scene, encoder, view, None);
     }
 
     /// 0.4.1 M8: tints what `damage` redrew over the frame already in

@@ -1409,6 +1409,7 @@ class Window:
         height: float | None = None,
         scale: float | None = None,
         time: float = 0.0,
+        node: Node | None = None,
     ) -> tuple[bytes, int, int]:
         """(0.5.4) What the window draws, as `(rgba, width, height)`:
         straight-alpha RGBA8 bytes, `width * height * 4` of them, top row first.
@@ -1420,7 +1421,35 @@ class Window:
         `frame.time`. Animations are drawn at their current values. Save it
         with `tess_re.write_png`. Raises `ValueError` for a size or scale that
         isn't greater than 0, and `RuntimeError` with no GPU or for a size
-        the GPU can't render."""
+        the GPU can't render.
+
+        (new) With `node`, that node alone is drawn, as if it were the whole window: at its own
+        size however tall, with what its ancestors clip or scroll left out, so a document taller
+        than the window is in one image. The window is laid out at `width` first, if given;
+        `height` is a `ValueError` with `node`. A node taller than one GPU texture is drawn in
+        tiles and stitched; more than 1 GiB of pixels is a `RuntimeError` (use `snapshot_pages`).
+        A backdrop blur inside the node is not drawn."""
+        ...
+    def snapshot_pages(
+        self,
+        node: Node,
+        page_height: float,
+        width: float | None = None,
+        scale: float | None = None,
+        time: float = 0.0,
+    ) -> list[tuple[bytes, int, int]]:
+        """(new) `node` cut into pages of `page_height` logical pixels, as a list of
+        `(rgba, width, height)` like `snapshot`, top page first; every page is `page_height *
+        scale` pixels tall and the node's width, and a page that ends early is clear below its
+        content. A page ends between blocks (where a descendant of the node, down to six levels,
+        ends or begins) so a paragraph or a card is not sliced through, as late as fits, if
+        that leaves the page at least a quarter full; a block that fits a page moves whole to
+        the next, one taller than a page is cut between its own children, and where there is no
+        such place the page ends at its last row. Each page is drawn as `snapshot(node=...)`
+        draws a node, and `width`, `scale` and `time` mean what they do there. Save the list
+        with `tess_re.write_pdf`. Raises `ValueError` for a `page_height` that isn't greater than
+        0 or a node of another window, and `RuntimeError` for no GPU, a node with no area, or
+        more than 1 GiB of pixels."""
         ...
     def simulate(self, event: str, node: Node | None = None, **fields: Any) -> None:
         """M94: delivers a synthetic event exactly as real input would,

@@ -3850,7 +3850,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn render_into(&mut self, scene: &Scene, encoder: &mut CommandEncoder, target: &TextureView, rects: Option<&[Rect]>)` | Renders a scene, clearing only the given rects and keeping the rest of the target. |
 | `fn render_over(&mut self, scene: &Scene, encoder: &mut CommandEncoder, target: &TextureView)` | Renders a scene on top of the target's existing pixels without clearing anything. |
 | `fn resources_mut(&self) -> RefMut<'_, Resources>` | Gives access to the renderer's resources, which glyph drawing needs. |
-| `fn run_shader_passes(&mut self, tree: &Tree, root: NodeId, width: u16, height: u16, time: f32, scale: f64, device: &Device, queue: &Queue, text: &mut TextRenderer, geometry: &mut GeometryCache) -> ShaderTextures` | Runs this frame's shader passes and offscreen effect renders in dependency order. |
+| `fn run_shader_passes(&mut self, tree: &Tree, root: NodeId, width: u16, height: u16, time: f32, scale: f64, origin: Option<(f64, f64)>, device: &Device, queue: &Queue, text: &mut TextRenderer, geometry: &mut GeometryCache) -> ShaderTextures` | Runs this frame's shader passes and offscreen effect renders in dependency order. |
 | `fn set_backdrop(&mut self, color: Color) -> bool` | The color the frame is cleared to before the scene paints (default transparent); returns whether it changed, in which case the whole frame is out of… |
 | `fn shader_pass_count(&self) -> usize` | How many shader passes the last `run_shader_passes` recorded. |
 | `fn shaders_animated(&self) -> bool` | Whether a shader drawn by the last `run_shader_passes` is animated. |
@@ -4235,10 +4235,12 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn font_generation() -> u64` | Current registry generation. |
 | `fn gpu_timer_features() -> Features` | The features a device needs for `GpuTimer`. |
 | `fn linear_surface_format(supported: &[TextureFormat]) -> Option<TextureFormat>` | The surface format to render into, out of those it supports. |
+| `fn node_pixel_size(tree: &Tree, node: NodeId, scale: f64) -> Option<(u32, u32)>` | A node's laid-out size in physical pixels at display `scale`, rounded up so its last partial pixel is included. |
 | `fn notify_flight()` | Wakes the threads in `wait_while_idle` to look again: a submission was made, or one of them is to give up. |
 | `fn register_font(data: Vec<u8>) -> Result<Vec<String>, NoFontFacesFound>` | Registers font file bytes for all text renderers and returns the family names found. |
 | `fn set_system_fonts(enabled: bool)` | Lets (or stops) every `TextRenderer` in this process use the system's installed fonts. |
 | `fn snapshot(device: &Device, queue: &Queue, tree: &Tree, root: NodeId, width: u32, height: u32, scale: f64, time: f32) -> Result<Snapshot, String>` | Renders `tree` (already laid out) as `root`'s window of `width` x `height` physical pixels at display `scale`, with shaders seeing `time` seconds. |
+| `fn snapshot_node(device: &Device, queue: &Queue, tree: &Tree, node: NodeId, scale: f64, time: f32, glyph_cache: bool, rows: Range<u32>, max_tile: Option<u32>) -> Result<Snapshot, String>` | Renders rows `rows` (physical pixels from the node's top) of `node`, all of its width, as if the node were the whole scene: placed at the origin… |
 | `fn snapshot_with(device: &Device, queue: &Queue, tree: &Tree, root: NodeId, width: u32, height: u32, scale: f64, time: f32, glyph_cache: bool) -> Result<Snapshot, String>` | `snapshot`, drawing text from the glyph cache when `glyph_cache` (0.5.4, #127), as a window that has it on does. |
 | `fn system_fonts() -> bool` | Whether system fonts are on (`set_system_fonts`). |
 | `fn transparent_alpha_mode(supported: &[CompositeAlphaMode]) -> Option<CompositeAlphaMode>` | The alpha mode for a see-through window, out of those the surface supports, or `None` where it can't blend with the desktop at all. |
@@ -4252,6 +4254,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `FIELD_ACCESS_LINE_CAP` | `usize` | The most shaped rows of a text input that are exposed to a screen reader by character; a longer one is exposed by its value alone. |
 | `INITIAL_COLOR` | `Color` | The purple used as the starting fill color of the demo scene. |
 | `MAX_IMAGE_DIMENSION` | `u32` | The largest image side, in pixels, that is uploaded to the GPU. |
+| `MAX_NODE_SNAPSHOT_BYTES` | `u64` | The most bytes of pixels `snapshot_node` will return (1 GiB): a node this tall is an error rather than an allocation that takes the machine down. |
 | `MAX_RECTS` | `usize` | The most damage rects kept before the closest pairs are merged. |
 | `MONOSPACE_FONT_FAMILY` | `&str` | The family name of the bundled monospace font. |
 | `PROFILE_SLOWEST` | `usize` | How many of the slowest nodes a profile keeps. |
