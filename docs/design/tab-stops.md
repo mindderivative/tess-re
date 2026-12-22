@@ -1,6 +1,6 @@
 # Tab stops: the design (TRE-9)
 
-**Status: decided; built for `text_input` first (the implementation PR), `text` next.** Text tab stops for `text` and `text_input`: a tab character
+**Status: decided and built for `text_input` and `text`.** Text tab stops for `text` and `text_input`: a tab character
 (`"\t"`) advances to the next tab stop instead of being one ordinary-width character. Source: the
 researcher's gap list (P3, size L, marked unverified); the editing mechanics here are generic (a
 standalone code editor is planned), with no assumption about any file format.

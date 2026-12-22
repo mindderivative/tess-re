@@ -41,11 +41,11 @@ def test_a_bad_width_raises_and_changes_nothing(bad):
     assert node.get("tab_width") == 4
 
 
-def test_only_a_text_input_takes_it():
+def test_only_text_and_text_input_take_it():
     window = Window(width=100, height=100)
-    label = window.create("text", text="a\tb")
+    box = window.create("box")
     with pytest.raises(ValueError, match="tab_width"):
-        label.set(tab_width=4)
+        box.set(tab_width=4)
 
 
 def test_a_wider_tab_puts_the_caret_after_it_further_right():
@@ -80,3 +80,60 @@ def test_a_tab_at_a_stop_moves_a_whole_width_and_a_new_line_starts_over():
     after_second_tab = caret_x(window, node, 8)      # "\n\t|f" on the second line
     start_of_line = caret_x(window, node, 7)
     assert after_first_tab - end_of_abcd == pytest.approx(after_second_tab - start_of_line)
+
+
+# --- static `text` ---------------------------------------------------------------------
+
+def label(text="a\tb", **props):
+    window = Window(width=400, height=100)
+    window.root.set(padding=0, gap=0)
+    node = window.create("text", text=text, selectable=True, **props)
+    window.root.add_child(node)
+    window.advance(16)
+    return window, node
+
+
+def width_of(window, node):
+    window.advance(16)
+    return window.dump_tree(root=node)["rect"][2]
+
+
+def test_a_text_node_has_the_property_too():
+    window, node = label()
+    assert node.get("tab_width") == 8
+    node.set(tab_width=4)
+    assert node.get("tab_width") == 4
+    assert label(tab_width=2)[1].get("tab_width") == 2
+
+
+@pytest.mark.parametrize("bad", [0, 33, 2.5, True, "4", None])
+def test_a_text_node_refuses_a_bad_width(bad):
+    window, node = label(tab_width=4)
+    with pytest.raises(ValueError, match="tab_width"):
+        node.set(tab_width=bad)
+    assert node.get("tab_width") == 4
+
+
+def test_a_wider_tab_makes_the_text_wider_and_the_text_keeps_the_tab():
+    window, node = label("a\tb", tab_width=2)
+    narrow = width_of(window, node)
+    node.set(tab_width=8)
+    wide = width_of(window, node)
+    assert wide > narrow
+    assert node.get("text") == "a\tb"
+
+
+def test_a_tab_is_one_character_for_the_selection():
+    window, node = label("a\tb", tab_width=4)
+    node.set(selection=(0, 0))
+    for want in (1, 2, 3):
+        window.simulate("key_down", key="arrow_right", shift=True)
+        assert node.get("selection") == (0, want)
+
+
+def test_a_tab_stops_at_the_next_multiple_per_line():
+    # "abcd\t" ends at column 8, "\t" at 4 after a line break: the second line is no wider.
+    window, node = label("abcd\te\n\tf", tab_width=4)
+    two_lines = width_of(window, node)
+    window2, node2 = label("abcd\te", tab_width=4)
+    assert two_lines == pytest.approx(width_of(window2, node2))

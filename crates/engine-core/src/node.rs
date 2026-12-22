@@ -2185,6 +2185,10 @@ pub struct TextOptions {
     /// `Tree::resolved_direction`, not from here). Text with no strong character takes its
     /// side from it: see `TextAlign`. It moves lines and sizes none: not in `same_layout`.
     pub direction: crate::direction::Direction,
+    /// TRE-9: how many columns a tab stop spans in this text (1 to 32, default 8, see
+    /// `DEFAULT_TAB_WIDTH`). Layout and paint only: the content keeps its `"\t"`, and selection
+    /// offsets stay in content bytes. Text with no tab ignores it.
+    pub tab_width: u32,
 }
 
 /// 0.6.11 (P3): where text sits in the vertical room its node's content box
@@ -2246,8 +2250,10 @@ impl TextOptions {
             selection_foreground: _,
             selection_radius: _,
             direction: _,
+            tab_width,
         } = self;
-        *italic == other.italic
+        *tab_width == other.tab_width
+            && *italic == other.italic
             && *letter_spacing == other.letter_spacing
             && *font_settings == other.font_settings
             && *wrap == other.wrap
@@ -2309,6 +2315,7 @@ impl Default for TextOptions {
             selection_foreground: None,
             selection_radius: 0.0,
             direction: crate::direction::Direction::default(),
+            tab_width: DEFAULT_TAB_WIDTH,
         }
     }
 }

@@ -27,7 +27,7 @@ pub(crate) const KIND_PROPS: [&str; 66] = [
     "text_align",
     "font_style",
     "letter_spacing",
-    // New (TRE-9): the columns a tab fills to (a text_input).
+    // New (TRE-9): the columns a tab fills to (a text or text_input).
     "tab_width",
     "font_features",
     "font_variations",
@@ -568,10 +568,13 @@ fn applies(name: &str) -> (&'static str, fn(&NodeKind) -> bool) {
         }
         // #285: a text input takes `wrap` and `overflow` too.
         "wrap" | "overflow" => ("a text or text_input", text_like),
-        "multiline" | "overwrite" | "tab_navigates" | "tab_width" | "show_whitespace"
-        | "syntax_spans" | "folded_ranges" | "selection_start" | "selection_end"
-        | "style_spans" | "current_line_fill" | "line_fills" | "fold_marker"
-        | "fold_marker_color" | "history" => ("a text_input", text_input),
+        // TRE-9: tab stops, in static text and in a text input.
+        "tab_width" => ("a text or text_input", text_like),
+        "multiline" | "overwrite" | "tab_navigates" | "show_whitespace" | "syntax_spans"
+        | "folded_ranges" | "selection_start" | "selection_end" | "style_spans"
+        | "current_line_fill" | "line_fills" | "fold_marker" | "fold_marker_color" | "history" => {
+            ("a text_input", text_input)
+        }
         "selection" => ("a text, text_input or terminal", selectable),
         "rgba" | "pixel_width" | "pixel_height" | "fit" | "image_sampling" => ("an image", image),
         "stroke_cap" | "stroke_join" | "stroke_miter_limit" | "stroke_dash"
@@ -956,11 +959,13 @@ fn parse_known(
                 .ok()
                 .filter(|w| (1..=engine_core::MAX_TAB_WIDTH).contains(w))
                 .ok_or_else(|| invalid(name, "an int from 1 to 32"))?;
-            change(move |node| {
-                if let NodeKind::TextField(state) = &mut node.kind {
+            change(move |node| match &mut node.kind {
+                NodeKind::Text(state) => state.options.tab_width = width,
+                NodeKind::TextField(state) => {
                     state.tab_width = width;
                     state.follow_stamp = 0;
                 }
+                _ => {}
             })
         }
         "max_lines" => {
@@ -1752,6 +1757,7 @@ fn read_known(name: &str, kind: &NodeKind, py: Python<'_>) -> PyResult<Py<PyAny>
         ("vertical_align", NodeKind::Text(s)) => to_py(s.options.vertical_align.name(), py),
         ("vertical_align", NodeKind::TextField(s)) => to_py(s.vertical_align.map(|a| a.name()), py),
         ("letter_spacing", NodeKind::TextField(s)) => to_py(f64::from(s.letter_spacing), py),
+        ("tab_width", NodeKind::Text(s)) => to_py(s.options.tab_width, py),
         ("tab_width", NodeKind::TextField(s)) => to_py(s.tab_width, py),
         ("text_align", NodeKind::Text(s)) => to_py(name_of(&TEXT_ALIGN, &s.align), py),
         ("font_style", NodeKind::Text(s)) => to_py(name_of(&FONT_STYLE, &s.options.italic), py),
