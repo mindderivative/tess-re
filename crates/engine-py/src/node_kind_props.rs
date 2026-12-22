@@ -16,7 +16,7 @@ use crate::node_layout::lookup;
 use crate::node_props::{color_to_py, parse_color, parse_non_negative};
 
 /// Every kind-specific property this module handles, in error order.
-pub(crate) const KIND_PROPS: [&str; 65] = [
+pub(crate) const KIND_PROPS: [&str; 66] = [
     // New: undo and redo of a text input's edits, opt in.
     "history",
     "text",
@@ -27,6 +27,8 @@ pub(crate) const KIND_PROPS: [&str; 65] = [
     "text_align",
     "font_style",
     "letter_spacing",
+    // New (TRE-9): the columns a tab fills to (a text_input).
+    "tab_width",
     "font_features",
     "font_variations",
     "vertical_align",
@@ -566,11 +568,10 @@ fn applies(name: &str) -> (&'static str, fn(&NodeKind) -> bool) {
         }
         // #285: a text input takes `wrap` and `overflow` too.
         "wrap" | "overflow" => ("a text or text_input", text_like),
-        "multiline" | "overwrite" | "tab_navigates" | "show_whitespace" | "syntax_spans"
-        | "folded_ranges" | "selection_start" | "selection_end" | "style_spans"
-        | "current_line_fill" | "line_fills" | "fold_marker" | "fold_marker_color" | "history" => {
-            ("a text_input", text_input)
-        }
+        "multiline" | "overwrite" | "tab_navigates" | "tab_width" | "show_whitespace"
+        | "syntax_spans" | "folded_ranges" | "selection_start" | "selection_end"
+        | "style_spans" | "current_line_fill" | "line_fills" | "fold_marker"
+        | "fold_marker_color" | "history" => ("a text_input", text_input),
         "selection" => ("a text, text_input or terminal", selectable),
         "rgba" | "pixel_width" | "pixel_height" | "fit" | "image_sampling" => ("an image", image),
         "stroke_cap" | "stroke_join" | "stroke_miter_limit" | "stroke_dash"
@@ -946,6 +947,20 @@ fn parse_known(
                     state.follow_stamp = 0;
                 }
                 _ => {}
+            })
+        }
+        "tab_width" => {
+            not_bool(value, name, "an int from 1 to 32")?;
+            let width: u32 = value
+                .extract::<u32>()
+                .ok()
+                .filter(|w| (1..=engine_core::MAX_TAB_WIDTH).contains(w))
+                .ok_or_else(|| invalid(name, "an int from 1 to 32"))?;
+            change(move |node| {
+                if let NodeKind::TextField(state) = &mut node.kind {
+                    state.tab_width = width;
+                    state.follow_stamp = 0;
+                }
             })
         }
         "max_lines" => {
@@ -1737,6 +1752,7 @@ fn read_known(name: &str, kind: &NodeKind, py: Python<'_>) -> PyResult<Py<PyAny>
         ("vertical_align", NodeKind::Text(s)) => to_py(s.options.vertical_align.name(), py),
         ("vertical_align", NodeKind::TextField(s)) => to_py(s.vertical_align.map(|a| a.name()), py),
         ("letter_spacing", NodeKind::TextField(s)) => to_py(f64::from(s.letter_spacing), py),
+        ("tab_width", NodeKind::TextField(s)) => to_py(s.tab_width, py),
         ("text_align", NodeKind::Text(s)) => to_py(name_of(&TEXT_ALIGN, &s.align), py),
         ("font_style", NodeKind::Text(s)) => to_py(name_of(&FONT_STYLE, &s.options.italic), py),
         ("letter_spacing", NodeKind::Text(s)) => to_py(f64::from(s.options.letter_spacing), py),

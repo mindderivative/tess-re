@@ -1840,6 +1840,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `goal_x` | `Option<f32>` | The x (in pixels along the text) Up, Down, Page Up and Page Down hold across a run of vertical moves, so passing a short row does not lose the column. |
 | `vertical_align` | `Option<VerticalAlign>` | Where the lines sit in the content box when it is taller than they are. |
 | `letter_spacing` | `f32` | Extra space after each character, in pixels (as on a `text` node). |
+| `tab_width` | `u32` | New (TRE-9): a tab ends at the next multiple of this many columns from its line's start (1 to 32, default 8, see `DEFAULT_TAB_WIDTH`). |
 | `font_settings` | `FontSettings` | OpenType features and variation-axis values of the input's text (see `FontSettings`). |
 | `line_height` | `Option<f32>` | A line height as a multiple of the font size (as on a `text` node); `None` is the font's own. |
 | `bar` | `Box<ScrollbarState>` | The input's own scrollbar, the same state as a scroll view's. |
@@ -3703,6 +3704,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 
 | Constant | Type | Description |
 | --- | --- | --- |
+| `DEFAULT_TAB_WIDTH` | `u32` | Real scrollbar geometry tokens. |
 | `EASINGS` | `[(&str, Easing); 11]` | The presets, by the name a property takes. |
 | `FIT_CONTENT_SLACK` | `f32` | Pixels added to a fit width. |
 | `FRAME_BLOCK_SIZE` | `usize` | The size in bytes of the per-frame shader uniform block. |
@@ -3710,6 +3712,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `KEY_LINE` | `f64` | How far an arrow key, or a click on an arrow button, scrolls: `key_line`, `scrollbar_arrow_step`. |
 | `KEY_SCROLL_LINE` | `f64` | How far an arrow key scrolls a scroll view, in pixels. |
 | `MAX_SCROLL_MILLIS` | `f64` | The most a time property takes: an hour, in milliseconds. |
+| `MAX_TAB_WIDTH` | `u32` | New (TRE-9): the widest `tab_width` a text input takes. |
 | `OBSCURED_GLYPH` | `char` | The character an obscured (password) text input paints for every character of its content. |
 | `OUTLINE_ROLE` | `SchemeRole` | The role an outline with no color of its own takes from its window's scheme: the focus ring of the UX specification (`Focus Ring`, "Color: role… |
 | `PAGE_DELAY` | `Duration` | A press on the lane pages again after this long, then every `PAGE_REPEAT`: `page_repeat_delay_ms`, `page_repeat_ms`. |
