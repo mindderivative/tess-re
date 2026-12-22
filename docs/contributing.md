@@ -545,3 +545,11 @@ python tools/gen_python_api.py
 
 Write a doc comment's first sentence as the one-line description a reader
 wants: it is what the page shows.
+
+## Publishing a dev build
+
+A dev build of `tesserae-engine` for the local Forgejo package index (never PyPI, never a tag; the page
+[Install from the local Forgejo](install-local.md) says how to install it) is built by one manual workflow run per merge worth
+testing: Actions, Dev wheel, Run workflow, ref `main`, version `X.Y.Z.devN` on the current minor line with the next patch
+(for example `0.6.18.dev10`). A published version can never be overwritten, so use a new `N` each time; the job prints
+the install command. The local install page names the build it was checked with.

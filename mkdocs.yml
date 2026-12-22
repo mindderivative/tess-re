@@ -49,6 +49,7 @@ markdown_extensions:
 nav:
   - Overview: index.md
   - Installation: installation.md
+  - Install from the local Forgejo: install-local.md
   - Getting Started: getting-started.md
   - Guide:
       - Nodes and Layout: guide/nodes-and-layout.md
