@@ -474,10 +474,12 @@ impl Tree {
             } else {
                 dx
             };
-            let (x, y) = anchored.placement.physical(rtl).origin(
+            let (x, y) = anchored.placement.physical(rtl).origin_aligned(
                 target,
                 f64::from(size.width),
                 f64::from(size.height),
+                anchored.align,
+                rtl,
             );
             // The window-space point, in the parent's own space: that is what an
             // inset is, whatever scrolling or transforms sit above the parent.

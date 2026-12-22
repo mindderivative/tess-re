@@ -30,11 +30,13 @@ use crate::node_layout::{
 
 /// Every property `set` accepts besides the layout ones
 /// (`node_layout::LAYOUT_PROPS`), in the order its error lists them.
-pub(crate) const SETTABLE: [&str; 99] = [
+pub(crate) const SETTABLE: [&str; 100] = [
     // 0.5.7 (#179): placed against another node.
     "anchor",
     "placement",
     "offset",
+    // Which edge of the anchor the node lines up with (logical: start is the right edge in rtl).
+    "anchor_align",
     "visible",
     // The layout direction, inherited down the tree.
     "direction",
@@ -226,6 +228,8 @@ pub(crate) enum AnchorEdit {
     Anchor(Option<NodeId>),
     Placement(Placement),
     Offset((f64, f64)),
+    /// `anchor_align`: the edge of the anchor the node lines up with.
+    Align(engine_core::Align),
 }
 
 /// 0.5.7 (#176, #177, #178): what a `width` or `height` value is.
@@ -1714,6 +1718,11 @@ fn parse_anchor(
                     .map_err(|expected| invalid(name, &expected))?,
             )
         }
+        "anchor_align" => AnchorEdit::Align(crate::layer_policy::parse_align(
+            "node property",
+            name,
+            value,
+        )?),
         _ => {
             let expected = "a pair of numbers (dx, dy)";
             let pair: (f64, f64) = value
@@ -1775,10 +1784,12 @@ pub(crate) fn check_anchor_changes(
                 anchored = true;
             }
             AnchorEdit::Anchor(None) => anchored = false,
-            AnchorEdit::Placement(_) | AnchorEdit::Offset(_) if !anchored => {
+            AnchorEdit::Placement(_) | AnchorEdit::Offset(_) | AnchorEdit::Align(_)
+                if !anchored =>
+            {
                 return Err(PyValueError::new_err(
-                    "node properties `placement` and `offset` need an `anchor`: set one \
-                     in the same call or before",
+                    "node properties `placement`, `offset` and `anchor_align` need an `anchor`: \
+                     set one in the same call or before",
                 ));
             }
             _ => {}
@@ -1866,7 +1877,10 @@ pub(crate) fn parse_all(
                 changes.push(Change::Layer(edit?));
                 continue;
             }
-            if matches!(name.as_str(), "anchor" | "placement" | "offset") {
+            if matches!(
+                name.as_str(),
+                "anchor" | "placement" | "offset" | "anchor_align"
+            ) {
                 changes.push(parse_anchor(&name, &value, tree)?);
                 continue;
             }
@@ -2051,6 +2065,18 @@ impl Node {
                 "offset" => {
                     return Ok(match node.anchored.as_deref() {
                         Some(a) => a.offset.into_pyobject(py)?.into_any().unbind(),
+                        None => py.None(),
+                    });
+                }
+                "anchor_align" => {
+                    return Ok(match node.anchored.as_deref() {
+                        Some(a) => crate::layer_policy::ALIGN
+                            .iter()
+                            .find(|(_, v)| *v == a.align)
+                            .map(|(n, _)| *n)
+                            .into_pyobject(py)?
+                            .into_any()
+                            .unbind(),
                         None => py.None(),
                     });
                 }
@@ -3122,6 +3148,7 @@ impl Node {
                                 anchor,
                                 placement: before.map_or(Placement::default(), |a| a.placement),
                                 offset: before.map_or((0.0, 0.0), |a| a.offset),
+                                align: before.map_or(engine_core::Align::default(), |a| a.align),
                             });
                         }
                         AnchorEdit::Placement(placement) => {
@@ -3132,6 +3159,11 @@ impl Node {
                         AnchorEdit::Offset(offset) => {
                             if let Some(a) = anchored.as_mut() {
                                 a.offset = offset;
+                            }
+                        }
+                        AnchorEdit::Align(align) => {
+                            if let Some(a) = anchored.as_mut() {
+                                a.align = align;
                             }
                         }
                     }

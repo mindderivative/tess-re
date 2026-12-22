@@ -19,10 +19,12 @@ pub(crate) const NAMES: [&str; 5] = [
     "layer_shift",
 ];
 
-const ALIGN: [(&str, Align); 3] = [
+pub(crate) const ALIGN: [(&str, Align); 5] = [
     ("start", Align::Start),
     ("center", Align::Center),
     ("end", Align::End),
+    ("left", Align::Left),
+    ("right", Align::Right),
 ];
 
 /// One placement property to put on a layer.

@@ -127,6 +127,7 @@ Every node.
 | `anchor` | (0.5.7) A node of the same window to place this node against, or `None` (the default). While set the node is absolute and the tree places it after each layout. See [Anchored layout](../guide/nodes-and-layout.md#anchored-layout) |
 | `placement` | (0.5.7) With an `anchor`: `"below"` (default), `"above"`, `"start"`, `"end"`, or a point of the anchor to center on: `"top_start"`, `"top_end"`, `"bottom_start"`, `"bottom_end"`, `"center"`. `"start"`, `"end"` and the start and end corners follow the anchor's resolved `direction` (right side for `"start"` in `"rtl"`; offset +x goes left); the physical `"left"`, `"right"`, `"top_left"`, `"top_right"`, `"bottom_left"`, `"bottom_right"` never do. Reads back `None` with no anchor |
 | `offset` | (0.5.7) With an `anchor`: `(dx, dy)` moves the point the node attaches to, in the anchor's own coordinates |
+| `anchor_align` | (new) With an `anchor`: which edge of the anchor the node lines up with along the anchor's side: `"start"` (default), `"center"`, `"end"` (logical: below or above the anchor, `"start"` is its right edge when the anchor resolves to `"rtl"`) or the physical `"left"`, `"right"`. Beside the anchor (`"start"`, `"end"`) it aligns vertically and `"left"`/`"right"` read as top/bottom. A point placement ignores it. Reads back `None` with no anchor |
 
 ## Flex layout
 
@@ -344,7 +345,7 @@ The same placement policy per layer, as `show_layer` arguments and, once the lay
 | --- | --- | --- | --- |
 | `viewport_margin` | `layer_viewport_margin` | As the window's; `None` follows the window's. A read gives the value in force. | `None` |
 | `flip_threshold` | `layer_flip_threshold` | As the window's; `None` follows the window's. | `None` |
-| `align` | `layer_align` | `"start"`, `"center"` or `"end"`: which edge of the anchor a layer on one of its sides lines up with (left/right for `"below"`/`"above"`, top/bottom for `"start"`/`"end"`). A point placement ignores it. | `"start"` |
+| `align` | `layer_align` | `"start"`, `"center"` or `"end"`: which edge of the anchor a layer on one of its sides lines up with (left/right for `"below"`/`"above"`, top/bottom for `"start"`/`"end"`); logical, so `"start"` is the anchor's right edge when it resolves to `"rtl"`. `"left"` and `"right"` name the physical edges. A point placement ignores it. The same values as a style-anchored node's `anchor_align`. | `"start"` |
 | `flip` | `layer_flip` | Whether the layer may go to the opposite side. | `True` |
 | `shift` | `layer_shift` | Whether the layer is moved to stay inside the window less the margin. `shift=None` in `show_layer` follows `flip`, as `flip=False` always pinned the layer. | `True` (`flip` when not given) |
 

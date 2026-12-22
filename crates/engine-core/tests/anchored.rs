@@ -4,7 +4,7 @@
 //! own parent. These are the tree-level proofs; `tests/test_anchored_layout.py`
 //! covers the Python surface.
 
-use engine_core::{Anchored, NodeId, NodeKind, PaintProperties, Placement, Tree};
+use engine_core::{Align, Anchored, Direction, NodeId, NodeKind, PaintProperties, Placement, Tree};
 use peniko::Color;
 use taffy::prelude::{AvailableSpace, FlexDirection, Size, Style, length};
 use taffy::style::Position;
@@ -74,6 +74,7 @@ fn anchored(anchor: NodeId, placement: Placement) -> Anchored {
         anchor,
         placement,
         offset: (0.0, 0.0),
+        align: Align::Start,
     }
 }
 
@@ -84,7 +85,8 @@ fn place(placement: Placement, offset: (f64, f64)) -> (f64, f64) {
         Some(Anchored {
             anchor,
             placement,
-            offset
+            offset,
+            align: Align::Start,
         })
     ));
     lay_out(&mut tree, root);
@@ -107,6 +109,36 @@ fn every_placement_puts_the_node_against_an_anchor_in_another_subtree() {
         (Placement::Center, (50.0, 50.0)),
     ] {
         assert_eq!(place(placement, (0.0, 0.0)), expected, "{placement:?}");
+    }
+}
+
+#[test]
+fn the_align_edge_is_logical_below_and_above_and_physical_when_named() {
+    // The anchor is 60 x 30 at window (30, 40), the node 20 x 10: lined up on the anchor's
+    // left edge it is at 30, on its right edge at 70; the middle is 50.
+    for (rtl, align, x) in [
+        (false, Align::Start, 30.0),
+        (false, Align::End, 70.0),
+        (true, Align::Start, 70.0),
+        (true, Align::End, 30.0),
+        (true, Align::Center, 50.0),
+        (false, Align::Left, 30.0),
+        (true, Align::Left, 30.0),
+        (true, Align::Right, 70.0),
+    ] {
+        let (mut tree, root, anchor, node, _) = scene();
+        if rtl {
+            tree.set_direction(anchor, Some(Direction::RightToLeft.into()));
+        }
+        let mut anchored = anchored(anchor, Placement::Below);
+        anchored.align = align;
+        assert!(tree.set_anchor(node, Some(anchored)));
+        lay_out(&mut tree, root);
+        assert_eq!(
+            tree.absolute_position(node),
+            (x, 70.0),
+            "rtl {rtl}, {align:?}"
+        );
     }
 }
 
