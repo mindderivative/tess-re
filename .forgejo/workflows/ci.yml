@@ -1,4 +1,4 @@
-# Forgejo CI (Linux only). Jobs run in localhost/tess-ci:24.04 with a persistent cargo cache in /mnt/appdata/ci-cache/tess-re.
+# Forgejo CI (Linux only). Jobs run in localhost/tess-ci:24.04 (the sway live shards in :26.04) with a persistent cargo cache in /mnt/appdata/ci-cache/tess-re.
 name: CI
 on:
   push:
@@ -185,7 +185,11 @@ jobs:
         shard: [1, 2, 3]
     runs-on: ubuntu-latest
     container:
-      image: localhost/tess-ci:24.04
+      # The sway live shards run on 26.04 (sway 1.11, libwayland 1.24: the window-list and capture protocols). Rust, clippy,
+      # docs and the rest stay on 24.04: the Rust tests crash in lavapipe on 26.04 (SIGSEGV in engine-render tests, a
+      # different test each run, even with LP_NUM_THREADS), so 26.04 is not used there. This job builds its own extension
+      # (maturin develop) and keeps its own cache dir (live-N-2604), so nothing here depends on the 24.04 Rust job.
+      image: localhost/tess-ci:26.04
       options: --memory=6g
       volumes:
         - /mnt/appdata/ci-cache/tess-re:/cache
@@ -198,7 +202,7 @@ jobs:
         shell: bash
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: tools/ci_cache_dir.sh live-${{ matrix.shard }}
+        run: tools/ci_cache_dir.sh live-${{ matrix.shard }}-2604
       - name: Python 3.12 venv with maturin, pytest and mypy
         run: |
           uv venv --python 3.12 .venv
