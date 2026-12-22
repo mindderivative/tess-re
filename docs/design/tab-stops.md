@@ -1,6 +1,6 @@
 # Tab stops: the design (TRE-9)
 
-**Status: proposed, not built.** Text tab stops for `text` and `text_input`: a tab character
+**Status: decided (the three open questions below are answered), being built.** Text tab stops for `text` and `text_input`: a tab character
 (`"\t"`) advances to the next tab stop instead of being one ordinary-width character. Source: the
 researcher's gap list (P3, size L, marked unverified); the editing mechanics here are generic (a
 standalone code editor is planned), with no assumption about any file format.
@@ -23,7 +23,7 @@ So tab stops do not work today; this spec adds them.
 ## Behavior
 
 A tab ends at the next multiple of `tab_width` **columns**, counted from the start of its line (the
-character after the last `"\n"`). A column is one grapheme cluster; a tab itself takes the columns
+character after the last `"\n"`). A column is one cell of a monospace grid: a grapheme cluster takes the `unicode-width` of its text (2 for a wide East Asian character or an emoji presentation, 1 for most, 0 for a lone combining mark); a tab itself takes the columns
 from where it stands to the next stop (always at least one: a tab at a stop moves a whole
 `tab_width`). `content`, `value`, copy, paste, undo and the events keep the single `"\t"`: the
 expansion is paint and layout only.
@@ -71,6 +71,10 @@ screen (unchanged).
 character widths from the layout, so the tab's character bounds are its expanded width). Nothing is
 added to the tree.
 
+**Single-line inputs.** The same rule everywhere: a tab in a `text_input` that is not `multiline`
+(a pasted one; Tab itself moves focus there) expands like any other, and so does a tab in a static
+`text` node.
+
 ## API
 
 | Property | Nodes | Value | Default |
@@ -98,10 +102,10 @@ list in place of a multiple, so the display map and the property plumbing are sh
 
 ## Implementation plan
 
-1. `engine-core`: `tab_width` on the text and text-input state; an `expand_tabs(text, width)`
-   function (pure: line start, columns by grapheme cluster, returns the shaped string and the map
+1. `engine-core`: `tab_width` on the text and text-input state. `engine-render`: an `expand_tabs(text, width)`
+   function (pure: line start, columns by cell width, returns the shaped string and the map
    of boundaries) with unit tests for columns, a tab at a stop, tabs after a wrap point's logical
-   line start, combining marks, emoji, and an `rtl` line.
+   line start, wide characters, combining marks, emoji, and an `rtl` line.
 2. `engine-render`: apply `expand_tabs` where the whitespace and fold substitutions are built, extend
    `to_display_offset` and `from_display_offset` for the longer replacement and the snap-to-edge
    rule, add `tab_width` to the layout key, and paint the `show_whitespace` arrow in the first cell.
@@ -111,12 +115,12 @@ list in place of a multiple, so the display map and the property plumbing are sh
    copy keep `"\t"`, `show_whitespace`, an `rtl` line, a folded line, the property's validation.
 5. Guide: "Tab stops" in `docs/guide/text.md` with a doctest block; LOG entry; the limits above.
 
-## Open questions
+## Decisions (the Orchestrator, 2026-12-22)
 
-1. Whether `8` is the right default or `4` (editors differ; terminals use 8). The spec says 8 for
-   parity with a terminal; a code editor sets its own with one property.
-2. Whether a tab inside a `text_input` that is not `multiline` should expand too (a single-line
-   input can hold a pasted tab). Proposed: yes, the same rule.
-3. Whether to count wide characters (East Asian full-width) as two columns. Proposed: not in
-   version one (a grapheme is one column), written down as a limit, so a column grid with full-width
-   text is off by one per such character before a tab.
+1. The default `tab_width` is **8** (a terminal's; an editor sets its own with the property).
+2. A tab is expanded in **single-line inputs too**: one rule for `text`, `text_input` and a
+   multiline input.
+3. **Wide characters count as two columns** (and a lone combining mark as none), by the
+   `unicode-width` rules, so a column grid with CJK text lines up. `unicode-width` is already in the
+   lockfile; `engine-render` takes it as a direct dependency. This replaces the earlier "one column per
+   grapheme" limit; the other limits stand (stops are exact only in a monospace family).
