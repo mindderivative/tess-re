@@ -622,10 +622,16 @@ mod tests {
             at(100.0, 20.0, Placement::BottomEnd, true, (4.0, 0.0)),
             (71.0, 10.0, Placement::BottomEnd)
         );
-        // Below, above and the center have no side to mirror (their offset still does).
+        // Below, above and the center have no side to mirror (their offset still does). The
+        // default alignment is the anchor's start edge, so in right to left the node's right edge is
+        // on the anchor's right edge (100 + 20 - 50 = 70), less the offset's 5.
         assert_eq!(
             at(100.0, 20.0, Placement::Below, true, (5.0, 0.0)),
-            (95.0, 30.0, Placement::Below)
+            (65.0, 30.0, Placement::Below)
+        );
+        assert_eq!(
+            at(100.0, 20.0, Placement::Below, false, (5.0, 0.0)),
+            (105.0, 30.0, Placement::Below)
         );
     }
 
