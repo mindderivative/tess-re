@@ -134,7 +134,7 @@ pub use session_lock::{
     lock_exit_status, lock_state, prepare_lock_frame,
 };
 #[cfg(target_os = "linux")]
-pub use toplevel_host::ToplevelHost;
+pub use toplevel_host::{ToplevelHost, ToplevelSupport, toplevel_available};
 pub mod titlebar;
 
 /// 0.5.8 (#198): what a host hands the loop to run layer surfaces; only Linux has them.

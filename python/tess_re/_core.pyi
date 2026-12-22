@@ -37,6 +37,8 @@ __all__ = [
     "App",
     "Window",
     "IdleWatch",
+    "Toplevel",
+    "ToplevelWatch",
     "LayerWindow",
     "LockWindow",
     "SessionLock",
@@ -2031,6 +2033,94 @@ class IdleWatch:
         free. Calling it again does nothing."""
         ...
 
+@final
+class Toplevel:
+    """(New) One window of the compositor's window list, as `App.toplevels` reports it. It is a
+    snapshot object that the watch keeps current: `title`, `app_id`, `state` and `control` change
+    when the compositor says so, and `alive` turns `False` once the window is gone (the last
+    values stay readable).
+
+    **Untrusted text.** `title` and `app_id` are chosen by whatever program owns the window
+    (a web page sets the title of its browser tab). Do not use them as a command, a path or markup.
+
+    **Privacy.** The list shows every window of the session, with its title, to any client that
+    asks. Nothing is logged by tess_re."""
+
+    @property
+    def id(self) -> str:
+        """The compositor's identifier for the window (up to 32 printable ASCII characters),
+        stable while the window lives and never reused for another window of that compositor."""
+        ...
+    @property
+    def title(self) -> str:
+        """The window's title (untrusted text), empty until the compositor sends one."""
+        ...
+    @property
+    def app_id(self) -> str:
+        """The application id of the window (untrusted text), empty if there is none."""
+        ...
+    @property
+    def state(self) -> frozenset[str] | None:
+        """A subset of `"maximized"`, `"minimized"`, `"activated"`, `"fullscreen"`, or `None` when
+        the state is not known: there is no `zwlr_foreign_toplevel_manager_v1`, or another window
+        has the same `(app_id, title)` so the two lists cannot be joined with certainty."""
+        ...
+    @property
+    def control(self) -> bool:
+        """Whether `activate`, `close` and `set_minimized` work on this window (it has a wlr handle)."""
+        ...
+    @property
+    def outputs(self) -> tuple[str, ...]:
+        """Always empty in this version (reserved)."""
+        ...
+    @property
+    def alive(self) -> bool:
+        """`False` once the compositor reported the window closed."""
+        ...
+    def activate(self) -> None:
+        """Asks the compositor to focus the window. Does nothing for a window that is gone;
+        `UnsupportedPlatform` when `control` is `False`. The compositor may ignore the request."""
+        ...
+    def close(self) -> None:
+        """Asks the window to close (as the close button does; the program may refuse). Same
+        rules as `activate`."""
+        ...
+    def set_minimized(self, on: bool) -> None:
+        """Minimizes (`True`) or restores (`False`) the window. Same rules as `activate`."""
+        ...
+
+@final
+class ToplevelWatch:
+    """(New) A watch on the compositor's window list, made by `App.toplevels`. Handlers run on the
+    loop's thread while `run()` is going, and take the `Toplevel` or nothing. A repeat of what the
+    watch already knows is ignored."""
+
+    @property
+    def windows(self) -> list[Toplevel]:
+        """The windows now, in the order the compositor sent them; empty after `close()`."""
+        ...
+    @property
+    def closed(self) -> bool:
+        """Whether `close()` was called."""
+        ...
+    @property
+    def simulated_requests(self) -> list[tuple[str, str]]:
+        """For a watch made by `simulate_toplevels`: the `(id, request)` pairs asked of its windows
+        (`"activate"`, `"close"`, `"minimize"`, `"restore"`). Empty for a real one."""
+        ...
+    def on(self, event: Literal["open", "change", "close"], handler: Callable[..., object]) -> None:
+        """Registers `handler(toplevel)` (or `handler()`) for `"open"`, `"change"` or `"close"`; a
+        second replaces the first. `ValueError` for another event name, `TypeError` for something
+        that is not callable."""
+        ...
+    def off(self, event: Literal["open", "change", "close"]) -> None:
+        """Removes the handler for the event."""
+        ...
+    def close(self) -> None:
+        """Stops the watch: no more events, handlers dropped, its slot (4 per app) is free.
+        Calling it again does nothing."""
+        ...
+
 class UnsupportedPlatform(RuntimeError):
     """A feature this platform does not have: `LayerWindow` needs a Wayland compositor with
     the layer-shell protocol."""
@@ -2038,7 +2128,9 @@ class UnsupportedPlatform(RuntimeError):
 def supports(feature: str, refresh: bool = False) -> bool:
     """Whether this process can use an optional feature: `"layer_shell"` (a Wayland compositor
     with `zwlr_layer_shell_v1`) and `"session_lock"` (a Wayland compositor with
-    `ext_session_lock_v1` and `wp_viewporter`: sway, niri, Hyprland, river; not KWin); an
+    `ext_session_lock_v1` and `wp_viewporter`: sway, niri, Hyprland, river; not KWin),
+    (New) `"toplevel_list"` (`ext_foreign_toplevel_list_v1`: sway 1.10 and later, Hyprland, river,
+    labwc; not KWin or GNOME) and `"toplevel_control"` (the list and `zwlr_foreign_toplevel_manager_v1`); an
     unknown name is `False`. The first
     answer is remembered, a "no" included; `refresh=True` asks the compositor again (0.6.10),
     so a program started before its compositor can poll until it is there."""
@@ -2189,7 +2281,20 @@ class App:
         checks and the same limit of 8 as `idle_watch`). Move it with
         `app.simulate("idle", watch=w)` and `app.simulate("resume", watch=w)`."""
         ...
-    def simulate(self, event: Literal["output_added", "output_removed", "output_updated", "clipboard_changed", "idle", "resume"], **fields: Any) -> None:
+    def toplevels(self, *, on_open: Callable[..., object] | None = None, on_change: Callable[..., object] | None = None, on_close: Callable[..., object] | None = None) -> ToplevelWatch:
+        """(New) Watches the compositor's window list (Wayland `ext_foreign_toplevel_list_v1`, with
+        state and control from `zwlr_foreign_toplevel_manager_v1` where there is one; no window
+        needed). `watch.windows` starts as the windows open now; the handlers are shortcuts for
+        `watch.on(...)`. Raises `UnsupportedPlatform` where the compositor has no list (check
+        `tess_re.supports("toplevel_list")` first), `TypeError` for a handler that is not callable
+        and `RuntimeError` with 4 watches already open. See `Toplevel` for the privacy and
+        untrusted-text notes."""
+        ...
+    def simulate_toplevels(self, *, on_open: Callable[..., object] | None = None, on_change: Callable[..., object] | None = None, on_close: Callable[..., object] | None = None) -> ToplevelWatch:
+        """(New) For tests with no display: a `ToplevelWatch` no compositor is asked about (same
+        checks and limit as `toplevels`). Move it with `app.simulate("toplevel_open", watch=w, id=...)`."""
+        ...
+    def simulate(self, event: Literal["output_added", "output_removed", "output_updated", "clipboard_changed", "idle", "resume", "toplevel_open", "toplevel_change", "toplevel_close"], **fields: Any) -> None:
         """(0.5.8) Delivers an output event as the compositor would, for tests with no
         display: `app.simulate("output_added", name="DP-2", width=2560, height=1440)`.
         Fields: `name` (required), `description`, `x`, `y`, `width`, `height`,
@@ -2201,7 +2306,12 @@ class App:
 
         `"idle"` and `"resume"` take `watch` (an `IdleWatch` of this app, from `idle_watch` or
         `simulate_idle_watch`) and move it as the compositor would: the handler is called once,
-        and a repeat of the state it already has does nothing."""
+        and a repeat of the state it already has does nothing.
+
+        (New) `"toplevel_open"`, `"toplevel_change"` and `"toplevel_close"` take `watch` (a
+        `ToplevelWatch` of this app) and `id` (required), and for open and change `title`,
+        `app_id`, `state` (a list of state names, or `None`; a list gives the window control) and
+        `control` (`bool`, default `False`). Handlers are called as for a real change."""
         ...
 
 @final

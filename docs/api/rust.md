@@ -4571,6 +4571,17 @@ The `winit` event loop, window creation, platform input translation and the acce
 | `fn start(on_change: impl Fn(ToplevelChange) + Send + 'static) -> Result<Self, ToplevelError>` | Starts the thread. |
 | `fn windows(&self) -> Result<Vec<Window>, ToplevelError>` | The windows now, in the order the compositor sent them. |
 
+### ToplevelSupport { #toplevelsupport }
+
+*struct.* What the compositor offers for the window list: the list itself (`ext_foreign_toplevel_list_v1`) and the state and control manager…
+
+**Implements:** [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `list` | `bool` |  |
+| `control` | `bool` |  |
+
 ### WindowConfig { #windowconfig }
 
 *struct.* The title, size, frame limit and creation options for a window.
@@ -4919,6 +4930,7 @@ The `winit` event loop, window creation, platform input translation and the acce
 | `fn run_windowed_multi<C, F, A, S, N, X, L>(on_window_created: C, on_frame: F, build_access_update: A, on_input: N, on_access_action: X, on_lifecycle: L, setup: S) -> Result<(), EventLoopError>` | Runs an event loop that manages any number of windows through callbacks. |
 | `fn run_windowed_multi_with<C, F, A, S, N, X, L>(on_window_created: C, on_frame: F, build_access_update: A, on_input: N, on_access_action: X, on_lifecycle: L, setup: S, idle: Option<IdleHooks>, layers: Option<LayerHooks>, options: LoopOptions) -> Result<(), EventLoopError>` | Runs the multi-window loop with optional hooks around its idle wait. |
 | `fn supported(refresh: bool) -> bool` | Whether this session's compositor offers `zwlr_layer_shell_v1`: `false` off Wayland, on X11, and on a compositor without it (GNOME's). |
+| `fn toplevel_available(refresh: bool) -> ToplevelSupport` | Which of the two the compositor advertises, found out on a connection of its own that binds nothing. |
 | `fn transform_name(value: u32) -> &'static str` | The names the Python layer shows for a Wayland transform, by its protocol value (`wl_output.transform`: 0 normal, 1 to 3 rotations, 4 flipped, 5 to… |
 | `fn turn_instant() -> Instant` | The instant the loop's current turn began, or the real clock off the loop (headless). |
 
