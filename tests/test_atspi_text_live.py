@@ -231,7 +231,19 @@ app.run()
 """ % (FIELD_TEXT,)
 
 
-def test_a_reader_is_told_when_the_caret_and_the_selection_of_a_text_input_move():
+@pytest.fixture
+def keyboard():
+    """A virtual keyboard on the private compositor's seat, kept for the whole test: without a keyboard the seat
+    gives no window the keyboard focus, and a screen reader is told of no focused node."""
+    try:
+        device = live_compositor.input_device()
+    except RuntimeError as error:
+        pytest.skip(str(error))
+    with device as keys:
+        yield keys
+
+
+def test_a_reader_is_told_when_the_caret_and_the_selection_of_a_text_input_move(keyboard):
     sys.path.insert(0, os.path.dirname(__file__))
     import atspi_env
 
