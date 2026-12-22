@@ -4742,13 +4742,27 @@ fn tabbed(state: &TextState) -> Option<(TextState, Glyphs)> {
 /// The spans and selection of `options`, which are byte offsets into `content`, moved to the
 /// same places in `substitute(content, glyphs)`.
 fn remap_options(options: &mut TextOptions, content: &str, glyphs: Glyphs) {
+    if options.spans.is_empty() && options.selection.is_none() {
+        return;
+    }
+    // One pass for every offset (`to_display_offset` for each would be a walk of the text per
+    // span): `shown[o]` is what it gives for `o`.
+    let mut columns = Columns::new(glyphs);
+    let mut shown = vec![0; content.len() + 1];
+    let mut after = 0;
+    for (i, c) in content.char_indices() {
+        shown[i] = after;
+        after += columns.show(c).len();
+        shown[i + 1..=i + c.len_utf8()].fill(after);
+    }
+    let map = |offset: usize| shown[offset.min(content.len())];
     for span in &mut options.spans {
-        span.start = to_display_offset(content, span.start, glyphs);
-        span.end = to_display_offset(content, span.end, glyphs);
+        span.start = map(span.start);
+        span.end = map(span.end);
     }
     if let Some((anchor, focus)) = &mut options.selection {
-        *anchor = to_display_offset(content, *anchor, glyphs);
-        *focus = to_display_offset(content, *focus, glyphs);
+        *anchor = map(*anchor);
+        *focus = map(*focus);
     }
 }
 
@@ -6506,6 +6520,27 @@ mod tests {
             snap_display_offset(&state.content, shown.content.len(), glyphs, false),
             5
         );
+    }
+
+    #[test]
+    fn remapping_options_agrees_with_the_offset_walk_at_every_byte() {
+        let content = "a\tb\u{e9}\t\u{4e2d}\n\tz";
+        let glyphs = Glyphs::tabs(4);
+        for offset in 0..=content.len() + 2 {
+            let mut options = TextOptions {
+                selection: Some((offset, offset)),
+                ..Default::default()
+            };
+            remap_options(&mut options, content, glyphs);
+            assert_eq!(
+                options.selection,
+                Some((
+                    to_display_offset(content, offset, glyphs),
+                    to_display_offset(content, offset, glyphs)
+                )),
+                "offset {offset}"
+            );
+        }
     }
 
     #[test]
