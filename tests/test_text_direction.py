@@ -42,3 +42,21 @@ def test_a_latin_letter_puts_the_caret_back_at_the_left_of_an_rtl_input() -> Non
     assert node.caret_rect()[0] < 40
     _, digits = field("rtl", text="123")
     assert digits.caret_rect()[0] > 150
+
+
+@pytest.mark.parametrize("direction", ["rtl", "ltr"])
+@pytest.mark.parametrize("text", ["\u0645\u0631\u062d\u0628\u0627", "\u05e9\u05dc\u05d5\u05dd"])
+def test_right_to_left_text_in_an_input_that_does_not_wrap_starts_at_the_right_edge(
+    direction: str, text: str
+) -> None:
+    window = tess_re.Window(400, 300, "text direction")
+    window.root.set(padding=0, gap=0)
+    node = window.create(
+        "text_input", text=text, width=200, height=32, direction=direction, overflow="scroll"
+    )
+    window.root.add_child(node)
+    window.advance(16)
+    # The caret is at one end of a short text: both ends are near the right edge, none at the left.
+    x, _, width, _ = node.caret_rect()
+    assert x > 100
+    assert x + width <= 200 + 0.01

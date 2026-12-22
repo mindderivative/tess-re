@@ -160,3 +160,137 @@ fn typing_a_latin_letter_in_an_rtl_input_goes_back_to_the_left() {
     );
     assert_eq!(hit, 3);
 }
+
+// A right-to-left text input starts its text at its start edge, strong characters or not.
+
+/// An input that does not wrap (a single line with `overflow`): its line is laid out whole, so
+/// `parley` aligns it to its own width, which used to leave it at the left edge of the box.
+fn scroll_field(content: &str, direction: Direction) -> TextFieldState {
+    let mut state = field(content, direction);
+    state.overflow = Some(engine_core::FieldOverflow::Scroll);
+    state
+}
+
+const ARABIC: &str = "\u{645}\u{631}\u{62d}\u{628}\u{627}";
+const HEBREW: &str = "\u{5e9}\u{5dc}\u{5d5}\u{5dd}";
+
+#[test]
+fn rtl_text_in_an_input_that_does_not_wrap_starts_at_the_right_edge() {
+    let mut renderer = TextRenderer::new();
+    let edge = f64::from(WIDTH);
+    for text in [ARABIC, HEBREW] {
+        let mut state = scroll_field(text, RTL);
+        // The logical start of the text is its right end.
+        state.cursor = 0;
+        let start = renderer.field_caret_rect(&state, at());
+        assert!(
+            start.x1 > edge - 3.0 && start.x0 < edge + 2.0,
+            "{text}: the caret at the start sits at the right edge: {start:?}"
+        );
+        state.cursor = text.len();
+        let end = renderer.field_caret_rect(&state, at());
+        assert!(
+            end.x0 > edge - 120.0 && end.x0 < edge - 20.0,
+            "{text}: the end is the left end of the text, not the box: {end:?}"
+        );
+        // Hit testing follows: a click at the right edge lands at the start.
+        let hit =
+            renderer.hit_test_position(&state, at(), peniko::kurbo::Point::new(edge - 1.0, 8.0));
+        assert_eq!(hit, 0, "{text}");
+    }
+}
+
+#[test]
+fn the_same_text_in_a_left_to_right_node_starts_at_the_right_edge_too() {
+    // The first strong character decides the paragraph, not the node.
+    let mut renderer = TextRenderer::new();
+    let mut state = scroll_field(ARABIC, LTR);
+    state.cursor = 0;
+    let start = renderer.field_caret_rect(&state, at());
+    assert!(start.x1 > f64::from(WIDTH) - 3.0, "{start:?}");
+}
+
+#[test]
+fn an_input_that_wraps_is_not_moved_twice() {
+    // It breaks at the box width and `parley` aligns an RTL line to it, so it was right already.
+    let mut renderer = TextRenderer::new();
+    let mut state = field(ARABIC, RTL);
+    state.cursor = 0;
+    let start = renderer.field_caret_rect(&state, at());
+    assert!(
+        start.x1 > f64::from(WIDTH) - 3.0 && start.x0 < f64::from(WIDTH) + 2.0,
+        "{start:?}"
+    );
+}
+
+#[test]
+fn latin_text_and_left_to_right_inputs_stay_at_the_left() {
+    let mut renderer = TextRenderer::new();
+    for direction in [RTL, LTR] {
+        let mut state = scroll_field("abc", direction);
+        state.cursor = 0;
+        let start = renderer.field_caret_rect(&state, at());
+        assert!(start.x0.abs() < 0.5, "{direction:?}: {start:?}");
+    }
+}
+
+#[test]
+fn an_input_whose_text_fills_the_box_is_not_moved() {
+    let mut renderer = TextRenderer::new();
+    let long = ARABIC.repeat(40);
+    let mut state = scroll_field(&long, RTL);
+    state.cursor = 0;
+    let lines = renderer
+        .field_access_lines(node_id(), &state, at())
+        .expect("lines");
+    let (left, _) = ink(&lines[0]);
+    assert!(
+        left <= 0.5,
+        "wider than the box: starts at its left edge, {left}"
+    );
+}
+
+/// D (measurement): the offset of the ink's right edge from the edge it should start at, for
+/// right-to-left text with a number between words, in a text node and in an input that does not
+/// wrap. tess-ui sees such text start about 4 dp left of the edge. Every variant must be flush;
+/// when one is not, the failure message is the table of offsets, which names the cause.
+#[test]
+fn a_number_between_right_to_left_words_starts_at_the_edge() {
+    let mut renderer = TextRenderer::new();
+    let samples: Vec<(&str, String)> = vec![
+        ("arabic words", format!("{ARABIC} {ARABIC}")),
+        ("arabic number between", format!("{ARABIC} 12 {ARABIC}")),
+        ("arabic number at end", format!("{ARABIC} {ARABIC} 12")),
+        ("arabic number first", format!("12 {ARABIC} {ARABIC}")),
+        ("arabic trailing space", format!("{ARABIC} {ARABIC} ")),
+        ("hebrew words", format!("{HEBREW} {HEBREW}")),
+        ("hebrew number between", format!("{HEBREW} 12 {HEBREW}")),
+        ("hebrew number at end", format!("{HEBREW} {HEBREW} 12")),
+    ];
+    let mut table = String::new();
+    let mut worst = 0.0_f64;
+    for (name, text) in &samples {
+        // A text node: ink right edge against the box edge.
+        let node = {
+            let lines = renderer.access_lines(node_id(), &state(text, TextAlign::Start, RTL), at());
+            f64::from(WIDTH) - ink(&lines[0]).1
+        };
+        // An input that does not wrap: against the edge less the room kept for the caret bar.
+        let input = {
+            let state = scroll_field(text, RTL);
+            let room = f64::from(state.caret_width.max(0.0));
+            let lines = renderer
+                .field_access_lines(node_id(), &state, at())
+                .expect("lines");
+            f64::from(WIDTH) - room - ink(&lines[0]).1
+        };
+        table.push_str(&format!(
+            "\n  {name:<24} text node {node:>7.3}  input {input:>7.3}"
+        ));
+        worst = worst.max(node.abs()).max(input.abs());
+    }
+    assert!(
+        worst < 0.05,
+        "the ink's right edge is not at the edge it should start at (dp short of it):{table}"
+    );
+}

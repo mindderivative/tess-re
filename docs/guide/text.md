@@ -568,6 +568,14 @@ strong character (Latin or Arabic first) is exactly what it was, and a left-to-r
 `text_input` the text moves as one block to the right edge while it fits the box (a line that scrolls does not
 move), and the placeholder follows it.
 
+A `text_input` whose text is right to left starts it at the right edge whatever the node's `direction`, and
+whether or not it wraps: Hebrew or Arabic in a field that does not wrap (a single line with `overflow`, a multiline
+with `wrap="none"`) used to start at the left edge of the box, with the caret at the start of the text a few
+letters in from the left. Now the caret at the start of the text, a click at the right edge and the
+text itself are at the right edge, as in an input that wraps. A text whose first strong character is
+left to right (Latin) stays at the left, in a right-to-left node too, until the node's base direction can be
+chosen (see the [design](../design/text-direction-align.md)).
+
 To let the text decide the node's direction instead, set `direction="auto"`: the first strong character of a `text` or
 `text_input` (its placeholder while it is empty) makes the node `"rtl"` or `"ltr"`, and a text with no strong character
 takes the parent's direction. A `text_input` flips as the user types: the first Hebrew or Arabic letter makes it

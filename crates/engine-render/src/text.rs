@@ -710,12 +710,18 @@ fn effective_align(state: &engine_core::TextState) -> TextAlign {
     }
 }
 
-/// `aligned`, for a text input, which also moves the text to the right edge of its box when it
-/// is right to left and neutral (no strong character in what it holds or is composing, so
-/// `parley` laid it out left to right, at the left). The text is `layout_width` wide: a text
-/// that fills the box (one that scrolls) is not moved. Room is kept for the caret bar, so an
-/// empty input's caret is drawn at the edge, not past it. Paint, caret, selection, hit tests
-/// and the IME area all take their placement from here, so they agree.
+/// `aligned`, for a text input, which also moves the text to the right edge of its box when its
+/// paragraph is right to left and it would otherwise sit at the left. The paragraph direction is
+/// the first strong character of what the input holds or is composing, else the node's
+/// `direction`. `parley` lays a line out against the width the layout was broken at: a wrapping
+/// input breaks at the box width, so a right-to-left line is already flush right, unless it has
+/// no strong character (`parley` then lays it out left to right); an input that does not wrap is
+/// laid out whole and a line is aligned to the widest one, so its text, strong or not, starts at
+/// the left edge of the box. In those two cases the text is `layout_width` wide and the block is
+/// moved by the room left in the box: a text that fills the box (one that scrolls) is not moved.
+/// Room is kept for the caret bar, so an empty input's caret is drawn at the edge, not past it.
+/// Paint, caret, selection, hit tests and the IME area all take their placement from here, so
+/// they agree.
 fn aligned_field(
     at: TextPlacement,
     state: &TextFieldState,
@@ -724,10 +730,11 @@ fn aligned_field(
 ) -> TextPlacement {
     let mut at = aligned(at, state.effective_vertical_align(), layout_height);
     let composing = state.preedit.as_deref().unwrap_or("");
-    if state.bar.direction.is_rtl()
-        && !has_strong_char(&state.content)
-        && !has_strong_char(composing)
-    {
+    let strong = engine_core::first_strong_direction(&state.content)
+        .or_else(|| engine_core::first_strong_direction(composing));
+    let paragraph_rtl = strong.map_or(state.bar.direction.is_rtl(), |d| d.is_rtl());
+    let laid_out_rtl = strong.is_some_and(|d| d.is_rtl());
+    if paragraph_rtl && (!laid_out_rtl || !state.wraps()) {
         let room = at.max_width - layout_width - state.caret_width.max(0.0);
         at.x += f64::from(room.max(0.0));
     }
