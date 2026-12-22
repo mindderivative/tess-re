@@ -1,6 +1,6 @@
 # Window lists and window previews for a shell: the design (TRE-4)
 
-**Status: decided (capture opt-in and off by default; shm only for the first version; names as below; the KWin question is the owner's and does not block). Built so far: PR 1 (`engine-platform`: `ToplevelHost` and the window model, no Python) PR 2 (`App.toplevels`, `Toplevel`, `ToplevelWatch`, `supports("toplevel_list"|"toplevel_control")`, [guide](../guide/window-list.md)), PR 3 (`engine-platform`: `capture.rs` and capture sessions on `ToplevelHost`, shm only, no Python) and PR 4 (`Toplevel.capture`, `Capture`, `CaptureFrame`, `App.captures`, `App(allow_window_capture=True)`, `supports("window_capture")`). **UNPROVEN: the full-protocol path, that is the window list on the host thread and capture sessions against a real compositor, has never run.** The CI image's sway is 1.9 (older than 1.10), which has neither `ext_foreign_toplevel_list_v1` nor `ext_image_copy_capture_v1`, so the live list test passes through its "unsupported" branch and the live capture test skips with that reason. It is proven only when the CI image has sway 1.10 or later and those tests run; until then everything above the unit tests (`simulate`, state machine, conversion) is the evidence. Differences from the shape proposed below: `frame.damage` and `frame.time` are not provided; a second `capture()` of a window opens a session of its own (no sharing); the limit is 8 captures per app (the host's), not 16; the opt-in error is `PermissionError`.** For the gap list's TRE-4 ("Wayland protocols for the
+**Status: decided (capture opt-in and off by default; shm only for the first version; names as below; the KWin question is the owner's and does not block). Built so far: PR 1 (`engine-platform`: `ToplevelHost` and the window model, no Python) PR 2 (`App.toplevels`, `Toplevel`, `ToplevelWatch`, `supports("toplevel_list"|"toplevel_control")`, [guide](../guide/window-list.md)), PR 3 (`engine-platform`: `capture.rs` and capture sessions on `ToplevelHost`, shm only, no Python) and PR 4 (`Toplevel.capture`, `Capture`, `CaptureFrame`, `App.captures`, `App(allow_window_capture=True)`, `supports("window_capture")`). **Window list: verified on a real compositor, 2026-12-22** (the live list test passed in the `live-sway` job on sway 1.11, Ubuntu 1.11-3 with wlroots 0.19.2, image `tess-ci:26.04`, PR 488's CI). **Window capture: UNPROVEN on a real compositor.** The CI sway 1.11 offers `ext_image_copy_capture_manager_v1` (version 1) and `ext_output_image_capture_source_manager_v1` but no `ext_foreign_toplevel_image_capture_source_manager_v1`, which capturing a window needs, so the live capture test skips there; it is proven only when it runs on a compositor that offers the toplevel source (a sway newer than 1.11; which release adds it is unchecked; KWin 6.7 has none). Until then the unit tests, `simulate`, the state machine and the conversion are the evidence. Differences from the shape proposed below: `frame.damage` and `frame.time` are not provided; a second `capture()` of a window opens a session of its own (no sharing); the limit is 8 captures per app (the host's), not 16; the opt-in error is `PermissionError`.** For the gap list's TRE-4 ("Wayland protocols for the
 shell") this page covers the three protocols a task bar or window switcher with previews needs:
 `ext-foreign-toplevel-list-v1`, `wlr-foreign-toplevel-management-unstable-v1` and
 `ext-image-copy-capture-v1` (with its companion `ext-image-capture-source-v1`). Idle watching
@@ -32,7 +32,7 @@ A number is the version of the global the compositor advertises, `x` is "not adv
 | Compositor | `ext_foreign_toplevel_list_v1` | `zwlr_foreign_toplevel_manager_v1` | `ext_image_copy_capture_manager_v1` | `ext_foreign_toplevel_image_capture_source_manager_v1` | `ext_output_image_capture_source_manager_v1` |
 |---|---|---|---|---|---|
 | **KWin 6.7** | x | x | x | x | x |
-| Sway 1.11 | 1 | 3 | 1 | 1 | x |
+| Sway 1.11 (Ubuntu 1.11-3, wlroots 0.19.2; read in the CI image, 2026-12-22) | 1 | 3 | 1 | **x** | 1 |
 | Hyprland 0.57.2 | 1 | 3 | 1 | 1 | 1 |
 | niri 26.04 | 1 | 3 | x | x | x |
 | river 0.5.0 | 1 | 3 | 1 | 1 | 1 |
@@ -208,8 +208,9 @@ including a password manager's window or a private browsing window, without any 
 2. **Python tests with `simulate`**: `app.simulate("toplevel_open", ...)` and friends move a watch with no
    compositor, as `simulate("idle")` does; handlers run on the loop, frames are dropped not queued, `max_fps`
    and the session limit hold, `close()` is idempotent. `supports()` is `False` without a Wayland display.
-3. **A live lane in the existing `live-sway` job** (sway 1.11 is listed as having the list, the wlr manager,
-   copy capture and the toplevel source): start a second client window in the private sway, assert it appears
+3. **A live lane in the existing `live-sway` job** (sway 1.11 has the list, the wlr manager and copy capture
+   with an output source only, **no toplevel source**, so capture cannot run there; an earlier version of this
+   page listed the toplevel source for sway 1.11, which was wrong): start a second client window in the private sway, assert it appears
    in `app.toplevels()` with its title and app id, `capture()` returns a frame of the right size whose pixels
    are not blank (a window the test paints a known color), `close()` ends the session, closing the window gives
    `on_close` and `on_error("stopped")`. **Unverified before it runs: that sway's headless backend, as
@@ -262,7 +263,18 @@ object is the same, so adding it later is small.
 * That the registry's table is current for the compositors' released builds (it is a snapshot of data the
   registry collects).
 * That the three Rust protocol modules compile and behave as the crate sources read (the first compile is PR 1).
-* That sway in the CI job composites windows so that a capture has pixels (see test 3).
+* That a compositor that offers the toplevel source, in a headless job, composites windows so that a capture has pixels (see test 3); no run has reached that point, since sway 1.11 lacks the source.
 * Which compositors restrict the globals to privileged clients (the registry does not say).
 * Behavior on XWayland windows (the ext list says they "may be treated like toplevels").
 * Frame rates, copy cost and memory of previews; nothing was measured.
+
+## Where the live capture test's skip reason comes from
+
+`tests/test_toplevel_capture_live.py` has two skips, both printed by `pytest -rs`. (1) A sway older than
+`MIN_SWAY` (1.10): "window capture needs sway 1.10 or later ... the full-protocol path is not exercised here",
+from the version the test reads from `sway --version`. (2) After the watcher process started: if its report
+`capture` is false (`supports("window_capture")` is false: the window list is missing or there is no
+`ext_image_copy_capture_v1` with a toplevel source), "this sway lacks the window-capture protocols (window list:
+...; ... with a toplevel source: missing or the list is)". On sway 1.11 the second one fires (CI, 2026-12-22):
+the version check passes, but the toplevel source is missing. The sway 1.10 threshold in the first skip is the
+list's, not capture's; the test needs no change until a compositor with the source is available.
