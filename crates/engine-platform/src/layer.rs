@@ -972,8 +972,7 @@ impl State {
 
     /// A position in surface-local logical pixels, as physical pixels.
     fn physical(&self, id: u64, position: (f64, f64)) -> Point {
-        let scale = self.scale_of(id);
-        Point::new(position.0 * scale, position.1 * scale)
+        physical_position(position, self.scale_of(id))
     }
 
     fn apply(&mut self, id: u64, config: &LayerConfig) {
@@ -3165,6 +3164,81 @@ fn run(
         state.destroy(id);
     }
     let _ = queue.flush();
+}
+
+/// A surface-local logical position as physical pixels at `scale`: what a layer surface's pointer
+/// and touch events carry, and so what its tablet events must carry too (see
+/// `tablet_wayland::tablet_event`, which converts with `dnd_wayland::window_position`).
+fn physical_position(position: (f64, f64), scale: f64) -> Point {
+    Point::new(position.0 * scale, position.1 * scale)
+}
+
+#[cfg(test)]
+mod tablet_parity_tests {
+    use super::*;
+    use crate::dnd_wayland::{find_target, surface_key};
+    use crate::tablet_translate::Report;
+    use engine_core::{TabletButtons, TabletPhase, TabletTool};
+    use std::ptr::NonNull;
+
+    fn report(at: (f64, f64)) -> Report {
+        Report {
+            surface: 0x2000,
+            at,
+            pressure: 0.5,
+            tilt_x: 0.0,
+            tilt_y: 0.0,
+            distance: 0.0,
+            twist: 0.0,
+            tool: TabletTool::Pen,
+            buttons: TabletButtons::default(),
+            phase: TabletPhase::Move,
+        }
+    }
+
+    /// A pen over a layer surface lands on the same window pixel a pointer at the same
+    /// surface-local spot does, at every scale a compositor may give (the Python side then
+    /// divides by the same scale).
+    #[test]
+    fn a_tablet_position_on_a_layer_surface_is_the_pointers_physical_position() {
+        for scale in [1.0, 1.25, 1.5, 2.0, 3.0] {
+            for at in [(0.0, 0.0), (10.5, 20.25), (639.0, 31.0)] {
+                let InputEvent::Tablet { position, .. } = report(at).into_input(scale) else {
+                    panic!("not a tablet event");
+                };
+                assert_eq!(
+                    position,
+                    physical_position(at, scale),
+                    "scale {scale}, at {at:?}"
+                );
+            }
+        }
+    }
+
+    /// The tablet thread finds a layer surface the way the drop thread does: by the address of
+    /// its `wl_surface`. A layer surface that is not open yet, or a lock surface (neither is a
+    /// candidate), gets nothing.
+    #[test]
+    fn a_layer_surface_is_found_by_its_wl_surface_and_a_lock_surface_is_not() {
+        let key = |n: usize| surface_key(NonNull::new(n as *mut std::ffi::c_void).unwrap());
+        let candidates = || {
+            [
+                ("window", Some(key(0x1000)), 1.0),
+                ("bar", Some(key(0x2000)), 1.5),
+                ("not open yet", None, 1.0),
+            ]
+        };
+        assert_eq!(find_target(key(0x2000), candidates()), Some(("bar", 1.5)));
+        assert_eq!(
+            find_target(key(0x1000), candidates()),
+            Some(("window", 1.0))
+        );
+        assert_eq!(
+            find_target(key(0x4000), candidates()),
+            None,
+            "a lock surface, say"
+        );
+    }
 }
 
 #[cfg(test)]

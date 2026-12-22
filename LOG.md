@@ -1931,6 +1931,14 @@ The owner's attended session-lock kit (a nested sway on his desktop, 13 checks) 
 
 **Not exercised.** Machines without the bitmap fonts take the unchanged path: the system's pick is usable and is kept.
 
+## Tablet and stylus events, part 3 (branch `feat/tre-8-tablet-layer-kit`; New, not yet released)
+
+**Layer surfaces.** Part 2 already delivered tablet events to layer surfaces (`tablet_event` finds a surface by `wl_surface` with the drop thread's `surface_target`, which includes opened layer surfaces and never a lock surface). This part pins it: `layer.rs` takes its logical-to-physical conversion into one function, `physical_position`, that the pointer and touch path use, and a test module `tablet_parity_tests` checks that `Report::into_input` gives the same position at scales 1 to 3 and that `find_target` picks a layer surface by key and nothing for a lock surface or an unopened one. No behavior changed.
+
+**Attended kit.** `tools/tablet_kit.py` (owner only: `TESS_RE_ALLOW_REAL_SESSION=1 TESS_RE_TABLET_KIT=1`) opens a layer surface on HDMI-A-1 only (and an ordinary window with `--window`), has no quit key (a timer, 90 s default, 300 s at most), sends no input, and logs every `tablet` event and a summary as JSON lines. The checklist is in `docs/contributing.md` ("Tablet kit"); results are to be written down before the kit is deleted. Not run by anyone yet.
+
+**Not done (follow-up).** A pointer fallback for nodes that do not listen: it needs the engine to know which events the compositor still sends as pointer events, which was not observed on any device; left out as not clearly safe.
+
 ## RTL sticky edges (branch `feat/rtl-sticky-edges`; New, not yet released)
 
 **A sticky node in a sideways `"rtl"` scroll view holds the right edge**, its start, `inset` pixels in from it, and is pushed out by its parent's left end; before, it held the left edge whatever the direction ("sticky has no logical side yet"). `Tree::sticky_shift` (`engine-core/src/tree/layout.rs`) takes the viewport's right edge in content coordinates (the physical offset plus the view's width) when `physical_sign(view, Horizontal)` is negative and clamps the node's right side to it, no further left than its parent's left edge. Left-to-right views, vertical scrolling and virtual lists are unchanged (an existing test pins the left-to-right case); paint, hit testing, window coordinates and accessibility bounds follow because they all read `scroll_shift`. Guide: "Right-to-left layout" and "Sticky headers" no longer say sticky is left-only. **Tests:** three new `sticky` tests in `tree/tests.rs` (right edge held, inset from the right, left-to-right unchanged), run locally.

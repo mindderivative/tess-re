@@ -364,6 +364,7 @@ monitor (HDMI-A-1). Each command opens windows.
 | Real GPU, video memory | `test_gpu_memory_live.py` (3), `test_gpu_shared_live.py` (3) | `drm-total-vram` is a real driver's per-process figure; lavapipe has none | `TESS_RE_ALLOW_REAL_SESSION=1 env -u VK_ICD_FILENAMES .venv/bin/python -m pytest tests/test_gpu_memory_live.py tests/test_gpu_shared_live.py -q -rs` |
 | Real GPU, pacing | `test_present_mode.py::test_an_animating_window_is_paced_by_default` (1) | lavapipe draws on the CPU, so CPU time says nothing about pacing | `TESS_RE_ALLOW_REAL_SESSION=1 env -u VK_ICD_FILENAMES .venv/bin/python -m pytest tests/test_present_mode.py -q -rs` |
 | Synthetic input | `test_layer_window_live.py` (3 marked `live_input`) | `/dev/uinput` makes a system-wide device the **real** compositor reads: it moves the real pointer, clicks and types on your session. A private sway does not read it, so they must never run unattended or in CI | `TESS_RE_ALLOW_REAL_SESSION=1 TESS_RE_LIVE_INPUT=1 .venv/bin/python -m pytest tests/test_layer_window_live.py -q -rs -k "real_pointer or keyboard_none or negative_margin"` (watch the screen; keep other windows closed) |
+| Real tablet | `tools/tablet_kit.py` (an attended kit, not a test; see "Tablet kit" below) | no private compositor has a tablet and `/dev/uinput` is never used for it, so only a real pen can show what the hardware sends | `TESS_RE_ALLOW_REAL_SESSION=1 TESS_RE_TABLET_KIT=1 python3 tools/tablet_kit.py` (owner only, a pen in hand) |
 | Benchmark | `test_virtual_list_benchmark.py` (1) | a timing run, opt-in by design | `TESS_RE_ALLOW_REAL_SESSION=1 TESS_RE_RUN_BENCHMARK=1 .venv/bin/python -m pytest tests/test_virtual_list_benchmark.py -v -s` |
 
 One more check is the maintainer's by hand, and has no test: whether KWin actually **focuses** a window launched with
@@ -373,6 +374,31 @@ focused, then without the token and see that KWin holds it back.
 
 These 13 are an explicit exception to "every test runs somewhere automatically": run them by hand and
 say in the release notes that you did, with the machine's GPU and compositor.
+
+## Tablet kit
+
+`tools/tablet_kit.py` (new) is an attended kit for TRE-8: it shows that a real pen reaches `tablet` listeners on
+a layer surface (and, with `--window`, an ordinary window). A bot never runs it, CI has no tablet, and it
+needs `TESS_RE_ALLOW_REAL_SESSION=1 TESS_RE_TABLET_KIT=1`. It opens on HDMI-A-1 only (it refuses when that
+screen is missing and has no option for another), has no quit key (it ends after `--seconds`, 90 by default,
+300 at most), sends no input of its own, and writes one JSON line per event and a last `summary` line to
+`tablet_kit_results.jsonl`.
+
+Run it on a desktop you can watch, with a graphics tablet or a pen display, then check against the summary:
+
+1. Hover in and out, then draw with the pen: `phases` has `proximity_in`, `move`, `down`, `up`, `proximity_out`;
+   `strokes_balanced` and `hovers_balanced` are `true`.
+2. Press harder and softer: `pressure_max` is above 0.5 and well below 1 for a light stroke.
+3. Tilt and twist the pen if the tablet senses them: `tilt_x`, `tilt_y` and `twist_max` move; otherwise they stay 0.
+4. Press each barrel button while the tip is down: `buttons` lists `barrel` (and `barrel2` if it has two).
+5. Turn the pen over to the eraser end: `tools` lists `eraser` as well as `pen`.
+6. `pointer_events` is 0 on sway. On KWin it says whether the compositor still sends a pen as pointer events to
+   an app that listens (the open question in the guide); note the number whichever it is.
+7. The window pixels fall where the pen is (the label shows the last report; the corner of the area is near
+   (0, 0) after the area's offset), at the screen's scale.
+
+Write the results (compositor, tablet, each line above as pass or fail, the summary) into the pull request or
+`LOG.md` **before** deleting the log and `tools/tablet_kit.py`: the kit goes once its results are written down.
 
 ## Known gaps
 
@@ -413,6 +439,7 @@ they write, and the ones that change something (`pr_chain.py`, `board.py move`/`
 | `tools/branches.py` | The local branches as a tree: commits over the parent, merged, pushed. |
 | `tools/tests_for.py` | The clippy, cargo and pytest commands that cover the files you changed (by name match; it runs nothing). |
 | `tools/with_adapter.sh` | Runs a command on one GPU adapter: `radv`, `lvp` (llvmpipe) or `fallback`. |
+| `tools/tablet_kit.py` | An attended kit for real tablet hardware (owner only; needs `TESS_RE_TABLET_KIT=1`; HDMI-A-1, no quit key). See "Tablet kit". |
 | `tools/sway_live.sh` | Runs a command inside a private headless sway, for the live `LayerWindow` tests, and shuts it down. |
 | `tools/kwin_live.sh` | The same for a private headless KWin (own bus and runtime directory; local only): [Live tests in a private KWin](#live-tests-in-a-private-kwin). |
 | `tools/pr_chain.py` | Status, push, open, retarget (with the close and reopen that start CI), wait, merge and cleanup for a stack of branches. |
