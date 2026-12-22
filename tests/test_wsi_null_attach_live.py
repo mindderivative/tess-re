@@ -78,9 +78,9 @@ app.run()
 sys.stderr.write("SPIKE_MARK done\\n")
 """
 
-ATTACH_NULL = re.compile(r"wl_surface@\d+\.attach\(nil")
-ATTACH_BUF = re.compile(r"wl_surface@\d+\.attach\(wl_buffer@")
-COMMIT = re.compile(r"wl_surface@\d+\.commit\(")
+ATTACH_NULL = re.compile(r"wl_surface[#@]\d+\.attach\(nil")
+ATTACH_BUF = re.compile(r"wl_surface[#@]\d+\.attach\(wl_buffer[#@]")
+COMMIT = re.compile(r"wl_surface[#@]\d+\.commit\(")
 # The app writes SPIKE_MARK lines to the same stderr, interleaved with the protocol trace.
 MARK = re.compile(r"SPIKE_MARK (\w+)")
 
@@ -140,6 +140,27 @@ def test_parse_trace_segments():
     assert got["buffer"] == {"steady": 1, "resize": 1, "teardown": 0}
     assert got["commit"] == 3
     assert got["pairs"] == 2
+
+
+def test_parse_trace_reads_libwayland_1_24_lines():
+    """libwayland 1.24 writes `{queue}  -> wl_surface#12.attach(wl_buffer#20, ...)`: `#` for `@`, a queue name."""
+    trace = "\n".join(
+        [
+            "[1.000] {Default Queue}  -> wl_surface#12.attach(wl_buffer#20, 0, 0)",
+            "[1.001] {Default Queue}  -> wl_surface#12.commit()",
+            "[1.002] {Default Queue} wl_surface#12.attach(nil, 0, 0)",  # an event line: ignored
+            "SPIKE_MARK resize1",
+            "[2.000] {Default Queue}  -> wl_surface#12.attach(nil, 0, 0)",
+            "[2.001] {Default Queue}  -> wl_surface#12.attach(wl_buffer#21, 0, 0)",
+            "[2.002] {Default Queue}  -> wl_surface#12.commit()",
+            "SPIKE_MARK close",
+            "[3.000] {Default Queue}  -> wl_surface#12.attach(nil, 0, 0)",
+        ]
+    )
+    got = parse_trace(trace)
+    assert got["null"] == {"steady": 0, "resize": 1, "teardown": 1}
+    assert got["buffer"] == {"steady": 1, "resize": 1, "teardown": 0}
+    assert (got["commit"], got["pairs"]) == (2, 2)
 
 
 @pytest.mark.skipif(live_compositor.skip_reason("sway") is not None, reason="needs the private sway")

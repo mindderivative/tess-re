@@ -369,7 +369,7 @@ def test_a_corner_surface_reserves_space_on_the_edge_it_names(children, edge, ex
     name = next(iter(outputs()))
     if edge and layer_shell_version() < 5:
         pytest.skip(
-            "needs a compositor with wlr-layer-shell v5 (exclusive_edge: sway 1.10+, KWin, Hyprland); "
+            "needs a compositor with wlr-layer-shell v5 (exclusive_edge: sway 1.12+, KWin, Hyprland); "
             f"this one offers v{layer_shell_version()}. Runs on the maintainer's sway and KWin"
         )
     spec = dict(output=name, anchor=("top", "right"), size=(120, 28), zone=28)
