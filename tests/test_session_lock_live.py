@@ -121,12 +121,12 @@ COLOR = (0x1A, 0x73, 0xE8)
 # -- the protocol trace (WAYLAND_DEBUG=1: requests are the lines with ` -> `) -------------------------
 
 GET_LOCK_SURFACE = re.compile(
-    r"ext_session_lock_v1@\d+\.get_lock_surface\(new id ext_session_lock_surface_v1@(\d+), "
-    r"wl_surface@(\d+), wl_output@\d+\)"
+    r"ext_session_lock_v1[#@]\d+\.get_lock_surface\(new id ext_session_lock_surface_v1[#@](\d+), "
+    r"wl_surface[#@](\d+), wl_output[#@]\d+\)"
 )
-GET_VIEWPORT = re.compile(r"wp_viewporter@\d+\.get_viewport\(new id wp_viewport@(\d+), wl_surface@(\d+)\)")
-UNLOCK_AND_DESTROY = re.compile(r" -> ext_session_lock_v1@\d+\.unlock_and_destroy\(\)")
-LOCK_DESTROY = re.compile(r" -> ext_session_lock_v1@\d+\.destroy\(\)")
+GET_VIEWPORT = re.compile(r"wp_viewporter[#@]\d+\.get_viewport\(new id wp_viewport[#@](\d+), wl_surface[#@](\d+)\)")
+UNLOCK_AND_DESTROY = re.compile(r" -> ext_session_lock_v1[#@]\d+\.unlock_and_destroy\(\)")
+LOCK_DESTROY = re.compile(r" -> ext_session_lock_v1[#@]\d+\.destroy\(\)")
 
 
 def analyze_lock_trace(text: str) -> dict:
@@ -160,12 +160,12 @@ def analyze_lock_trace(text: str) -> dict:
             result["lock_destroy_requests"] += 1
             continue
         if not request:
-            if m := re.search(r"ext_session_lock_surface_v1@(\d+)\.configure\((\d+), (\d+), (\d+)\)", line):
+            if m := re.search(r"ext_session_lock_surface_v1[#@](\d+)\.configure\((\d+), (\d+), (\d+)\)", line):
                 state = surfaces.get(m.group(1))
                 if state is not None:
                     state["configures"][m.group(2)] = (int(m.group(3)), int(m.group(4)))
             continue
-        if m := re.search(r"ext_session_lock_surface_v1@(\d+)\.ack_configure\((\d+)\)", line):
+        if m := re.search(r"ext_session_lock_surface_v1[#@](\d+)\.ack_configure\((\d+)\)", line):
             state = surfaces.get(m.group(1))
             if state is not None:
                 result["acks"] += 1
@@ -174,18 +174,18 @@ def analyze_lock_trace(text: str) -> dict:
                     violations.append(f"line {number}: ack of a serial that was never sent: {m.group(2)}")
                 state["acked"] = size
             continue
-        if m := re.search(r"wp_viewport@(\d+)\.set_destination\((-?\d+), (-?\d+)\)", line):
+        if m := re.search(r"wp_viewport[#@](\d+)\.set_destination\((-?\d+), (-?\d+)\)", line):
             wl_surface = by_viewport.get(m.group(1))
             state = surfaces.get(by_wl_surface.get(wl_surface or "", ""))
             if state is not None:
                 state["dest"] = (int(m.group(2)), int(m.group(3)))
             continue
-        if m := re.search(r"wl_surface@(\d+)\.attach\(nil", line):
+        if m := re.search(r"wl_surface[#@](\d+)\.attach\(nil", line):
             if m.group(1) in by_wl_surface:
                 result["null_attaches"] += 1
                 violations.append(f"line {number}: a null attach on a lock surface")
             continue
-        if m := re.search(r"wl_surface@(\d+)\.commit\(\)", line):
+        if m := re.search(r"wl_surface[#@](\d+)\.commit\(\)", line):
             state = surfaces.get(by_wl_surface.get(m.group(1), ""))
             if state is None:
                 continue
@@ -227,6 +227,17 @@ def test_the_trace_analysis_accepts_the_valid_order():
     got = analyze_lock_trace(GOOD_TRACE)
     assert got["violations"] == []
     assert (got["commits"], got["acks"], got["unlock_requests"], got["lock_destroy_requests"]) == (3, 2, 1, 0)
+
+
+def test_the_trace_analysis_reads_libwayland_1_24_lines():
+    """libwayland 1.24 writes `{queue}  -> name#id.request(...)`: `#` for `@`, a queue name after the time."""
+    lines = []
+    for line in GOOD_TRACE.splitlines():
+        stamp, rest = line.split("] ", 1)
+        lines.append(f"{stamp}] {{Default Queue}} {rest}".replace("@", "#"))
+    got = analyze_lock_trace("\n".join(lines) + "\n")
+    assert got["violations"] == []
+    assert (got["commits"], got["acks"], got["unlock_requests"]) == (3, 2, 1)
 
 
 @pytest.mark.parametrize(
