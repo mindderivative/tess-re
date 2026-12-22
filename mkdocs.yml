@@ -102,6 +102,7 @@ nav:
       - LayerWindow design: design/layer-window.md
       - LayerWindow hand-off to the shell: design/layer-window-shell-handoff.md
       - Session lock, protocol layer and surfaces: design/session-lock.md
+      - Window lists and previews (TRE-4): design/toplevel-capture.md
       - GPU memory per window: design/vram-per-window.md
       - Tab stops: design/tab-stops.md
       - Performance baseline: design/performance-baseline.md
