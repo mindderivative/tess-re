@@ -1289,6 +1289,18 @@ impl TextRenderer {
         font: &FontSpec<'_>,
         max_width: Option<f32>,
     ) -> (f32, f32) {
+        // TRE-9: a tab is measured as the spaces it is shown as.
+        if content.contains('\t') {
+            let glyphs = Glyphs::tabs(font.options.tab_width);
+            let shown = substitute(content, glyphs);
+            let mut options = font.options.clone();
+            remap_options(&mut options, content, glyphs);
+            let font = FontSpec {
+                options: &options,
+                ..*font
+            };
+            return self.measure(&shown, &font, max_width);
+        }
         self.measure_calls += 1;
         let FontSpec {
             family,
@@ -1312,6 +1324,8 @@ impl TextRenderer {
             selection_foreground: _,
             selection_radius: _,
             direction: _,
+            // Expanded into `content` above.
+            tab_width: _,
         } = options;
         let key = MeasureKey {
             content,
@@ -1681,6 +1695,9 @@ impl TextRenderer {
         max_width: f32,
         node_id: NodeId,
     ) -> (f32, f32) {
+        if let Some((shown, _)) = tabbed(state) {
+            return self.text_extent(&shown, max_width, node_id);
+        }
         let layout = self.shaped_layout(
             node_id,
             &state.content,
@@ -1744,6 +1761,17 @@ impl TextRenderer {
         gradient: Option<&engine_core::Gradient>,
         selection_fill: Option<Color>,
     ) {
+        if let Some((shown, _)) = tabbed(state) {
+            return self.draw_painted(
+                scene,
+                resources,
+                &shown,
+                at,
+                node_id,
+                gradient,
+                selection_fill,
+            );
+        }
         let glyph_cache = self.glyph_cache;
         // M28 Phase 1: `shaped_layout` reuses the prior frame's
         // `Layout` unchanged whenever nothing about this node's real
@@ -2252,6 +2280,10 @@ impl TextRenderer {
         at: TextPlacement,
         point: Point,
     ) -> usize {
+        if let Some((shown, glyphs)) = tabbed(state) {
+            let offset = self.hit_test_text(node_id, &shown, at, point);
+            return from_display_offset(&state.content, offset, glyphs);
+        }
         let (layout, at) = self.static_layout(node_id, state, at);
         click_offset(
             layout,
@@ -2301,6 +2333,10 @@ impl TextRenderer {
         at: TextPlacement,
         point: Point,
     ) -> Option<usize> {
+        if let Some((shown, glyphs)) = tabbed(state) {
+            let offset = self.text_offset_under(node_id, &shown, at, point)?;
+            return Some(snap_display_offset(&state.content, offset, glyphs, false));
+        }
         let (layout, at) = self.static_layout(node_id, state, at);
         let (x, y) = ((point.x - at.x) as f32, (point.y - at.y) as f32);
         if x < 0.0 || y < 0.0 || y > layout.height() {
@@ -2324,6 +2360,10 @@ impl TextRenderer {
         state: &TextState,
         at: TextPlacement,
     ) -> Vec<engine_core::AccessLine> {
+        if let Some((shown, glyphs)) = tabbed(state) {
+            let lines = self.access_lines(node_id, &shown, at);
+            return collapse_tabs(lines, &state.content, glyphs);
+        }
         // The lines follow from the shaped layout and where it is placed; when
         // neither has changed since they were last made, they are the same.
         let (_, at) = self.static_layout(node_id, state, at);
@@ -2443,6 +2483,14 @@ impl TextRenderer {
         focus: usize,
         delta: isize,
     ) -> usize {
+        if let Some((shown, glyphs)) = tabbed(state) {
+            let (anchor, focus) = (
+                to_display_offset(&state.content, anchor, glyphs),
+                to_display_offset(&state.content, focus, glyphs),
+            );
+            let offset = self.move_focus_lines(node_id, &shown, at, anchor, focus, delta);
+            return from_display_offset(&state.content, offset, glyphs);
+        }
         let (layout, _) = self.static_layout(node_id, state, at);
         let len = state.content.len();
         let cursor = |offset: usize| {
@@ -2468,6 +2516,14 @@ impl TextRenderer {
         point: Point,
         line: bool,
     ) -> (usize, usize) {
+        if let Some((shown, glyphs)) = tabbed(state) {
+            // A tab is one unit: a range that touches it takes all of it.
+            let (start, end) = self.text_range_at(node_id, &shown, at, point, line);
+            return (
+                snap_display_offset(&state.content, start, glyphs, false),
+                snap_display_offset(&state.content, end, glyphs, true),
+            );
+        }
         let (layout, at) = self.static_layout(node_id, state, at);
         let (x, y) = ((point.x - at.x) as f32, (point.y - at.y) as f32);
         let selection = if line {
@@ -3311,6 +3367,15 @@ impl TextRenderer {
         let engine_core::RowQuery::Visual { right, word, .. } = query else {
             return None;
         };
+        if let Some((shown, glyphs)) = tabbed(text) {
+            let from = to_display_offset(&text.content, focus, glyphs);
+            let mut answer = self.static_rows(node, &shown, from, upstream, viewport, query)?;
+            // A step lands past a tab or before it, never inside: the way the step went.
+            answer.offset =
+                snap_display_offset(&text.content, answer.offset, glyphs, answer.offset >= from);
+            answer.moved = answer.offset != focus;
+            return Some(answer);
+        }
         let at = TextPlacement {
             x: 0.0,
             y: 0.0,
@@ -4520,6 +4585,15 @@ impl Glyphs {
         }
     }
 
+    /// Static text: only tabs expand, to `width` columns.
+    fn tabs(width: u32) -> Self {
+        Self {
+            whitespace: false,
+            obscured: false,
+            tab: width.clamp(1, engine_core::MAX_TAB_WIDTH),
+        }
+    }
+
     fn active(self) -> bool {
         self.whitespace || self.obscured || self.tab > 0
     }
@@ -4565,6 +4639,14 @@ enum Shown {
 
 impl Shown {
     const NO_BREAK_SPACE: char = '\u{A0}';
+
+    /// How many characters it is in the shaped text.
+    fn chars(self) -> usize {
+        match self {
+            Shown::One(_) => 1,
+            Shown::Tab { cells, .. } => cells,
+        }
+    }
 
     /// Its length in the shaped text, in bytes.
     fn len(self) -> usize {
@@ -4627,6 +4709,102 @@ impl Columns {
         }
         Shown::One(self.glyphs.glyph(c))
     }
+}
+
+/// New (TRE-9): static text shown with its tabs expanded, or `None` when it has no tab (the
+/// common case, which costs one scan). The copy has the expanded content with its spans and
+/// selection moved to match; every query on static text runs on it and maps its answer back
+/// with the `Glyphs` it returns.
+fn tabbed(state: &TextState) -> Option<(TextState, Glyphs)> {
+    if !state.content.contains('\t') {
+        return None;
+    }
+    let glyphs = Glyphs::tabs(state.options.tab_width);
+    let mut shown = state.clone();
+    shown.content = substitute(&state.content, glyphs);
+    remap_options(&mut shown.options, &state.content, glyphs);
+    Some((shown, glyphs))
+}
+
+/// The spans and selection of `options`, which are byte offsets into `content`, moved to the
+/// same places in `substitute(content, glyphs)`.
+fn remap_options(options: &mut TextOptions, content: &str, glyphs: Glyphs) {
+    for span in &mut options.spans {
+        span.start = to_display_offset(content, span.start, glyphs);
+        span.end = to_display_offset(content, span.end, glyphs);
+    }
+    if let Some((anchor, focus)) = &mut options.selection {
+        *anchor = to_display_offset(content, *anchor, glyphs);
+        *focus = to_display_offset(content, *focus, glyphs);
+    }
+}
+
+/// A byte offset of the shown text as one of `content`; one inside a character (a tab is many
+/// shown characters) goes to the character's end when `up`, else to its start.
+fn snap_display_offset(content: &str, display_offset: usize, glyphs: Glyphs, up: bool) -> usize {
+    let mut columns = Columns::new(glyphs);
+    let mut acc = 0;
+    for (i, c) in content.char_indices() {
+        if acc >= display_offset {
+            return i;
+        }
+        acc += columns.show(c).len();
+        if display_offset < acc {
+            return if up { i + c.len_utf8() } else { i };
+        }
+    }
+    content.len()
+}
+
+/// The access lines of a tabbed text's shown form, as lines of `content`: offsets are
+/// `content`'s, and a tab's shown characters are one entry (the first's place, all their widths).
+fn collapse_tabs(
+    lines: Vec<engine_core::AccessLine>,
+    content: &str,
+    glyphs: Glyphs,
+) -> Vec<engine_core::AccessLine> {
+    // Per character of `content`: its byte offset, and how many shown characters it is.
+    let mut columns = Columns::new(glyphs);
+    let mut shown_at = 0;
+    let mut table: Vec<(usize, usize, usize)> = Vec::new(); // (content byte, shown byte, shown chars)
+    for (i, c) in content.char_indices() {
+        let shown = columns.show(c);
+        table.push((i, shown_at, shown.chars()));
+        shown_at += shown.len();
+    }
+    let place = |display: usize| table.partition_point(|t| t.1 < display);
+    lines
+        .into_iter()
+        .map(|mut line| {
+            let first = place(line.start);
+            let last = place(line.end);
+            let mut at = 0;
+            let mut chars = Vec::with_capacity(last.saturating_sub(first));
+            for &(_, _, count) in &table[first..last.max(first)] {
+                let part =
+                    &line.chars[at.min(line.chars.len())..(at + count).min(line.chars.len())];
+                at += count;
+                let x = part.iter().map(|p| p.0).fold(f32::INFINITY, f32::min);
+                let width: f32 = part.iter().map(|p| p.1).sum();
+                chars.push(if part.is_empty() {
+                    line.chars.last().map_or((0.0, 0.0), |l| (l.0 + l.1, 0.0))
+                } else {
+                    (x, width)
+                });
+            }
+            let content_offset =
+                |display: usize| table.get(place(display)).map_or(content.len(), |t| t.0);
+            line.rtl = line
+                .rtl
+                .iter()
+                .map(|r| content_offset(r.start)..content_offset(r.end))
+                .collect();
+            line.start = content_offset(line.start);
+            line.end = content_offset(line.end);
+            line.chars = chars;
+            line
+        })
+        .collect()
 }
 
 /// Maps a real byte offset into `content` to the corresponding byte
@@ -6264,6 +6442,142 @@ mod tests {
             0,
             "a password shows bullets, not tabs"
         );
+    }
+
+    fn tabbed_state(content: &str, tab_width: u32) -> TextState {
+        TextState {
+            content: content.to_string(),
+            font_family: "Roboto".to_string(),
+            font_weight: 400.0,
+            font_size: 16.0,
+            align: TextAlign::Start,
+            line_height: None,
+            options: TextOptions {
+                tab_width,
+                wrap: false,
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn static_text_is_shown_expanded_with_its_spans_and_selection_moved() {
+        assert!(tabbed(&tabbed_state("no tab", 4)).is_none());
+        let mut state = tabbed_state("a\tb\tc", 4);
+        state.options.selection = Some((3, 4));
+        state.options.spans = vec![TextSpan {
+            start: 2,
+            end: 3,
+            ..TextSpan::default()
+        }];
+        let (shown, glyphs) = tabbed(&state).unwrap();
+        // "a" then 3 cells, "b", then 3 cells, "c".
+        assert_eq!(shown.content, "a\u{A0}\u{A0}\u{A0}b\u{A0}\u{A0}\u{A0}c");
+        let nbsp = '\u{A0}'.len_utf8();
+        let b = 1 + 3 * nbsp;
+        assert_eq!(
+            (shown.options.spans[0].start, shown.options.spans[0].end),
+            (b, b + 1)
+        );
+        assert_eq!(shown.options.selection, Some((b + 1, b + 1 + 3 * nbsp)));
+        assert_eq!(
+            snap_display_offset(&state.content, 1 + nbsp, glyphs, false),
+            1
+        );
+        assert_eq!(
+            snap_display_offset(&state.content, 1 + nbsp, glyphs, true),
+            2
+        );
+        assert_eq!(snap_display_offset(&state.content, b, glyphs, true), 2);
+        assert_eq!(
+            snap_display_offset(&state.content, shown.content.len(), glyphs, false),
+            5
+        );
+    }
+
+    #[test]
+    fn static_text_measures_a_tab_as_its_columns() {
+        let mut renderer = TextRenderer::new();
+        let state = tabbed_state("a\tb", 4);
+        let font = FontSpec {
+            family: "Roboto",
+            weight: 400.0,
+            size: 16.0,
+            line_height: None,
+            options: &state.options,
+        };
+        let tabbed = renderer.measure("a\tb", &font, None);
+        let spaced = renderer.measure("a\u{A0}\u{A0}\u{A0}b", &font, None);
+        assert_eq!(tabbed, spaced);
+        let plain = renderer.measure("ab", &font, None);
+        assert!(tabbed.0 > plain.0, "the tab has width");
+        let wide = TextOptions {
+            tab_width: 8,
+            ..state.options.clone()
+        };
+        let font = FontSpec {
+            options: &wide,
+            ..font
+        };
+        assert!(renderer.measure("a\tb", &font, None).0 > tabbed.0);
+    }
+
+    #[test]
+    fn static_text_queries_answer_in_content_bytes() {
+        let mut renderer = TextRenderer::new();
+        let mut tree = Tree::new();
+        let id = tree.insert(
+            NodeKind::Text(tabbed_state("a\tb", 4)),
+            Style::default(),
+            PaintProperties::new(Color::from_rgba8(0, 0, 0, 0), 0.0, 1.0),
+        );
+        let NodeKind::Text(state) = &tree.get(id).unwrap().kind else {
+            panic!("expected Text");
+        };
+        let at = TextPlacement {
+            max_width: 400.0,
+            ..placement()
+        };
+        // One entry per content character: the tab's cells are one.
+        let lines = renderer.access_lines(id, state, at);
+        assert_eq!(lines.len(), 1);
+        let line = &lines[0];
+        assert_eq!((line.start, line.end), (0, 3));
+        assert_eq!(line.chars.len(), 3);
+        let (a, tab, b) = (line.chars[0], line.chars[1], line.chars[2]);
+        assert!(tab.1 > a.1, "the tab spans several cells");
+        assert!((tab.0 - (a.0 + a.1)).abs() < 0.01);
+        assert!((b.0 - (tab.0 + tab.1)).abs() < 0.01);
+        // A click far right is the end; a click in the tab is one of its two ends.
+        let far = renderer.hit_test_text(id, state, at, Point::new(300.0, 5.0));
+        assert_eq!(far, 3);
+        let inside_left =
+            renderer.hit_test_text(id, state, at, Point::new(f64::from(tab.0) + 1.0, 5.0));
+        assert_eq!(inside_left, 1);
+        let inside_right = renderer.hit_test_text(
+            id,
+            state,
+            at,
+            Point::new(f64::from(tab.0 + tab.1) - 1.0, 5.0),
+        );
+        assert_eq!(inside_right, 2);
+        // What is under the tab is the tab, the character at byte 1.
+        let under = renderer.text_offset_under(
+            id,
+            state,
+            at,
+            Point::new(f64::from(tab.0 + tab.1 / 2.0), 5.0),
+        );
+        assert_eq!(under, Some(1));
+        // A double click on the tab takes the whole tab.
+        let (start, end) = renderer.text_range_at(
+            id,
+            state,
+            at,
+            Point::new(f64::from(tab.0 + tab.1 / 2.0), 5.0),
+            false,
+        );
+        assert!(start <= 1 && (2..=3).contains(&end), "{start}..{end}");
     }
 
     #[test]

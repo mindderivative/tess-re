@@ -1911,6 +1911,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `selection_foreground` | `Option<Color>` | The color of the selected glyphs; `None` keeps each glyph's own color. |
 | `selection_radius` | `f32` | The corner radius of the highlight, in pixels (one rectangle per line); `0` is square. |
 | `direction` | `Direction` | The node's resolved `direction`, kept by the tree (`Tree::set_direction`; read it with `Tree::resolved_direction`, not from here). |
+| `tab_width` | `u32` | TRE-9: how many columns a tab stop spans in this text (1 to 32, default 8, see `DEFAULT_TAB_WIDTH`). |
 
 | Method | Description |
 | --- | --- |
