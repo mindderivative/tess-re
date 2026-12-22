@@ -1930,3 +1930,12 @@ The owner's attended session-lock kit (a nested sway on his desktop, 13 checks) 
 **Tests.** The shaping golden `thai_falls_back_to_an_installed_thai_font` runs again (it was ignored with this bug as the reason). Unit tests in `script_fallback.rs` cover an empty collection, a script with no fallback, an unreadable or non-covering pick being replaced, a working pick kept, and the once-per-script rule.
 
 **Not exercised.** Machines without the bitmap fonts take the unchanged path: the system's pick is usable and is kept.
+
+## Tablet and stylus events, part 3 (branch `feat/tre-8-tablet-layer-kit`; New, not yet released)
+
+**Layer surfaces.** Part 2 already delivered tablet events to layer surfaces (`tablet_event` finds a surface by `wl_surface` with the drop thread's `surface_target`, which includes opened layer surfaces and never a lock surface). This part pins it: `layer.rs` takes its logical-to-physical conversion into one function, `physical_position`, that the pointer and touch path use, and a test module `tablet_parity_tests` checks that `Report::into_input` gives the same position at scales 1 to 3 and that `find_target` picks a layer surface by key and nothing for a lock surface or an unopened one. No behavior changed.
+
+**Attended kit.** `tools/tablet_kit.py` (owner only: `TESS_RE_ALLOW_REAL_SESSION=1 TESS_RE_TABLET_KIT=1`) opens a layer surface on HDMI-A-1 only (and an ordinary window with `--window`), has no quit key (a timer, 90 s default, 300 s at most), sends no input, and logs every `tablet` event and a summary as JSON lines. The checklist is in `docs/contributing.md` ("Tablet kit"); results are to be written down before the kit is deleted. Not run by anyone yet.
+
+**Not done (follow-up).** A pointer fallback for nodes that do not listen: it needs the engine to know which events the compositor still sends as pointer events, which was not observed on any device; left out as not clearly safe.
+

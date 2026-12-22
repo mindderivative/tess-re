@@ -298,7 +298,12 @@ nothing and no error.
 - **Position.** Window coordinates like a pointer's, at the window's scale (on a layer surface,
   its scale), so `x`, `y`, `window_x` and `window_y` mean the same as in a pointer event.
 - **Layer surfaces** (panels, bars, overlays) report like windows. A session-lock surface
-  never does.
+  never does. A layer surface is not a `winit` window and has its own pointer and touch code,
+  but its tablet events come from the same reader: a surface is found by its `wl_surface`, and
+  the position is the surface-local logical position times the surface's scale, the same
+  conversion a layer surface's pointer uses (a unit test in `layer.rs` pins that they agree). A
+  layer surface that is not open yet gets nothing. `tools/tablet_kit.py` is the attended
+  check with a real pen (see the contributor guide).
 - **The tool's cursor** is not set by the engine and the node `cursor` property does not apply
   to a pen: what shows over a window is whatever the compositor does for a tool whose client
   set no cursor.
