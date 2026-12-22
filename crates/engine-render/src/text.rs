@@ -2207,8 +2207,12 @@ impl TextRenderer {
             Brushes::Any(&brushes),
         );
         let at = aligned_field(at, state, layout.width(), layout.height());
-        let display_offset =
-            Cursor::from_point(&layout, (point.x - at.x) as f32, (point.y - at.y) as f32).index();
+        let display_offset = click_offset(
+            &layout,
+            &content,
+            (point.x - at.x) as f32,
+            (point.y - at.y) as f32,
+        );
         let folded_offset = if glyphs.active() {
             from_display_offset(&folded_content, display_offset, glyphs)
         } else {
@@ -2233,7 +2237,12 @@ impl TextRenderer {
         point: Point,
     ) -> usize {
         let (layout, at) = self.static_layout(node_id, state, at);
-        Cursor::from_point(layout, (point.x - at.x) as f32, (point.y - at.y) as f32).index()
+        click_offset(
+            layout,
+            &state.content,
+            (point.x - at.x) as f32,
+            (point.y - at.y) as f32,
+        )
     }
 
     /// 0.5.4 (#131): the layout `draw` paints for a static text node, for the
@@ -2285,7 +2294,8 @@ impl TextRenderer {
         // `from_point` clamps to the nearest cluster on the line; past the
         // end of the line is not "on" it.
         let line = cluster.path().line(layout)?;
-        (x <= line.metrics().offset + line.metrics().advance).then(|| cluster.text_range().start)
+        (x <= line.metrics().offset + line.metrics().advance)
+            .then(|| grapheme_start(&state.content, cluster.text_range().start))
     }
 
     /// 0.5.4 (#153): the shown lines of a static text node, with where each
@@ -3430,7 +3440,7 @@ impl TextRenderer {
                 let line = layout.get(target)?;
                 let metrics = line.metrics();
                 let y = (metrics.block_min_coord + metrics.block_max_coord) / 2.0;
-                let at = Cursor::from_point(layout, x, y).index();
+                let at = click_offset(layout, &rows.display, x, y);
                 let range = rows.range(target);
                 let at = at.clamp(range.start, rows.ink_end(target));
                 Some(engine_core::RowAnswer {
@@ -3460,7 +3470,7 @@ impl TextRenderer {
         let at = aligned_field(at, state, rows.layout.width(), rows.layout.height());
         let (x, y) = ((point.x - at.x) as f32, (point.y - at.y) as f32);
         let (cluster, _) = parley::layout::Cluster::from_point(&rows.layout, x, y)?;
-        let character = cluster.text_range().start;
+        let character = grapheme_start(&rows.display, cluster.text_range().start);
         let row = rows.row_of(character);
         Some((
             rows.content_offset(character),
@@ -4371,8 +4381,72 @@ fn visual_step(
     to
 }
 
+/// The byte offset of `text` (the text `layout` was shaped from) nearest the point `(x, y)`, always
+/// on a grapheme boundary. `Cursor::from_point` stops at every character of a multi-character
+/// cluster (parley splits the cluster's advance equally among them), so a click could land
+/// between a letter and its combining mark or inside an emoji sequence, and a typed character
+/// would then split the grapheme. Shared by every pointer lookup of a text offset, and the
+/// vertical caret move.
+fn click_offset(layout: &parley::Layout<[u8; 4]>, text: &str, x: f32, y: f32) -> usize {
+    let index = Cursor::from_point(layout, x, y).index();
+    snap_to_grapheme(layout, text, index, x)
+}
+
+/// `index`, or when it is inside a grapheme of `text`, the start or the end of that grapheme,
+/// whichever of the two carets is nearer `x` on screen (so a right-to-left run, where the start
+/// is on the right, needs no special case). Costs one boundary test for the common case of an
+/// index that is already on a boundary.
+fn snap_to_grapheme(layout: &parley::Layout<[u8; 4]>, text: &str, index: usize, x: f32) -> usize {
+    if is_grapheme_boundary(text, index) {
+        return index;
+    }
+    let mut before = unicode_segmentation::GraphemeCursor::new(index, text.len(), true);
+    let mut after = unicode_segmentation::GraphemeCursor::new(index, text.len(), true);
+    let (Ok(start), Ok(end)) = (before.prev_boundary(text, 0), after.next_boundary(text, 0)) else {
+        return index;
+    };
+    let (start, end) = (start.unwrap_or(0), end.unwrap_or(text.len()));
+    // The leading edge of the grapheme's first cluster and the trailing edge of its last.
+    let edge = |offset: usize, affinity: Affinity| {
+        Cursor::from_byte_index(layout, offset, affinity)
+            .geometry(layout, 0.0)
+            .x0 as f32
+    };
+    let (left, right) = (
+        edge(start, Affinity::Downstream),
+        edge(end, Affinity::Upstream),
+    );
+    if (x - left).abs() <= (x - right).abs() {
+        start
+    } else {
+        end
+    }
+}
+
+/// `offset`, or when it is inside a grapheme of `text`, the start of that grapheme: a shaping
+/// cluster can begin at a combining mark.
+fn grapheme_start(text: &str, offset: usize) -> usize {
+    if is_grapheme_boundary(text, offset) {
+        return offset;
+    }
+    unicode_segmentation::GraphemeCursor::new(offset, text.len(), true)
+        .prev_boundary(text, 0)
+        .ok()
+        .flatten()
+        .unwrap_or(offset)
+}
+
 /// Whether byte `offset` of `text` is between two grapheme clusters (or at an end).
 fn is_grapheme_boundary(text: &str, offset: usize) -> bool {
+    if let (Some(&before), Some(&after)) = (
+        offset.checked_sub(1).and_then(|i| text.as_bytes().get(i)),
+        text.as_bytes().get(offset),
+    ) {
+        // Two ASCII characters are two graphemes, but a carriage return and a line feed.
+        if before.is_ascii() && after.is_ascii() && (before, after) != (b'\r', b'\n') {
+            return true;
+        }
+    }
     unicode_segmentation::GraphemeCursor::new(offset, text.len(), true)
         .is_boundary(text, 0)
         .unwrap_or(true)

@@ -1192,3 +1192,9 @@ New: on a Wayland compositor with `zwp_tablet_v2` (sway and KWin advertise it), 
 ### Internal (Rust)
 
 `engine-platform` has `tablet::want()` (called with the first `tablet` listener), `tablet_translate.rs` (`ToolTranslator`, the pure rules from a tool's raw events to `Report`s, no Wayland in it) and `tablet_wayland.rs` (the `tre-tablet` thread on `winit`'s `wl_display`, which binds `zwp_tablet_manager_v2` and posts `PlatformEvent::Tablet`; the loop finds the window or layer surface by the `wl_surface` proxy address, as for drops, and scales the position like a pointer's). `MultiWindowApp::surface_target` is the lookup `dnd_event` already did, shared.
+
+## New: a click never lands inside a grapheme (not yet released)
+
+New: a click or a drag in a `text_input` or in selectable `text` now puts the caret or the selection edge only between graphemes, never between a letter and its combining mark or inside an emoji sequence, a pointed Hebrew letter or a conjunct, so typing at the caret no longer splits one. Which side of the grapheme it picks is the one nearer the pointer. Plain text with no such sequences behaves as before.
+
+An obscured (password) field is the exception: it shows one bullet per character, so a click there can still land inside a grapheme of the hidden text.

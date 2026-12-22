@@ -26,8 +26,8 @@ use std::ops::Range;
 use std::sync::{Mutex, Once, PoisonError};
 
 use engine_core::{
-    AccessLine, Direction, NodeId, NodeKind, PaintProperties, TextAlign, TextOptions, TextState,
-    Tree,
+    AccessLine, Direction, NodeId, NodeKind, PaintProperties, TextAlign, TextFieldState,
+    TextOptions, TextState, Tree,
 };
 use engine_render::{FontSpec, TextPlacement, TextRenderer, register_font, set_system_fonts};
 use parley::fontique::{Collection, CollectionOptions, SourceCache};
@@ -614,13 +614,8 @@ fn devanagari_i_matra_and_conjuncts_stay_inside_their_syllable_cluster() {
     let shaped = s.shape(ki, &family, WIDE, LTR);
     shaped.assert_one_cluster();
     assert!(shaped.lines[0].rtl.is_empty(), "{family}");
-    // Whatever x is probed, the character under it is one of the two and in logical order.
-    assert_eq!(
-        shaped.sweeps[0],
-        vec![0, 3],
-        "{family}: {}",
-        shaped.describe()
-    );
+    // Whatever x is probed, what is under it is the syllable, by its first character.
+    assert_eq!(shaped.sweeps[0], vec![0], "{family}: {}", shaped.describe());
 
     // A font with the conjunct draws one glyph (one cluster); one without draws the half form
     // of ka and then ssa. Either way the virama never stands alone.
@@ -964,16 +959,10 @@ fn latin_combining_marks_join_their_letters_cluster_and_add_no_advance() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Carets in merged clusters: what a click resolves to (known gaps, ignored)
+// Carets in merged clusters: what a click resolves to
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-#[ignore = "engine gap: a click can resolve to a byte offset between a base letter and its \
-            combining mark, because TextRenderer::hit_test_text (and hit_test_position, the same \
-            parley Cursor::from_point call) stops at every character of a multi-character cluster \
-            (parley splits its advance equally); keyboard caret moves snap to graphemes but a \
-            click does not. Observed for 'e' + U+0301: carets {0, 1, 3}, expected {0, 3}; and \
-            between a letter and its fatha"]
 fn clicks_never_land_between_a_letter_and_its_combining_mark() {
     let mut s = Shaper::new();
     for text in [
@@ -987,11 +976,6 @@ fn clicks_never_land_between_a_letter_and_its_combining_mark() {
 }
 
 #[test]
-#[ignore = "engine gap, same cause as clicks_never_land_between_a_letter_and_its_combining_mark: a \
-            click inside a ZWJ emoji sequence, a skin tone pair or pointed Hebrew resolves to a \
-            byte offset inside the sequence (observed for the family: carets at every emoji and \
-            every ZWJ, 0, 4, 7, 11, 14, 18, 21, 25, expected only 0 and 25), so a typed character \
-            splits the sequence"]
 fn clicks_never_land_inside_an_emoji_sequence_or_a_pointed_hebrew_letter() {
     let mut s = Shaper::new();
     let family_seq = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
@@ -1011,6 +995,150 @@ fn clicks_never_land_inside_an_emoji_sequence_or_a_pointed_hebrew_letter() {
     if let Some(family) = font_for("hebrew_carets", pointed, HEBREW_FONTS, HEBREW_PACKAGE) {
         let shaped = s.shape(pointed, &family, WIDE, LTR);
         shaped.assert_carets_not_inside(&graphemes(pointed));
+    }
+}
+
+/// Every grapheme boundary of `text`, ends included.
+fn boundaries(text: &str) -> BTreeSet<usize> {
+    graphemes(text)
+        .iter()
+        .flat_map(|g| [g.start, g.end])
+        .collect()
+}
+
+impl Shaped {
+    /// A click lands on a grapheme boundary and every boundary can be reached.
+    fn assert_carets_are_the_grapheme_boundaries(&self) {
+        assert_eq!(self.carets, boundaries(&self.text), "{}", self.describe());
+    }
+}
+
+#[test]
+fn clicks_on_pointed_hebrew_right_to_left_reach_every_grapheme_boundary_and_none_inside() {
+    // shin + qamats + shin dot, lamed, vav + holam, final mem.
+    let pointed = "\u{5E9}\u{5B8}\u{5C1}\u{5DC}\u{5D5}\u{5B9}\u{5DD}";
+    let Some(family) = font_for("hebrew_rtl_carets", pointed, HEBREW_FONTS, HEBREW_PACKAGE) else {
+        return;
+    };
+    let mut s = Shaper::new();
+    for direction in [RTL, LTR] {
+        let shaped = s.shape(pointed, &family, WIDE, direction);
+        shaped.assert_carets_are_the_grapheme_boundaries();
+    }
+}
+
+#[test]
+fn clicks_on_arabic_marks_and_a_marked_lam_alef_never_split_a_grapheme() {
+    // kaf + fatha, teh + fatha; lam + fatha + alef (the pair is one cluster, or joined forms).
+    for text in [
+        "\u{643}\u{64E}\u{62A}\u{64E}",
+        "\u{644}\u{64E}\u{627}",
+        "\u{644}\u{627}\u{64B}",
+    ] {
+        let mut s = Shaper::new();
+        for direction in [RTL, LTR] {
+            let shaped = s.shape(text, "Roboto", WIDE, direction);
+            shaped.assert_carets_are_the_grapheme_boundaries();
+        }
+    }
+}
+
+#[test]
+fn clicks_in_a_devanagari_syllable_never_split_it() {
+    let ki = "\u{915}\u{93F}";
+    let ksha = "\u{915}\u{94D}\u{937}";
+    let hindi = "\u{939}\u{93F}\u{928}\u{94D}\u{926}\u{940}";
+    let all = format!("{ki}{ksha}{hindi}");
+    let Some(family) = font_for(
+        "devanagari_carets",
+        &all,
+        DEVANAGARI_FONTS,
+        DEVANAGARI_PACKAGE,
+    ) else {
+        return;
+    };
+    let mut s = Shaper::new();
+    for text in [ki, ksha, hindi, all.as_str()] {
+        let shaped = s.shape(text, &family, WIDE, LTR);
+        shaped.assert_carets_not_inside(&graphemes(text));
+        // Past either end of the line, or in a grapheme, it is a boundary of the text.
+        assert!(
+            shaped.carets.is_subset(&boundaries(text)),
+            "{}",
+            shaped.describe()
+        );
+    }
+}
+
+#[test]
+fn a_drag_ending_inside_a_sequence_ends_on_a_boundary_and_never_goes_backwards() {
+    // A drag asks `hit_test_text` for its end at every pointer position along the way.
+    let text = "x\u{65}\u{301}\u{41}\u{300}\u{323}y";
+    let mut s = Shaper::new();
+    let node = node_id();
+    let state = state(text, "Roboto", LTR);
+    let at = place(WIDE);
+    let line = s.r.access_lines(node, &state, at)[0].clone();
+    let y = (line.y0 + line.y1) / 2.0;
+    let allowed = boundaries(text);
+    let mut previous = 0;
+    let mut x = line.x0 - 4.0;
+    while x <= line.x1 + 4.0 {
+        let end = s.r.hit_test_text(node, &state, at, Point::new(x, y));
+        assert!(allowed.contains(&end), "x {x}: {end} is inside a grapheme");
+        assert!(end >= previous, "x {x}: {end} after {previous}");
+        previous = end;
+        x += STEP;
+    }
+    assert_eq!(previous, text.len());
+}
+
+#[test]
+fn a_click_in_a_text_input_never_lands_inside_a_grapheme() {
+    let text = "ae\u{301}b\u{1F44D}\u{1F3FD}c";
+    let mut s = Shaper::new();
+    let state = TextFieldState::new(text, "Roboto", 400.0, FONT_SIZE);
+    let allowed = boundaries(text);
+    let mut seen = BTreeSet::new();
+    let mut x = -4.0;
+    while x < 200.0 {
+        let offset =
+            s.r.hit_test_position(&state, place(WIDE), Point::new(x, FONT_SIZE as f64 / 2.0));
+        assert!(
+            allowed.contains(&offset),
+            "x {x}: {offset} is inside a grapheme"
+        );
+        seen.insert(offset);
+        x += STEP;
+    }
+    assert!(seen.contains(&0) && seen.contains(&text.len()), "{seen:?}");
+}
+
+#[test]
+fn clicks_on_plain_ascii_still_reach_every_offset_nearest_first() {
+    let text = "hello world";
+    let mut s = Shaper::new();
+    let shaped = s.shape(text, "Roboto", WIDE, LTR);
+    assert_eq!(shaped.carets, (0..=text.len()).collect::<BTreeSet<_>>());
+    // Each character's own place decides: the left half is the offset before it, the right
+    // half the offset after it.
+    let node = node_id();
+    let state = state(text, "Roboto", LTR);
+    let at = place(WIDE);
+    let line = s.r.access_lines(node, &state, at)[0].clone();
+    let y = (line.y0 + line.y1) / 2.0;
+    for (i, &(left_edge, advance)) in line.chars.iter().enumerate().take(text.len()) {
+        let x0 = line.x0 + f64::from(left_edge);
+        let quarter = f64::from(advance) / 4.0;
+        let left =
+            s.r.hit_test_text(node, &state, at, Point::new(x0 + quarter, y));
+        let right = s.r.hit_test_text(
+            node,
+            &state,
+            at,
+            Point::new(x0 + f64::from(advance) - quarter, y),
+        );
+        assert_eq!((left, right), (i, i + 1), "character {i}");
     }
 }
 
