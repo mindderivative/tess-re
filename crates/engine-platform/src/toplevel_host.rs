@@ -41,7 +41,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::reexports::client::backend::WaylandError;
 use smithay_client_toolkit::reexports::client::globals::{GlobalListContents, registry_queue_init};
@@ -94,6 +94,7 @@ enum Command {
         reply: SyncSender<Result<u64, CaptureError>>,
     },
     CaptureFrame(u64, SyncSender<bool>),
+    CaptureFrameAt(u64, Instant),
     CaptureStop(u64),
     Shutdown,
 }
@@ -218,6 +219,13 @@ impl ToplevelHost {
     /// request is dropped, not queued.
     pub fn capture_frame(&self, capture: u64) -> bool {
         self.ask(|reply| Command::CaptureFrame(capture, reply))
+    }
+
+    /// Asks for one picture `delay` from now (the app's frame rate ceiling): the same as
+    /// [`Self::capture_frame`] at that time, with no answer. A frame that cannot be asked for
+    /// then (one in flight, the session over) is dropped.
+    pub fn capture_frame_in(&self, capture: u64, delay: Duration) {
+        self.send(Command::CaptureFrameAt(capture, Instant::now() + delay));
     }
 
     /// Ends a capture; no event follows. Unknown ids are ignored.
@@ -360,6 +368,8 @@ struct State {
     copier: Option<ExtImageCopyCaptureManagerV1>,
     captures: HashMap<u64, Capture>,
     next_capture: u64,
+    /// Frames asked for at a later time (a frame rate ceiling), by deadline.
+    due: Vec<(Instant, u64)>,
 }
 
 /// A buffer shared with the compositor: the mapping the frame is read from, and the `wl_buffer`
@@ -411,6 +421,8 @@ struct Capture {
     state: Session,
     buffer: Option<ShmBuffer>,
     frame: Option<ExtImageCopyCaptureFrameV1>,
+    /// A frame was asked for before the constraints were settled: take it as soon as they are.
+    wanted: bool,
     on_event: Box<dyn Fn(CaptureEvent) + Send>,
 }
 
@@ -483,7 +495,9 @@ impl State {
             Command::CaptureFrame(id, reply) => {
                 let _ = reply.try_send(self.capture_frame(id));
             }
+            Command::CaptureFrameAt(id, at) => self.due.push((at, id)),
             Command::CaptureStop(id) => {
+                self.due.retain(|(_, due)| *due != id);
                 if let Some(capture) = self.captures.remove(&id) {
                     capture.destroy();
                 }
@@ -529,6 +543,7 @@ impl State {
                 state: Session::new(),
                 buffer: None,
                 frame: None,
+                wanted: false,
                 on_event,
             },
         );
@@ -540,8 +555,18 @@ impl State {
         let Some(capture) = self.captures.get_mut(&id) else {
             return false;
         };
-        if capture.state.request_frame() != FrameRequest::Create {
-            return false;
+        match capture.state.request_frame() {
+            FrameRequest::Create => {}
+            FrameRequest::Busy => {
+                // Not settled yet (the first batch is on its way): take it when it arrives. A
+                // frame already in flight is the app's drop.
+                if capture.state.constraints().is_none() && !capture.state.stopped() {
+                    capture.wanted = true;
+                    return true;
+                }
+                return false;
+            }
+            FrameRequest::Ended => return false,
         }
         let Some(buffer) = &capture.buffer else {
             capture.state.cancel_frame();
@@ -594,7 +619,12 @@ impl State {
                     .as_ref()
                     .and_then(|shm| ShmBuffer::new(shm, constraints, &qh));
                 match made {
-                    Some(buffer) => capture.buffer = Some(buffer),
+                    Some(buffer) => {
+                        capture.buffer = Some(buffer);
+                        if std::mem::take(&mut capture.wanted) {
+                            self.capture_frame(id);
+                        }
+                    }
                     None => self.end_capture(id, Some(CaptureError::BadSize)),
                 }
             }
@@ -970,6 +1000,7 @@ fn run(
         copier,
         captures: HashMap::new(),
         next_capture: 1,
+        due: Vec::new(),
     };
     // Two round trips: the first brings the handles, the second their properties and `done`s.
     let _ = queue.roundtrip(&mut state);
@@ -986,6 +1017,20 @@ fn run(
             if state.command(command) {
                 break 'main;
             }
+        }
+        // Frames asked for at a time that has come.
+        let now = Instant::now();
+        let mut ripe = Vec::new();
+        state.due.retain(|(at, id)| {
+            if *at <= now {
+                ripe.push(*id);
+                false
+            } else {
+                true
+            }
+        });
+        for id in ripe {
+            state.capture_frame(id);
         }
         // A flush that would block leaves requests unsent: wait for the socket to take them too.
         let blocked = match queue.flush() {
@@ -1010,7 +1055,13 @@ fn run(
                 },
             ];
             // SAFETY: two valid pollfds, live for the call.
-            unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+            let timeout = state
+                .due
+                .iter()
+                .map(|(at, _)| at.saturating_duration_since(Instant::now()))
+                .min()
+                .map_or(-1, |d| i32::try_from(d.as_millis() + 1).unwrap_or(i32::MAX));
+            unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout) };
             let broken = libc::POLLERR | libc::POLLHUP | libc::POLLNVAL;
             // The wake socket's other end is gone (the handle was dropped): end.
             if fds[1].revents & broken != 0 && fds[1].revents & libc::POLLIN == 0 {

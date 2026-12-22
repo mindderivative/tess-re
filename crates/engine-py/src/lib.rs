@@ -67,6 +67,7 @@ mod touch;
 mod trace;
 mod window;
 mod window_build;
+mod window_capture;
 mod window_docking;
 mod window_events;
 mod window_hooks;
@@ -117,6 +118,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<idle::PyIdleWatch>()?;
     m.add_class::<toplevels::PyToplevel>()?;
     m.add_class::<toplevels::PyToplevelWatch>()?;
+    m.add_class::<window_capture::PyCapture>()?;
+    m.add_class::<window_capture::PyCaptureFrame>()?;
     m.add(
         "UnsupportedPlatform",
         m.py().get_type::<layer_window::UnsupportedPlatform>(),

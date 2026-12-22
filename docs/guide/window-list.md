@@ -77,6 +77,81 @@ app.simulate("toplevel_close", watch=watch, id="w1")
 assert not window.alive and watch.windows == []
 ```
 
+## Window previews
+
+`toplevel.capture(on_frame=...)` takes pictures of another program's window, for a task bar tooltip or an
+overview with thumbnails. (New) It is **off unless the app asks for it**: `App(allow_window_capture=True)`.
+Without that, `capture()` raises `PermissionError`, so a library running in your app cannot look at other
+windows by surprise. `tess_re.supports("window_capture")` says whether the compositor can do it at all
+(`ext_image_copy_capture_v1` with its toplevel source, and the window list: sway 1.10 and later, Hyprland,
+river, labwc; **not** KWin or GNOME).
+
+<!-- doctest skip -->
+```python
+import tess_re
+from tess_re import App
+
+app = App(allow_window_capture=True)
+if tess_re.supports("window_capture"):
+    def on_open(window):
+        window.capture(
+            on_frame=lambda frame: thumbnails.update(window.id, frame.size, frame.rgba),
+            on_error=lambda reason: print("capture", reason),   # "unsupported", "stopped" or "failed"
+            max_fps=2.0,
+            max_size=(320, 200),
+        )
+    app.toplevels(on_open=on_open)
+app.run()
+```
+
+- A `CaptureFrame` has `width`, `height`, `size` and `rgba` (`width * height * 4` bytes, R, G, B, A, top row
+  first, upright). It is a copy; the program owns it.
+- Frames come at most `max_fps` times a second (default 5, at most 60) and only when the window changed (the
+  compositor sends a frame when there is something new). `max_size=(w, h)` scales a frame down to fit, keeping
+  the aspect ratio, never up. `cursor=True` asks the compositor to paint the pointer into the frames.
+- A handler that is slower than the frames makes frames **drop** (the newest is kept), never pile up.
+  `capture.frames` and `capture.dropped` count both.
+- Shared memory only: a compositor that offers only dmabuf buffers gives `on_error("unsupported")`.
+- `"stopped"` means the window closed or the compositor ended the session: the capture is over.
+  `"failed"` is one frame; the capture goes on.
+- `app.captures` lists every open capture, so a shell can show an indicator that windows are being captured.
+  At most 8 are open at once (`RuntimeError`); `capture.close()` frees a slot.
+
+Test it with no compositor with `simulate`:
+
+<!-- doctest -->
+```python
+from tess_re import App
+
+app = App(allow_window_capture=True)
+watch = app.simulate_toplevels()
+app.simulate("toplevel_open", watch=watch, id="w1", title="Doc", app_id="viewer")
+(window,) = watch.windows
+sizes, errors = [], []
+capture = window.capture(on_frame=lambda f: sizes.append(f.size), on_error=errors.append, max_size=(10, 10))
+assert app.captures == [capture]
+app.simulate("capture_frame", capture=capture, width=40, height=20)
+assert sizes == [(10, 5)]
+app.simulate("capture_stopped", capture=capture)
+assert errors == ["stopped"] and capture.closed and app.captures == []
+```
+
+**Privacy.** A window's picture is whatever it shows: a password manager, a private browsing window. The
+compositor gives it to any client that asks (that is where the permission lives; the engine does not work
+around a compositor that refuses). tess_re captures nothing before `capture()`, writes nothing to disk and
+logs no title or pixel. Do not send a frame anywhere without the user knowing, and treat `rgba` as untrusted
+input to whatever decodes or displays it further.
+
+## Verified so far
+
+The list and capture were built against the protocols' definitions and unit tested from recorded event
+sequences, with the Python side tested by `simulate`. **The full-protocol path (the window list on the host
+thread, and capture, against a real compositor) is unproven:** the CI image's sway is 1.9, which lacks
+`ext_foreign_toplevel_list_v1` and `ext_image_copy_capture_v1`, so the live tests there pass or skip through
+their "unsupported" branches only. The live capture test skips with that reason until the image has sway 1.10
+or later; the first run on one is what proves it (and may show that the headless backend does not composite a
+window for capture).
+
 ## Privacy, untrusted text, accessibility
 
 - **Privacy.** The list shows every window of the session, with its title, to anything that connects to the
@@ -89,5 +164,5 @@ assert not window.alive and watch.windows == []
 
 ## Not in this version
 
-`outputs` is always empty, `set_rectangle` (the place a minimize animates to) is not there, and window
-previews (image capture) are a later, opt-in part of the plan: see the [design](../design/toplevel-capture.md).
+`outputs` is always empty, `set_rectangle` (the place a minimize animates to) is not there, dmabuf capture
+and a KWin backend are not built: see the [design](../design/toplevel-capture.md).
