@@ -107,6 +107,7 @@ nav:
       - GPU memory per window: design/vram-per-window.md
       - Tab stops: design/tab-stops.md
       - Text inputs and the screen reader (TRE-7): design/text-input-access.md
+      - Text direction and alignment: design/text-direction-align.md
       - Performance baseline: design/performance-baseline.md
       - Occlusion: design/occlusion.md
       - Building trees: design/tree-building.md
