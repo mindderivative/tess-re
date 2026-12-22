@@ -113,6 +113,9 @@ pub mod tablet;
 mod tablet_translate;
 #[cfg(target_os = "linux")]
 mod tablet_wayland;
+pub mod toplevel;
+#[cfg(target_os = "linux")]
+mod toplevel_host;
 #[cfg(target_os = "linux")]
 mod xdnd;
 #[cfg(target_os = "linux")]
@@ -130,6 +133,8 @@ pub use session_lock::{
     AckIf, LockRefusal, LockState, Prepared, UnlockOutcome, lock_available, lock_exit_now,
     lock_exit_status, lock_state, prepare_lock_frame,
 };
+#[cfg(target_os = "linux")]
+pub use toplevel_host::ToplevelHost;
 pub mod titlebar;
 
 /// 0.5.8 (#198): what a host hands the loop to run layer surfaces; only Linux has them.
