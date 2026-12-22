@@ -45,7 +45,28 @@ def measure(text: str, overflow: str | None) -> tuple[float, float, list[tuple[f
 
 
 @pytest.mark.parametrize("overflow", [None, "scroll"])
-@pytest.mark.parametrize("text", [HEBREW, ARABIC])
-def test_the_diagnostic(text: str, overflow: str | None) -> None:
+@pytest.mark.parametrize("text", [HEBREW, ARABIC], ids=["hebrew", "arabic"])
+def test_a_number_between_right_to_left_words_starts_inside_the_field(
+    text: str, overflow: str | None
+) -> None:
+    """Every part lies inside the field and the text starts at its right edge, as tess-ui's
+    `test_a_text_with_a_number_between_hebrew_words_starts_inside_the_field` asks.
+
+    Measured on `main` with #494 and #495 (CI, 2026-12-22): the Hebrew parts start at x 271.6
+    (first word, 28.4 wide), 240.7 (the number, 27.0) and 208.4 (last word): the smallest left is
+    about 208, the right edge is the field's 300 (298.5 with `overflow="scroll"`, which keeps room
+    for the caret bar), and the gap of 4 dp between parts is the width of a space. Nothing is
+    left of 0. No bundled face has Hebrew, so each Hebrew letter is Roboto's `.notdef` box
+    (7.09 dp at 16 dp): the order, the direction and the alignment are the engine's, the
+    glyph widths are not a Hebrew face's. The Arabic text uses a real face (Noto Sans Arabic).
+    """
     width, x, parts = measure(text, overflow)
-    raise AssertionError(f"DIAG width={width} x={x} parts={parts} overflow={overflow}")
+    lefts = [part[0] for part in parts]
+    rights = [part[0] + part[2] for part in parts]
+    report = f"field x={x} width={width}, parts (x, y, w, h)={parts}"
+    assert min(lefts) >= 0.0, report
+    assert max(rights) <= width + 0.01, report
+    # Right to left: the first word is the rightmost part, the last word the leftmost.
+    assert lefts[0] > lefts[1] > lefts[2], report
+    # It starts at the right edge (less the caret bar's room in a field that scrolls).
+    assert width - 3.0 <= rights[0] <= width + 0.01, report
