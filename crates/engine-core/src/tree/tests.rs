@@ -8399,6 +8399,81 @@ mod sticky {
         // bounded by its parent (the 400 px strip): 400 - 30 = 370 room.
         assert_eq!(tree.absolute_position(label).0, 0.0);
     }
+
+    /// A 100 px wide horizontal scroll view over a 400 px strip, `rtl` or not, with a 30 px sticky
+    /// label that is the strip's first child (at the start edge: the left, or the right in rtl).
+    fn strip(rtl: bool, inset: f64) -> (Tree, NodeId, NodeId) {
+        let mut tree = Tree::new();
+        let view = tree.insert(
+            NodeKind::ScrollView(ScrollViewState::new(true)),
+            Style {
+                size: Size {
+                    width: length(100.0),
+                    height: length(50.0),
+                },
+                ..Default::default()
+            },
+            PaintProperties::new(Color::from_rgba8(0, 0, 0, 0), 0.0, 1.0),
+        );
+        let (k, mut s, p) = leaf(400.0, 50.0);
+        s.flex_direction = FlexDirection::Row;
+        s.flex_shrink = 0.0;
+        let strip = tree.insert(k, s, p);
+        tree.add_child(view, strip);
+        let (k, mut s, p) = leaf(30.0, 50.0);
+        s.flex_shrink = 0.0;
+        let label = tree.insert(k, s, p);
+        tree.add_child(strip, label);
+        tree.set_sticky(label, Some(inset));
+        if rtl {
+            tree.set_direction(view, Some(crate::direction::Direction::RightToLeft.into()));
+        }
+        tree.compute_layout(
+            view,
+            Size {
+                width: AvailableSpace::Definite(100.0),
+                height: AvailableSpace::Definite(50.0),
+            },
+        );
+        (tree, view, label)
+    }
+
+    #[test]
+    fn in_a_right_to_left_scroller_sticky_holds_the_right_edge() {
+        let (mut tree, view, label) = strip(true, 0.0);
+        // At the start (scrolled 0) the right end of the strip shows, and the label, which starts
+        // there, is where layout put it.
+        let at_start = tree.absolute_position(label).0;
+        assert_eq!(
+            at_start, 70.0,
+            "30 wide at the right edge of a 100 wide view"
+        );
+        // Scrolled toward the end (the left): the label would leave to the right; it holds the
+        // right edge instead, until its parent's left edge is reached.
+        tree.scroll_scroll_view_by(view, 100.0);
+        assert_eq!(tree.absolute_position(label).0, 70.0);
+        tree.scroll_scroll_view_by(view, 150.0);
+        assert_eq!(tree.absolute_position(label).0, 70.0);
+    }
+
+    #[test]
+    fn an_rtl_sticky_inset_is_from_the_right_edge() {
+        let (mut tree, view, label) = strip(true, 12.0);
+        tree.scroll_scroll_view_by(view, 150.0);
+        // 12 px in from the right edge of the view: right side at 88, so the left at 58.
+        assert_eq!(tree.absolute_position(label).0, 58.0);
+    }
+
+    #[test]
+    fn a_left_to_right_scroller_is_as_before_and_does_not_hold_the_right() {
+        let (mut tree, view, label) = strip(false, 0.0);
+        tree.scroll_scroll_view_by(view, 150.0);
+        assert_eq!(
+            tree.absolute_position(label).0,
+            0.0,
+            "pinned to the left edge"
+        );
+    }
 }
 
 /// 0.5.4 (#150): `has_images`/`has_svgs` let a per-frame consumer skip a scan,
