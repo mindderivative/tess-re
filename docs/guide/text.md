@@ -451,7 +451,7 @@ assert name.get("overflow") == "ellipsis" and note.get("wrap") == "word"
 
 ### Tab stops (new)
 
-A tab character ends at the next **tab stop**: the next multiple of `tab_width` columns, counted from the
+A tab character, in a `text` or a `text_input`, ends at the next **tab stop**: the next multiple of `tab_width` columns, counted from the
 start of its line (`tab_width` is an int from 1 to 32, default 8, as a terminal's). A tab already at a stop
 moves a whole `tab_width`. Only what is drawn and where the caret goes changes: `text`, copy, paste, undo and the
 events keep the single `"\t"`.
@@ -479,10 +479,13 @@ laid out as no-break spaces, so it never splits across rows when the line wraps:
 It is one character for the caret, selection and Backspace; a click inside its width goes to the nearer end;
 with `show_whitespace` the arrow is drawn at the start of it.
 
+A static `text` node takes `tab_width` the same way, and a tab in it is one character for a selection, a click
+(inside its width: the nearer end), a double click (which takes the whole tab) and the arrow keys. A node sized by
+its content is as wide as the tabs make it. `Window.measure_text` measures with the default width, 8.
+
 Limits: the stops are exact in a monospace font; in a proportional one they are "this many spaces from where
 the tab starts", counted in characters. While an input method has text in composition the tabs show unexpanded
-until it is committed. A `text` node, a terminal and explicit stops (`tab_stops`) are not covered yet.
-It is a property of `text_input` only for now; `text` follows.
+until it is committed. A terminal and explicit stops (`tab_stops`) are not covered yet.
 
 ### A scrollbar on a multiline input (0.6.13)
 

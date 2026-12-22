@@ -2332,7 +2332,10 @@ fn options_fingerprint(h: &mut impl Hasher, options: &TextOptions) {
         selection_foreground,
         selection_radius,
         direction,
+        tab_width,
     } = options;
+    // TRE-9: tabs expand to this many columns.
+    tab_width.hash(h);
     // Neutral text sits on the side the direction names.
     direction.is_rtl().hash(h);
     italic.hash(h);
