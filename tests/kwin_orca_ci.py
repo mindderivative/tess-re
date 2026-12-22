@@ -77,6 +77,31 @@ STEPS = [
 ]
 
 
+# The caret, selection and announce steps (after the password fields; the Tab order before them is unchanged). A group's alternative
+# that starts with "=" must be a whole utterance (Orca speaking a lone character); any other is a substring of what was spoken since the
+# key, case-insensitive. Orca's wording varies by version, so the caret steps accept the character it passes over or lands on, or the
+# line; the transcript is printed either way. Tab from Masked goes to Notes (`hello world`, the caret at the end).
+TEXT_STEPS = [
+    (["key", "Tab"], [["Notes"], ["text", "edit", "entry"]], True),
+    (["key", "Home"], [["=h", "hello world", "hello"]], False),
+    (["key", "Right"], [["=e", "=h"]], False),
+    (["key", "Right"], [["=l", "=e"]], False),
+    (["key", "F5"], [["hello"], ["selected"]], False),
+    (["key", "Tab"], [["Announce"], ["button"]], True),
+    (["key", "Return"], [["Saved all"]], True),
+]
+# The third field says whether a miss fails the run. The caret and selection steps are print-only: in kwin-orca run 3455 Orca received
+# object:text-caret-moved for them but spoke nothing, and even the plain-field control echoed nothing, so Orca's session settings (not
+# the engine) are the suspect; they turn into assertions once a run shows Orca speaking the plain field.
+
+
+def missing_groups(groups: list, utterances: list[str]) -> list:
+    """The groups none of whose alternatives was spoken: `=x` needs a whole utterance equal to x, any other a substring."""
+    text = "\n".join(utterances).lower()
+    whole = {line.strip().lower() for line in utterances}
+    return [g for g in groups if not any((alt[1:].lower() in whole) if alt.startswith("=") else (alt.lower() in text) for alt in g)]
+
+
 def say(tag: str, text: str = "") -> None:
     print(f"{tag} {text}".rstrip(), flush=True)
 
@@ -348,6 +373,32 @@ def secret_cases() -> int:
     return failed
 
 
+def text_cases() -> int:
+    """Orca for a text input's caret and selection and for `Window.announce` (TRE-7): the keys move the caret in `Notes`, F5
+    selects its first word, Return on `Announce` raises a live announcement; the Tab and Return steps need theirs, the caret and selection steps are print-only. Returns the failures."""
+    failed = 0
+    for action, groups, asserted in TEXT_STEPS:
+        mark, before = len(spoken()), app_lines()
+        run(["kwin-input", *action], 15)
+        end = time.monotonic() + 8
+        missing = groups
+        while time.monotonic() < end:
+            missing = missing_groups(groups, spoken()[mark:])
+            if not missing:
+                break
+            time.sleep(0.25)
+        new = spoken()[mark:]
+        want = " ".join(action)
+        if missing and asserted:
+            failed += 1
+            say("FAIL", f"{want}: missing {[' / '.join(g) for g in missing]}; spoken: {new}; app: {app_lines()[len(before):]}; {stage(before, action, missing)}")
+        elif missing:
+            say("INFO", f"{want} (print-only): Orca spoke {new}, expected one of {[' / '.join(g) for g in missing]}; app: {app_lines()[len(before):][:3]}")
+        else:
+            say("PASS", f"{want}: {new}")
+    return failed
+
+
 def attempt(env: dict) -> int:
     """One run of the app: 0 pass, 1 a check failed, 2 the window never appeared."""
     failed = 0
@@ -452,6 +503,7 @@ def attempt(env: dict) -> int:
             say("INFO", "AT-SPI events so far:")
             say(read_file(events_log))
     failed += secret_cases()
+    failed += text_cases()
     say("----", "everything spoken")
     say("\n".join(spoken()))
     say("----", "app output at the end")

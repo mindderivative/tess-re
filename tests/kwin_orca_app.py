@@ -6,7 +6,8 @@ collapsed; Enter opens it and shows Apple), Secret (a `secret_input`) and Masked
 password fields the driver types a sentinel into, to show Orca never speaks it. Names and roles come from docs/guide/accessibility.md. Prints, one per line on stdout (the CI driver
 reads them to tell which stage of key -> focus -> speech broke): `STARTED`, `SIZE <w> <h>`, `WINDOW_FOCUS true|false` (the OS gave
 or took the window's focus), `FOCUS <name>` (a node gained keyboard focus), `KEY <key>` (a key reached the tree), `CLICK <name>`.
-Runs until it is killed or 300 s pass.
+Then Notes (a text input holding `hello world`: the caret and selection steps; F5 selects `hello`) and Announce (a button whose
+click raises `Window.announce("Saved all")`). Runs until it is killed or 300 s pass.
 
 The root has no role or label of its own: the engine makes it a top-level window (AT-SPI `frame`) named after the window title,
 which is what lets Orca treat the window as the active one and follow the focus inside it.
@@ -90,9 +91,32 @@ fruit.on("click", open_close)
 secret = add(w.create("secret_input", width=240, height=36, flex_shrink=0, label="Secret", focusable=True))
 masked = add(w.create("text_input", width=240, height=36, flex_shrink=0, label="Masked", obscured=True, focusable=True))
 
+# After the password fields, so the earlier Tab order is unchanged: a text input to move the caret in and select from, and a button
+# that announces. F5 selects the first word from code (no modifier key is needed for it: the driver's `kwin-input key` takes one key).
+notes = add(w.create("text_input", text="hello world", width=240, height=36, flex_shrink=0, label="Notes", focusable=True))
+announce = add(w.create("box", width=120, height=36, flex_shrink=0, fill=(0x67, 0x50, 0xA4, 0xFF), role="button",
+                        label="Announce", focusable=True))
+
+
+def notes_key(e):
+    if getattr(e, "key", "") == "F5":
+        log("SELECT hello")
+        notes.set(selection_start=0, selection_end=5)
+
+
+notes.on("key_down", notes_key)
+
+
+def say_saved(_event=None):
+    log("CLICK Announce")
+    w.announce("Saved all")
+
+
+announce.on("click", say_saved)
+
 save.on("click", lambda e: log("CLICK Save"))
 secret.on("input", lambda e: log("SECRET_INPUT", e.length))  # a secret_input hides its keys from key handlers: only the length
-for _node in [save, subscribe, name_input, *items, fruit, apple, secret, masked]:
+for _node in [save, subscribe, name_input, *items, fruit, apple, secret, masked, notes, announce]:
     _node.on("focus", lambda e, n=_node: log("FOCUS", n.get("label")))
 
 threading.Thread(target=lambda: (time.sleep(300), os._exit(0)), daemon=True).start()
