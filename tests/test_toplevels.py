@@ -150,7 +150,7 @@ def test_simulate_checks_its_fields():
     with pytest.raises(ValueError, match="needs `id`"):
         app.simulate("toplevel_open", watch=watch)
     with pytest.raises(ValueError, match="unknown field"):
-        app.simulate("toplevel_open", watch=watch, id="a", colour="red")
+        app.simulate("toplevel_open", watch=watch, id="a", shade="red")
     with pytest.raises(ValueError, match="unknown field"):
         app.simulate("toplevel_close", watch=watch, id="a", title="x")
     with pytest.raises(ValueError, match="unknown window state"):
