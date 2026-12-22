@@ -14,7 +14,9 @@ parent; a helper whose self-test fails) and requires a reason every time.
 fake predicate (`lockauth._TRUSTED_UID` set to your uid and `_CHAIN_ROOT` set to the temporary
 directory, both private test hooks that shipped code never assigns), so it says nothing about real
 root ownership of `/usr/lib/tess-lock` or `/etc/pam.d`, about the real PAM stack, or about the real
-helper. Those are the owner's attended kit.
+helper. The real-root, real-PAM proof is `tools/ci_lock_system_test.py`, which runs in CI as root in
+the job container with a throwaway account. What remains unproven by any CI check, and is the owner's
+on a real machine: the owner's own PAM stack and account, keyboard layout, and a real session.
 """
 
 from __future__ import annotations

@@ -19,7 +19,8 @@
 #
 # --destdir DIR installs the same layout under DIR with no root and no ownership changes (the
 # modes, the refusal to overwrite and the notes are identical). It is for a CI check of the layout
-# (tools/check_install_layout.py); it proves nothing about root ownership or the real PAM stack.
+# (tools/check_install_layout.py); it proves nothing about root ownership or the real PAM stack
+# (tools/ci_lock_system_test.py does, in CI, with a throwaway account).
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 set -eu
@@ -102,10 +103,10 @@ cat <<NOTE
 
 Next steps (as $user, in a graphical session):
   1. Check your real password, layout and keyboard:   python examples/tess_lock.py --verify
-  2. Run the attended kit before you trust it with a real session (docs/guide/session-lock.md).
+  2. Check it on your own machine before you trust it with a real session (docs/guide/session-lock.md).
 
 The locker still has its development auto-unlock and its real-session guard until the owner
-removes them after the kit passes.
+removes them after checking it on a real machine.
 
 To uninstall, as root:
   rm -f /usr/lib/tess-lock/tess-lock-auth /etc/pam.d/tess-lock

@@ -82,9 +82,23 @@ jobs:
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
           cargo clippy -p lock-auth --all-targets --features confdir-tests -- -D warnings
+      - name: Build the session-lock helper as it is installed (release, default features)
+        run: cargo build --release -p lock-auth
       - name: "Frame-time benchmark (release, informational: software-rendered, not a real GPU)"
         continue-on-error: true
         run: cargo test -p engine-render --test frame_budget --release -- --ignored --nocapture
+      - name: "Session-lock system test: real install, real PAM and pam_unix, throwaway account (root, this container only, last step)"
+        if: "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
+        shell: bash
+        env:
+          HOME: /root
+          TESS_RE_CI_SYSTEM: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          status=0
+          python3 tools/ci_lock_system_test.py || status=$?
+          chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
+          exit "$status"
   python:
     needs: lint
     name: "Python extension: types, stubs, API pages, examples"
@@ -116,6 +130,8 @@ jobs:
         run: |
           export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
           python -c "import tess_re; print(tess_re.App, tess_re.Node)"
+      - name: Build the session-lock helper as it is installed (release, default features)
+        run: cargo build --release -p lock-auth
       - name: Type-check the package (mypy --strict)
         run: |
           export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
@@ -148,6 +164,18 @@ jobs:
         run: |
           export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
           timeout 300 python tools/doc_examples.py
+      - name: "Session-lock system test, template part: the real tess_lock.py refuses a broken install (root, this container only; needs the extension)"
+        if: "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
+        shell: bash
+        env:
+          HOME: /root
+          TESS_RE_CI_SYSTEM: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          status=0
+          python3 tools/ci_lock_system_test.py --phases install,template --python .venv/bin/python || status=$?
+          chown -R ubuntu:ubuntu "$GITHUB_WORKSPACE"
+          exit "$status"
   live-sway:
     needs: lint
     name: "Python tests in a private headless sway (shard ${{ matrix.shard }} of 3)"

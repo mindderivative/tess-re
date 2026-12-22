@@ -7,6 +7,7 @@ A lint, a second net beside the tests: the boundaries are the helper's own struc
 (`crates/lock-auth`), the unit and real-libpam tests, and the template's one `release`. This script
 catches the ways a later change could go around them by accident. Rust files are read as whole texts
 with comments removed and their `#[cfg(test)]` tails cut; Python files are parsed.
+What no lint can show (the real-root, real-PAM proof) is `tools/ci_lock_system_test.py`, which runs in CI.
 
 The helper (`crates/lock-auth/src`, production code):
 

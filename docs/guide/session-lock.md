@@ -2,7 +2,7 @@
 
 !!! danger "Do not run a locker on a real session yet"
     `examples/tess_lock.py --lock --auth` authenticates with the `tess-lock-auth` helper and PAM, but
-    **that path has not passed the attended kit** (the owner's run on a real account and keyboard), so
+    **that path has not been checked on a real machine** (the owner's own account, PAM stack and keyboard), so
     the template keeps two guards: it refuses to lock unless it runs in a private test compositor
     (`TESS_RE_PRIVATE_COMPOSITOR=1`, set by `tools/sway_live.sh`) or `TESS_LOCK_ALLOW_REAL_SESSION=1`
     is set on purpose, and it unlocks itself after 30 seconds **without a password**
@@ -28,8 +28,9 @@ unlocked. tre can write one on the compositor's own lock protocol, `ext_session_
   (`secret_input`), the authentication helper `tess-lock-auth` with its PAM service, the Python
   side `tess_re.lockauth`, a template locker (`examples/tess_lock.py`, with `--auth` and `--verify`),
   a takeover tool for an abandoned lock (`tools/lock_takeover.py`) and the packaging
-  (`packaging/tess-lock/`). What is not finished: the attended kit has not passed, so the template's
-  development auto-unlock and real-session guard stay.
+  (`packaging/tess-lock/`). What is not finished: the owner has not yet checked it on a real machine (CI runs
+  a system test with real root and real PAM in a container), so the template's development auto-unlock and
+  real-session guard stay.
 
 This is a keyboard-exclusive layer surface done right: `keyboard="exclusive"` on a
 [`LayerWindow`](bars-and-panels.md#the-keyboard) is *not* a lock screen, because the compositor
@@ -285,8 +286,8 @@ the tally directory (`/var/lib/tess-lock/faillock`) is a real directory (not a l
 locker runs as, mode 0700, below root-owned directories nobody else can write (the self-test does not exercise
 `pam_faillock`, so a broken tally directory would make every password, the right one included,
 "authentication unavailable"), and the helper's `--selftest` passes. The CI step `tools/check_install_layout.py` runs `install.sh --destdir` as an ordinary user and
-checks the layout, the modes, the refusal to overwrite and every refusal of `check_install` with a fake-root predicate:
-it **cannot prove root ownership or the real PAM stack**, only the owner's kit can. A `pip install --user` or virtualenv copy of the helper is not the installed
+checks the layout, the modes, the refusal to overwrite and every refusal of `check_install` with a fake-root predicate;
+it **cannot prove root ownership or the real PAM stack**. That is `tools/ci_lock_system_test.py`, which runs in CI as root in the job container: the real `install.sh` (no `--destdir`), real ownership and modes, `check_install` on the real paths, and the packaged PAM file with the real `pam_unix` for a throwaway account (see [Before you remove the guards](#before-you-remove-the-guards)). A `pip install --user` or virtualenv copy of the helper is not the installed
 one and **voids the guarantee**: a helper that says "ok" unlocks the screen, so there is one absolute path
 (`lockauth.HELPER_PATH`), no argument or variable that changes it, and `tools/check_lock_auth.py` fails CI if
 shipped code assigns it. (The check is made before locking and the helper is started by that path later: a
@@ -340,8 +341,8 @@ opens an **ordinary window** (no lock request is sent, nothing is unlocked) with
 the same helper and the same PAM stack. Run it with your real password, layout and keyboard after installing,
 and again after any password or layout change: it says "Password accepted" or "Not accepted". The window
 gets its text through the platform, not through a lock surface's key path, so it checks the password, the
-layout of the window system and the stack, not the lock surface's own keymap handling: the attended kit
-covers that.
+layout of the window system and the stack, not the lock surface's own keymap handling: that is for your own
+run on your own keyboard.
 
 ### Recovery
 
@@ -368,30 +369,41 @@ counter, which the lock screen never shares). A supervisor that restarts a dead 
 | Auth bypass through configuration | the service name is a constant; no argument or environment variable reaches PAM; the self-test checks the PAM file's owner and mode | root can edit the PAM file (out of scope) |
 | Brute force at the screen | one attempt per process; the UI wait; `pam_faillock` with its own counter | a stack without `pam_faillock` (the shipped file has it) |
 | A hung or crashed helper | 20 s timeout, kill by pidfd, `unavailable`; the locker keeps the lock | none |
-| Lockout (the owner cannot unlock) | the install check and `--selftest` before locking (64, nothing locked); `no_new_privs` refused; a self-contained stack; `NEW_AUTHTOK_REQD` accepted; a takeover tool for a TTY; the development timer and real-session guard until the kit passes | a stack that rejects the right password: caught only by `--verify` and the kit, not CI |
+| Lockout (the owner cannot unlock) | the install check and `--selftest` before locking (64, nothing locked); `no_new_privs` refused; a self-contained stack; `NEW_AUTHTOK_REQD` accepted; a takeover tool for a TTY; the development timer and real-session guard until the owner's run passes | a stack on the owner's own machine that rejects the right password (the CI system test proves the shipped file with `pam_unix` for a throwaway account only): caught by `--verify` and the owner's run |
 | Same-user attacker | out of scope: can kill or replace the locker, read the accessibility bus, type into the field with a virtual keyboard, ptrace where `ptrace_scope` allows, reset the failure counter (its directory is owned by the user the helper runs as) and ask the setuid `unix_chkpwd` for password answers directly. The stack's counter and the UI wait limit someone at the screen, not a process of yours | `dumpable=0` and no core dumps only |
 | Shoulder surfing | none beyond bullets | the bullet count and the typing rhythm are on screen and the caret rectangle goes to the compositor |
-| Input method, Orca key echo, clipboard | an input method is never enabled on a lock surface; no copy or paste; no accessibility value | Orca key echo on a screen reader is for the kit to check |
+| Input method, Orca key echo, clipboard | an input method is never enabled on a lock surface; no copy or paste; no accessibility value | Orca key echo on a screen reader is for the owner to check |
 | Several seats | one keyboard focus and one buffer serve all seats | a virtual keyboard of the same user types into the field |
 | Hibernation | none: the kernel writes RAM regardless of `mlock` | the password may reach the swap file only while it is typed and not yet wiped |
 
 ### Before you remove the guards
 
-The template keeps the development auto-unlock and the real-session guard until the owner has run the
-attended kit and says to remove them. The kit runs against the exact shipped `tess-lock` file, with the
-owner's real account, and must show: `--verify` passes first (real password, layout, keyboard); `NoNewPrivs` is
-0 in the locker; a right password unlocks with `unlocked by=auth` (never `dev_timer`) and a wrong one does not;
-the right password works after four wrong ones (the tally directory is writable by the unprivileged helper);
-an expired or ageing account; a password with non-ASCII and dead-key characters; lengths 1024 and 1025; a
-password with trailing spaces; the helper killed mid-attempt; the helper replaced while locked; suspend and
-resume; and, with the timer effectively off (`--dev-unlock-after 3600`: the template needs no other flag), an
-external watchdog (`tools/lock_takeover.py` run after N minutes by a separate process) that never had to
-rescue it. What CI proves is narrower, and no CI test claims more: the
-helper's logic against a fake PAM and against the real libpam with a throwaway stack of stock modules
-(`pam_exec`, `pam_deny`, `pam_permit`, `pam_echo`, `pam_debug`; `cargo test -p lock-auth --features
-confdir-tests`, which needs no root and is never part of the installed binary), the Python attempt logic with
-fake helpers, and a live sway run in which a **test** helper at the monkeypatched path records the exact bytes
-it receives and answers. The real helper with the real PAM stack is only the owner's.
+The template keeps the development auto-unlock and the real-session guard until the owner has checked it on a
+real machine and says to remove them. What the owner's run must still show, because no machine in CI can:
+`--verify` passes first (real password, layout, keyboard) on the owner's own account and PAM stack; a right
+password unlocks with `unlocked by=auth` (never `dev_timer`) in a real session and a wrong one does not; an
+expired or ageing account; a password with non-ASCII and dead-key characters on the owner's keyboard; lengths
+1024 and 1025; a password with trailing spaces; the helper replaced while locked; suspend and resume; and, with
+the timer effectively off (`--dev-unlock-after 3600`: the template needs no other flag), an external watchdog
+(`tools/lock_takeover.py` run after N minutes by a separate process) that never had to rescue it.
+
+What CI proves, and no CI test claims more: the helper's logic against a fake PAM and against the real libpam
+with a throwaway stack of stock modules (`pam_exec`, `pam_deny`, `pam_permit`, `pam_echo`, `pam_debug`;
+`cargo test -p lock-auth --features confdir-tests`, which needs no root and is never part of the installed
+binary), the Python attempt logic with fake helpers, a live sway run in which a **test** helper at the
+monkeypatched path records the exact bytes it receives and answers, and the **system test**
+`tools/ci_lock_system_test.py`. The system test runs as root in the CI container (it refuses to run anywhere
+else) with a throwaway account whose random password is never printed: the real `install.sh` and real root
+ownership and modes; `check_install` on the real paths and after each way of breaking the install, and the
+template exiting 64 with "install check failed, nothing was locked" when the PAM file is missing or
+group-writable; the release helper through the packaged `tess-lock` PAM file and the real `pam_unix` as an
+ordinary user (the right password is exactly byte `0xA5` and exit 0, a wrong one writes nothing); the failures
+counted in `/var/lib/tess-lock/faillock` and not in the system counter; the right password after four wrong
+ones; five wrong ones locking the account for two minutes, until `unlock_time` or `faillock --reset`; the helper
+killed while armed, mid-frame and inside PAM, never a grant, and a later right password working; a hostile
+environment or argument vector refused; the helper unprivileged, not dumpable and without `no_new_privs`. It
+cannot prove your own system's PAM stack and account, your keyboard, a compositor session or what is on the
+screen.
 
 ## Errors
 

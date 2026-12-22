@@ -108,7 +108,7 @@ impl std::fmt::Display for SelfTestError {
 /// `owner` (root in production) that nobody else may write, this process is not under
 /// `no_new_privs`, and `pam_start` plus `pam_acct_mgmt` for `user` succeed (which parses the
 /// stack and loads every module of it). It never calls `pam_authenticate`, so it counts no
-/// failure, and it proves nothing about the password: the attended kit does.
+/// failure, and it proves nothing about the password: `tools/ci_lock_system_test.py` does, in CI.
 pub fn selftest(
     pam: &mut dyn Pam,
     user: &CStr,

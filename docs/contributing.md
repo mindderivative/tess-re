@@ -379,6 +379,12 @@ Behavior CI does **not** cover, so a change there is checked by hand:
 * **Session lock on a real GPU and a real keyboard.** The lock tests (`test_session_lock_live.py`) run on lavapipe in a private
   sway with no keyboard, so they never type a password; a screen reader on a lock surface and the secret input are
   not covered either.
+* **Session lock's authentication on the owner's own machine.** `tools/ci_lock_system_test.py` runs in CI, as root in the job
+  container, with a throwaway account: the real `install.sh`, the packaged PAM file with the real `pam_unix` and
+  `pam_faillock`, the failure counters, the helper killed mid-attempt and a broken install. It cannot prove the PAM
+  stack and account of the owner's own system (password aging, other modules, a different hash), the owner's keyboard
+  layout and dead keys, a compositor session, or suspend and resume: those stay with the owner (`--verify` and a
+  real session). The test is written to refuse to run outside the CI container.
 
 ## Runners
 
@@ -415,6 +421,7 @@ they write, and the ones that change something (`pr_chain.py`, `board.py move`/`
 | `tools/graphify_agents.py`, `tools/graphify_refresh.sh` | Write the graphify section of `AGENTS.md` after a graphify upgrade; refresh the code graph when sources are newer (the `Stop` hook). |
 | `tools/gen_python_api.py`, `tools/gen_rust_api.py` | Regenerate `docs/api/python.md` (from `python/tess_re/_core.pyi`) and `docs/api/rust.md` (from rustdoc JSON); the CI docs job fails when either page is stale. |
 | `tools/doc_examples.py` | Runs the examples marked `<!-- doctest -->` in `docs/guide/*.md` headless against the built extension, one namespace per page; a failing block prints `page:line` and the error and the run exits 1 after every page ran. CI runs it after "Run every example"; [how to mark a block](#examples-in-the-guide-pages). Its logic is tested by `tests/test_doc_examples.py`, which needs no extension. |
+| `tools/ci_lock_system_test.py` | **CI only; it refuses to run anywhere else** (needs `TESS_RE_CI_SYSTEM=1`, root and a container). The session lock's real-root, real-PAM proof: runs the real `install.sh`, authenticates a throwaway account through the packaged PAM stack, counts failures in the private tally directory, kills the helper and breaks the install; removes the account and the files afterwards. Wired into the Rust job (everything but the template CLI) and the Python job (the template CLI exits 64 on a broken install). Its pure parts are tested by `tests/test_ci_lock_system_test.py`. |
 
 ## Examples in the guide pages
 

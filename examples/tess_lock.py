@@ -4,8 +4,8 @@ unlocks only when the user's password checks out.
 
 **READ `docs/guide/session-lock.md` BEFORE RUNNING THIS ON A REAL SESSION.** The authentication
 needs the `tess-lock-auth` helper and the `tess-lock` PAM file installed as root
-(`packaging/tess-lock/install.sh`), and the guards below stay on until the owner has run the
-attended kit and says they can go.
+(`packaging/tess-lock/install.sh`), and the guards below stay on until the owner has checked it on a
+real machine and says they can go.
 
 Modes:
 
@@ -86,7 +86,7 @@ BANNER = (0xFF, 0x60, 0x60, 0xFF)
 
 #: The development auto-unlock: a template that cannot be trusted to authenticate would lock its
 #: runner out. It unlocks without a password. A real locker deletes it, only after the owner has
-#: run the attended kit. It cannot be switched off.
+#: checked the locker on a real machine. It cannot be switched off.
 DEV_UNLOCK_SECONDS = 30.0
 
 #: The sysexits status a locker leaves with (see `tess_re.lock_exit_status`).
@@ -174,8 +174,8 @@ def refuse_real_session() -> None:
         return
     print(
         "tess_lock: refusing to lock a session that may be real: this template is not a finished locker "
-        "(it unlocks itself after a development timeout and its authentication has not passed the "
-        "attended kit). Set TESS_LOCK_ALLOW_REAL_SESSION=1 to override.",
+        "(it unlocks itself after a development timeout and its authentication has not been checked on the "
+        "owner's machine). Set TESS_LOCK_ALLOW_REAL_SESSION=1 to override.",
         file=sys.stderr,
     )
     tess_re.lock_exit(EXIT_REFUSED)
