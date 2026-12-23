@@ -101,19 +101,274 @@ fn field_layout_bytes(content_len: usize, spans: usize) -> usize {
     4096 + content_len * 65 + spans * std::mem::size_of::<TextSpan>()
 }
 
-/// R5b, stage 1: the shaped layout of a text input's whole text, as the field code holds it.
-/// Today it is one `parley` layout, shared (`Arc`) between the memo and the nodes that paint from
-/// it. Stage 2 makes it a stack of per-paragraph layouts, so that an edit shapes only the
-/// paragraph it is in; every user of the field code asks this type, not `parley`, for geometry,
-/// so that move is made here. `Deref` is the stage 1 bridge: it lets the callers that have not
-/// moved read the one layout, and goes in stage 2, which turns each such call into a question to
-/// the paragraph that holds the offset or the row.
+/// R5b: the shaped layout of a text input's text, as the field code holds it. Every user of the
+/// field code asks this type, not `parley`, for geometry.
+///
+/// It is a stack of chunks, each the `parley` layout of a run of whole lines of the text (a chunk
+/// ends with its line feed, or is the end of the text), set one below the other. Most inputs are
+/// one chunk, the layout of the whole text. A long left-to-right text of plain lines is shaped as
+/// one chunk per line (`TextRenderer::chunk_layouts`), so that an edit shapes only the lines it
+/// touches and the rest come from the chunk memo. Every offset this type takes or gives is an
+/// absolute byte offset in the shaped text, and every y is in the layout's own coordinates: a
+/// chunk only adds its own start and top. (Boxes in the text, keyed by byte offset, can be
+/// placed the same way.)
+///
+/// The data is shared (`Arc`) between the memo and the nodes that paint from it.
 #[derive(Clone)]
-struct FieldLayout(Arc<parley::Layout<[u8; 4]>>);
+struct FieldLayout(Arc<FieldLayoutData>);
+
+struct FieldLayoutData {
+    chunks: Vec<Chunk>,
+    width: f32,
+    full_width: f32,
+    height: f32,
+    rows: usize,
+}
+
+/// One chunk of a `FieldLayout`: the layout of `start..` of the text up to the next chunk's start,
+/// of which the first `rows` rows are shown (a chunk ended by a line feed has an empty row after
+/// it, which is the next chunk's first), `y` below the top of the whole.
+struct Chunk {
+    layout: Arc<parley::Layout<[u8; 4]>>,
+    start: usize,
+    y: f32,
+    row0: usize,
+    rows: usize,
+}
+
+impl Chunk {
+    fn view(&self) -> ChunkRef<'_> {
+        ChunkRef {
+            layout: &*self.layout,
+            start: self.start,
+            y: self.y,
+            row0: self.row0,
+            rows: self.rows,
+        }
+    }
+}
+
+/// A chunk, borrowed.
+#[derive(Clone, Copy)]
+struct ChunkRef<'a> {
+    layout: &'a parley::Layout<[u8; 4]>,
+    start: usize,
+    y: f32,
+    row0: usize,
+    rows: usize,
+}
+
+/// A layout as the code that paints and measures reads it: one `parley` layout (a static
+/// ellipsized line, or what `FieldLayout::whole` gives) or a `FieldLayout`'s chunks.
+#[derive(Clone, Copy)]
+enum Shown<'a> {
+    One(&'a parley::Layout<[u8; 4]>),
+    Stack(&'a FieldLayoutData),
+}
+
+/// One row of a `Shown`: the line, the chunk it is in and its index in the whole.
+struct Row<'a> {
+    line: parley::layout::Line<'a, [u8; 4]>,
+    chunk: ChunkRef<'a>,
+    index: usize,
+}
+
+impl Row<'_> {
+    /// The top and bottom of the row's block, in the layout's coordinates.
+    fn top(&self) -> f32 {
+        self.line.metrics().block_min_coord + self.chunk.y
+    }
+
+    fn bottom(&self) -> f32 {
+        self.line.metrics().block_max_coord + self.chunk.y
+    }
+
+    /// The bytes of the shaped text the row shows.
+    fn text_range(&self) -> Range<usize> {
+        let range = self.line.text_range();
+        range.start + self.chunk.start..range.end + self.chunk.start
+    }
+}
+
+impl<'a> Shown<'a> {
+    fn chunks(self) -> impl Iterator<Item = ChunkRef<'a>> {
+        let (one, many): (Option<ChunkRef<'a>>, &'a [Chunk]) = match self {
+            Shown::One(layout) => (
+                Some(ChunkRef {
+                    layout,
+                    start: 0,
+                    y: 0.0,
+                    row0: 0,
+                    rows: layout.len(),
+                }),
+                NO_CHUNKS,
+            ),
+            Shown::Stack(data) => (None, &data.chunks),
+        };
+        one.into_iter().chain(many.iter().map(Chunk::view))
+    }
+
+    fn width(self) -> f32 {
+        match self {
+            Shown::One(layout) => layout.width(),
+            Shown::Stack(data) => data.width,
+        }
+    }
+
+    fn full_width(self) -> f32 {
+        match self {
+            Shown::One(layout) => layout.full_width(),
+            Shown::Stack(data) => data.full_width,
+        }
+    }
+
+    fn height(self) -> f32 {
+        match self {
+            Shown::One(layout) => layout.height(),
+            Shown::Stack(data) => data.height,
+        }
+    }
+
+    /// The single `parley` layout, when this is one.
+    fn whole(self) -> Option<&'a parley::Layout<[u8; 4]>> {
+        match self {
+            Shown::One(layout) => Some(layout),
+            Shown::Stack(data) => match data.chunks.as_slice() {
+                [only] => Some(&*only.layout),
+                _ => None,
+            },
+        }
+    }
+
+    /// The rows, top to bottom.
+    fn rows(self) -> impl Iterator<Item = Row<'a>> {
+        self.chunks().flat_map(|chunk| {
+            chunk
+                .layout
+                .lines()
+                .take(chunk.rows)
+                .enumerate()
+                .map(move |(at, line)| Row {
+                    line,
+                    chunk,
+                    index: chunk.row0 + at,
+                })
+        })
+    }
+
+    /// The number of rows.
+    fn len(self) -> usize {
+        match self {
+            Shown::One(layout) => layout.len(),
+            Shown::Stack(data) => data.rows,
+        }
+    }
+
+    /// Whether there is no text (and so no row).
+    fn is_empty(self) -> bool {
+        match self {
+            Shown::One(layout) => layout.is_empty(),
+            Shown::Stack(data) => data.chunks.len() == 1 && data.chunks[0].layout.is_empty(),
+        }
+    }
+
+    /// Row `index`, if there is one.
+    fn row(self, index: usize) -> Option<Row<'a>> {
+        let chunk = match self {
+            Shown::One(_) => self.chunks().next()?,
+            Shown::Stack(data) => {
+                let at = data
+                    .chunks
+                    .partition_point(|chunk| chunk.row0 <= index)
+                    .checked_sub(1)?;
+                data.chunks[at].view()
+            }
+        };
+        let within = index
+            .checked_sub(chunk.row0)
+            .filter(|&at| at < chunk.rows)?;
+        Some(Row {
+            line: chunk.layout.get(within)?,
+            chunk,
+            index,
+        })
+    }
+
+    /// The byte offset of `text` (the text this was shaped from) nearest the point `(x, y)` in the
+    /// layout's coordinates, on a grapheme boundary (`click_offset`). The point is resolved in
+    /// the chunk it is in, or the nearest.
+    fn click(self, text: &str, x: f32, y: f32) -> usize {
+        match self {
+            Shown::One(layout) => click_offset(layout, text, x, y),
+            Shown::Stack(data) => {
+                let at = data
+                    .chunks
+                    .partition_point(|chunk| chunk.y <= y)
+                    .saturating_sub(1);
+                let chunk = &data.chunks[at];
+                let end = data
+                    .chunks
+                    .get(at + 1)
+                    .map_or(text.len(), |next| next.start);
+                chunk.start + click_offset(&chunk.layout, &text[chunk.start..end], x, y - chunk.y)
+            }
+        }
+    }
+
+    /// The caret at byte `offset` of the shaped text, `width` wide, in the layout's coordinates.
+    /// An offset where a chunk starts is in that chunk (the start of its first row); the end of
+    /// the text is in the last.
+    fn caret(self, offset: usize, affinity: Affinity, width: f32) -> Rect {
+        let chunk = match self {
+            Shown::One(layout) => ChunkRef {
+                layout,
+                start: 0,
+                y: 0.0,
+                row0: 0,
+                rows: layout.len(),
+            },
+            Shown::Stack(data) => {
+                let at = data
+                    .chunks
+                    .partition_point(|chunk| chunk.start <= offset)
+                    .saturating_sub(1);
+                data.chunks[at].view()
+            }
+        };
+        let local = offset.saturating_sub(chunk.start);
+        let bounds =
+            Cursor::from_byte_index(chunk.layout, local, affinity).geometry(chunk.layout, width);
+        Rect::new(
+            bounds.x0,
+            bounds.y0 + f64::from(chunk.y),
+            bounds.x1,
+            bounds.y1 + f64::from(chunk.y),
+        )
+    }
+}
 
 impl FieldLayout {
+    /// One layout as the whole text.
     fn new(layout: parley::Layout<[u8; 4]>) -> Self {
-        Self(Arc::new(layout))
+        let (width, full_width, height, rows) = (
+            layout.width(),
+            layout.full_width(),
+            layout.height(),
+            layout.len(),
+        );
+        Self(Arc::new(FieldLayoutData {
+            chunks: vec![Chunk {
+                layout: Arc::new(layout),
+                start: 0,
+                y: 0.0,
+                row0: 0,
+                rows,
+            }],
+            width,
+            full_width,
+            height,
+            rows,
+        }))
     }
 
     /// Which layout this is: the same for clones, different for every shaping. Keys a cache of
@@ -121,15 +376,66 @@ impl FieldLayout {
     fn id(&self) -> usize {
         Arc::as_ptr(&self.0) as usize
     }
-}
 
-impl std::ops::Deref for FieldLayout {
-    type Target = parley::Layout<[u8; 4]>;
+    fn shown(&self) -> Shown<'_> {
+        Shown::Stack(&self.0)
+    }
 
-    fn deref(&self) -> &Self::Target {
-        &self.0
+    /// Whether this is one layout of the whole text.
+    fn is_whole(&self) -> bool {
+        self.0.chunks.len() == 1
+    }
+
+    /// The one layout of the whole text, for the callers that need `parley`'s own geometry
+    /// (a selection, a click, a step by rows): they ask for a whole layout (`Want::Whole`), so
+    /// this is never a stack of several.
+    fn whole(&self) -> &parley::Layout<[u8; 4]> {
+        debug_assert!(
+            self.is_whole(),
+            "a chunked layout where a whole one was asked for"
+        );
+        &*self.0.chunks[0].layout
+    }
+
+    fn whole_arc(&self) -> Arc<parley::Layout<[u8; 4]>> {
+        debug_assert!(
+            self.is_whole(),
+            "a chunked layout where a whole one was asked for"
+        );
+        Arc::clone(&self.0.chunks[0].layout)
+    }
+
+    fn width(&self) -> f32 {
+        self.0.width
+    }
+
+    fn full_width(&self) -> f32 {
+        self.0.full_width
+    }
+
+    fn height(&self) -> f32 {
+        self.0.height
+    }
+
+    fn len(&self) -> usize {
+        self.0.rows
     }
 }
+
+const NO_CHUNKS: &[Chunk] = &[];
+
+/// What shape of `FieldLayout` a caller can use.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Want {
+    /// One layout of the whole text: the caller asks `parley` itself (`FieldLayout::whole`).
+    Whole,
+    /// Whole, or, for a long plain text, a stack of chunks (`FieldLayout::shown`).
+    Chunks,
+}
+
+/// The least number of lines a text has to have to be shaped by chunks: a shorter text is one
+/// quick shaping, and one layout.
+const FIELD_CHUNK_MIN_LINES: usize = 16;
 
 /// One layout `TextRenderer::field_layout` shaped, with every input `build_field_layout` was given
 /// (the whole key: equal inputs give an equal layout, for the fonts the renderer has) and the
@@ -194,6 +500,104 @@ impl FieldLayoutEntry {
             && self.content == key.content
             && brushes.is_none_or(|colors| self.brushes == colors)
     }
+}
+
+impl FieldLayoutEntry {
+    /// Whether this entry's layout is one `want` can use: a caller that asks `parley` itself
+    /// needs one layout of the whole text.
+    fn serves(&self, want: Want) -> bool {
+        want == Want::Chunks || self.layout.is_whole()
+    }
+}
+
+/// One chunk (see `FieldLayout`) of a long text: the layout of some whole lines, with every input
+/// it was shaped from, which is its key. The text is the lines alone, so the same line in another
+/// place, or in the same place after an edit elsewhere, is the same chunk; the colors are
+/// relative to the chunk for the same reason.
+struct ChunkEntry {
+    generation: u64,
+    fonts: u64,
+    text: String,
+    font_family: String,
+    font_weight: f32,
+    font_size: f32,
+    letter_spacing: f32,
+    font_settings: FontSettings,
+    line_height: Option<f32>,
+    max_width: f32,
+    brushes: Vec<(Range<usize>, Color)>,
+    layout: Arc<parley::Layout<[u8; 4]>>,
+    /// The `chunk_epoch` of the last build of chunks that used it.
+    used: u64,
+}
+
+/// A chunk's colors, as `chunk_layouts` distributes them: the chunk's index, the range in it.
+type ChunkBrush = (usize, Range<usize>, Color);
+
+impl ChunkEntry {
+    fn matches(&self, key: &FieldKey<'_>, brushes: &[ChunkBrush]) -> bool {
+        self.generation == key.generation
+            && self.fonts == key.fonts
+            && self.max_width == key.max_width
+            && self.font_size == key.font_size
+            && self.font_weight == key.font_weight
+            && self.letter_spacing == key.letter_spacing
+            && self.line_height == key.line_height
+            && self.text.len() == key.content.len()
+            && self.font_settings == *key.font_settings
+            && self.font_family == key.font_family
+            && self.brushes.len() == brushes.len()
+            && self
+                .brushes
+                .iter()
+                .zip(brushes)
+                .all(|((range, color), (_, other, other_color))| {
+                    range == other && brush_of(*color) == brush_of(*other_color)
+                })
+            && self.text == key.content
+    }
+}
+
+/// A hash of what `ChunkEntry::matches` compares.
+fn chunk_hash(key: &FieldKey<'_>, brushes: &[ChunkBrush]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    key.generation.hash(&mut h);
+    key.fonts.hash(&mut h);
+    key.content.hash(&mut h);
+    key.font_family.hash(&mut h);
+    key.font_weight.to_bits().hash(&mut h);
+    key.font_size.to_bits().hash(&mut h);
+    key.letter_spacing.to_bits().hash(&mut h);
+    key.line_height.map(f32::to_bits).hash(&mut h);
+    key.font_settings.hash(&mut h);
+    key.max_width.to_bits().hash(&mut h);
+    for (_, range, color) in brushes {
+        (range.start, range.end, brush_of(*color)).hash(&mut h);
+    }
+    h.finish()
+}
+
+/// How many chunks the chunk memo holds before it lets go of the ones the last few builds did not
+/// use.
+const FIELD_CHUNK_MEMO: usize = 32768;
+
+/// The number of lines of `content` if it can be shaped as chunks of whole lines, and give what
+/// shaping it whole gives: it has `FIELD_CHUNK_MIN_LINES` or more, and is left-to-right text
+/// (nothing at or after the Hebrew block, whose characters may run right to left) whose only line
+/// breaks are line feeds (`parley` also breaks at a carriage return and the other separators, and
+/// would then break a chunk).
+fn chunkable_lines(content: &str) -> Option<usize> {
+    let mut lines = 0;
+    for c in content.chars() {
+        match c {
+            '\n' => lines += 1,
+            '\r' | '\x0b' | '\x0c' | '\u{85}' | '\u{2028}' | '\u{2029}' => return None,
+            c if u32::from(c) >= 0x590 => return None,
+            _ => {}
+        }
+    }
+    (lines >= FIELD_CHUNK_MIN_LINES).then_some(lines)
 }
 
 /// What a `TextRenderer::field_layout` caller needs of the colors the layout carries.
@@ -794,24 +1198,19 @@ pub(crate) struct RowSig {
 /// `layout`'s rows as `RowSig`s, placed by `at` as `draw_field` places them. A glyph's place is
 /// relative to the layout, so a row that only moved down the text through an edit above it, with
 /// every row between unchanged, has the same signature only when it is at the same height too.
-fn row_sigs(
-    layout: &parley::Layout<[u8; 4]>,
-    state: &TextFieldState,
-    at: TextPlacement,
-) -> Vec<RowSig> {
+fn row_sigs(layout: Shown<'_>, state: &TextFieldState, at: TextPlacement) -> Vec<RowSig> {
     fn mix(hash: &mut u64, value: u64) {
         *hash = (*hash ^ value)
             .wrapping_mul(0x0100_0000_01b3)
             .rotate_left(23);
     }
     let at = aligned_field(at, state, layout.width(), layout.height());
-    let styles = layout.styles();
     layout
-        .lines()
-        .map(|line| {
-            let metrics = line.metrics();
+        .rows()
+        .map(|row| {
+            let styles = row.chunk.layout.styles();
             let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-            for item in line.items() {
+            for item in row.line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = item else {
                     continue;
                 };
@@ -823,7 +1222,7 @@ fn row_sigs(
                 for glyph in run.positioned_glyphs() {
                     mix(&mut hash, u64::from(glyph.id));
                     mix(&mut hash, u64::from(glyph.x.to_bits()));
-                    mix(&mut hash, u64::from(glyph.y.to_bits()));
+                    mix(&mut hash, u64::from((glyph.y + row.chunk.y).to_bits()));
                     mix(
                         &mut hash,
                         u64::from(u32::from_le_bytes(styles[glyph.style_index as usize].brush)),
@@ -831,8 +1230,8 @@ fn row_sigs(
                 }
             }
             RowSig {
-                top: at.y + f64::from(metrics.block_min_coord),
-                bottom: at.y + f64::from(metrics.block_max_coord),
+                top: at.y + f64::from(row.top()),
+                bottom: at.y + f64::from(row.bottom()),
                 hash,
             }
         })
@@ -1285,6 +1684,16 @@ pub struct TextRenderer {
     field_pins: HashMap<NodeId, Arc<FieldLayoutEntry>>,
     /// The most the memo may hold, in bytes (see `field_layout_bytes`).
     field_layout_cap: usize,
+    /// The chunks long texts were shaped as (`chunk_layouts`), by a hash of everything that
+    /// shapes one: an edit of one line finds every other line here. Pruned by use, not by age:
+    /// see `prune_chunks`.
+    chunk_memo: HashMap<u64, Vec<ChunkEntry>>,
+    /// How many chunks `chunk_memo` holds, and which build of chunks it is (what an entry was
+    /// last used in).
+    chunk_count: usize,
+    chunk_epoch: u64,
+    /// How many chunks were really shaped (the memo missed), for tests.
+    chunk_shapes: u64,
     /// How many layouts `field_layout` really shaped (its memo missed).
     field_shapes: u64,
     /// How many times `field_layout` was answered from its memo.
@@ -1409,6 +1818,10 @@ impl TextRenderer {
             font_tag,
             field_pins: HashMap::new(),
             field_layout_cap: FIELD_LAYOUT_MEMO_BYTES,
+            chunk_memo: HashMap::new(),
+            chunk_count: 0,
+            chunk_epoch: 0,
+            chunk_shapes: 0,
             field_shapes: 0,
             field_memo_hits: 0,
             field_builds: 0,
@@ -1547,6 +1960,8 @@ impl TextRenderer {
         self.field_memo
             .lock()
             .retain(|e| e.generation == generation && e.fonts == tag);
+        self.chunk_memo.clear();
+        self.chunk_count = 0;
         self.line_cache.clear();
         self.monospace_cell_cache.clear();
         self.terminal_run_cache.clear();
@@ -1800,6 +2215,10 @@ impl TextRenderer {
             font_tag: _,
             field_pins: _,
             field_layout_cap: _,
+            chunk_memo: _,
+            chunk_count: _,
+            chunk_epoch: _,
+            chunk_shapes: _,
             field_shapes: _,
             field_memo_hits: _,
             field_builds: _,
@@ -2366,7 +2785,7 @@ impl TextRenderer {
         spans: &[TextSpan],
         brushes: Brushes<'_>,
     ) -> FieldLayout {
-        let entry = self.field_entry(
+        self.field_layout_for(
             content,
             font_family,
             font_weight,
@@ -2375,8 +2794,190 @@ impl TextRenderer {
             max_width,
             spans,
             brushes,
+            Want::Whole,
+        )
+    }
+
+    /// `field_layout` for a caller that can use the shape `want` (one that asks `parley` itself
+    /// wants one layout of the whole text, as `field_layout` gives).
+    #[allow(clippy::too_many_arguments)]
+    fn field_layout_for(
+        &mut self,
+        content: &str,
+        font_family: &str,
+        font_weight: f32,
+        font_size: f32,
+        spacing_and_line_height: (f32, Option<f32>, &FontSettings),
+        max_width: f32,
+        spans: &[TextSpan],
+        brushes: Brushes<'_>,
+        want: Want,
+    ) -> FieldLayout {
+        let entry = self.field_entry_for(
+            content,
+            font_family,
+            font_weight,
+            font_size,
+            spacing_and_line_height,
+            max_width,
+            spans,
+            brushes,
+            want,
         );
         entry.layout.clone()
+    }
+
+    /// The layout of `content` as chunks of whole lines (see `FieldLayout`), each from the chunk
+    /// memo or shaped. `content` is `chunkable_lines`, and `brushes` are its colors (offsets in
+    /// `content`). The geometry is what shaping the text whole gives: a line feed ends a line in
+    /// either, so no line, wrap or run reaches over a chunk's end, and a chunk is as tall as its
+    /// rows (the empty row `parley` puts after a final line feed is the next chunk's first, or
+    /// the text's last).
+    #[allow(clippy::too_many_arguments)]
+    fn chunk_layouts(
+        &mut self,
+        content: &str,
+        font_family: &str,
+        font_weight: f32,
+        font_size: f32,
+        (letter_spacing, line_height, font_settings): (f32, Option<f32>, &FontSettings),
+        max_width: f32,
+        brushes: &[(Range<usize>, Color)],
+    ) -> FieldLayout {
+        self.chunk_epoch += 1;
+        let epoch = self.chunk_epoch;
+        // Where each chunk starts: the text, and after each line feed that is not its end.
+        let mut starts = vec![0usize];
+        starts.extend(
+            content
+                .match_indices('\n')
+                .map(|(at, _)| at + 1)
+                .filter(|&at| at < content.len()),
+        );
+        // The colors, cut at the chunks they cross and moved to be relative to them, in the order
+        // they were given within each.
+        let mut relative: Vec<ChunkBrush> = Vec::new();
+        for (range, color) in brushes {
+            let Some(range) = usable_range(content, range) else {
+                continue;
+            };
+            let mut k = starts.partition_point(|&start| start <= range.start) - 1;
+            while k < starts.len() && starts[k] < range.end {
+                let start = starts[k];
+                let end = starts.get(k + 1).copied().unwrap_or(content.len());
+                relative.push((
+                    k,
+                    range.start.max(start) - start..range.end.min(end) - start,
+                    *color,
+                ));
+                k += 1;
+            }
+        }
+        relative.sort_by_key(|(k, _, _)| *k);
+        let mut chunks = Vec::with_capacity(starts.len());
+        let (mut y, mut row0, mut width, mut full_width) = (0.0f32, 0usize, 0.0f32, 0.0f32);
+        let mut next_brush = 0;
+        for (k, &start) in starts.iter().enumerate() {
+            let end = starts.get(k + 1).copied().unwrap_or(content.len());
+            let text = &content[start..end];
+            let from = next_brush;
+            while next_brush < relative.len() && relative[next_brush].0 == k {
+                next_brush += 1;
+            }
+            let mine = &relative[from..next_brush];
+            let key = FieldKey {
+                generation: self.font_generation,
+                fonts: self.font_tag,
+                content: text,
+                font_family,
+                font_weight,
+                font_size,
+                letter_spacing,
+                line_height,
+                font_settings,
+                max_width,
+                spans: &[],
+            };
+            let hash = chunk_hash(&key, mine);
+            let found = self.chunk_memo.get_mut(&hash).and_then(|bucket| {
+                bucket.iter_mut().find(|e| e.matches(&key, mine)).map(|e| {
+                    e.used = epoch;
+                    Arc::clone(&e.layout)
+                })
+            });
+            let layout = match found {
+                Some(layout) => layout,
+                None => {
+                    self.chunk_shapes += 1;
+                    let colors: Vec<(Range<usize>, Color)> = mine
+                        .iter()
+                        .map(|(_, range, color)| (range.clone(), *color))
+                        .collect();
+                    let layout = Arc::new(self.build_field_layout(
+                        text,
+                        font_family,
+                        font_weight,
+                        font_size,
+                        (letter_spacing, line_height, font_settings),
+                        max_width,
+                        &[],
+                        &colors,
+                    ));
+                    self.chunk_memo.entry(hash).or_default().push(ChunkEntry {
+                        generation: self.font_generation,
+                        fonts: self.font_tag,
+                        text: text.to_string(),
+                        font_family: font_family.to_string(),
+                        font_weight,
+                        font_size,
+                        letter_spacing,
+                        font_settings: font_settings.clone(),
+                        line_height,
+                        max_width,
+                        brushes: colors,
+                        layout: Arc::clone(&layout),
+                        used: epoch,
+                    });
+                    self.chunk_count += 1;
+                    layout
+                }
+            };
+            let last = k + 1 == starts.len();
+            let rows = if text.ends_with('\n') && !last {
+                layout.len().saturating_sub(1)
+            } else {
+                layout.len()
+            };
+            let height = layout.height();
+            width = width.max(layout.width());
+            full_width = full_width.max(layout.full_width());
+            chunks.push(Chunk {
+                layout,
+                start,
+                y,
+                row0,
+                rows,
+            });
+            y += height;
+            row0 += rows;
+        }
+        if self.chunk_count > FIELD_CHUNK_MEMO {
+            // The chunks of the last few builds stay (a text and the one it is edited to); an
+            // older one has no text that asks for it.
+            let oldest = epoch.saturating_sub(8);
+            self.chunk_memo.retain(|_, bucket| {
+                bucket.retain(|e| e.used >= oldest);
+                !bucket.is_empty()
+            });
+            self.chunk_count = self.chunk_memo.values().map(Vec::len).sum();
+        }
+        FieldLayout(Arc::new(FieldLayoutData {
+            chunks,
+            width,
+            full_width,
+            height: y,
+            rows: row0,
+        }))
     }
 
     /// `field_layout`, as the entry (key and layout) so that a painting node can keep it.
@@ -2387,10 +2988,39 @@ impl TextRenderer {
         font_family: &str,
         font_weight: f32,
         font_size: f32,
+        spacing_and_line_height: (f32, Option<f32>, &FontSettings),
+        max_width: f32,
+        spans: &[TextSpan],
+        brushes: Brushes<'_>,
+    ) -> Arc<FieldLayoutEntry> {
+        self.field_entry_for(
+            content,
+            font_family,
+            font_weight,
+            font_size,
+            spacing_and_line_height,
+            max_width,
+            spans,
+            brushes,
+            Want::Whole,
+        )
+    }
+
+    /// `field_entry` for a caller that can use the shape `want`. A long plain text asked for as
+    /// `Want::Chunks` is shaped as chunks of lines (`chunk_layouts`): the entry is still the one
+    /// of the whole text, so a keystroke's layout is still what the paint after it finds.
+    #[allow(clippy::too_many_arguments)]
+    fn field_entry_for(
+        &mut self,
+        content: &str,
+        font_family: &str,
+        font_weight: f32,
+        font_size: f32,
         (letter_spacing, line_height, font_settings): (f32, Option<f32>, &FontSettings),
         max_width: f32,
         spans: &[TextSpan],
         brushes: Brushes<'_>,
+        want: Want,
     ) -> Arc<FieldLayoutEntry> {
         let key = FieldKey {
             generation: self.font_generation,
@@ -2411,11 +3041,13 @@ impl TextRenderer {
         };
         let hit = {
             let mut memo = self.field_memo.lock();
-            memo.iter().position(|e| e.matches(&key, wanted)).map(|at| {
-                let entry = memo.remove(at);
-                memo.insert(0, Arc::clone(&entry));
-                entry
-            })
+            memo.iter()
+                .position(|e| e.serves(want) && e.matches(&key, wanted))
+                .map(|at| {
+                    let entry = memo.remove(at);
+                    memo.insert(0, Arc::clone(&entry));
+                    entry
+                })
         };
         if let Some(entry) = hit {
             self.field_memo_hits += 1;
@@ -2428,16 +3060,34 @@ impl TextRenderer {
             Brushes::Any(colors) => colors(),
             Brushes::Exactly(colors) => colors.to_vec(),
         };
-        let layout = FieldLayout::new(self.build_field_layout(
-            content,
-            font_family,
-            font_weight,
-            font_size,
-            (letter_spacing, line_height, font_settings),
-            max_width,
-            spans,
-            &colors,
-        ));
+        let settings = (letter_spacing, line_height, font_settings);
+        let layout =
+            if want == Want::Chunks && spans.is_empty() && chunkable_lines(content).is_some() {
+                let builds = self.field_builds;
+                let layout = self.chunk_layouts(
+                    content,
+                    font_family,
+                    font_weight,
+                    font_size,
+                    settings,
+                    max_width,
+                    &colors,
+                );
+                // One input shaped, however many chunks it took (`chunk_shapes` counts those).
+                self.field_builds = builds + 1;
+                layout
+            } else {
+                FieldLayout::new(self.build_field_layout(
+                    content,
+                    font_family,
+                    font_weight,
+                    font_size,
+                    settings,
+                    max_width,
+                    spans,
+                    &colors,
+                ))
+            };
         let entry = Arc::new(FieldLayoutEntry {
             generation: key.generation,
             fonts: key.fonts,
@@ -2458,7 +3108,7 @@ impl TextRenderer {
         // Another renderer may have shaped the same meanwhile: one entry, the one already there.
         if let Some(at) = memo
             .iter()
-            .position(|e| e.matches(&key, Some(&entry.brushes)))
+            .position(|e| e.serves(want) && e.matches(&key, Some(&entry.brushes)))
         {
             let existing = memo.remove(at);
             memo.insert(0, Arc::clone(&existing));
@@ -2552,7 +3202,12 @@ impl TextRenderer {
             );
             display_syntax_spans(state, |offset| map.map(offset))
         };
-        let layout = self.field_layout(
+        let want = if state.folded_ranges.is_empty() {
+            Want::Chunks
+        } else {
+            Want::Whole
+        };
+        let layout = self.field_layout_for(
             &content,
             &state.font_family,
             state.font_weight,
@@ -2565,14 +3220,13 @@ impl TextRenderer {
             field_max_width(state, at.max_width),
             &spans,
             Brushes::Any(&brushes),
+            want,
         );
         let at = aligned_field(at, state, layout.width(), layout.height());
-        let display_offset = click_offset(
-            &layout,
-            &content,
-            (point.x - at.x) as f32,
-            (point.y - at.y) as f32,
-        );
+        let display_offset =
+            layout
+                .shown()
+                .click(&content, (point.x - at.x) as f32, (point.y - at.y) as f32);
         let folded_offset = if glyphs.active() {
             from_display_offset(&folded_content, display_offset, glyphs)
         } else {
@@ -2990,9 +3644,20 @@ impl TextRenderer {
         // (a bounded LRU that a screen of many inputs would cycle through) still holding it; the
         // memo is asked only when the node's own is stale, and may serve what the geometry made.
         // (An ellipsis shapes the cut text again, in the per-node cache.)
+        // R5b: a long plain text is held as chunks of lines (`FieldLayout`), so a keystroke shapes
+        // the lines it touches. A selection, a composition and folds are drawn by `parley`'s own
+        // geometry over one layout of the whole text.
+        let want = if preedit_range.is_none()
+            && state.folded_ranges.is_empty()
+            && anchor_for_layout.is_none_or(|anchor| anchor == cursor_for_layout)
+        {
+            Want::Chunks
+        } else {
+            Want::Whole
+        };
         let shared;
-        let layout: &parley::Layout<[u8; 4]> = if ellipsize {
-            self.shaped_layout(
+        let layout: Shown<'_> = if ellipsize {
+            Shown::One(self.shaped_layout(
                 node_id,
                 &display_content,
                 &state.font_family,
@@ -3004,7 +3669,7 @@ impl TextRenderer {
                 state.line_height,
                 &display_spans,
                 &ellipsis_options,
-            )
+            ))
         } else {
             let max_width = field_max_width(state, at.max_width);
             let key = FieldKey {
@@ -3023,12 +3688,12 @@ impl TextRenderer {
             let pinned = self
                 .field_pins
                 .get(&node_id)
-                .filter(|entry| entry.matches(&key, Some(&display_spans)))
+                .filter(|entry| entry.serves(want) && entry.matches(&key, Some(&display_spans)))
                 .map(Arc::clone);
             shared = match pinned {
                 Some(entry) => entry,
                 None => {
-                    let entry = self.field_entry(
+                    let entry = self.field_entry_for(
                         &display_content,
                         &state.font_family,
                         state.font_weight,
@@ -3041,12 +3706,13 @@ impl TextRenderer {
                         max_width,
                         &field_spans,
                         Brushes::Exactly(&display_spans),
+                        want,
                     );
                     self.field_pins.insert(node_id, Arc::clone(&entry));
                     entry
                 }
             };
-            &shared.layout
+            shared.layout.shown()
         };
         let at = aligned_field(at, state, layout.width(), layout.height());
 
@@ -3064,13 +3730,14 @@ impl TextRenderer {
         if let Some(anchor) = anchor_for_layout
             && anchor != cursor_for_layout
             && !ellipsize
+            && let Some(whole) = layout.whole()
         {
-            let anchor_cursor = Cursor::from_byte_index(layout, anchor, Affinity::Downstream);
+            let anchor_cursor = Cursor::from_byte_index(whole, anchor, Affinity::Downstream);
             let focus_cursor =
-                Cursor::from_byte_index(layout, cursor_for_layout, Affinity::Downstream);
+                Cursor::from_byte_index(whole, cursor_for_layout, Affinity::Downstream);
             let selection = Selection::new(anchor_cursor, focus_cursor);
             scene.set_paint(colors.selection);
-            selected_rects = selection_rects(layout, &selection);
+            selected_rects = selection_rects(whole, &selection);
             for (_line, rect) in &selected_rects {
                 if !span_is_visible(at.y + rect.y0, at.y + rect.y1, clip_y) {
                     continue;
@@ -3092,16 +3759,18 @@ impl TextRenderer {
             build_selection_index(&selected_rects, selection_foreground.is_some());
 
         let mut underline_walk = UnderlineWalk::new(&field_spans);
-        for (line_index, line) in layout.lines().enumerate() {
-            let metrics = line.metrics();
+        for row in layout.rows() {
+            let line_index = row.index;
+            // This row's chunk is `row.chunk.y` below the top of the layout (0 for a whole one).
+            let top = at.y + f64::from(row.chunk.y);
             if !span_is_visible(
-                at.y + f64::from(metrics.block_min_coord),
-                at.y + f64::from(metrics.block_max_coord),
+                at.y + f64::from(row.top()),
+                at.y + f64::from(row.bottom()),
                 clip_y,
             ) {
                 continue;
             }
-            for item in line.items() {
+            for item in row.line.items() {
                 let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
                     continue;
                 };
@@ -3120,7 +3789,7 @@ impl TextRenderer {
                 // identical real "background/glyph run" batching
                 // `TextRenderer::draw_terminal` already uses, not one
                 // draw call per glyph.
-                let styles = layout.styles();
+                let styles = row.chunk.layout.styles();
                 // 0.6.17: an italic range with no italic face is slanted, as in a text node.
                 let run_glyphs = RunGlyphs {
                     font,
@@ -3156,7 +3825,7 @@ impl TextRenderer {
                     batch.push(glifo::Glyph {
                         id: g.id,
                         x: g.x + at.x as f32,
-                        y: g.y + at.y as f32,
+                        y: g.y + top as f32,
                     });
                 }
                 if !batch.is_empty() {
@@ -3170,7 +3839,7 @@ impl TextRenderer {
                     scene,
                     &glyph_run,
                     at.x,
-                    at.y,
+                    top,
                     run_color,
                     underline_walk.as_mut(),
                 );
@@ -3184,12 +3853,14 @@ impl TextRenderer {
         // does, since a `[start, end)` byte range's own real geometry
         // is the same shape either way; only a thin line at each rect's
         // own bottom edge, not a fill.
-        if let Some(range) = preedit_range {
-            let start_cursor = Cursor::from_byte_index(layout, range.start, Affinity::Downstream);
-            let end_cursor = Cursor::from_byte_index(layout, range.end, Affinity::Downstream);
+        if let Some(range) = preedit_range
+            && let Some(whole) = layout.whole()
+        {
+            let start_cursor = Cursor::from_byte_index(whole, range.start, Affinity::Downstream);
+            let end_cursor = Cursor::from_byte_index(whole, range.end, Affinity::Downstream);
             let preedit_selection = Selection::new(start_cursor, end_cursor);
             scene.set_paint(at.color);
-            for (bounds, _line_idx) in preedit_selection.geometry(layout) {
+            for (bounds, _line_idx) in preedit_selection.geometry(whole) {
                 let underline = Rect::new(
                     bounds.x0 + at.x,
                     bounds.y1 + at.y - 1.0,
@@ -3209,23 +3880,17 @@ impl TextRenderer {
         // own, `caret_on` is the blink's phase, and the shape is a bar, a box
         // over the next character, or a line under it.
         if show_caret && state.caret_visible {
-            let cursor = Cursor::from_byte_index(layout, caret_at, caret_affinity(state));
             let width = state.caret_width.max(0.0);
-            let bar = cursor.geometry(layout, width);
+            let bar = layout.caret(caret_at, caret_affinity(state), width);
             let width = f64::from(width);
-            let bar = Rect::new(bar.x0, bar.y0, bar.x1, bar.y1);
             let next_width = {
                 let text: &str = &display_content;
                 let advance = text
                     .get(caret_at..)
                     .and_then(|rest| rest.chars().next())
                     .and_then(|c| {
-                        let after = Cursor::from_byte_index(
-                            layout,
-                            caret_at + c.len_utf8(),
-                            Affinity::Downstream,
-                        )
-                        .geometry(layout, 0.0);
+                        let after =
+                            layout.caret(caret_at + c.len_utf8(), Affinity::Downstream, 0.0);
                         // Only if the next character is on the same line.
                         ((after.y0 - bar.y0).abs() < 1.0 && after.x0 > bar.x0)
                             .then_some(after.x0 - bar.x0)
@@ -3284,12 +3949,42 @@ impl TextRenderer {
         (layout, map, caret_at)
     }
 
+    /// `field_geometry_layout` for a caller that can read a `FieldLayout` as `Shown` (a caret,
+    /// the follow, the extent): a long plain text is then chunks of lines (`Want::Chunks`),
+    /// which an edit shapes only where it is. While composing and with folds it is the whole.
+    fn field_geometry_chunks(
+        &mut self,
+        state: &TextFieldState,
+        at: TextPlacement,
+        placeholder: bool,
+    ) -> FieldGeometry {
+        let want = if state.preedit.as_deref().is_none_or(str::is_empty)
+            && state.folded_ranges.is_empty()
+        {
+            Want::Chunks
+        } else {
+            Want::Whole
+        };
+        let (layout, map, caret_at, _) = self.field_geometry_for(state, at, placeholder, want);
+        (layout, map, caret_at)
+    }
+
     /// `field_geometry_layout` and the text that was shaped.
     fn field_geometry_full(
         &mut self,
         state: &TextFieldState,
         at: TextPlacement,
         placeholder: bool,
+    ) -> FieldGeometryShown {
+        self.field_geometry_for(state, at, placeholder, Want::Whole)
+    }
+
+    fn field_geometry_for(
+        &mut self,
+        state: &TextFieldState,
+        at: TextPlacement,
+        placeholder: bool,
+        want: Want,
     ) -> FieldGeometryShown {
         let preedit = state.preedit.as_deref().filter(|p| !p.is_empty());
         let marker = marker_of(state);
@@ -3359,7 +4054,7 @@ impl TextRenderer {
                 display_syntax_spans(state, &map)
             }
         };
-        let layout = self.field_layout(
+        let layout = self.field_layout_for(
             &display,
             &state.font_family,
             state.font_weight,
@@ -3372,6 +4067,7 @@ impl TextRenderer {
             field_max_width(state, at.max_width),
             &spans,
             Brushes::Any(&brushes),
+            want,
         );
         // While composing, the caret sits at the end of the composition.
         let caret_at = match preedit {
@@ -3403,10 +4099,12 @@ impl TextRenderer {
             return None;
         }
         let placed = aligned_field(at, state, layout.width(), layout.height());
+        let key_id = layout.id();
+        let layout = layout.whole();
         // The layout is shared and only replaced when its inputs change; the content is in the
         // key as well because two contents can show the same text (a tab and the spaces it shows).
         let key = (
-            layout.id() as u64 ^ state.content.hash64().rotate_left(17),
+            key_id as u64 ^ state.content.hash64().rotate_left(17),
             placed.x.to_bits(),
             placed.y.to_bits(),
         );
@@ -3416,7 +4114,7 @@ impl TextRenderer {
             return Some(lines.clone());
         }
         self.access_builds += 1;
-        let shaped = shaped_access_lines(&layout, &display, layout.len(), &placed);
+        let shaped = shaped_access_lines(layout, &display, layout.len(), &placed);
         let lines = remap_access_lines(shaped, &display, &state.content, &*map);
         self.access_cache.insert(node_id, (key, lines.clone()));
         Some(lines)
@@ -3447,9 +4145,9 @@ impl TextRenderer {
                     shown: Vec::new(),
                 }
             } else {
-                let (layout, map, _) = self.field_geometry_layout(state, at, false);
+                let (layout, map, _) = self.field_geometry_chunks(state, at, false);
                 let composing = state.preedit.as_deref().is_some_and(|p| !p.is_empty());
-                FieldLineBlocks::build(state, &layout, !composing, &map, stamp)
+                FieldLineBlocks::build(state, layout.shown(), !composing, &map, stamp)
             };
             self.line_cache.insert(node_id, blocks);
         }
@@ -3541,14 +4239,16 @@ impl TextRenderer {
     /// bar's, with `state.caret_width`. While composing it is at the end of the
     /// composition. Shaped fresh, so it is right straight after an edit.
     pub fn field_caret_rect(&mut self, state: &TextFieldState, at: TextPlacement) -> Rect {
-        let (layout, map, caret_at) = self.field_geometry_layout(state, at, true);
+        let (layout, map, caret_at) = self.field_geometry_chunks(state, at, true);
         let at_offset = if state.preedit.as_deref().is_some_and(|p| !p.is_empty()) {
             caret_at
         } else {
             map(caret_at)
         };
-        let bounds = Cursor::from_byte_index(&layout, at_offset, caret_affinity(state))
-            .geometry(&layout, state.caret_width.max(0.0));
+        let bounds =
+            layout
+                .shown()
+                .caret(at_offset, caret_affinity(state), state.caret_width.max(0.0));
         let at = aligned_field(at, state, layout.width(), layout.height());
         Rect::new(
             bounds.x0 + at.x,
@@ -3591,7 +4291,7 @@ impl TextRenderer {
         }
         let length = state.content.len();
         let colors = display_syntax_spans(state, |offset| offset.min(length));
-        let entry = self.field_entry(
+        let entry = self.field_entry_for(
             &state.content,
             &state.font_family,
             state.font_weight,
@@ -3604,8 +4304,9 @@ impl TextRenderer {
             field_max_width(state, at.max_width),
             &[],
             Brushes::Exactly(&colors),
+            Want::Chunks,
         );
-        let rows = row_sigs(&entry.layout, state, at);
+        let rows = row_sigs(entry.layout.shown(), state, at);
         Some((rows, self.field_caret_rect(state, at)))
     }
 
@@ -3619,7 +4320,7 @@ impl TextRenderer {
         at: TextPlacement,
     ) -> Option<Vec<RowSig>> {
         let entry = self.field_pins.get(&id)?;
-        Some(row_sigs(&entry.layout, state, at))
+        Some(row_sigs(entry.layout.shown(), state, at))
     }
 
     /// #288: the shaped rows of text input `state` laid out in `max_width`, with the text that was
@@ -3675,7 +4376,7 @@ impl TextRenderer {
             Brushes::Any(&brushes),
         );
         Some(RowsLayout {
-            layout,
+            layout: layout.whole_arc(),
             display,
             folded,
             glyphs,
@@ -3941,7 +4642,7 @@ impl TextRenderer {
             color: peniko::Color::TRANSPARENT,
             box_height: None,
         };
-        let (layout, map, caret_at) = self.field_geometry_layout(state, at, true);
+        let (layout, map, caret_at) = self.field_geometry_chunks(state, at, true);
         let at_offset = if state.preedit.as_deref().is_some_and(|p| !p.is_empty()) {
             caret_at
         } else {
@@ -3950,7 +4651,7 @@ impl TextRenderer {
         let (horizontal, vertical) = follow_in(
             state,
             viewport,
-            &layout,
+            layout.shown(),
             at_offset,
             (
                 state.horizontal_scroll_offset.current,
@@ -3994,6 +4695,7 @@ impl TextRenderer {
         // next begins (a row's own extent overlaps its neighbors' by a pixel, so the extent
         // would name the row above one that starts exactly at the edge): as the line blocks
         // `first_visible_line` is read from tile.
+        let layout = layout.whole();
         let rows: Vec<_> = layout.lines().collect();
         let top = rows
             .iter()
@@ -4010,7 +4712,7 @@ impl TextRenderer {
             .map_or(0, |(_, row)| row.text_range().start);
         // The caret is in view when following it would not move the view (the test `follow_caret`
         // makes, so the two cannot disagree), give or take the pixel a row overlaps by.
-        let followed = follow_in(state, viewport, &layout, at_offset, scroll);
+        let followed = follow_in(state, viewport, Shown::One(layout), at_offset, scroll);
         let in_view =
             (followed.0 - scroll.0).abs() <= ROW_SLOP && (followed.1 - scroll.1).abs() <= ROW_SLOP;
         (top, in_view)
@@ -4042,6 +4744,7 @@ impl TextRenderer {
         } else {
             map(caret_at)
         };
+        let layout = layout.whole();
         let row_top = layout
             .lines()
             .find(|line| line.text_range().end > top)
@@ -4052,7 +4755,7 @@ impl TextRenderer {
         let (horizontal, vertical) = if follow {
             // A caret within a pixel of the edge is in view: the caret of the row at the top
             // starts a pixel above the row's block, and must not pull the view up a row.
-            let followed = follow_in(state, viewport, &layout, at_offset, anchored);
+            let followed = follow_in(state, viewport, Shown::One(layout), at_offset, anchored);
             let keep = |anchored: f64, followed: f64| {
                 if (followed - anchored).abs() <= ROW_SLOP {
                     anchored
@@ -4093,7 +4796,7 @@ impl TextRenderer {
             color: peniko::Color::TRANSPARENT,
             box_height: None,
         };
-        let (layout, _, _) = self.field_geometry_layout(state, at, true);
+        let (layout, _, _) = self.field_geometry_chunks(state, at, true);
         let width = if state.wraps() {
             f64::from(viewport.0)
         } else {
@@ -4113,11 +4816,12 @@ impl TextRenderer {
     ) -> Vec<Rect> {
         let (layout, map, _) = self.field_geometry_layout(state, at, true);
         let at = aligned_field(at, state, layout.width(), layout.height());
+        let layout = layout.whole();
         let at_offset =
-            |offset: usize| Cursor::from_byte_index(&layout, map(offset), Affinity::Downstream);
+            |offset: usize| Cursor::from_byte_index(layout, map(offset), Affinity::Downstream);
         let selection = Selection::new(at_offset(start), at_offset(end));
         selection
-            .geometry(&layout)
+            .geometry(layout)
             .into_iter()
             .map(|(bounds, _)| {
                 Rect::new(
@@ -4537,12 +5241,11 @@ const ROW_SLOP: f64 = 1.0;
 fn follow_in(
     state: &TextFieldState,
     viewport: (f32, f32),
-    layout: &parley::Layout<[u8; 4]>,
+    layout: Shown<'_>,
     at_offset: usize,
     from: (f64, f64),
 ) -> (f64, f64) {
-    let caret = Cursor::from_byte_index(layout, at_offset, caret_affinity(state))
-        .geometry(layout, state.caret_width.max(0.0));
+    let caret = layout.caret(at_offset, caret_affinity(state), state.caret_width.max(0.0));
     let (vw, vh) = (f64::from(viewport.0), f64::from(viewport.1));
     let follow = |scroll: f64, lo: f64, hi: f64, extent: f64, view: f64| {
         let mut scroll = scroll;
@@ -4734,7 +5437,7 @@ const OBSCURED_GLYPH: char = engine_core::OBSCURED_GLYPH;
 /// offsets between the real content and what's shaped.
 /// #288: a text input's shaped rows and what maps their text back to the input's `content`.
 struct RowsLayout {
-    layout: FieldLayout,
+    layout: Arc<parley::Layout<[u8; 4]>>,
     display: String,
     folded: String,
     glyphs: Glyphs,
@@ -5593,7 +6296,7 @@ impl FieldLineBlocks {
     /// 4 to 7, and line 3 is as tall as the rows it now shows.
     fn build(
         state: &TextFieldState,
-        layout: &parley::Layout<[u8; 4]>,
+        layout: Shown<'_>,
         folds: bool,
         map: &dyn Fn(usize) -> usize,
         stamp: u64,
@@ -5610,8 +6313,7 @@ impl FieldLineBlocks {
         let height = layout.height();
         if layout.is_empty() {
             // An empty text has no rows but one line, as tall as the caret there.
-            let caret =
-                Cursor::from_byte_index(layout, 0, Affinity::Downstream).geometry(layout, 0.0);
+            let caret = layout.caret(0, Affinity::Downstream, 0.0);
             return Self {
                 stamp,
                 height,
@@ -5637,7 +6339,7 @@ impl FieldLineBlocks {
             let (mut low, mut high) = (0, rows);
             while low < high {
                 let mid = low + (high - low) / 2;
-                if layout.get(mid).is_some_and(|l| l.text_range().end <= d) {
+                if layout.row(mid).is_some_and(|l| l.text_range().end <= d) {
                     low = mid + 1;
                 } else {
                     high = mid;
@@ -5659,8 +6361,8 @@ impl FieldLineBlocks {
                 shown.push((line, row_of(map(start))));
             }
         }
-        let top_of = |row: usize| layout.get(row).map_or(0.0, |l| l.metrics().block_min_coord);
-        let bottom_of = |row: usize| layout.get(row).map_or(0.0, |l| l.metrics().block_max_coord);
+        let top_of = |row: usize| layout.row(row).map_or(0.0, |l| l.top());
+        let bottom_of = |row: usize| layout.row(row).map_or(0.0, |l| l.bottom());
         let mut lines = vec![None; starts.len()];
         for (at, &(line, row)) in shown.iter().enumerate() {
             let top = top_of(row);
@@ -8769,7 +9471,13 @@ mod tests {
                 paint_field(&mut renderer, &frame, &state, id);
                 geometry(&mut renderer, &state);
                 let c = renderer.counters();
-                assert_eq!(c.field_builds, 1, "{name}: paint, then geometry");
+                // The range's rectangles are asked of `parley` itself: of one layout of the whole
+                // text, which a paint of chunks is not.
+                assert!(
+                    (1..=2).contains(&c.field_builds),
+                    "{name}: paint, then geometry: {}",
+                    c.field_builds
+                );
                 assert_eq!(c.paint_shapes, 0, "{name}");
                 // A keystroke changes the text, and is one shape for both again.
                 let before = renderer.counters().field_builds;
@@ -8777,10 +9485,12 @@ mod tests {
                 state.cursor = 6;
                 geometry(&mut renderer, &state);
                 paint_field(&mut renderer, &frame, &state, id);
-                assert_eq!(
-                    renderer.counters().field_builds,
-                    before + 1,
-                    "{name}: one shape for the edit"
+                // One shape for the caret, the click and the paint, and the whole layout the
+                // range's rectangles ask of `parley` itself, when the others are chunks.
+                let shaped = renderer.counters().field_builds - before;
+                assert!(
+                    (1..=2).contains(&shaped),
+                    "{name}: shapes for the edit: {shaped}"
                 );
             }
         });
@@ -8843,10 +9553,10 @@ mod tests {
     }
 
     /// Every glyph of every run as (id, x, y in hundredths, brush).
-    fn glyph_trace(layout: &parley::Layout<[u8; 4]>) -> Vec<(u64, i32, i32, [u8; 4])> {
+    fn glyph_trace(layout: Shown<'_>) -> Vec<(u64, i32, i32, [u8; 4])> {
         let mut out = Vec::new();
-        for line in layout.lines() {
-            for item in line.items() {
+        for row in layout.rows() {
+            for item in row.line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = item else {
                     continue;
                 };
@@ -8854,8 +9564,8 @@ mod tests {
                 for glyph in run.positioned_glyphs() {
                     out.push((
                         u64::from(glyph.id),
-                        (glyph.x * 100.0) as i32,
-                        (glyph.y * 100.0) as i32,
+                        (glyph.x * 100.0).round() as i32,
+                        ((glyph.y + row.chunk.y) * 100.0).round() as i32,
                         brush,
                     ));
                 }
@@ -8967,7 +9677,11 @@ mod tests {
                 &spans,
                 Brushes::Exactly(&[]),
             );
-            assert_eq!(glyph_trace(&held), glyph_trace(&direct), "{name}: glyphs");
+            assert_eq!(
+                glyph_trace(held.shown()),
+                glyph_trace(Shown::One(&direct)),
+                "{name}: glyphs"
+            );
             assert_eq!(held.len(), direct.len(), "{name}: rows");
             assert_eq!(held.height(), direct.height(), "{name}: height");
             assert_eq!(held.width(), direct.width(), "{name}: width");
@@ -9010,6 +9724,284 @@ mod tests {
                 "{name}: range"
             );
         }
+    }
+
+    /// Whether two rectangles are the same to within a hundredth of a pixel: a chunk's top is the
+    /// sum of the heights above it, which `parley` sums in its own order.
+    fn near_rect(a: Rect, b: Rect) -> bool {
+        [(a.x0, b.x0), (a.y0, b.y0), (a.x1, b.x1), (a.y1, b.y1)]
+            .iter()
+            .all(|(p, q)| (p - q).abs() < 0.01)
+    }
+
+    /// R5b, stage 2: a long plain text held as chunks of lines is, row for row and glyph for
+    /// glyph, the layout shaping it whole gives, with the same heights and widths, and the caret
+    /// at the same place; and an edit shapes only the lines it touches.
+    #[test]
+    fn a_chunked_layout_is_the_layout_a_whole_shaping_makes() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let font_settings = FontSettings::default();
+        let settings = (0.0_f32, None, &font_settings);
+        let red = Color::from_rgba8(200, 0, 0, 255);
+        let blue = Color::from_rgba8(0, 0, 200, 255);
+
+        let check = |renderer: &mut TextRenderer,
+                     name: &str,
+                     content: &str,
+                     width: f32,
+                     colors: &[(Range<usize>, Color)]|
+         -> u64 {
+            let before = renderer.chunk_shapes;
+            let held = renderer.field_layout_for(
+                content,
+                "Roboto",
+                400.0,
+                14.0,
+                settings,
+                width,
+                &[],
+                Brushes::Exactly(colors),
+                Want::Chunks,
+            );
+            let shaped = renderer.chunk_shapes - before;
+            assert!(!held.is_whole(), "{name}: chunks");
+            let direct = renderer.build_field_layout(
+                content,
+                "Roboto",
+                400.0,
+                14.0,
+                settings,
+                width,
+                &[],
+                colors,
+            );
+            assert_eq!(
+                glyph_trace(held.shown()),
+                glyph_trace(Shown::One(&direct)),
+                "{name}: glyphs and colors"
+            );
+            assert_eq!(held.len(), direct.len(), "{name}: rows");
+            assert!(
+                (held.height() - direct.height()).abs() < 0.01,
+                "{name}: height {} and {}",
+                held.height(),
+                direct.height()
+            );
+            assert_eq!(held.width(), direct.width(), "{name}: width");
+            assert_eq!(held.full_width(), direct.full_width(), "{name}: full width");
+            let rows: Vec<Range<usize>> = held.shown().rows().map(|row| row.text_range()).collect();
+            let wanted: Vec<Range<usize>> = direct.lines().map(|line| line.text_range()).collect();
+            assert_eq!(rows, wanted, "{name}: the text of each row");
+            let tops: Vec<(f32, f32)> =
+                held.shown().rows().map(|r| (r.top(), r.bottom())).collect();
+            let wanted: Vec<(f32, f32)> = direct
+                .lines()
+                .map(|l| (l.metrics().block_min_coord, l.metrics().block_max_coord))
+                .collect();
+            assert_eq!(tops.len(), wanted.len(), "{name}: rows");
+            for (at, (got, want)) in tops.iter().zip(&wanted).enumerate() {
+                assert!(
+                    (got.0 - want.0).abs() < 0.01 && (got.1 - want.1).abs() < 0.01,
+                    "{name}: row {at} is at {got:?}, not {want:?}"
+                );
+            }
+            // The caret at the start, the end, the start of every line and a place in each.
+            let mut offsets = vec![0, content.len()];
+            for (at, _) in content.match_indices('\n') {
+                offsets.extend([at, at + 1, (at + 1 + 3).min(content.len())]);
+            }
+            for offset in offsets {
+                if !content.is_char_boundary(offset) {
+                    continue;
+                }
+                let bar = Cursor::from_byte_index(&direct, offset, Affinity::Downstream)
+                    .geometry(&direct, 1.5);
+                let got = held.shown().caret(offset, Affinity::Downstream, 1.5);
+                assert!(
+                    near_rect(got, Rect::new(bar.x0, bar.y0, bar.x1, bar.y1)),
+                    "{name}: caret at {offset}: {got:?}"
+                );
+            }
+            shaped
+        };
+
+        let lines: Vec<String> = (0..40)
+            .map(|i| format!("line number {i} of the sample text"))
+            .collect();
+        let base = lines.join("\n");
+        let colors = vec![
+            (5..9, red),
+            // Across a line feed.
+            (30..50, blue),
+            (base.len() - 6..base.len(), red),
+        ];
+        assert_eq!(check(&mut renderer, "plain", &base, 400.0, &[]), 40);
+        // The colors are part of a chunk, and relative to it: the three lines they touch.
+        assert_eq!(check(&mut renderer, "colored", &base, 400.0, &colors), 3);
+        assert_eq!(
+            check(&mut renderer, "colored again", &base, 400.0, &colors),
+            0,
+            "an unchanged text is every chunk from the memo"
+        );
+
+        // An edit in the first, a middle and the last line shapes that line alone.
+        let at_start = format!("X{base}");
+        assert_eq!(check(&mut renderer, "first", &at_start, 400.0, &[]), 1);
+        let middle_at: usize = lines[..20].iter().map(|l| l.len() + 1).sum();
+        let mut middle = base.clone();
+        middle.insert(middle_at + 4, 'Z');
+        assert_eq!(check(&mut renderer, "middle", &middle, 400.0, &[]), 1);
+        let last = format!("{base}!");
+        assert_eq!(check(&mut renderer, "last", &last, 400.0, &[]), 1);
+        let mut split = base.clone();
+        split.insert(middle_at + 8, '\n');
+        assert_eq!(check(&mut renderer, "split", &split, 400.0, &[]), 2);
+        let mut joined = base.clone();
+        joined.remove(lines[0].len());
+        assert_eq!(check(&mut renderer, "join", &joined, 400.0, &[]), 1);
+        let mut blank = base.clone();
+        blank.insert(middle_at, '\n');
+        check(&mut renderer, "a blank line", &blank, 400.0, &[]);
+        check(
+            &mut renderer,
+            "a final line feed",
+            &format!("{base}\n"),
+            400.0,
+            &[],
+        );
+        check(
+            &mut renderer,
+            "two final line feeds",
+            &format!("{base}\n\n"),
+            400.0,
+            &[],
+        );
+        check(
+            &mut renderer,
+            "a first blank line",
+            &format!("\n{base}"),
+            400.0,
+            &[],
+        );
+
+        // A long line that wraps, between others.
+        let long = "words that go on and on and wrap more than once in a narrow box ".repeat(6);
+        let mut wrapped = lines.clone();
+        wrapped[12] = long;
+        let wrapped = wrapped.join("\n");
+        check(&mut renderer, "wrapped", &wrapped, 120.0, &[(2..400, red)]);
+
+        // What is not plain left-to-right text is one layout of the whole.
+        for (name, odd) in [
+            (
+                "right to left",
+                format!("{base}\n\u{5E9}\u{5DC}\u{5D5}\u{5DD}"),
+            ),
+            (
+                "carriage return",
+                base.replace("\n\n", "\n").replacen('\n', "\r\n", 1),
+            ),
+        ] {
+            let held = renderer.field_layout_for(
+                &odd,
+                "Roboto",
+                400.0,
+                14.0,
+                settings,
+                400.0,
+                &[],
+                Brushes::Exactly(&[]),
+                Want::Chunks,
+            );
+            assert!(held.is_whole(), "{name}: one layout");
+        }
+        let few = renderer.field_layout_for(
+            "a\nb\nc",
+            "Roboto",
+            400.0,
+            14.0,
+            settings,
+            400.0,
+            &[],
+            Brushes::Exactly(&[]),
+            Want::Chunks,
+        );
+        assert!(few.is_whole(), "a short text is one layout");
+        // A caller that asks `parley` itself is given one layout of a long text, too.
+        let whole = renderer.field_layout(
+            &base,
+            "Roboto",
+            400.0,
+            14.0,
+            settings,
+            400.0,
+            &[],
+            Brushes::Exactly(&colors),
+        );
+        assert!(whole.is_whole(), "asked for whole");
+    }
+
+    /// R5b, stage 2: the caret and the extent of a long text, which are asked of chunks, are what
+    /// the whole layout gives.
+    #[test]
+    fn the_caret_and_extent_of_a_chunked_text_are_the_whole_layouts() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let content = (0..60)
+            .map(|i| format!("line number {i} of the sample text"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut state = TextFieldState::new(&content, "Roboto", 400.0, 14.0);
+        state.multiline = true;
+        let at = field_at(300.0);
+        let direct = renderer.build_field_layout(
+            &content,
+            "Roboto",
+            400.0,
+            14.0,
+            (
+                state.letter_spacing,
+                state.line_height,
+                &state.font_settings,
+            ),
+            field_max_width(&state, at.max_width),
+            &[],
+            &[],
+        );
+        for cursor in [0, 7, 400, 1000, content.len()] {
+            state.cursor = cursor;
+            let placed = aligned_field(at, &state, direct.width(), direct.height());
+            let bar = Cursor::from_byte_index(&direct, cursor, caret_affinity(&state))
+                .geometry(&direct, state.caret_width.max(0.0));
+            let got = renderer.field_caret_rect(&state, at);
+            assert!(
+                near_rect(
+                    got,
+                    Rect::new(
+                        bar.x0 + placed.x,
+                        bar.y0 + placed.y,
+                        bar.x1 + placed.x,
+                        bar.y1 + placed.y
+                    )
+                ),
+                "caret at {cursor}: {got:?}"
+            );
+        }
+        assert!(renderer.chunk_shapes > 0, "it was asked of chunks");
+        let viewport = (300.0, 200.0);
+        let ((width, height), _) = renderer
+            .field_content_extent(&state, viewport)
+            .expect("an extent");
+        assert!((height - f64::from(direct.height())).abs() < 0.01);
+        assert_eq!(
+            width,
+            if state.wraps() {
+                f64::from(viewport.0)
+            } else {
+                f64::from(direct.full_width()) + f64::from(state.caret_width.max(0.0))
+            }
+        );
     }
 
     /// The layout the memo gives a paint is the one the paint's own shaping (`shaped_layout`'s
@@ -9066,9 +10058,13 @@ mod tests {
             assert_eq!(got.len(), want.len(), "{width}: lines");
             assert_eq!(got.height(), want.height(), "{width}: height");
             assert_eq!(got.full_width(), want.full_width(), "{width}: width");
-            let trace = glyph_trace(&got);
+            let trace = glyph_trace(got.shown());
             assert!(trace.iter().any(|g| g.3 != NO_BRUSH), "{width}: colored");
-            assert_eq!(trace, glyph_trace(&want), "{width}: glyphs and colors");
+            assert_eq!(
+                trace,
+                glyph_trace(Shown::One(&want)),
+                "{width}: glyphs and colors"
+            );
         }
     }
 
@@ -9153,7 +10149,7 @@ mod tests {
                 2,
                 "the colors are in the key"
             );
-            let trace = glyph_trace(&renderer.field_pins[&id].layout);
+            let trace = glyph_trace(renderer.field_pins[&id].layout.shown());
             assert!(trace.iter().any(|g| g.3 == [1, 2, 3, 255]), "the new color");
             paint_field(&mut renderer, &frame, &state, id);
             assert_eq!(
@@ -9205,8 +10201,8 @@ mod tests {
             "{name}: width"
         );
         assert_eq!(
-            glyph_trace(&entry.layout),
-            glyph_trace(&want),
+            glyph_trace(entry.layout.shown()),
+            glyph_trace(Shown::One(&want)),
             "{name}: glyphs and colors"
         );
     }
