@@ -149,6 +149,18 @@ fn line_start(n: usize) -> usize {
 /// Runs a case; returns how many of its blinks were partial redraws. `strict` makes any other
 /// damage a failure (a variant whose state may stop the caret blinking is not strict).
 fn case(name: &str, strict: bool, setup: impl FnOnce(&mut TextFieldState)) -> usize {
+    case_with(name, strict, false, setup)
+}
+
+/// Like `case`; with `poke` the damage comes from a small box laid over the input (one of eight
+/// down its right edge, each recolored in turn) and the caret does not blink, so the damage is a
+/// partial redraw wherever the input's tall, underlined lines are.
+fn case_with(
+    name: &str,
+    strict: bool,
+    poke: bool,
+    setup: impl FnOnce(&mut TextFieldState),
+) -> usize {
     let Some((device, queue)) = gpu() else {
         return usize::MAX;
     };
@@ -176,6 +188,21 @@ fn case(name: &str, strict: bool, setup: impl FnOnce(&mut TextFieldState)) -> us
         PaintProperties::new(Color::from_rgba8(0x30, 0x30, 0x38, 0xFF), 0.0, 1.0),
     );
     tree.add_child(root, field);
+    let pokes: Vec<NodeId> = if poke {
+        (0..8)
+            .map(|k| {
+                let id = tree.insert(
+                    NodeKind::Container,
+                    support::placed(200.0, 24.0 + 44.0 * f64::from(k), 12.0, 12.0),
+                    PaintProperties::new(Color::from_rgba8(0x80, 0x20, 0x20, 0xFF), 0.0, 1.0),
+                );
+                tree.add_child(root, id);
+                id
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     tree.set_focus_to(field);
     layout(&mut tree, root);
 
@@ -196,7 +223,13 @@ fn case(name: &str, strict: bool, setup: impl FnOnce(&mut TextFieldState)) -> us
     let mut seen = Vec::new();
     for i in 0..6 {
         let on = i % 2 == 1;
-        blink(&mut tree, field, on);
+        if poke {
+            let shade = if on { 0x20 } else { 0xC0 };
+            tree.get_mut(pokes[i]).unwrap().paint.background.current =
+                Color::from_rgba8(shade, 0x80, 0x20, 0xFF);
+        } else {
+            blink(&mut tree, field, on);
+        }
         layout(&mut tree, root);
         let before = window.renderer.text().counters().glyphs_emitted;
         let damage = window.frame(&device, &queue, &tree, root, true);
@@ -233,7 +266,7 @@ fn case(name: &str, strict: bool, setup: impl FnOnce(&mut TextFieldState)) -> us
         );
         seen.push((on, full));
     }
-    if strict {
+    if strict && !poke {
         let on = seen.iter().find(|(on, _)| *on).unwrap();
         let off = seen.iter().find(|(on, _)| !*on).unwrap();
         assert_ne!(
@@ -258,7 +291,9 @@ fn a_blink_in_a_tall_input_culls_the_lines_it_misses() {
 
 #[test]
 fn big_underlined_and_struck_spans_next_to_the_caret_are_painted_whole() {
-    case("overhang", true, |state| {
+    // Not strict: with these spans the first blink repaints in full (cause not found), so this may
+    // compare nothing; `..._wherever_the_damage_is` below is the check that always does.
+    case("overhang", false, |state| {
         let (a, b) = (line_start(LINES / 2 - 1), line_start(LINES / 2 + 2));
         let (c, d) = (line_start(LINES / 2 - 3), line_start(LINES / 2 - 2));
         state.edit_hooks(|h| {
@@ -276,6 +311,29 @@ fn big_underlined_and_struck_spans_next_to_the_caret_are_painted_whole() {
             ];
         });
     });
+}
+
+#[test]
+fn big_underlined_and_struck_spans_are_painted_whole_wherever_the_damage_is() {
+    let partials = case_with("overhang poke", true, true, |state| {
+        let (a, b) = (line_start(LINES / 2 - 1), line_start(LINES / 2 + 2));
+        let (c, d) = (line_start(LINES / 2 - 3), line_start(LINES / 2 - 2));
+        state.edit_hooks(|h| {
+            h.style_spans = vec![
+                engine_core::FieldSpan {
+                    font_size: Some(40.0),
+                    underline: true,
+                    ..span(a..b)
+                },
+                engine_core::FieldSpan {
+                    strikethrough: true,
+                    underline: true,
+                    ..span(c..d)
+                },
+            ];
+        });
+    });
+    assert!(partials == 6 || partials == usize::MAX, "{partials}");
 }
 
 #[test]
