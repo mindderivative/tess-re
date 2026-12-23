@@ -189,11 +189,11 @@ fn case_with(
     );
     tree.add_child(root, field);
     let pokes: Vec<NodeId> = if poke {
-        (0..8)
+        (0..8u8)
             .map(|k| {
                 let id = tree.insert(
                     NodeKind::Container,
-                    support::placed(200.0, 24.0 + 44.0 * f64::from(k), 12.0, 12.0),
+                    support::placed(200.0, 24.0 + 44.0 * f32::from(k), 12.0, 12.0),
                     PaintProperties::new(Color::from_rgba8(0x80, 0x20, 0x20, 0xFF), 0.0, 1.0),
                 );
                 tree.add_child(root, id);
