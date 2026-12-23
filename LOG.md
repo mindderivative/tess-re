@@ -1,3 +1,5 @@
+**The layout memo keeps a text over its byte budget (branch `feat/perf-field-memo-large`; renderer audit R5a):** Bench run 1289 at 4000 lines (`bench_lines`, #508) showed `memo_hits` 0 in every scenario: a blink shaped the whole text (1.0 shapes, 236 KB, 67 ms) and a drag 4.0 times a frame, where at 400 lines both are 0. `TextRenderer::field_entry` did not put a layout whose estimate (`field_layout_bytes`: 65 bytes a character) was over `FIELD_LAYOUT_MEMO_BYTES` (8 MiB, about 125 KB of text, so about 2000 lines) in the memo, and only the painting node's pin held it; every other caller (the follow step's caret and extent, a click, the IME's rect) shaped the text again. The memo now keeps the most recent layout over the budget as well, outside the budget of the others (which keep their 64 entries and 8 MiB), so those callers hit it; an older one over the budget is dropped as it is replaced. Tests: the byte-cap test and the pin test in text.rs now expect it kept. Not run locally: tests and the Bench workflow are CI-only; the 4000-line numbers are not in `docs/bench-baseline.json`.
+
 # LOG — Branch `0.5.x`: custom windowing to 0.5.8
 
 ## Status

@@ -2424,11 +2424,6 @@ impl TextRenderer {
             brushes: colors,
             layout,
         });
-        if entry.bytes > self.field_layout_cap {
-            // Too big to keep in the memo: the caller has it for as long as it needs it (a
-            // painting node pins it).
-            return entry;
-        }
         let mut memo = self.field_memo.lock();
         // Another renderer may have shaped the same meanwhile: one entry, the one already there.
         if let Some(at) = memo
@@ -2440,17 +2435,20 @@ impl TextRenderer {
             return existing;
         }
         memo.insert(0, Arc::clone(&entry));
-        // Over a limit: the least recently used go.
-        let mut total = 0;
-        let mut keep = 0;
-        for e in memo.iter() {
-            total += e.bytes;
-            if keep == FIELD_LAYOUT_MEMO || total > self.field_layout_cap {
-                break;
+        // Over a limit: the least recently used go. A layout over the byte cap on its own (a text
+        // of many thousands of lines) is kept too, the most recent such one, outside the budget of
+        // the others: without it every caller that asks for the geometry (the caret, a click, the
+        // follow step) shaped the whole text again, and only the painting node's pin held it.
+        let (cap, mut total, mut small, mut big) = (self.field_layout_cap, 0, 0, false);
+        memo.retain(|e| {
+            if e.bytes > cap {
+                !std::mem::replace(&mut big, true)
+            } else {
+                total += e.bytes;
+                small += 1;
+                small <= FIELD_LAYOUT_MEMO && total <= cap
             }
-            keep += 1;
-        }
-        memo.truncate(keep);
+        });
         entry
     }
 
@@ -8332,7 +8330,7 @@ mod tests {
     }
 
     /// The memo is bounded by bytes too: the least recently used go to stay under the cap, and a
-    /// layout that is over it alone is not kept (but is still returned and right).
+    /// layout that is over it alone is kept apart from that budget (only the newest such one).
     #[test]
     fn the_memo_is_capped_by_bytes() {
         let _guard = registry_lock();
@@ -8374,17 +8372,27 @@ mod tests {
                 <= renderer.field_layout_cap
         );
 
-        // One over the cap on its own is not stored, and does not push the others out.
+        // One over the cap on its own is kept, and does not push the others out.
         let big = text(2000);
         assert!(field_layout_bytes(big.len(), 0) > renderer.field_layout_cap);
         let kept: Vec<usize> = renderer.field_layouts().iter().map(|e| e.bytes).collect();
         let layout = shape(&mut renderer, &big);
         assert!(layout.height() > 0.0);
         let after: Vec<usize> = renderer.field_layouts().iter().map(|e| e.bytes).collect();
-        assert_eq!(kept, after);
+        assert_eq!(after[1..], kept[..], "the others stay");
+        assert!(after[0] > renderer.field_layout_cap, "the big one is first");
         let shapes = renderer.field_shapes;
         shape(&mut renderer, &big);
-        assert_eq!(renderer.field_shapes, shapes + 1, "shaped again, not kept");
+        assert_eq!(renderer.field_shapes, shapes, "not shaped again");
+        // Only the newest one over the cap stays.
+        let bigger = text(2000) + "b";
+        shape(&mut renderer, &bigger);
+        let big_ones = renderer
+            .field_layouts()
+            .iter()
+            .filter(|e| e.bytes > renderer.field_layout_cap)
+            .count();
+        assert_eq!(big_ones, 1);
     }
 
     /// A 40-line multiline input (each line wraps to several rows at 100 px), the byte offset
@@ -8895,8 +8903,8 @@ mod tests {
         }
     }
 
-    /// Text too big for the memo is not kept in it, but the node that paints it keeps the entry:
-    /// shaped once, not again every frame.
+    /// Text too big for the memo's budget is kept in it apart from that budget, and the node that
+    /// paints it keeps the entry too: shaped once, not again every frame.
     #[test]
     fn text_too_big_for_the_memo_is_painted_from_its_nodes_pin() {
         let _guard = registry_lock();
@@ -8911,7 +8919,7 @@ mod tests {
             }
             let c = renderer.counters();
             assert_eq!((c.paint_shapes, c.field_builds), (0, 1));
-            assert!(renderer.field_layouts().is_empty(), "not kept in the memo");
+            assert_eq!(renderer.field_layouts().len(), 1, "kept in the memo");
         });
     }
 
