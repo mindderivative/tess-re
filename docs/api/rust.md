@@ -2093,6 +2093,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn holds_items(kind: &NodeKind) -> bool` | Whether a node of `kind` can have its children chosen: a box, a container, a scroll view. |
 | `fn hovered(&self) -> Option<NodeId>` | `update_hover`'s own transition half, split out so `InputEvent::PointerLeft` can clear hover without a hit-test. |
 | `fn image_nodes(&self) -> impl Iterator<Item = (NodeId, &ImageState)>` | Iterates every image node in the tree with its image state. |
+| `fn inline_images(&self) -> impl Iterator<Item = &ImageData>` | The images of the inline nodes of every text input, for the renderer to upload as textures. |
 | `fn input_region(&self, root: NodeId, bounds: (f64, f64), max_rects: usize) -> Vec<(i32, i32, i32, i32)>` | The rectangles, in logical pixels inside `bounds` (the surface's `(width, height)`), where a click lands on something drawn: every visible… |
 | `fn insert(&mut self, kind: NodeKind, layout_style: Style, paint: PaintProperties) -> NodeId` | Creates a new parentless node and returns its id. |
 | `fn insert_child(&mut self, parent: NodeId, index: usize, child: NodeId) -> bool` | Attaches a child under a parent at a given position in its child list. |
@@ -3849,6 +3850,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `placeholder` | `Color` |  |
 | `caret` | `Color` |  |
 | `selection` | `Color` |  |
+| `images` | `InlineImagePaint` | How the images of the field's inline nodes are painted. |
 
 | Method | Description |
 | --- | --- |
@@ -3959,6 +3961,17 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn poll(&mut self, device: &Device) -> Vec<GpuReport>` | Polls the device without blocking and returns what the GPU reported since the last call. |
 | `fn set_watchdog(&mut self, seconds: Option<f64>)` | Turns the stall watchdog on (`Some(seconds)`) or off (`None`). |
 | `fn submitted(&mut self, queue: &Queue)` | Call right after `queue.submit`: counts the submission as running until the GPU reports its work done. |
+
+### InlineImagePaint { #inlineimagepaint }
+
+*struct.* How a field's inline node images are painted: the node's opacity, and the field's box, in the scene's coordinates, that none reaches out of (`None`…
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Copy`](https://doc.rust-lang.org/std/marker/trait.Copy.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html), [`Default`](https://doc.rust-lang.org/std/default/trait.Default.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `opacity` | `f32` |  |
+| `clip` | `Option<Rect>` |  |
 
 ### KindCost { #kindcost }
 

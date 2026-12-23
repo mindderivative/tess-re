@@ -2708,6 +2708,10 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState, overlay: Optio
     for inline in state.inline_nodes() {
         inline.offset.hash(&mut t);
         (inline.width.to_bits(), inline.height.to_bits()).hash(&mut t);
+        // Which images, in which order, is in the part that is not the text's: a change of them
+        // repaints the whole input, so the row damage below only ever compares rows of the same
+        // images.
+        inline.image.data.id().hash(h);
     }
     for fill in [state.current_line_fill(), state.fold_marker_color()] {
         fill.is_some().hash(h);

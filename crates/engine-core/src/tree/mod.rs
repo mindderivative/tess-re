@@ -1492,6 +1492,19 @@ impl Tree {
             })
     }
 
+    /// The images of the inline nodes of every text input, for the renderer to upload as
+    /// textures.
+    pub fn inline_images(&self) -> impl Iterator<Item = &peniko::ImageData> {
+        self.text_fields
+            .iter()
+            .filter_map(|&id| match &self.nodes.get(id)?.kind {
+                NodeKind::TextField(state) => Some(state.inline_nodes()),
+                _ => None,
+            })
+            .flatten()
+            .map(|node| &node.image)
+    }
+
     /// 0.5.4 (#147): every raster image the tree's SVG nodes were given, for
     /// the renderer to upload as textures.
     pub fn svg_bitmaps(&self) -> Vec<std::sync::Arc<crate::svg::SvgBitmap>> {

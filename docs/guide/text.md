@@ -793,8 +793,9 @@ field.set(text=text, inline_nodes=[(offset, image, 24, 24, "a red square")])
 The entries move with the text as `style_spans` do. Deleting the character drops its entry, and
 `undo` brings back the character but not the entry, so set `inline_nodes` again after it (the
 `change` event is a good place). Each image takes a box of its size in the text, its bottom on the
-baseline, and wraps like a word; the caret and clicks go to either side of it. The images are
-**not painted yet**. See the Properties reference for the checks and the rest.
+baseline, and wraps like a word; the caret and clicks go to either side of it. The image is
+painted in its box, cut to the input, and a selection shows behind it. See the Properties
+reference for the checks and the rest.
 
 ### Undo and redo
 
