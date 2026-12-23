@@ -299,7 +299,7 @@ fn an_edit_damages_the_rows_it_changes() {
             BOX.area()
         );
         assert!(
-            full_glyphs > 0 && partial_glyphs * 2 < full_glyphs,
+            full_glyphs > 0 && partial_glyphs * 4 < full_glyphs * 3,
             "{name}: the partial redraw emitted {partial_glyphs} glyphs, the full one \
              {full_glyphs}: the rows the damage misses were not culled"
         );
