@@ -25,6 +25,11 @@
 //!   (wider than its box). `editor_hscroll`: 100 horizontal wheel steps, 10 right and 10 left in turn
 //!   (the bar is always shown); `editor_arrow_right_edge`: 100 presses of ArrowRight from 100
 //!   characters into a line, so the caret reaches the right edge and the view follows it;
+//! - `editor_scroll_bar_appears` and `editor_scroll_bar_visible`: 20 and 100 wheel steps over the
+//!   input whose scrollbar auto-hides (hide delay 600 ms, fade 300 ms): the first starts after 120
+//!   idle frames, with the bar faded out, so its first frames fade the bar in; the second starts after a wheel step and its
+//!   settling frames, with the bar shown, and each step keeps it shown. Read `full_damage_frames`
+//!   and `damage_area_fraction_per_frame` against `editor_scroll_only` (the bar always shown);
 //! - `editor_bar_fade`: the scrollbar auto-hides (`scrollbar_show` `auto_hide`, hide delay 600
 //!   ms, fade 300 ms): one wheel step shows it, 15 frames settle the scroll, then 60 frames with
 //!   no input while it waits and fades out. Prints `frames`, `fade_frames` (frames that damaged
@@ -877,6 +882,14 @@ impl<'a> Rig<'a> {
         self.tree.dispatch(self.root, event, now);
     }
 
+    /// How shown the input's scrollbar is now (1 shown, 0 faded out) and where it is going.
+    fn bar_shown(&self) -> (f64, f64) {
+        let NodeKind::TextField(state) = &self.tree.get(self.field).unwrap().kind else {
+            unreachable!()
+        };
+        (state.bar.shown.current, *state.bar.shown.target())
+    }
+
     /// Makes the bar auto-hide: it hides `hide_ms` after the last scroll and fades out over
     /// `fade_ms`. Two frames past the change.
     fn auto_hide(&mut self, hide_ms: f64, fade_ms: f64) {
@@ -1408,6 +1421,52 @@ fn editor_bench() {
     });
     let after = rig.tree.sweep_stats();
     report_events(nodes, &m, before, after);
+
+    // editor_scroll_bar_appears and editor_scroll_bar_visible: wheel steps over an input whose
+    // bar auto-hides (the default `scrollbar_show`), while the bar fades in and while it is shown.
+    let wheel = |rig: &mut Rig<'_>, _: usize| {
+        rig.dispatch(InputEvent::Scroll {
+            delta: ScrollDelta::Pixels(0.0, -40.0),
+            position: over,
+        });
+    };
+    let mut rig = Rig::new(&device, &queue, lines);
+    rig.auto_hide(600.0, 300.0);
+    // A bar starts shown, and only a scroll starts its hide timer (as in `editor_bar_fade`): one
+    // wheel step, then idle frames past the 600 ms delay and the 300 ms fade (the frames are 16 ms
+    // of the rig's own clock) put it out, so that the next wheel step has to fade it in.
+    wheel(&mut rig, 0);
+    for _ in 0..90 {
+        rig.follow();
+        rig.frame();
+    }
+    let (shown, target) = rig.bar_shown();
+    assert!(
+        shown < 0.01 && target < 0.01,
+        "editor_scroll_bar_appears: the bar is not hidden before the first step \
+         (shown {shown}, going to {target})"
+    );
+    let m = rig.measure(20, wheel);
+    let (_, target) = rig.bar_shown();
+    assert!(
+        target >= 1.0,
+        "editor_scroll_bar_appears: the wheel steps did not show the bar again (going to {target})"
+    );
+    report("editor_scroll_bar_appears", &m);
+    let mut rig = Rig::new(&device, &queue, lines);
+    rig.auto_hide(600.0, 300.0);
+    wheel(&mut rig, 0);
+    for _ in 0..15 {
+        rig.follow();
+        rig.frame();
+    }
+    let (shown, _) = rig.bar_shown();
+    assert!(
+        shown >= 1.0,
+        "editor_scroll_bar_visible: the bar is not shown before the first step (shown {shown})"
+    );
+    let m = rig.measure(100, wheel);
+    report("editor_scroll_bar_visible", &m);
 
     // editor_bar_fade: one wheel step shows the auto-hiding bar; it waits, then fades out.
     let mut rig = Rig::new(&device, &queue, lines);
