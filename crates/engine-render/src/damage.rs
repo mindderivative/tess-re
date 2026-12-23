@@ -1250,38 +1250,37 @@ impl DamageTracker {
             let was = tree.scroll_thumbs_at(id, before_offsets)?;
             let to_window = |rect: Rect| record.composed.transform_rect_bbox(rect);
             let down = peniko::kurbo::Vec2::new(0.0, dy);
-            if thumbs.iter().flatten().any(|t| t.arrows.is_some()) {
-                // (Arrow buttons move with the content as well: the whole box, as for a bar the
-                // geometry of which is not known here.)
-                for bar in bar_rects(tree, id, record)? {
-                    others.push(bar);
-                    others.push(bar + down);
-                }
-            } else {
-                for (now_thumb, was_thumb) in thumbs.iter().zip(&was) {
-                    let (now_thumb, was_thumb) = match (now_thumb, was_thumb) {
-                        (Some(now_thumb), Some(was_thumb)) => (now_thumb, was_thumb),
-                        (None, None) => continue,
-                        // A bar that came or went is not a scroll alone.
-                        _ => return None,
-                    };
-                    let track = to_window(now_thumb.track_rect);
-                    if now_thumb.axis == engine_core::ScrollAxis::Vertical {
-                        let cap = track.width() + 2.0 * MARGIN;
-                        let (x0, x1) = (track.x0 - MARGIN, track.x1 + MARGIN);
-                        others.push(Rect::new(x0, track.y0 - MARGIN, x1, track.y0 + cap));
-                        others.push(Rect::new(x0, track.y1 - cap, x1, track.y1 + MARGIN));
-                        let thumb = to_window(now_thumb.thumb)
-                            .union(to_window(was_thumb.thumb) + down)
-                            .inflate(MARGIN, MARGIN);
-                        others.push(thumb);
-                    } else {
-                        let row = track
-                            .union(to_window(now_thumb.thumb))
-                            .inflate(MARGIN, MARGIN);
-                        rows.push(row);
-                        rows.push(row + down);
+            for (now_thumb, was_thumb) in thumbs.iter().zip(&was) {
+                let (now_thumb, was_thumb) = match (now_thumb, was_thumb) {
+                    (Some(now_thumb), Some(was_thumb)) => (now_thumb, was_thumb),
+                    (None, None) => continue,
+                    // A bar that came or went is not a scroll alone.
+                    _ => return None,
+                };
+                let track = to_window(now_thumb.track_rect);
+                if now_thumb.axis == engine_core::ScrollAxis::Vertical {
+                    let cap = track.width() + 2.0 * MARGIN;
+                    let (x0, x1) = (track.x0 - MARGIN, track.x1 + MARGIN);
+                    others.push(Rect::new(x0, track.y0 - MARGIN, x1, track.y0 + cap));
+                    others.push(Rect::new(x0, track.y1 - cap, x1, track.y1 + MARGIN));
+                    let thumb = to_window(now_thumb.thumb)
+                        .union(to_window(was_thumb.thumb) + down)
+                        .inflate(MARGIN, MARGIN);
+                    others.push(thumb);
+                    // The arrow buttons at its ends, where they are and where the copy put them.
+                    for arrow in now_thumb.arrows.iter().flatten() {
+                        let button = to_window(arrow.rect).inflate(MARGIN, MARGIN);
+                        others.push(button);
+                        others.push(button + down);
                     }
+                } else {
+                    let mut row = track.union(to_window(now_thumb.thumb));
+                    for arrow in now_thumb.arrows.iter().flatten() {
+                        row = row.union(to_window(arrow.rect));
+                    }
+                    let row = row.inflate(MARGIN, MARGIN);
+                    rows.push(row);
+                    rows.push(row + down);
                 }
             }
         }
