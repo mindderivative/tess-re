@@ -239,9 +239,16 @@ fn an_edit_damages_the_rows_it_changes() {
             Box::new(|s| s.cursor -= 3 * 24),
         ),
         (
-            "recolor",
+            "recolor one line",
             true,
-            Box::new(|s| s.syntax_spans = syntax(&s.content, 0x90)),
+            Box::new(|s| {
+                let (from, to) = (line_start(10), line_start(11));
+                for (range, color) in &mut s.syntax_spans {
+                    if range.start >= from && range.end <= to {
+                        *color = Color::from_rgba8(0xFF, 0xFF, 0x40, 0xFF);
+                    }
+                }
+            }),
         ),
         (
             "type a line break",
