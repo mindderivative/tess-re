@@ -1178,14 +1178,16 @@ impl DamageTracker {
         }
         let record = self.records.get(id)?;
         let node = tree.get(id)?;
-        if !matches!(node.kind, NodeKind::TextField(_))
+        if !matches!(&node.kind, NodeKind::TextField(state) if state.multiline)
             || !node.children.is_empty()
             || tree.outline_of(id).is_some()
             || !blittable(tree, id)
         {
             return None;
         }
-        let view = record.child_visible;
+        // An input does not clip what is below it, so `child_visible` is what its ancestors leave
+        // visible: the box itself must lie within that (not clipped), and paint nothing outside.
+        let view = record.bounds;
         let [a, b, c, d, _, _] = record.composed.as_coeffs();
         let whole = |v: f64| (v - v.round()).abs() < 1e-6;
         if b != 0.0
@@ -1194,8 +1196,11 @@ impl DamageTracker {
             || d <= 0.0
             || !(whole(view.x0) && whole(view.y0) && whole(view.x1) && whole(view.y1))
             || view.area() <= 0.0
-            || view != record.bounds
-            || view != record.painted
+            || record.child_visible.intersect(view) != view
+            || view
+                .inflate(MARGIN + 1.0, MARGIN + 1.0)
+                .union(record.painted)
+                != view.inflate(MARGIN + 1.0, MARGIN + 1.0)
             || (record.opacity - 1.0).abs() > 1e-9
         {
             return None;
