@@ -184,6 +184,14 @@ fn case(name: &str, strict: bool, setup: impl FnOnce(&mut TextFieldState)) -> us
         window.frame(&device, &queue, &tree, root, true),
         Damage::Full
     );
+    // Taller lines above the caret make the input follow it (scroll) after the first frame: let
+    // that settle, so the blinks below are the only change between frames.
+    for _ in 0..6 {
+        layout(&mut tree, root);
+        if window.frame(&device, &queue, &tree, root, true) == Damage::None {
+            break;
+        }
+    }
     let mut reference = Window::new(&device, &queue);
     let mut seen = Vec::new();
     for i in 0..6 {
@@ -250,7 +258,7 @@ fn a_blink_in_a_tall_input_culls_the_lines_it_misses() {
 
 #[test]
 fn big_underlined_and_struck_spans_next_to_the_caret_are_painted_whole() {
-    case("overhang", false, |state| {
+    case("overhang", true, |state| {
         let (a, b) = (line_start(LINES / 2 - 1), line_start(LINES / 2 + 2));
         let (c, d) = (line_start(LINES / 2 - 3), line_start(LINES / 2 - 2));
         state.edit_hooks(|h| {
