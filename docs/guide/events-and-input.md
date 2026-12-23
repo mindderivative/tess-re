@@ -151,8 +151,11 @@ which it takes: `"both"` (the default), `"x"`, `"y"` or `"none"`.
 
 <!-- doctest -->
 ```python
-row = window.create("box", width=200, height=48)
-window.root.add_child(row)
+from tess_re import Window
+
+mail = Window(width=200, height=200)
+row = mail.create("box", width=200, height=48)
+mail.root.add_child(row)
 
 def follow(e):
     if e.phase == "cancelled":
