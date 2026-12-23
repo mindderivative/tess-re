@@ -722,7 +722,7 @@ class Node:
         kind of node, an unknown `align`, or an `index` outside
         `0..item_count`."""
         ...
-    def on(self, event: str, handler: Callable[..., object]) -> None:
+    def on(self, event: str, handler: Callable[..., object], *, claim_axis: Literal["both", "x", "y", "none"] = "both") -> None:
         """M94: registers `handler` for `event`, replacing any earlier
         listener for it. Events: `pointer_enter`, `pointer_leave`,
         `pointer_down`, `pointer_move`, `pointer_up`, `click`,
@@ -781,6 +781,15 @@ class Node:
         until a listener calls `event.stop()`. `handler` receives an
         `Event`, or nothing if it takes no parameters. Raises
         `ValueError` for an unknown event.
+        (new) `claim_axis`, for `pan` only, says which pans the listener takes: `"both"`
+        (the default), `"x"`, `"y"` or `"none"`. The direction is read once, when the touch
+        passes the slop, from the larger part of its travel on the screen (a tie is
+        horizontal; right-to-left does not mirror it). The nearest listener that takes it
+        owns the pan: nothing scrolls, and with `"x"` or `"y"` the other part of `delta`,
+        `total` and `velocity` is zero. A listener that does not take it gets one `pan` with
+        `event.phase` `"cancelled"` and no other for that pan; if none takes it, the scroll
+        view or virtual list under the finger scrolls. `swipe` is not affected. Any other
+        value, or a value other than `"both"` with another event, raises `ValueError`.
         """
         ...
     def off(self, event: str) -> None:

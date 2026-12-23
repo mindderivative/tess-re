@@ -4,11 +4,13 @@
 use std::rc::Rc;
 
 use engine_core::node_id_as_u64;
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use crate::dispatch::{HandlerKey, register_listener};
 use crate::listeners::EventType;
 use crate::node::Node;
+use crate::touch::PanClaim;
 
 #[pymethods]
 impl Node {
@@ -16,9 +18,28 @@ impl Node {
     /// listener for the same event. `handler` receives an `Event`, or
     /// nothing if it takes no parameters. Bubbling events also reach a
     /// node's listeners when they happen on a descendant.
-    fn on(&self, event: &str, handler: Py<PyAny>, py: Python<'_>) -> PyResult<()> {
+    ///
+    /// `claim_axis` (`pan` only) says which pans the listener takes from a
+    /// scroll view around it: `"both"`, `"x"`, `"y"` or `"none"`.
+    #[pyo3(signature = (event, handler, *, claim_axis = "both"))]
+    fn on(
+        &self,
+        event: &str,
+        handler: Py<PyAny>,
+        claim_axis: &str,
+        py: Python<'_>,
+    ) -> PyResult<()> {
         let event = EventType::parse(event)?;
+        let claim = PanClaim::parse(claim_axis)?;
+        if claim != PanClaim::Both && event != EventType::Pan {
+            return Err(PyValueError::new_err(
+                "claim_axis applies only to the \"pan\" event",
+            ));
+        }
         register_listener(&self.handlers, self.id, event, handler, py)?;
+        if event == EventType::Pan {
+            claim.store(&self.handlers, self.id, py);
+        }
         // 0.5.7 (#178): only a node with a `layout` listener is watched.
         if event == EventType::Layout {
             self.tree.borrow_mut().watch_layout(self.id, true);
@@ -42,6 +63,9 @@ impl Node {
         self.handlers
             .borrow_mut()
             .remove(&(self.id, HandlerKey::Listener(event)));
+        if event == EventType::Pan {
+            PanClaim::forget(&self.handlers, self.id);
+        }
         if event == EventType::Layout {
             self.tree.borrow_mut().watch_layout(self.id, false);
         }

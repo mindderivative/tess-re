@@ -103,6 +103,9 @@ pub(crate) type HandlerMap = Rc<RefCell<HashMap<(NodeId, HandlerKey), (Py<PyAny>
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum HandlerKey {
     Listener(EventType),
+    /// What a node's `pan` listener takes, when not both axes. The value is
+    /// `None`; kept here so it is pruned with the node's listeners.
+    PanClaim(crate::touch::PanClaim),
     /// M96: a node's own callbacks -- a canvas's `draw`, a virtual list's
     /// `materialize` and `size_hint` -- stored here for the same GC and
     /// pruning every listener gets.

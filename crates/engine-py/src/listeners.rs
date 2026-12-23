@@ -825,7 +825,20 @@ pub(crate) fn deliver(
     window_point: Option<Point>,
     fill: impl FnOnce(&mut Event),
 ) -> bool {
-    let path = {
+    deliver_where(ctx, py, event_type, target, window_point, |_| true, fill)
+}
+
+/// [`deliver`], to only the nodes of the path that `keep` accepts.
+pub(crate) fn deliver_where(
+    ctx: &NodeContext<'_>,
+    py: Python<'_>,
+    event_type: EventType,
+    target: NodeId,
+    window_point: Option<Point>,
+    keep: impl Fn(NodeId) -> bool,
+    fill: impl FnOnce(&mut Event),
+) -> bool {
+    let mut path = {
         let tree = ctx.tree.borrow();
         if tree.get(target).is_none() {
             return false;
@@ -845,6 +858,7 @@ pub(crate) fn deliver(
             vec![target]
         }
     };
+    path.retain(|&id| keep(id));
     let key = HandlerKey::Listener(event_type);
     let listening = {
         let handlers = ctx.handlers.borrow();
