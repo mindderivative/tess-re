@@ -1213,3 +1213,10 @@ New: on a Wayland compositor with `zwp_tablet_v2` (sway and KWin advertise it), 
 New: a click or a drag in a `text_input` or in selectable `text` now puts the caret or the selection edge only between graphemes, never between a letter and its combining mark or inside an emoji sequence, a pointed Hebrew letter or a conjunct, so typing at the caret no longer splits one. Which side of the grapheme it picks is the one nearer the pointer. Plain text with no such sequences behaves as before.
 
 An obscured (password) field is the exception: it shows one bullet per character, so a click there can still land inside a grapheme of the hidden text.
+
+## New: inline nodes in a text input, the state (not yet released)
+
+New: `inline_nodes=[(offset, (rgba, pixel_width, pixel_height), width, height, alt)]` on a `text_input` records an image for
+each U+FFFC character that has an entry. The engine checks the list, moves and drops entries with edits, and reads it back.
+It does not lay out or paint the images yet: a character with an entry takes no width. Nothing changes for a field with
+no entries. See [Inline nodes](guide/text.md#inline-nodes).

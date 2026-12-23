@@ -778,6 +778,23 @@ assert [numbers[i].get("text") for i in range(3)] == ["1", "2", "3"]
 spans' weights, the folds or the width change, so a gutter asking for every visible line shapes
 the text once.
 
+### Inline nodes
+
+`inline_nodes` gives characters of a text input's content an image. Put the object replacement
+character, U+FFFC, where the image goes, and list one entry for each:
+
+```python
+text = "a \ufffc b"
+offset = len(text[: text.index("\ufffc")].encode())  # a byte offset
+image = (bytes([255, 0, 0, 255]) * 16, 4, 4)  # rgba, pixel width, pixel height
+field.set(text=text, inline_nodes=[(offset, image, 24, 24, "a red square")])
+```
+
+The entries move with the text as `style_spans` do. Deleting the character drops its entry, and
+`undo` brings back the character but not the entry, so set `inline_nodes` again after it (the
+`change` event is a good place). The images are **not laid out or painted yet**: a character with
+an entry takes no width. See the Properties reference for the checks.
+
 ### Undo and redo
 
 `history=True` gives a text input an undo history of the edits the engine makes (typing, Enter, Tab,
