@@ -924,6 +924,7 @@ impl<'t> walk::Visitor<'t> for Painter<'_> {
                 self.resources,
                 self.text,
                 self.geometry,
+                self.rects,
             );
             // 0.6.11 (P13): the state layer, over the node's own paint and under its children.
             draw_state_layer(node, v.id, v.w, v.h, v.composed, self.scene, self.geometry);
@@ -1327,6 +1328,37 @@ fn draw_state_layer(
     scene.fill_path(box_path(node, id, w, h, geometry));
 }
 
+/// The part of a node's box, top and bottom in its own coordinates, that a partial redraw's
+/// `damage` (rects in the scene's pixels, as `composed` maps to) can change: what the scene
+/// would clip to anyway, so a line wholly outside it need not be put in the scene. The whole
+/// box (`0..h`) when there is no damage list (a full redraw) or the answer is in doubt: a
+/// transform that turns, flips or skews, an empty or not finite list, or damage that does not
+/// reach the box's rows. A couple of pixels of slack stand for the rounding of the rects; the
+/// text painter adds a line's height on each side for what overhangs a line box.
+fn damaged_rows(damage: Option<&[Rect]>, composed: Affine, h: f64) -> (f64, f64) {
+    let whole = (0.0, h);
+    let Some(rects) = damage.filter(|r| !r.is_empty()) else {
+        return whole;
+    };
+    let [a, b, c, d, _, f] = composed.as_coeffs();
+    if !(d > 0.0 && d.is_finite() && f.is_finite() && b == 0.0 && c == 0.0 && a.is_finite()) {
+        return whole;
+    }
+    let (top, bottom) = rects
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(t, b), r| {
+            (t.min(r.y0), b.max(r.y1))
+        });
+    if !(top.is_finite() && bottom.is_finite()) {
+        return whole;
+    }
+    let (lo, hi) = (
+        ((top - f) / d - 2.0).max(0.0),
+        ((bottom - f) / d + 2.0).min(h),
+    );
+    if lo < hi { (lo, hi) } else { whole }
+}
+
 /// A node's own paint -- shadows, then what its kind draws -- in its own
 /// coordinates under `composed`.
 #[allow(clippy::too_many_arguments)]
@@ -1341,6 +1373,7 @@ fn draw_own(
     resources: &mut Resources,
     text: &mut TextRenderer,
     geometry: &mut GeometryCache,
+    damage: Option<&[Rect]>,
 ) {
     let own_alpha = 1.0;
     scene.set_transform(composed);
@@ -1537,7 +1570,8 @@ fn draw_own(
             if state.clips() {
                 let clip = geometry.rounded_rect_fill(id, w, h, radius);
                 scene.push_layer(Some(clip), None, None, None, None);
-                // The clip is the node's box: lines wholly outside it are not painted.
+                // The clip is the node's box, narrowed in a partial redraw to the rows the damage
+                // reaches: lines wholly outside it are not painted.
                 text.draw_field_clipped(
                     scene,
                     resources,
@@ -1546,7 +1580,7 @@ fn draw_own(
                     show_caret,
                     id,
                     colors,
-                    Some((0.0, h)),
+                    Some(damaged_rows(damage, composed, h)),
                 );
                 scene.pop_layer();
             } else {
@@ -2624,6 +2658,42 @@ impl FrameRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn damaged_rows_narrow_a_partial_redraw_and_keep_the_box_when_in_doubt() {
+        let rects = [
+            Rect::new(0.0, 130.0, 10.0, 140.0),
+            Rect::new(0.0, 150.0, 10.0, 160.0),
+        ];
+        // A translate and a scale (2x): node rows are the scene's, less the offset, over the scale.
+        let composed = Affine::new([2.0, 0.0, 0.0, 2.0, 5.0, 100.0]);
+        let (lo, hi) = damaged_rows(Some(&rects), composed, 500.0);
+        assert_eq!(
+            (lo, hi),
+            (13.0, 32.0),
+            "(130 - 100) / 2 - 2 .. (160 - 100) / 2 + 2"
+        );
+        // Mirrored in x (right-to-left parent): rows are unaffected.
+        let mirrored = Affine::new([-2.0, 0.0, 0.0, 2.0, 5.0, 100.0]);
+        assert_eq!(damaged_rows(Some(&rects), mirrored, 500.0), (13.0, 32.0));
+        // Clamped to the box.
+        assert_eq!(damaged_rows(Some(&rects), composed, 20.0), (13.0, 20.0));
+        // A full redraw, an empty list: the box.
+        assert_eq!(damaged_rows(None, composed, 500.0), (0.0, 500.0));
+        assert_eq!(damaged_rows(Some(&[]), composed, 500.0), (0.0, 500.0));
+        // Rotated, skewed, flipped upside down, not finite: the box.
+        for odd in [
+            Affine::new([0.0, 1.0, -1.0, 0.0, 0.0, 100.0]),
+            Affine::new([1.0, 0.0, 0.5, 1.0, 0.0, 100.0]),
+            Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, 100.0]),
+            Affine::new([1.0, 0.0, 0.0, f64::NAN, 0.0, 100.0]),
+        ] {
+            assert_eq!(damaged_rows(Some(&rects), odd, 500.0), (0.0, 500.0));
+        }
+        // Damage that does not reach the box's rows: the box (the caller's culling then decides).
+        let above = [Rect::new(0.0, 0.0, 10.0, 10.0)];
+        assert_eq!(damaged_rows(Some(&above), composed, 500.0), (0.0, 500.0));
+    }
 
     #[test]
     fn a_layout_offset_snaps_to_the_device_grid_under_a_mirrored_parent_too() {
