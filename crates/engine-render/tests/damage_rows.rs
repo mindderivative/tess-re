@@ -133,11 +133,15 @@ fn layout(tree: &mut Tree, root: NodeId) {
 }
 
 const LINES: usize = 40;
+/// The scroll tests' text: long enough for the scrollbar's thumb to be a small part of its track,
+/// as in an editor, so that the scrollbar's pieces do not run into one another.
+const LONG_LINES: usize = 400;
 
 /// The text: short lines, or (for the wrapped input) lines of about 60 characters, which the
 /// 200 px box breaks into two or three rows.
 fn content(wrapped: bool) -> String {
-    (0..LINES)
+    let lines = if LONG.get() { LONG_LINES } else { LINES };
+    (0..lines)
         .map(|i| {
             if wrapped {
                 format!("line {i} alpha beta gamma delta epsilon zeta eta theta iota kappa")
@@ -185,6 +189,8 @@ fn edit(tree: &mut Tree, field: NodeId, change: impl FnOnce(&mut TextFieldState)
 }
 
 thread_local! {
+    /// Whether this test's text is `LONG_LINES` long (the scroll tests).
+    static LONG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Whether this test's input is colored by `style_spans` (the app's own, moved by the app
     /// after an edit) rather than `syntax_spans`.
     static STYLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -537,6 +543,7 @@ fn a_scroll_of_an_input_with_a_selection_redraws_the_strip_it_uncovers() {
 
 fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
     STYLED.set(styled_ranges);
+    LONG.set(true);
     let Some((device, queue)) = gpu() else {
         return;
     };
