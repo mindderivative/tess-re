@@ -22,8 +22,8 @@
 //!   `editor_plain_arrow_down` is the same in the input not wrapped and
 //!   `editor_style_spans_arrow_down` in the one colored by `style_spans`;
 //! - `editor_scroll_bar_appears` and `editor_scroll_bar_visible`: 20 and 100 wheel steps over the
-//!   input whose scrollbar auto-hides (hide delay 600 ms, fade 300 ms): the first starts with the
-//!   bar hidden, so its first frames fade the bar in; the second starts after a wheel step and its
+//!   input whose scrollbar auto-hides (hide delay 600 ms, fade 300 ms): the first starts after 120
+//!   idle frames, with the bar faded out, so its first frames fade the bar in; the second starts after a wheel step and its
 //!   settling frames, with the bar shown, and each step keeps it shown. Read `full_damage_frames`
 //!   and `damage_area_fraction_per_frame` against `editor_scroll_only` (the bar always shown);
 //! - `editor_bar_fade`: the scrollbar auto-hides (`scrollbar_show` `auto_hide`, hide delay 600
@@ -1379,6 +1379,12 @@ fn editor_bench() {
     };
     let mut rig = Rig::new(&device, &queue, lines);
     rig.auto_hide(600.0, 300.0);
+    // A bar starts shown: idle frames past the hide delay and the fade put it out, so that the
+    // first wheel step has to fade it in.
+    for _ in 0..120 {
+        rig.follow();
+        rig.frame();
+    }
     let m = rig.measure(20, wheel);
     report("editor_scroll_bar_appears", &m);
     let mut rig = Rig::new(&device, &queue, lines);
