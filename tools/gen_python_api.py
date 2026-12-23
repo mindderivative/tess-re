@@ -531,6 +531,8 @@ def main() -> int:
     rows = [[f"`{sig(f)}`", OVERRIDES.get(f.name) or first(ast.get_docstring(f))] for f in funcs]
     rows.append(["`write_png(path, rgba, width, height) -> None`", "Saves `Window.snapshot()` pixels as a PNG file (0.5.4)."])
     rows.append(["`png_bytes(rgba, width, height) -> bytes`", "The PNG file's bytes for straight-alpha RGBA8 pixels, for a framework that stores or sends them (0.5.4)."])
+    rows.append(["`write_pdf(path, pages, dpi=96.0, title=None) -> None`", "Saves snapshot pages (`Window.snapshot_pages()`) as a PDF, one image per page (new)."])
+    rows.append(["`pdf_bytes(pages, dpi=96.0, title=None) -> bytes`", "The PDF file's bytes for `(rgba, width, height)` pages, one image each, with no date or id in the file (new)."])
     rows.append(["`MONOSPACE_FONT_FAMILY`", "The bundled monospace family a terminal always shapes with."])
     rows.append(["`Color`", "A type alias: an `(r, g, b, a)` tuple of ints, 0–255, straight alpha."])
     lines += table(["Name", "Description"], rows)

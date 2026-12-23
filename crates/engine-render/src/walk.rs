@@ -97,6 +97,20 @@ pub(crate) fn walk_root<'t>(
     base: Affine,
     visitor: &mut impl Visitor<'t>,
 ) {
+    walk_root_in(tree, id, base, None, visitor);
+}
+
+/// `walk_root`, narrowed to `view` (physical pixels, in `base`'s space) when
+/// given: a snapshot of part of a node (a page, a tile) skips what lies
+/// outside it with the rest of the walk's culling, instead of encoding the
+/// whole node for every part.
+pub(crate) fn walk_root_in<'t>(
+    tree: &'t Tree,
+    id: NodeId,
+    base: Affine,
+    view: Option<Rect>,
+    visitor: &mut impl Visitor<'t>,
+) {
     let Some(node) = tree.get(id) else { return };
     let layout = tree.layout(id);
     let (w, h) = (f64::from(layout.size.width), f64::from(layout.size.height));
@@ -108,7 +122,7 @@ pub(crate) fn walk_root<'t>(
         w,
         h,
         bounds,
-        visible: bounds,
+        visible: view.map_or(bounds, |view| bounds.intersect(view)),
         opacity: 1.0,
         parent: None,
         order: 0,

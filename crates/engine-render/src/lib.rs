@@ -66,7 +66,9 @@ pub use present::{
 };
 pub use profile::{FrameProfile, KindCost, NodeCost, SLOWEST as PROFILE_SLOWEST};
 pub use shader_pass::{ShaderPasses, ShaderTextures};
-pub use snapshot::{Snapshot, snapshot, snapshot_with};
+pub use snapshot::{
+    MAX_NODE_SNAPSHOT_BYTES, Snapshot, node_pixel_size, snapshot, snapshot_node, snapshot_with,
+};
 pub use text::{
     FIELD_ACCESS_LINE_CAP, FieldColors, FontSpec, MONOSPACE_FONT_FAMILY, SharedFieldMemo,
     TerminalCounters, TextCounters, TextPlacement, TextRenderer,
@@ -184,6 +186,7 @@ pub fn build_tree_scene(
         None,
         &ShaderTextures::none(),
         None,
+        None,
         1.0,
         resources,
         text,
@@ -217,6 +220,7 @@ pub fn build_tree_scene_in(
         None,
         &ShaderTextures::none(),
         None,
+        None,
         1.0,
         resources,
         text,
@@ -245,8 +249,8 @@ pub fn build_tree_scene_shaded(
     geometry: &mut GeometryCache,
 ) -> Scene {
     build_scene(
-        tree, root, width, height, rects, extents, profile, shaders, None, scale, resources, text,
-        geometry,
+        tree, root, width, height, rects, extents, profile, shaders, None, None, scale, resources,
+        text, geometry,
     )
 }
 
@@ -276,11 +280,56 @@ pub(crate) fn build_effect_content(
         None,
         shaders,
         Some(node),
+        None,
         scale,
         resources,
         text,
         geometry,
     )
+}
+
+/// A node as the whole scene for a snapshot of it: `node` drawn as in an effect's offscreen
+/// render (no opacity or transform of its own), its top-left corner at `origin` physical pixels
+/// in a `width` x `height` target, so a negative `origin` shows a lower part of a node taller
+/// than the target. Only what falls in the target is walked. A backdrop blur inside is not drawn
+/// (as for an effect's content).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_node_scene(
+    tree: &Tree,
+    node: NodeId,
+    width: u16,
+    height: u16,
+    origin: (f64, f64),
+    shaders: &ShaderTextures,
+    scale: f64,
+    resources: &mut Resources,
+    text: &mut TextRenderer,
+    geometry: &mut GeometryCache,
+) -> Scene {
+    build_scene(
+        tree,
+        node,
+        width,
+        height,
+        None,
+        None,
+        None,
+        shaders,
+        Some(node),
+        Some(origin),
+        scale,
+        resources,
+        text,
+        geometry,
+    )
+}
+
+/// What every node's transform starts from: the display `scale`, and for a node snapshot the
+/// node's corner at `origin` (physical pixels; whole ones, so layout offsets stay on the grid).
+fn node_base(origin: Option<(f64, f64)>, scale: f64) -> Affine {
+    origin.map_or(Affine::scale(scale), |at| {
+        Affine::translate(at) * Affine::scale(scale)
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -294,6 +343,7 @@ fn build_scene(
     profile: Option<&mut FrameProfile>,
     shaders: &ShaderTextures,
     effect_root: Option<NodeId>,
+    origin: Option<(f64, f64)>,
     scale: f64,
     resources: &mut Resources,
     text: &mut TextRenderer,
@@ -327,13 +377,15 @@ fn build_scene(
         geometry,
         open: Vec::new(),
         walk_root: root,
-        base: Affine::scale(scale),
+        base: node_base(origin, scale),
         window: visible,
         stop_at: None,
         stopped: false,
         depth: 0,
     };
-    let base = Affine::scale(scale);
+    let base = node_base(origin, scale);
+    // A node snapshot walks only what shows in the target.
+    let view = origin.map(|_| visible);
     if let Some(profile) = profile {
         // 0.5.4 (#135): the same walk, timing each node.
         let mut timed = Profiled {
@@ -342,12 +394,12 @@ fn build_scene(
             spent: Vec::new(),
         };
         if effect_root.is_some() {
-            walk::walk_root(tree, root, base, &mut timed);
+            walk::walk_root_in(tree, root, base, view, &mut timed);
         } else {
             walk::walk(tree, root, base, visible, &mut timed);
         }
     } else if effect_root.is_some() {
-        walk::walk_root(tree, root, base, &mut painter);
+        walk::walk_root_in(tree, root, base, view, &mut painter);
     } else {
         walk::walk(tree, root, base, visible, &mut painter);
     }
@@ -2510,6 +2562,7 @@ impl FrameRenderer {
         height: u16,
         time: f32,
         scale: f64,
+        origin: Option<(f64, f64)>,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         text: &mut TextRenderer,
@@ -2523,6 +2576,7 @@ impl FrameRenderer {
             height,
             time,
             scale,
+            origin,
             device,
             queue,
             shader_pass::Gpu {

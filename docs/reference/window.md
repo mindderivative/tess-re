@@ -619,6 +619,13 @@ tess_re.write_png("home.png", *window.snapshot())
 tess_re.write_png("home@2x.png", *window.snapshot(scale=2))
 ```
 
+**`snapshot(..., node=<Node>)`** (new) draws that node alone, as if it were the whole
+window, at its own size however tall (a node in a scroll view is drawn whole, not as the
+view clips it), and **`snapshot_pages(node, page_height, width=None, scale=None, time=0.0)`**
+cuts it into equal pages that end between blocks; `tess_re.write_pdf(path, pages, dpi=96.0,
+title=None)` and `tess_re.pdf_bytes(...)` make a PDF of them, one image per page. See
+[Snapshots, pages and PDF](../guide/painting.md#snapshots-pages-and-pdf-new).
+
 What it returns is what the window shows: the same renderer draws both, and
 a live window and its snapshot are pixel for pixel the same. That makes it
 usable for visual regression tests (compare against a stored image) and for

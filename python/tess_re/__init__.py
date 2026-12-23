@@ -53,7 +53,7 @@ from tess_re._core import (
     supports,
     system_fonts,
 )
-from tess_re.snapshot import png_bytes, write_png
+from tess_re.snapshot import pdf_bytes, png_bytes, write_pdf, write_png
 
 #: M32 Phase 1 (§5, §8, §10): the bundled monospace face a terminal always
 #: shapes with (`engine_render::MONOSPACE_FONT_FAMILY`, "Hack Nerd Font
@@ -94,12 +94,14 @@ __all__ = [
     "Window",
     "lock_exit",
     "lock_exit_status",
+    "pdf_bytes",
     "png_bytes",
     "register_font",
     "scheme_colors",
     "set_system_fonts",
     "supports",
     "system_fonts",
+    "write_pdf",
     "write_png",
 ]
 

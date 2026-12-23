@@ -104,6 +104,121 @@ pub fn snapshot_with(
     read_back(device, queue, &texture)
 }
 
+/// The most bytes of pixels `snapshot_node` will return (1 GiB): a node this tall is an error
+/// rather than an allocation that takes the machine down.
+pub const MAX_NODE_SNAPSHOT_BYTES: u64 = 1 << 30;
+
+/// A node's laid-out size in physical pixels at display `scale`, rounded up so its last partial
+/// pixel is included. `None` if `node` isn't in `tree`.
+pub fn node_pixel_size(tree: &Tree, node: NodeId, scale: f64) -> Option<(u32, u32)> {
+    tree.get(node)?;
+    let size = tree.layout(node).size;
+    let px = |logical: f32| (f64::from(logical) * scale - 1e-6).ceil().max(0.0) as u32;
+    Some((px(size.width), px(size.height)))
+}
+
+/// Renders rows `rows` (physical pixels from the node's top) of `node`, all of its width, as if
+/// the node were the whole scene: placed at the origin with no transform or opacity of its own,
+/// whatever clips or scrolls its ancestors apply left out. The node must be laid out already.
+/// Shaders `time` seconds in, text from the glyph cache when `glyph_cache`.
+///
+/// The rows are drawn in tiles of at most `max_tile` rows (and at most what the GPU can render
+/// in one texture, `max_texture_dimension_2d`) and stitched on the CPU, so a node taller than
+/// any texture comes out whole; `max_tile` `None` means the GPU's limit. Errors, rather than
+/// panics, on a node that is gone, no rows, rows past the node's end, a width the GPU can't
+/// render, or more than [`MAX_NODE_SNAPSHOT_BYTES`] of pixels.
+#[allow(clippy::too_many_arguments)]
+pub fn snapshot_node(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    tree: &Tree,
+    node: NodeId,
+    scale: f64,
+    time: f32,
+    glyph_cache: bool,
+    rows: std::ops::Range<u32>,
+    max_tile: Option<u32>,
+) -> Result<Snapshot, String> {
+    let (width, height) = node_pixel_size(tree, node, scale)
+        .ok_or_else(|| "a node snapshot's node no longer exists".to_string())?;
+    let limit = device
+        .limits()
+        .max_texture_dimension_2d
+        .min(u32::from(u16::MAX));
+    if width == 0 || width > limit {
+        return Err(format!(
+            "a node {width} pixels wide is outside what this GPU can render (1 to {limit})"
+        ));
+    }
+    if rows.start >= rows.end || rows.end > height {
+        return Err(format!(
+            "rows {} to {} are outside the node's {height} pixel rows",
+            rows.start, rows.end
+        ));
+    }
+    let count = rows.end - rows.start;
+    if u64::from(width) * u64::from(count) * 4 > MAX_NODE_SNAPSHOT_BYTES {
+        return Err(format!(
+            "a snapshot of {width} x {count} pixels is more than {} MiB; \
+             render it in pages or at a smaller scale",
+            MAX_NODE_SNAPSHOT_BYTES >> 20
+        ));
+    }
+    let tile = count.min(limit).min(max_tile.unwrap_or(u32::MAX).max(1));
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("node snapshot target"),
+        size: wgpu::Extent3d {
+            width,
+            height: tile,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut renderer = WindowRenderer::new(device, queue, FORMAT, width, tile, false);
+    renderer.set_scale(scale);
+    renderer.set_time(time);
+    renderer.set_glyph_cache(glyph_cache);
+    renderer.text().sync_registered_fonts();
+    let row_bytes = width as usize * 4;
+    let mut rgba = Vec::with_capacity(row_bytes * count as usize);
+    let mut y = rows.start;
+    while y < rows.end {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("node snapshot"),
+        });
+        // Whole-pixel origin: the node's own offsets then land where they do in one big render.
+        renderer.draw_node(
+            tree,
+            node,
+            (0.0, -f64::from(y)),
+            width as u16,
+            tile as u16,
+            device,
+            queue,
+            &mut encoder,
+            &view,
+        );
+        queue.submit([encoder.finish()]);
+        let shot = read_back(device, queue, &texture)?;
+        let take = tile.min(rows.end - y) as usize;
+        rgba.extend_from_slice(&shot.rgba[..take * row_bytes]);
+        y += tile;
+    }
+    Ok(Snapshot {
+        width,
+        height: count,
+        rgba,
+    })
+}
+
 /// Premultiplied RGBA8 to straight alpha, in place: each color channel divided
 /// by alpha, rounded, for pixels that are neither opaque nor clear.
 fn unpremultiply(rgba: &mut [u8]) {
