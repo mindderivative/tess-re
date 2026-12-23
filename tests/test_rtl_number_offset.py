@@ -70,3 +70,47 @@ def test_a_number_between_right_to_left_words_starts_inside_the_field(
     assert lefts[0] > lefts[1] > lefts[2], report
     # It starts at the right edge (less the caret bar's room in a field that scrolls).
     assert width - 3.0 <= rights[0] <= width + 0.01, report
+
+
+@pytest.mark.parametrize("focused", [False, True], ids=["unfocused", "focused"])
+@pytest.mark.parametrize("text", [HEBREW, ARABIC], ids=["hebrew", "arabic"])
+def test_the_same_after_many_frames_with_tess_uis_typography(text: str, focused: bool) -> None:
+    """tess-ui's setup more exactly: a column 100% wide and 300 high, `letter_spacing` 0.5 (the
+    body-large role), the window advanced 40 times by 16 ms and then 4 more, with and without the
+    focus. The invariants of the test above hold: nothing is left of 0 (tess-ui's strict xfail
+    claims about -4 dp, one space at 16 dp, as if the text were scrolled).
+    """
+    window = tess_re.Window(600, 300, "rtl number frames")
+    window.root.set(direction="rtl", padding=0, gap=0)
+    column = window.create("box", flex_direction="vertical", width="100%", height=300)
+    window.root.add_child(column)
+    field = window.create(
+        "text_input",
+        text=text,
+        font_family="Roboto",
+        font_weight=400,
+        font_size=16,
+        line_height=1.5,
+        letter_spacing=0.5,
+        width=300,
+        height=40,
+    )
+    column.add_child(field)
+    if focused:
+        field.focus()
+    for _ in range(40):
+        window.advance(16)
+    for _ in range(4):
+        window.advance(16)
+    first_end = text.index(" ")
+    number = text.index("123")
+    last = number + 4
+    parts = [
+        field.text_rects(0, len(text[:first_end].encode()))[0],
+        field.text_rects(len(text[:number].encode()), len(text[: number + 3].encode()))[0],
+        field.text_rects(len(text[:last].encode()), len(text.encode()))[0],
+    ]
+    width = field.get("layout_width")
+    report = f"width={width}, parts (x, y, w, h)={parts}"
+    assert min(part[0] for part in parts) >= 0.0, report
+    assert max(part[0] + part[2] for part in parts) <= width + 0.01, report
