@@ -6,12 +6,31 @@
     "frames": 60
   },
   "editor_blink": {
+    "alloc_bytes_per_frame": 1438719.7,
+    "allocs_event_per_frame": 6.0,
+    "allocs_paint_per_frame": 2179.3,
+    "allocs_per_frame": 2185.3,
     "damage_area_fraction_per_frame": 0.00016,
     "display_span_maps_per_frame": 0.0,
     "field_builds_per_frame": 0.0,
     "frames": 200,
     "glyphs_emitted_per_frame": 2568.0,
     "memo_hits": 200,
+    "paint_shapes_per_frame": 0.0,
+    "shaped_bytes_per_frame": 0.0,
+    "shapes_per_frame": 0.0
+  },
+  "editor_drag": {
+    "alloc_bytes_per_frame": 142026.0,
+    "allocs_event_per_frame": 10.0,
+    "allocs_paint_per_frame": 0.0,
+    "allocs_per_frame": 10.0,
+    "damage_area_fraction_per_frame": 0.0,
+    "display_span_maps_per_frame": 0.0,
+    "field_builds_per_frame": 0.0,
+    "frames": 100,
+    "glyphs_emitted_per_frame": 0.0,
+    "memo_hits": 400,
     "paint_shapes_per_frame": 0.0,
     "shaped_bytes_per_frame": 0.0,
     "shapes_per_frame": 0.0
@@ -24,6 +43,10 @@
     "stamp_hash_bytes_per_event": 0.0
   },
   "editor_keystroke": {
+    "alloc_bytes_per_frame": 4013109.1,
+    "allocs_event_per_frame": 75.1,
+    "allocs_paint_per_frame": 2147.7,
+    "allocs_per_frame": 2222.8,
     "damage_area_fraction_per_frame": 1.0,
     "display_span_maps_per_frame": 0.0,
     "field_builds_per_frame": 1.0,
@@ -41,6 +64,28 @@
     "measure_hits_per_layout": 990.0,
     "measure_shapes_per_layout": 0.0
   },
+  "editor_line_blink": {
+    "alloc_bytes_per_frame": 42567.3,
+    "allocs_event_per_frame": 2.0,
+    "allocs_paint_per_frame": 202.4,
+    "allocs_per_frame": 204.4,
+    "damage_area_fraction_per_frame": 0.00019,
+    "display_span_maps_per_frame": 0.0,
+    "field_builds_per_frame": 0.0,
+    "frames": 200,
+    "glyphs_emitted_per_frame": 16.0,
+    "memo_hits": 0,
+    "paint_shapes_per_frame": 0.0,
+    "shaped_bytes_per_frame": 0.0,
+    "shapes_per_frame": 0.0
+  },
+  "editor_list_scroll": {
+    "frames": 100,
+    "full_walks_per_frame": 0.0,
+    "incremental_walks_per_frame": 1.0,
+    "nodes": 2005,
+    "nodes_fingerprinted_per_frame": 0.0
+  },
   "editor_pointer": {
     "hit_reused_per_move": 3.0,
     "hit_tests_per_move": 1.0,
@@ -56,6 +101,10 @@
     "nodes_fingerprinted_per_frame": 0.0
   },
   "editor_scroll": {
+    "alloc_bytes_per_frame": 1430560.0,
+    "allocs_event_per_frame": 6.3,
+    "allocs_paint_per_frame": 2059.6,
+    "allocs_per_frame": 2065.9,
     "damage_area_fraction_per_frame": 1.0,
     "display_span_maps_per_frame": 0.0,
     "field_builds_per_frame": 0.0,
@@ -67,6 +116,10 @@
     "shapes_per_frame": 0.0
   },
   "editor_select_all": {
+    "alloc_bytes_per_frame": 2044434.1,
+    "allocs_event_per_frame": 6.2,
+    "allocs_paint_per_frame": 2097.9,
+    "allocs_per_frame": 2104.1,
     "damage_area_fraction_per_frame": 1.0,
     "display_span_maps_per_frame": 0.0,
     "field_builds_per_frame": 0.0,
@@ -75,6 +128,51 @@
     "memo_hits": 21,
     "paint_shapes_per_frame": 0.0,
     "selection_rect_tests_per_frame": 2429.0,
+    "shaped_bytes_per_frame": 0.0,
+    "shapes_per_frame": 0.0
+  },
+  "editor_style_spans_blink": {
+    "alloc_bytes_per_frame": 1764374.8,
+    "allocs_event_per_frame": 7.0,
+    "allocs_paint_per_frame": 1730.2,
+    "allocs_per_frame": 1737.2,
+    "damage_area_fraction_per_frame": 0.00019,
+    "display_span_maps_per_frame": 0.0,
+    "field_builds_per_frame": 0.0,
+    "frames": 200,
+    "glyphs_emitted_per_frame": 2036.0,
+    "memo_hits": 200,
+    "paint_shapes_per_frame": 0.0,
+    "shaped_bytes_per_frame": 0.0,
+    "shapes_per_frame": 0.0
+  },
+  "editor_style_spans_keystroke": {
+    "alloc_bytes_per_frame": 5946100.7,
+    "allocs_event_per_frame": 98.1,
+    "allocs_paint_per_frame": 1699.0,
+    "allocs_per_frame": 1797.1,
+    "damage_area_fraction_per_frame": 1.0,
+    "display_span_maps_per_frame": 0.0,
+    "field_builds_per_frame": 1.0,
+    "frames": 50,
+    "glyphs_emitted_per_frame": 2061.5,
+    "memo_hits": 150,
+    "paint_shapes_per_frame": 0.0,
+    "shaped_bytes_per_frame": 23667.5,
+    "shapes_per_frame": 1.0
+  },
+  "editor_style_spans_scroll": {
+    "alloc_bytes_per_frame": 2129468.7,
+    "allocs_event_per_frame": 7.4,
+    "allocs_paint_per_frame": 563.7,
+    "allocs_per_frame": 571.1,
+    "damage_area_fraction_per_frame": 1.0,
+    "display_span_maps_per_frame": 0.0,
+    "field_builds_per_frame": 0.0,
+    "frames": 100,
+    "glyphs_emitted_per_frame": 2480.6,
+    "memo_hits": 110,
+    "paint_shapes_per_frame": 0.0,
     "shaped_bytes_per_frame": 0.0,
     "shapes_per_frame": 0.0
   },
