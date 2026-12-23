@@ -139,7 +139,7 @@ struct Chunk {
 impl Chunk {
     fn view(&self) -> ChunkRef<'_> {
         ChunkRef {
-            layout: &*self.layout,
+            layout: &self.layout,
             start: self.start,
             y: self.y,
             row0: self.row0,
@@ -420,7 +420,7 @@ impl FieldLayout {
             self.is_whole(),
             "a chunked layout where a whole one was asked for"
         );
-        &*self.0.chunks[0].layout
+        &self.0.chunks[0].layout
     }
 
     fn whole_arc(&self) -> Arc<parley::Layout<[u8; 4]>> {
@@ -3018,33 +3018,8 @@ impl TextRenderer {
         }))
     }
 
-    /// `field_layout`, as the entry (key and layout) so that a painting node can keep it.
-    #[allow(clippy::too_many_arguments)]
-    fn field_entry(
-        &mut self,
-        content: &str,
-        font_family: &str,
-        font_weight: f32,
-        font_size: f32,
-        spacing_and_line_height: (f32, Option<f32>, &FontSettings),
-        max_width: f32,
-        spans: &[TextSpan],
-        brushes: Brushes<'_>,
-    ) -> Arc<FieldLayoutEntry> {
-        self.field_entry_for(
-            content,
-            font_family,
-            font_weight,
-            font_size,
-            spacing_and_line_height,
-            max_width,
-            spans,
-            brushes,
-            Want::Whole,
-        )
-    }
-
-    /// `field_entry` for a caller that can use the shape `want`. A long plain text asked for as
+    /// `field_layout`, as the entry (key and layout) so that a painting node can keep it, for a
+    /// caller that can use the shape `want`. A long plain text asked for as
     /// `Want::Chunks` is shaped as chunks of lines (`chunk_layouts`): the entry is still the one
     /// of the whole text, so a keystroke's layout is still what the paint after it finds.
     #[allow(clippy::too_many_arguments)]
