@@ -597,9 +597,13 @@ fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
     for (to, small) in moves {
         edit(&mut tree, field, |s| s.scroll_offset.set_now(to));
         layout(&mut tree, root);
+        let before = window.renderer.text().counters().rows_emitted;
         let damage = window.frame(&device, &queue, &tree, root, true);
+        let partial_rows = window.renderer.text().counters().rows_emitted - before;
         let partial = window.pixels(&device, &queue);
+        let before = reference.renderer.text().counters().rows_emitted;
         reference.frame(&device, &queue, &tree, root, false);
+        let full_rows = reference.renderer.text().counters().rows_emitted - before;
         let full = reference.pixels(&device, &queue);
         // A glyph copied from where it was drawn is the same glyph drawn a few pixels along, which
         // differs by one level in a pixel or two (as in `scroll_blit.rs`); anything more is wrong.
@@ -637,6 +641,12 @@ fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
             area < BOX.area() * 0.75,
             "scroll to {to}: damaged {area} px of {}: {rects:?}",
             BOX.area()
+        );
+        // The rows between the strip and the scrollbar's pieces are not put in the scene.
+        assert!(
+            full_rows > 0 && partial_rows < full_rows,
+            "scroll to {to}: the partial redraw put {partial_rows} rows in the scene, the full one \
+             {full_rows} ({damage:?})"
         );
         copied += 1;
     }

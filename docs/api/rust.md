@@ -4132,7 +4132,8 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `field_memo_hits` | `u64` | Times that memo answered from a layout it had. |
 | `field_builds` | `u64` | Every `build_field_layout` run: the memo's misses and any caller that shapes around it. |
 | `shaped_bytes` | `u64` | Bytes of text given to `shaped_layout` and `build_field_layout` to shape. |
-| `glyphs_emitted` | `u64` | Glyphs `draw_field` put in the scene (every glyph of every line: no culling counts). |
+| `glyphs_emitted` | `u64` | Glyphs `draw_field` put in the scene: those of the rows the clip culls are not counted. |
+| `rows_emitted` | `u64` | Rows (shaped lines) `draw_field` put in the scene: the rows the clip culls are not counted. |
 | `display_span_maps` | `u64` | Offsets `draw_field` mapped to display offsets for syntax spans (two per span per paint). |
 | `stamp_hash_bytes` | `u64` | Bytes of an input's text hashed to make its follow, extent and line-block stamps. |
 | `measure_calls` | `u64` | Calls of `TextRenderer::measure` (a fit-content text node's size). |

@@ -58,8 +58,11 @@
 //!   shaping around it);
 //! - `paint_shapes_per_frame`, `field_builds_per_frame`: its two parts;
 //! - `memo_hits`: total answers of the interactive layout memo (`TextRenderer::field_layout`);
-//! - `glyphs_emitted_per_frame`: glyphs `draw_field` put in the scene (no visible-line culling is
-//!   counted: a field that culls drops this);
+//! - `glyphs_emitted_per_frame`: glyphs `draw_field` put in the scene (the rows its clip culls are
+//!   not counted: a field that culls drops this);
+//! - `rows_emitted_per_frame`: rows (shaped lines) `draw_field` put in the scene, likewise;
+//! - `allocs_prepare_per_frame`, `allocs_draw_per_frame`: the part of `allocs_paint_per_frame`
+//!   made by `prepare` (the damage walk) and by `draw` (the scene, the copy, the submit);
 //! - `display_span_maps_per_frame`: syntax-span offsets mapped to display offsets per paint;
 //! - `shaped_bytes_per_frame`: bytes of text given to the shaper per frame;
 //! - `damage_area_fraction_per_frame`: the mean over the frames of the damaged part of the
@@ -344,6 +347,8 @@ struct Rig<'a> {
     frames: u32,
     /// Where the last frame's time went: layout, prepare, draw (build and submit), poll.
     split: [Duration; 4],
+    /// The allocations `prepare` and `draw` (build and submit) made over all the frames so far.
+    phase_allocs: [Allocs; 2],
     /// What layout is asked for: the window's size, which `editor_resize` changes.
     available: (f32, f32),
 }
@@ -357,6 +362,9 @@ struct Measured {
     /// The input and the follow step, then the frame.
     event_allocs: Allocs,
     frame_allocs: Allocs,
+    /// Of the frame's allocations, those of `prepare` (the damage walk) and of `draw`.
+    prepare_allocs: Allocs,
+    draw_allocs: Allocs,
     event_times: Vec<Duration>,
     frame_times: Vec<Duration>,
     /// `Rig::split` of each frame, and the nanoseconds the row hashes and the chunk shaping took
@@ -636,6 +644,7 @@ impl<'a> Rig<'a> {
             start: Instant::now(),
             frames: 0,
             split: [Duration::ZERO; 4],
+            phase_allocs: [Allocs::default(); 2],
             available: (f32::from(WIDTH), f32::from(HEIGHT)),
         };
         // Layout, the follow step (the caret into view, the bar's extent) and two frames: the
@@ -708,6 +717,7 @@ impl<'a> Rig<'a> {
         let laid_out = started.elapsed();
         let (width, height) = (WIDTH, HEIGHT);
         let started = Instant::now();
+        let before_prepare = allocated();
         let damage = self.renderer.prepare(
             &self.tree,
             self.root,
@@ -718,6 +728,7 @@ impl<'a> Rig<'a> {
             self.queue,
         );
         let prepared = started.elapsed();
+        self.phase_allocs[0] += Allocs::since(before_prepare);
         let (mut drawn, mut polled) = (Duration::ZERO, Duration::ZERO);
         let fraction = match &damage {
             Damage::None => 0.0,
@@ -728,6 +739,7 @@ impl<'a> Rig<'a> {
         };
         if !matches!(damage, Damage::None) {
             let started = Instant::now();
+            let before_draw = allocated();
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
@@ -744,6 +756,7 @@ impl<'a> Rig<'a> {
                 &self.view,
             );
             self.queue.submit([encoder.finish()]);
+            self.phase_allocs[1] += Allocs::since(before_draw);
             drawn = started.elapsed();
             let started = Instant::now();
             self.device
@@ -865,6 +878,7 @@ impl<'a> Rig<'a> {
         let (mut event_times, mut frame_times) = (Vec::new(), Vec::new());
         let mut splits = Vec::new();
         let phases = self.renderer.text().phase_ns();
+        let phase_allocs = self.phase_allocs;
         for i in 0..steps {
             let (started, before_event) = (Instant::now(), allocated());
             step(self, i);
@@ -882,6 +896,14 @@ impl<'a> Rig<'a> {
         Measured {
             event_allocs,
             frame_allocs,
+            prepare_allocs: Allocs {
+                calls: self.phase_allocs[0].calls - phase_allocs[0].calls,
+                bytes: self.phase_allocs[0].bytes - phase_allocs[0].bytes,
+            },
+            draw_allocs: Allocs {
+                calls: self.phase_allocs[1].calls - phase_allocs[1].calls,
+                bytes: self.phase_allocs[1].bytes - phase_allocs[1].bytes,
+            },
             event_times,
             frame_times,
             splits,
@@ -894,6 +916,7 @@ impl<'a> Rig<'a> {
                 field_builds: after.field_builds - before.field_builds,
                 shaped_bytes: after.shaped_bytes - before.shaped_bytes,
                 glyphs_emitted: after.glyphs_emitted - before.glyphs_emitted,
+                rows_emitted: after.rows_emitted - before.rows_emitted,
                 display_span_maps: after.display_span_maps - before.display_span_maps,
                 stamp_hash_bytes: after.stamp_hash_bytes - before.stamp_hash_bytes,
                 measure_calls: after.measure_calls - before.measure_calls,
@@ -957,6 +980,10 @@ fn report(scenario: &str, m: &Measured) {
         format!("{:.1}", per(c.glyphs_emitted)),
     );
     line(
+        "rows_emitted_per_frame",
+        format!("{:.1}", per(c.rows_emitted)),
+    );
+    line(
         "display_span_maps_per_frame",
         format!("{:.1}", per(c.display_span_maps)),
     );
@@ -976,6 +1003,14 @@ fn report(scenario: &str, m: &Measured) {
     );
     line("allocs_event_per_frame", format!("{:.1}", per(e.calls)));
     line("allocs_paint_per_frame", format!("{:.1}", per(f.calls)));
+    line(
+        "allocs_prepare_per_frame",
+        format!("{:.1}", per(m.prepare_allocs.calls)),
+    );
+    line(
+        "allocs_draw_per_frame",
+        format!("{:.1}", per(m.draw_allocs.calls)),
+    );
     report_times(scenario, m);
 }
 

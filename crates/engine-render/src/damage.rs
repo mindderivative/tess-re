@@ -1230,35 +1230,89 @@ impl DamageTracker {
                 return None;
             }
         }
-        let strip = if dy > 0.0 {
+        let mut strip = if dy > 0.0 {
             Rect::new(view.x0, view.y0, view.x1, view.y0 + dy + MARGIN)
         } else {
             Rect::new(view.x0, view.y1 + dy - MARGIN, view.x1, view.y1)
         }
         .intersect(view);
-        let mut rects = vec![strip];
-        if tree
-            .scroll_thumbs(id)
-            .is_some_and(|thumbs| thumbs.iter().flatten().next().is_some())
+        // R1b: what else the copy leaves wrong in the scrollbars. A vertical bar is a track the
+        // same all along but at its ends, and a thumb (the copy carries the old thumb, moved by
+        // `dy`, and the new one is not drawn): so its end caps and the two thumbs, not the whole
+        // box, which would reach from one end of the input to the other. A horizontal bar is a
+        // row, whole, where it is now and where the copy carried it.
+        let mut others: Vec<Rect> = Vec::new();
+        let mut rows: Vec<Rect> = Vec::new();
+        if let Some(thumbs) = tree.scroll_thumbs(id)
+            && thumbs.iter().flatten().next().is_some()
         {
-            // A bar's box is redrawn where it is now and where the copy leaves its old pixels (a
-            // horizontal bar moves up or down with the content); what the strip covers is not
-            // damaged twice, and a rect overlapping the strip would merge with it into the whole
-            // box (`keep_apart`).
-            for bar in bar_rects(tree, id, record)? {
-                let both = bar
-                    .union((bar + peniko::kurbo::Vec2::new(0.0, dy)).intersect(view))
-                    .intersect(view);
-                let bar = if dy > 0.0 {
-                    Rect::new(both.x0, both.y0.max(strip.y1), both.x1, both.y1)
-                } else {
-                    Rect::new(both.x0, both.y0, both.x1, both.y1.min(strip.y0))
-                };
-                if bar.height() > 0.0 && bar.width() > 0.0 {
-                    rects.push(bar);
+            let before_offsets = (before.field_scroll.1, before.field_scroll.0);
+            let was = tree.scroll_thumbs_at(id, before_offsets)?;
+            let to_window = |rect: Rect| record.composed.transform_rect_bbox(rect);
+            let down = peniko::kurbo::Vec2::new(0.0, dy);
+            if thumbs.iter().flatten().any(|t| t.arrows.is_some()) {
+                // (Arrow buttons move with the content as well: the whole box, as for a bar the
+                // geometry of which is not known here.)
+                for bar in bar_rects(tree, id, record)? {
+                    others.push(bar);
+                    others.push(bar + down);
+                }
+            } else {
+                for (now_thumb, was_thumb) in thumbs.iter().zip(&was) {
+                    let (now_thumb, was_thumb) = match (now_thumb, was_thumb) {
+                        (Some(now_thumb), Some(was_thumb)) => (now_thumb, was_thumb),
+                        (None, None) => continue,
+                        // A bar that came or went is not a scroll alone.
+                        _ => return None,
+                    };
+                    let track = to_window(now_thumb.track_rect);
+                    if now_thumb.axis == engine_core::ScrollAxis::Vertical {
+                        let cap = track.width() + 2.0 * MARGIN;
+                        let (x0, x1) = (track.x0 - MARGIN, track.x1 + MARGIN);
+                        others.push(Rect::new(x0, track.y0 - MARGIN, x1, track.y0 + cap));
+                        others.push(Rect::new(x0, track.y1 - cap, x1, track.y1 + MARGIN));
+                        let thumb = to_window(now_thumb.thumb)
+                            .union(to_window(was_thumb.thumb) + down)
+                            .inflate(MARGIN, MARGIN);
+                        others.push(thumb);
+                    } else {
+                        let row = track
+                            .union(to_window(now_thumb.thumb))
+                            .inflate(MARGIN, MARGIN);
+                        rows.push(row);
+                        rows.push(row + down);
+                    }
                 }
             }
         }
+        // A row joins the strip when they meet (the strip is as wide as the box).
+        for row in rows {
+            let row = row.intersect(view);
+            if row.width() <= 0.0 || row.height() <= 0.0 {
+                continue;
+            }
+            if row.overlaps(strip) {
+                strip = strip.union(row);
+            } else {
+                others.push(row);
+            }
+        }
+        // What the strip covers is not damaged twice.
+        let mut kept: Vec<Rect> = others
+            .into_iter()
+            .map(|r| {
+                let r = r.intersect(view);
+                if dy > 0.0 {
+                    Rect::new(r.x0, r.y0.max(strip.y1), r.x1, r.y1)
+                } else {
+                    Rect::new(r.x0, r.y0, r.x1, r.y1.min(strip.y0))
+                }
+            })
+            .filter(|r| r.width() > 0.0 && r.height() > 0.0)
+            .collect();
+        merge_overlapping(&mut kept);
+        let mut rects = vec![strip];
+        rects.extend(kept);
         Some((
             Shift {
                 region: view,
@@ -3405,7 +3459,10 @@ fn keep_apart(rects: Vec<Rect>, window: Rect) -> Damage {
     let covered: f64 = rects.iter().map(Rect::area).sum();
     if rects.is_empty() {
         Damage::None
-    } else if rects.len() > MAX_RECTS || covered > window.area() * FULL_FRACTION {
+    } else if rects.len() > MAX_RECTS {
+        // Too many to keep: the ones that grow least are joined.
+        merge(rects, window)
+    } else if covered > window.area() * FULL_FRACTION {
         Damage::Full
     } else {
         Damage::Rects(rects)
