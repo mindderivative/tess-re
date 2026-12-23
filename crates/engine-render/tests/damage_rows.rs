@@ -203,7 +203,7 @@ fn run(wrapped: bool) {
         PaintProperties::new(Color::from_rgba8(0x22, 0x22, 0x28, 0xFF), 0.0, 1.0),
     );
     // The caret is on a line the box shows from the start (the frames do not follow it).
-    let (caret_line, recolor_line) = if wrapped { (3, 6) } else { (LINES / 2, 10) };
+    let (caret_line, recolor_line) = if wrapped { (3, 2) } else { (LINES / 2, 10) };
     let back = if wrapped { 100 } else { 72 };
     let mut state = TextFieldState::new(content(wrapped), "Roboto", 400.0, 14.0);
     state.multiline = true;
