@@ -70,6 +70,8 @@ pub struct ImageTextureCache {
     /// 0.5.4 (#147): the textures of the raster images SVG nodes were given,
     /// by `SvgBitmap::id`.
     svg_textures: HashMap<u64, wgpu::Texture>,
+    /// The textures of the images of text inputs' inline nodes, by the image's blob id.
+    inline_textures: HashMap<u64, wgpu::Texture>,
 }
 
 impl ImageTextureCache {
@@ -111,6 +113,7 @@ impl ImageTextureCache {
         if tree.has_svgs() || !self.svg_textures.is_empty() {
             self.sync_svg_images(tree, device, queue);
         }
+        self.sync_inline_images(tree, device, queue);
     }
 
     fn sync_nodes(&mut self, tree: &Tree, device: &wgpu::Device, queue: &wgpu::Queue) {
@@ -234,41 +237,7 @@ impl ImageTextureCache {
             {
                 continue;
             }
-            let source = vello_common::paint::ImageSource::from_peniko_image_data(image);
-            let vello_common::paint::ImageSource::Pixmap(pixmap) = source else {
-                unreachable!("from_peniko_image_data always returns ImageSource::Pixmap")
-            };
-            let (width, height) = (u32::from(pixmap.width()), u32::from(pixmap.height()));
-            let size = wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            };
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("engine-render SVG image texture"),
-                size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                pixmap.data_as_u8_slice(),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(width * 4),
-                    rows_per_image: Some(height),
-                },
-                size,
-            );
+            let texture = upload(device, queue, image, "engine-render SVG image texture");
             self.bindings.insert(
                 svg_texture_id(bitmap.id),
                 texture.create_view(&wgpu::TextureViewDescriptor::default()),
@@ -287,6 +256,98 @@ impl ImageTextureCache {
             self.bindings.remove(svg_texture_id(id));
         }
     }
+}
+
+impl ImageTextureCache {
+    /// Uploads the image of each inline node of each text input, once for each image, and frees
+    /// those no input has any more.
+    fn sync_inline_images(&mut self, tree: &Tree, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let mut live: HashSet<u64> = HashSet::new();
+        for image in tree.inline_images() {
+            let blob_id = image.data.id();
+            live.insert(blob_id);
+            if self.inline_textures.contains_key(&blob_id) || image.width == 0 || image.height == 0
+            {
+                continue;
+            }
+            if image.width > MAX_IMAGE_DIMENSION || image.height > MAX_IMAGE_DIMENSION {
+                if self.too_large.insert(blob_id) {
+                    tracing::warn!(
+                        width = image.width,
+                        height = image.height,
+                        max = MAX_IMAGE_DIMENSION,
+                        "an image is larger than the GPU's textures can be; not drawn"
+                    );
+                }
+                continue;
+            }
+            let texture = upload(device, queue, image, "engine-render inline node texture");
+            self.bindings.insert(
+                inline_texture_id(blob_id),
+                texture.create_view(&wgpu::TextureViewDescriptor::default()),
+            );
+            self.inline_textures.insert(blob_id, texture);
+        }
+        let bindings = &mut self.bindings;
+        self.inline_textures.retain(|id, _| {
+            let kept = live.contains(id);
+            if !kept {
+                bindings.remove(inline_texture_id(*id));
+            }
+            kept
+        });
+    }
+}
+
+/// A texture holding `image`, premultiplied, as `TextureBindings` requires.
+fn upload(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    image: &peniko::ImageData,
+    label: &str,
+) -> wgpu::Texture {
+    let source = vello_common::paint::ImageSource::from_peniko_image_data(image);
+    let vello_common::paint::ImageSource::Pixmap(pixmap) = source else {
+        unreachable!("from_peniko_image_data always returns ImageSource::Pixmap")
+    };
+    let (width, height) = (u32::from(pixmap.width()), u32::from(pixmap.height()));
+    let size = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        pixmap.data_as_u8_slice(),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width * 4),
+            rows_per_image: Some(height),
+        },
+        size,
+    );
+    texture
+}
+
+/// The `TextureId` an inline node's image is bound under, by its blob id: a range neither an
+/// `Image` node's id nor `svg_texture_id` reaches.
+pub(crate) fn inline_texture_id(blob: u64) -> TextureId {
+    TextureId((1 << 61) | blob)
 }
 
 /// The `TextureId` an SVG node's raster image is bound under: a range

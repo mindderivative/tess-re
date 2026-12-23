@@ -1214,9 +1214,9 @@ New: a click or a drag in a `text_input` or in selectable `text` now puts the ca
 
 An obscured (password) field is the exception: it shows one bullet per character, so a click there can still land inside a grapheme of the hidden text.
 
-## New: inline nodes in a text input, the state (not yet released)
+## New: inline nodes in a text input (not yet released)
 
 New: `inline_nodes=[(offset, (rgba, pixel_width, pixel_height), width, height, alt)]` on a `text_input` records an image for
 each U+FFFC character that has an entry. The engine checks the list, moves and drops entries with edits, and reads it back.
-Each entry is laid out as a box among the text, but the images are not painted yet. Nothing changes for a field with
+Each entry is laid out as a box among the text, with its image painted in it. Nothing changes for a field with
 no entries. See [Inline nodes](guide/text.md#inline-nodes).

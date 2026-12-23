@@ -163,6 +163,19 @@ fn field_boxes(
     max_width: f32,
     map: impl Fn(usize) -> usize,
 ) -> Vec<FieldBox> {
+    field_box_nodes(state, preedit, max_width, map)
+        .into_iter()
+        .map(|(b, _)| b)
+        .collect()
+}
+
+/// `field_boxes`, each beside the node it is the box of, in the order of the text.
+fn field_box_nodes<'a>(
+    state: &'a TextFieldState,
+    preedit: Option<&str>,
+    max_width: f32,
+    map: impl Fn(usize) -> usize,
+) -> Vec<(FieldBox, &'a engine_core::InlineNode)> {
     if state.obscured {
         return Vec::new();
     }
@@ -186,11 +199,12 @@ fn field_boxes(
                 None => map(node.offset),
             };
             let scale = (max_width.max(1.0) / node.width).min(1.0);
-            FieldBox {
+            let b = FieldBox {
                 at,
                 width: node.width * scale,
                 height: node.height * scale,
-            }
+            };
+            (b, node)
         })
         .collect()
 }
@@ -1508,6 +1522,8 @@ pub(crate) struct RowSig {
 fn row_sigs(layout: Laid<'_>, state: &TextFieldState, at: TextPlacement) -> Vec<RowSig> {
     let at = aligned_field(at, state, layout.width(), layout.height());
     let mut out = Vec::with_capacity(layout.len());
+    // The inline boxes of the rows above, so each box's node is known.
+    let mut boxes_above = 0;
     for chunk in layout.chunks() {
         // What each row of the chunk's own layout paints, taken once per layout (the chunks of a
         // text most of which an edit did not touch are the same layouts as before it).
@@ -1522,6 +1538,17 @@ fn row_sigs(layout: Laid<'_>, state: &TextFieldState, at: TextPlacement) -> Vec<
         for row in chunk.rows() {
             let mut hash = local[row.index - chunk.row0];
             mix_sig(&mut hash, u64::from(row.offset.to_bits()));
+            // `local_sigs` has where each box is; which image is in it comes from the node.
+            if !state.inline_nodes().is_empty() {
+                for item in row.line.items() {
+                    if let PositionedLayoutItem::InlineBox(_) = item {
+                        if let Some(node) = state.inline_nodes().get(boxes_above) {
+                            mix_sig(&mut hash, node.image.data.id());
+                        }
+                        boxes_above += 1;
+                    }
+                }
+            }
             out.push(RowSig {
                 top: at.y + f64::from(row.top()),
                 bottom: at.y + f64::from(row.bottom()),
@@ -4197,6 +4224,7 @@ impl TextRenderer {
             };
             shared.layout.shown()
         };
+        let max_width_given = at.max_width;
         let at = aligned_field(at, state, layout.width(), layout.height());
 
         // Selection highlight, painted first (behind the glyphs below).
@@ -4241,6 +4269,19 @@ impl TextRenderer {
         let selection_index =
             build_selection_index(&selected_rects, selection_foreground.is_some());
 
+        // The inline nodes' images, by the shaped offset of the box each is painted in.
+        let images = if layout.has_boxes() {
+            let preedit = preedit_range.as_ref().and(state.preedit.as_deref());
+            field_box_nodes(
+                state,
+                preedit,
+                field_max_width(state, max_width_given),
+                to_display,
+            )
+        } else {
+            Vec::new()
+        };
+
         let mut underline_walk = UnderlineWalk::new(&field_spans);
         for row in layout.rows() {
             let line_index = row.index;
@@ -4252,6 +4293,16 @@ impl TextRenderer {
                 clip_y,
             ) {
                 continue;
+            }
+            if !images.is_empty() {
+                // Over the selection highlight, which shows around and through the image.
+                for placed in Laid::row_boxes(&row) {
+                    let Ok(found) = images.binary_search_by_key(&placed.at, |(b, _)| b.at) else {
+                        continue;
+                    };
+                    let rect = placed.rect + peniko::kurbo::Vec2::new(at.x, at.y);
+                    paint_inline_image(scene, &images[found].1.image, rect, colors.images);
+                }
             }
             for item in row.line.items() {
                 let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
@@ -4772,7 +4823,11 @@ impl TextRenderer {
             && !Glyphs::of(state).active()
             // Bidirectional and right-to-left text is laid out by the text's own rules: left to
             // the full paint.
-            && state.content.chars().all(|c| u32::from(c) < 0x590)
+            // (An inline node's character is shaped as a word joiner, in either direction.)
+            && state
+                .content
+                .chars()
+                .all(|c| u32::from(c) < 0x590 || c == engine_core::INLINE_NODE_CHAR)
     }
 
     /// Perf (R1a): the rows `state` would paint now, as the painting would shape them (the same
@@ -4789,9 +4844,12 @@ impl TextRenderer {
         }
         let length = state.content.len();
         let colors = display_syntax_spans(state, |offset| offset.min(length));
-        // The ranges as the paint passes them (no folds, no composition, nothing shown in place
-        // of the text: the display offsets are the offsets), so that it finds this layout.
+        let max_width = field_max_width(state, at.max_width);
+        // The ranges and the boxes as the paint passes them (no folds, no composition, nothing
+        // shown in place of the text: the display offsets are the offsets), so that it finds this
+        // layout.
         let spans = field_text_spans(state, true, || |offset: usize, _: bool| offset);
+        let boxes = field_boxes(state, None, max_width, |offset| offset);
         let entry = self.field_entry_for(
             &state.content,
             &state.font_family,
@@ -4802,10 +4860,9 @@ impl TextRenderer {
                 state.line_height,
                 &state.font_settings,
             ),
-            field_max_width(state, at.max_width),
+            max_width,
             &spans,
-            // `field_rows_plain` leaves out a text with U+FFFC, so there are no boxes.
-            &[],
+            &boxes,
             Brushes::Exactly(&colors),
             Want::Chunks,
         );
@@ -6991,6 +7048,76 @@ pub struct FieldColors {
     pub placeholder: Color,
     pub caret: Color,
     pub selection: Color,
+    /// How the images of the field's inline nodes are painted.
+    pub images: InlineImagePaint,
+}
+
+/// How a field's inline node images are painted: the node's opacity, and the field's box, in the
+/// scene's coordinates, that none reaches out of (`None`: not cut).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InlineImagePaint {
+    pub opacity: f32,
+    pub clip: Option<Rect>,
+}
+
+impl Default for InlineImagePaint {
+    fn default() -> Self {
+        Self {
+            opacity: 1.0,
+            clip: None,
+        }
+    }
+}
+
+/// Puts the image of one inline node into `rect`, stretched to it (the box keeps the shape the
+/// app gave), from the texture `ImageTextureCache` uploaded for it. An image too large to upload
+/// has none, and leaves its box empty.
+fn paint_inline_image(
+    scene: &mut Scene,
+    image: &peniko::ImageData,
+    rect: Rect,
+    paint: InlineImagePaint,
+) {
+    let (width, height) = (image.width, image.height);
+    let shown = paint.clip.map_or(rect, |clip| rect.intersect(clip));
+    if width == 0
+        || height == 0
+        || width > crate::image_cache::MAX_IMAGE_DIMENSION
+        || height > crate::image_cache::MAX_IMAGE_DIMENSION
+        || paint.opacity <= 0.0
+        || shown.width() <= 0.0
+        || shown.height() <= 0.0
+    {
+        return;
+    }
+    let texels = peniko::kurbo::Affine::translate((rect.x0, rect.y0))
+        * peniko::kurbo::Affine::scale_non_uniform(
+            rect.width() / f64::from(width),
+            rect.height() / f64::from(height),
+        );
+    let faded = paint.opacity < 1.0;
+    if faded {
+        scene.push_layer(None, None, Some(paint.opacity), None, None);
+    }
+    scene.set_paint(vello_common::paint::Image {
+        image: vello_common::paint::ImageSource::external_texture(
+            crate::image_cache::inline_texture_id(image.data.id()),
+            vello_common::paint::TextureRegion::Full,
+            true,
+        ),
+        sampler: peniko::ImageSampler {
+            x_extend: peniko::Extend::Pad,
+            y_extend: peniko::Extend::Pad,
+            quality: peniko::ImageQuality::Medium,
+            ..Default::default()
+        },
+    });
+    scene.set_paint_transform(texels);
+    scene.fill_rect(&shown);
+    scene.reset_paint_transform();
+    if faded {
+        scene.pop_layer();
+    }
 }
 
 impl FieldColors {
@@ -7005,6 +7132,7 @@ impl FieldColors {
             selection: state
                 .selection_fill
                 .unwrap_or_else(|| crate::with_opacity(text, 0.3)),
+            images: InlineImagePaint::default(),
         }
     }
 
@@ -7027,6 +7155,7 @@ impl FieldColors {
             selection: state
                 .selection_fill
                 .unwrap_or_else(|| crate::with_opacity(scheme.selection(), alpha)),
+            images: InlineImagePaint::default(),
         }
     }
 }
@@ -11534,6 +11663,36 @@ mod tests {
                 "{content:?}: {selected:?}"
             );
         }
+    }
+
+    /// In right-to-left text a box stands where its character does in the line as read: the last
+    /// of the text at the left, one between the letters between them. One that starts the text
+    /// does not: `parley` 0.11 gives a box the direction of the run before it, left to right when
+    /// there is none, so it stands at the left, not the right. Pinned here to be seen if that
+    /// changes.
+    #[test]
+    fn a_box_in_right_to_left_text_stands_in_reading_order() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let at = field_at(300.0);
+        let place = |renderer: &mut TextRenderer, content: &str| {
+            let offset = content.find('\u{FFFC}').unwrap();
+            let state = boxed(content, &[(offset, 20.0, 20.0)]);
+            let rect = renderer.field_inline_rects(&state, at)[0].1;
+            let line = renderer.field_range_rects(&state, at, 0, content.len());
+            let left = line.iter().map(|r| r.x0).fold(f64::MAX, f64::min);
+            let right = line.iter().map(|r| r.x1).fold(f64::MIN, f64::max);
+            (rect, left, right)
+        };
+        let (rect, left, _) = place(&mut renderer, "\u{5D0}\u{5D1}\u{5D2}\u{FFFC}");
+        assert!((rect.x0 - left).abs() < 0.5, "last: {rect:?} {left}");
+        let (rect, left, _) = place(&mut renderer, "\u{FFFC}\u{5D0}\u{5D1}\u{5D2}");
+        assert!((rect.x0 - left).abs() < 0.5, "first: {rect:?} {left}");
+        let (rect, left, right) = place(&mut renderer, "\u{5D0}\u{5D1}\u{FFFC}\u{5D2}\u{5D3}");
+        assert!(
+            rect.x0 > left + 1.0 && rect.x1 < right - 1.0,
+            "between: {rect:?} {left} {right}"
+        );
     }
 
     /// A box that does not fit goes to the next row, and one wider than the line is scaled to it,

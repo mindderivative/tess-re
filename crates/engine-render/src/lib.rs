@@ -70,8 +70,8 @@ pub use snapshot::{
     MAX_NODE_SNAPSHOT_BYTES, Snapshot, node_pixel_size, snapshot, snapshot_node, snapshot_with,
 };
 pub use text::{
-    FIELD_ACCESS_LINE_CAP, FieldColors, FontSpec, MONOSPACE_FONT_FAMILY, SharedFieldMemo,
-    TerminalCounters, TextCounters, TextPlacement, TextRenderer,
+    FIELD_ACCESS_LINE_CAP, FieldColors, FontSpec, InlineImagePaint, MONOSPACE_FONT_FAMILY,
+    SharedFieldMemo, TerminalCounters, TextCounters, TextPlacement, TextRenderer,
 };
 pub use window_renderer::WindowRenderer;
 
@@ -1548,10 +1548,15 @@ fn draw_own(
                 box_height: Some(content.h as f32),
             };
             let show_caret = tree.focused() == Some(id);
-            let colors = if state.tint_scheme {
+            let mut colors = if state.tint_scheme {
                 FieldColors::from_scheme(state, scheme, own_alpha)
             } else {
                 FieldColors::from_tint(state, text_color)
+            };
+            // Inline images are cut to the node's box, also in an input that does not clip.
+            colors.images = InlineImagePaint {
+                opacity: own_alpha as f32,
+                clip: Some(Rect::new(0.0, 0.0, w, h)),
             };
             // 0.6.17: the fills behind the caret's line (while focused) and behind the lines the
             // app named, full width, under the selection and the text, clipped to the box. An
