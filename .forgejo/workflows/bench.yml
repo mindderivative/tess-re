@@ -36,6 +36,8 @@ jobs:
         run: tools/with_adapter.sh lvp -- cargo test -p engine-render --test editor_bench --release -- --ignored --nocapture 2>&1 | tee bench.txt
       - name: The BENCH lines
         run: grep '^BENCH ' bench.txt
+      - name: "The informational timings (wall time on a shared machine and a software GPU, read next to the counters and never compared)"
+        run: grep '^BENCH_TIME ' bench.txt
       - name: Trend against docs/bench-baseline.json (informational, never fails)
         env:
           REF: ${{ github.ref_name }}

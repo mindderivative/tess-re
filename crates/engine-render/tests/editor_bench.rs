@@ -68,11 +68,27 @@
 //! synthetic (16 ms a frame), so nothing depends on wall time. It needs a GPU adapter (lavapipe
 //! in CI) because painting does: without one it prints a message and passes.
 //!
+//! Allocations: the test binary counts the allocations its own thread makes (`Counting`, below; not
+//! the GPU driver's threads), so a scenario also prints `allocs_per_frame` and
+//! `alloc_bytes_per_frame` (all of a step: the input, the follow step and the frame), split into
+//! `allocs_event_per_frame` (the input and the follow step) and `allocs_paint_per_frame` (the frame:
+//! damage walk, scene, GPU submission). `editor_style_spans` is the keystroke, blink and scroll
+//! scenarios on an input colored by 2000 `style_spans` (every fifth with a `font_size`, every
+//! seventh bold) instead of `syntax_spans`: the workload of a rich-text editor.
+//!
+//! Timings are printed, never compared: `BENCH_TIME <scenario> event_ms_median <ms>` (the input
+//! and the follow step, where a keystroke's one reshape happens), `event_ms_max`, `frame_ms_median`
+//! and `frame_ms_max`. They are wall time on a shared machine with a software GPU, so they are
+//! for a human to read next to the counters, not for a trend. The `BENCH ` lines do not include
+//! them.
+//!
 //! `BENCH_LINES` (default 400) scales the text down for a quick run.
 //!
 //! `#[ignore]`d, run explicitly with `--release`:
 //! `cargo test -p engine-render --test editor_bench --release -- --ignored --nocapture`.
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -90,6 +106,72 @@ use peniko::kurbo::Point;
 use taffy::prelude::{AvailableSpace, FlexWrap, Size, Style, length};
 
 mod support;
+
+thread_local! {
+    static ALLOCS: Cell<u64> = const { Cell::new(0) };
+    static ALLOC_BYTES: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The system allocator, counting the calls and bytes of the thread that makes them: the
+/// scenarios run on the test's thread, and the GPU driver's own threads do not count.
+struct Counting;
+
+fn count_alloc(bytes: usize) {
+    let _ = ALLOCS.try_with(|c| c.set(c.get() + 1));
+    let _ = ALLOC_BYTES.try_with(|c| c.set(c.get() + bytes as u64));
+}
+
+// SAFETY: every method forwards to `System` with the same arguments; the counting touches only
+// const-initialized thread-locals, which never allocate.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count_alloc(layout.size());
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        count_alloc(layout.size());
+        unsafe { System.alloc_zeroed(layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        count_alloc(new_size);
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// Allocations (calls, bytes) this thread has made so far.
+fn allocated() -> (u64, u64) {
+    (ALLOCS.with(Cell::get), ALLOC_BYTES.with(Cell::get))
+}
+
+/// Allocations of one part of a scenario.
+#[derive(Default, Clone, Copy)]
+struct Allocs {
+    calls: u64,
+    bytes: u64,
+}
+
+impl Allocs {
+    fn since(before: (u64, u64)) -> Self {
+        let now = allocated();
+        Self {
+            calls: now.0 - before.0,
+            bytes: now.1 - before.1,
+        }
+    }
+}
+
+impl std::ops::AddAssign for Allocs {
+    fn add_assign(&mut self, other: Self) {
+        self.calls += other.calls;
+        self.bytes += other.bytes;
+    }
+}
 
 const WIDTH: u16 = 1100;
 const HEIGHT: u16 = 700;
@@ -258,6 +340,11 @@ struct Measured {
     frames: u32,
     counters: TextCounters,
     damage: f64,
+    /// The input and the follow step, then the frame.
+    event_allocs: Allocs,
+    frame_allocs: Allocs,
+    event_times: Vec<Duration>,
+    frame_times: Vec<Duration>,
 }
 
 impl<'a> Rig<'a> {
@@ -269,6 +356,34 @@ impl<'a> Rig<'a> {
     /// nodes to its right (`add_background`), and undo history on in the input.
     fn with_background(device: &'a wgpu::Device, queue: &'a wgpu::Queue, lines: usize) -> Self {
         Self::build(device, queue, lines, true, true)
+    }
+
+    /// The window of `new`, its input colored by 2000 `style_spans` (the words' spans of
+    /// `source`, every fifth with a `font_size`, every seventh bold) and no `syntax_spans`: the
+    /// workload of a rich-text editor. The setup frames run again, so none of it is measured.
+    fn with_style_spans(device: &'a wgpu::Device, queue: &'a wgpu::Queue, lines: usize) -> Self {
+        let mut rig = Self::new(device, queue, lines);
+        if let NodeKind::TextField(state) = &mut rig.tree.get_mut(rig.field).unwrap().kind {
+            let words = std::mem::take(&mut state.syntax_spans);
+            state.edit_hooks(|hooks| {
+                hooks.style_spans = words
+                    .into_iter()
+                    .take(2000)
+                    .enumerate()
+                    .map(|(i, (range, color))| engine_core::FieldSpan {
+                        range,
+                        color: Some(color),
+                        weight: (i % 7 == 0).then_some(700.0),
+                        font_size: (i % 5 == 0).then_some(18.0),
+                        ..engine_core::FieldSpan::default()
+                    })
+                    .collect();
+            });
+        }
+        rig.follow();
+        rig.frame();
+        rig.frame();
+        rig
     }
 
     /// A window holding one terminal grid of `TERM_COLS` x `TERM_ROWS` cells, full of colored
@@ -652,13 +767,25 @@ impl<'a> Rig<'a> {
     fn measure(&mut self, steps: usize, mut step: impl FnMut(&mut Self, usize)) -> Measured {
         let before = self.renderer.text().counters();
         let mut damage = 0.0;
+        let (mut event_allocs, mut frame_allocs) = (Allocs::default(), Allocs::default());
+        let (mut event_times, mut frame_times) = (Vec::new(), Vec::new());
         for i in 0..steps {
+            let (started, before_event) = (Instant::now(), allocated());
             step(self, i);
             self.follow();
+            event_allocs += Allocs::since(before_event);
+            event_times.push(started.elapsed());
+            let (started, before_frame) = (Instant::now(), allocated());
             damage += self.frame();
+            frame_allocs += Allocs::since(before_frame);
+            frame_times.push(started.elapsed());
         }
         let after = self.renderer.text().counters();
         Measured {
+            event_allocs,
+            frame_allocs,
+            event_times,
+            frame_times,
             frames: u32::try_from(steps).unwrap(),
             counters: TextCounters {
                 paint_shapes: after.paint_shapes - before.paint_shapes,
@@ -741,6 +868,31 @@ fn report(scenario: &str, m: &Measured) {
         "damage_area_fraction_per_frame",
         format!("{:.5}", m.damage / frames),
     );
+    let (e, f) = (m.event_allocs, m.frame_allocs);
+    line("allocs_per_frame", format!("{:.1}", per(e.calls + f.calls)));
+    line(
+        "alloc_bytes_per_frame",
+        format!("{:.1}", per(e.bytes + f.bytes)),
+    );
+    line("allocs_event_per_frame", format!("{:.1}", per(e.calls)));
+    line("allocs_paint_per_frame", format!("{:.1}", per(f.calls)));
+    report_times(scenario, m);
+}
+
+/// `BENCH_TIME` lines: wall time of the input and follow step and of the frame, median and
+/// slowest. Informational only (see the module's docs); the `BENCH ` lines carry no time.
+fn report_times(scenario: &str, m: &Measured) {
+    let stats = |times: &[Duration]| {
+        let mut sorted = times.to_vec();
+        sorted.sort();
+        let ms = |d: Option<&Duration>| d.map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+        (ms(sorted.get(sorted.len() / 2)), ms(sorted.last()))
+    };
+    for (what, times) in [("event", &m.event_times), ("frame", &m.frame_times)] {
+        let (median, max) = stats(times);
+        println!("BENCH_TIME {scenario} {what}_ms_median {median:.3}");
+        println!("BENCH_TIME {scenario} {what}_ms_max {max:.3}");
+    }
 }
 
 fn lines() -> usize {
@@ -817,6 +969,38 @@ fn editor_bench() {
         }
     });
     report("editor_scroll", &m);
+
+    // editor_style_spans: the keystroke, blink and scroll scenarios again, with the input colored
+    // by 2000 `style_spans` (sizes and weights in them) instead of `syntax_spans`.
+    let mut rig = Rig::with_style_spans(&device, &queue, lines);
+    let m = rig.measure(50, |rig, i| {
+        let letter = char::from(b'a' + (i % 26) as u8);
+        rig.dispatch(InputEvent::TextInput(letter.to_string()));
+    });
+    report("editor_style_spans_keystroke", &m);
+    let mut rig = Rig::with_style_spans(&device, &queue, lines);
+    let field = rig.field;
+    let m = rig.measure(200, |rig, i| {
+        if let NodeKind::TextField(state) = &mut rig.tree.get_mut(field).unwrap().kind {
+            state.caret_on = i % 2 == 1;
+        }
+    });
+    report("editor_style_spans_blink", &m);
+    let mut rig = Rig::with_style_spans(&device, &queue, lines);
+    let m = rig.measure(100, |rig, i| {
+        if i % 10 == 9 {
+            rig.dispatch(InputEvent::KeyPressed {
+                key: Key::ArrowDown,
+                shift: false,
+            });
+        } else {
+            rig.dispatch(InputEvent::Scroll {
+                delta: ScrollDelta::Pixels(0.0, -40.0),
+                position: over,
+            });
+        }
+    });
+    report("editor_style_spans_scroll", &m);
 
     // editor_line_blink: the caret of a one-line input flips, nothing else.
     let mut rig = Rig::single_line(&device, &queue);
