@@ -1452,9 +1452,11 @@ impl DamageTracker {
         }
         // The caret's rows, beside the lanes.
         for band in follow.unwrap_or_default() {
+            // Cut to the box first: a row reaches past it by its margin, and a lane that spans
+            // the box would then not span the row.
             let band = lanes
                 .iter()
-                .fold(*band, |band, lane| trim_beside(band, *lane));
+                .fold(band.intersect(view), |band, lane| trim_beside(band, *lane));
             others.push(band);
         }
         // What the strip covers is not damaged twice.
