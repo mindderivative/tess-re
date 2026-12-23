@@ -41,6 +41,11 @@
 //!   (about 2000 nodes), a frame after each. Prints `frames`, `nodes`, `nodes_fingerprinted_per_frame`,
 //!   `full_walks_per_frame` and `incremental_walks_per_frame` (`DamageTracker::stats`): whether
 //!   scrolling falls back to a full damage walk;
+//! - `editor_background_keystroke`, `editor_backdrop_keystroke`, `editor_shader_keystroke` (R2): 50
+//!   characters typed in the input of the background window, plain, with one backdrop-blur node, and
+//!   with one still shader. Print the usual metrics and `nodes`, `nodes_fingerprinted_per_frame`,
+//!   `full_walks_per_frame` and `incremental_walks_per_frame`: a special node hands every frame to the
+//!   full damage walk of the whole tree, which these show against the plain window's incremental one;
 //! - `editor_pointer`: 100 pointer moves over the input (undo history on) in a window that also
 //!   holds a background tree of about 2000 nodes (see below). It draws no frames, it counts hit testing.
 //!
@@ -393,6 +398,56 @@ impl<'a> Rig<'a> {
                     .collect();
             });
         }
+        rig.follow();
+        rig.frame();
+        rig.frame();
+        rig
+    }
+
+    /// The window of `with_background` with one more node that paints from other nodes or the
+    /// clock, far from the input: a backdrop blur (`special == "backdrop"`) or a still shader
+    /// (`"shader"`). The damage tracker cannot judge such a tree from the changed nodes alone,
+    /// so every frame is a full walk (renderer audit R2). The setup frames run again.
+    fn with_special(
+        device: &'a wgpu::Device,
+        queue: &'a wgpu::Queue,
+        lines: usize,
+        special: &str,
+    ) -> Self {
+        let mut rig = Self::with_background(device, queue, lines);
+        let node = rig.tree.insert(
+            NodeKind::Rect,
+            support::placed(
+                f32::from(WIDTH) - 160.0,
+                f32::from(HEIGHT) - 60.0,
+                140.0,
+                40.0,
+            ),
+            PaintProperties::new(Color::from_rgba8(0x55, 0x66, 0xAA, 0xC0), 0.0, 1.0),
+        );
+        rig.tree.add_child(rig.root, node);
+        match special {
+            "backdrop" => {
+                rig.tree.get_mut(node).unwrap().paint.backdrop_blur =
+                    engine_core::Animated::new(8.0);
+            }
+            "shader" => {
+                // A shader that does not move: it needs a full walk, not a frame a tick.
+                rig.tree.get_mut(node).unwrap().shader = Some(
+                    engine_core::Shader::new(
+                        "fn shade(p: Pixel) -> vec4<f32> {\n    return vec4<f32>(p.uv.x, p.uv.y, 0.6, 1.0);\n}\n"
+                            .into(),
+                        vec![],
+                        vec![],
+                        engine_core::ShaderMode::Fill,
+                        false,
+                    )
+                    .expect("valid"),
+                );
+            }
+            other => panic!("unknown special node {other}"),
+        }
+        rig.layout();
         rig.follow();
         rig.frame();
         rig.frame();
@@ -1129,6 +1184,31 @@ fn editor_bench() {
     });
     let after = rig.renderer.damage_stats();
     report_walks("editor_list_scroll", nodes, &m, before, after);
+
+    // editor_background_keystroke, editor_backdrop_keystroke and editor_shader_keystroke (R2): 50
+    // characters typed in the input of the window that also holds 2000 background nodes, without
+    // and with one backdrop-blur node or one still shader: the walk counters show whether the
+    // special node turns every keystroke into a full damage walk of the whole tree, and the
+    // frame split what that costs.
+    for (name, special) in [
+        ("editor_background_keystroke", None),
+        ("editor_backdrop_keystroke", Some("backdrop")),
+        ("editor_shader_keystroke", Some("shader")),
+    ] {
+        let mut rig = match special {
+            Some(kind) => Rig::with_special(&device, &queue, lines, kind),
+            None => Rig::with_background(&device, &queue, lines),
+        };
+        let nodes = rig.tree.node_count();
+        let before = rig.renderer.damage_stats();
+        let m = rig.measure(50, |rig, i| {
+            let letter = char::from(b'a' + (i % 26) as u8);
+            rig.dispatch(InputEvent::TextInput(letter.to_string()));
+        });
+        let after = rig.renderer.damage_stats();
+        report(name, &m);
+        report_walks(name, nodes, &m, before, after);
+    }
 
     // editor_pointer: 100 pointer moves over the input, with 2000 more nodes in the window.
     let mut rig = Rig::with_background(&device, &queue, lines);
