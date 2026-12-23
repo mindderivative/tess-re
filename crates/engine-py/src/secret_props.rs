@@ -21,7 +21,7 @@ pub(crate) fn is_secret(kind: &NodeKind) -> bool {
 /// What a text input has that a secret input must not: its text and anything that reads, sets,
 /// selects, remembers or decorates it, and the accessibility values an app could put the text
 /// into.
-const REFUSED: [&str; 30] = [
+const REFUSED: [&str; 31] = [
     "text",
     "value",
     "value_text",

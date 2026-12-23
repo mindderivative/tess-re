@@ -16,7 +16,7 @@ use crate::node_layout::lookup;
 use crate::node_props::{color_to_py, parse_color, parse_non_negative};
 
 /// Every kind-specific property this module handles, in error order.
-pub(crate) const KIND_PROPS: [&str; 66] = [
+pub(crate) const KIND_PROPS: [&str; 67] = [
     // New: undo and redo of a text input's edits, opt in.
     "history",
     "text",
