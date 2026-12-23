@@ -3674,7 +3674,15 @@ mod tests {
         whole_input(&rig.frame());
         rig.paint();
 
+        // R1b: a scroll alone is a copy of the box and the strip it uncovers (a scroll with
+        // anything else, or by a fraction of a pixel, is the whole input).
         rig.state().scroll_offset.current = 5.0;
+        let damage = rig.frame();
+        assert!(rig.tracker.take_shift().is_some(), "{damage:?}");
+        assert!(rects(&damage).iter().all(|r| r.area() < BOX.area() / 2.0));
+        rig.paint();
+
+        rig.state().scroll_offset.current = 6.5;
         whole_input(&rig.frame());
     }
 
