@@ -1241,13 +1241,18 @@ impl DamageTracker {
             .scroll_thumbs(id)
             .is_some_and(|thumbs| thumbs.iter().flatten().next().is_some())
         {
-            // What the strip covers is not damaged twice: a bar's box (the input's whole height)
-            // overlapping the strip would merge with it into the whole box.
+            // A bar's box is redrawn where it is now and where the copy leaves its old pixels (a
+            // horizontal bar moves up or down with the content); what the strip covers is not
+            // damaged twice, and a rect overlapping the strip would merge with it into the whole
+            // box (`keep_apart`).
             for bar in bar_rects(tree, id, record)? {
+                let both = bar
+                    .union((bar + peniko::kurbo::Vec2::new(0.0, dy)).intersect(view))
+                    .intersect(view);
                 let bar = if dy > 0.0 {
-                    Rect::new(bar.x0, bar.y0.max(strip.y1), bar.x1, bar.y1)
+                    Rect::new(both.x0, both.y0.max(strip.y1), both.x1, both.y1)
                 } else {
-                    Rect::new(bar.x0, bar.y0, bar.x1, bar.y1.min(strip.y0))
+                    Rect::new(both.x0, both.y0, both.x1, both.y1.min(strip.y0))
                 };
                 if bar.height() > 0.0 && bar.width() > 0.0 {
                     rects.push(bar);

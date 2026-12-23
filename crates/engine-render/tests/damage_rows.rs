@@ -498,7 +498,8 @@ fn run(wrapped: bool, styled_ranges: bool) {
             BOX.area()
         );
         assert!(
-            full_glyphs > 0 && partial_glyphs * 4 < full_glyphs * 3,
+            // (A selection is drawn whole: its foreground is painted over the text.)
+            full_glyphs > 0 && (selection || partial_glyphs * 4 < full_glyphs * 3),
             "{name}: the partial redraw emitted {partial_glyphs} glyphs, the full one \
              {full_glyphs}: the rows the damage misses were not culled"
         );
@@ -615,7 +616,8 @@ fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
             BOX.area()
         );
         assert!(
-            full_glyphs > 0 && partial_glyphs * 4 < full_glyphs * 3,
+            // (A selection is drawn whole: its foreground is painted over the text.)
+            full_glyphs > 0 && (selection || partial_glyphs * 4 < full_glyphs * 3),
             "scroll to {to}: the partial redraw emitted {partial_glyphs} glyphs, the full one \
              {full_glyphs}"
         );
