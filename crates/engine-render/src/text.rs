@@ -2948,7 +2948,18 @@ impl TextRenderer {
             } else {
                 layout.len()
             };
-            let height = layout.height();
+            // The rows shown: their line heights, which is where the next chunk starts. (Not the
+            // layout's height: after a final line feed `parley` counts the empty row it puts
+            // there, which is the next chunk's first.)
+            let height: f32 = if last {
+                layout.height()
+            } else {
+                layout
+                    .lines()
+                    .take(rows)
+                    .map(|line| line.metrics().line_height)
+                    .sum()
+            };
             width = width.max(layout.width());
             full_width = full_width.max(layout.full_width());
             chunks.push(Chunk {
