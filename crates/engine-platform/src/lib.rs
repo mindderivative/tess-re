@@ -108,6 +108,8 @@ mod layer_loop;
 mod layer_surface;
 pub mod outputs;
 #[cfg(target_os = "linux")]
+pub mod portal_tails;
+#[cfg(target_os = "linux")]
 mod session_lock;
 pub mod tablet;
 #[cfg(target_os = "linux")]

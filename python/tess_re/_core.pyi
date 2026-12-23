@@ -982,6 +982,30 @@ class Window:
         this app and a compositor ignores a stale one. `app_id` names the app being launched
         (a `LayerWindow` only). Works on a `Window` and a `LayerWindow`."""
         ...
+    def export_handle(self) -> str | None:
+        """The string an XDG portal takes as `parent_window`, so that its dialog is
+        shown over this window: `"x11:<xid in hex>"` on X11, `"wayland:<handle>"` on Wayland
+        (exported with `zxdg_exporter_v2`). `None` while the window is not open, for a
+        `LayerWindow`, off Linux, and where the compositor has no `xdg_foreign`. The handle is made
+        on the first call and kept: every call gives the same string until
+        `release_export_handle` or the window's close, which revoke it on Wayland. Call it from
+        the thread that runs the app. Feature-detect with `hasattr(window, "export_handle")`."""
+        ...
+    def release_export_handle(self) -> bool:
+        """Revokes the handle `export_handle` made: on Wayland the compositor forgets
+        it, and a dialog that had it as a parent loses the parent; the next `export_handle`
+        makes a new one. `True` if there was one."""
+        ...
+    def activate(self, token: str) -> bool:
+        """Asks the compositor to focus and raise this window for an XDG activation
+        `token` (a notification's `activation-token`, a second launch's `XDG_ACTIVATION_TOKEN`
+        or `DESKTOP_STARTUP_ID`): `xdg_activation_v1.activate` on Wayland, `_NET_STARTUP_ID` and
+        `_NET_ACTIVE_WINDOW` on X11. `True` means the request was sent; the compositor decides
+        whether to raise the window (a stale token only marks it as wanting attention). `False`
+        when nothing was sent: the window is not open, it is a `LayerWindow`, the token is empty
+        or over 1024 bytes, or the compositor has no `xdg_activation_v1`. Feature-detect with
+        `hasattr(window, "activate")`."""
+        ...
     def announce(self, text: str, politeness: str = "polite") -> None:
         """(0.6.9, TRE-REQ-021) Raises one live announcement for this window through the accessibility
         tree, with no node of yours: a screen reader reads `text`. `politeness` is `"polite"` (waits for the

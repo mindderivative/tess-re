@@ -171,6 +171,7 @@ Owns a node tree and its size and title; creates nodes, shows layers, docks pane
 
 | Method | Description |
 | --- | --- |
+| `activate(token: str) -> bool` | Asks the compositor to focus and raise this window for an XDG activation `token` (a notification's `activation-token`, a second… |
 | `add_dock_zone(side: str, container: Node, size: float) -> None` | Registers `container` as the dock zone for `side`. |
 | `advance(ms: float) -> None` | Moves the window's clock forward by `ms`, running animations, callbacks and layout. |
 | `after(ms: float, fn: Callable[[], object]) -> TimerHandle` | Calls `fn` once, `ms` milliseconds from now, on the loop's thread. |
@@ -184,6 +185,7 @@ Owns a node tree and its size and title; creates nodes, shows layers, docks pane
 | `dock_panel(side: str, panel: Node) -> None` | Docks `panel` into `side`'s zone and shows it. |
 | `dump_tree(root, max_depth, include, max_nodes) -> dict[str, Any]` | (New) The node tree under `root` (default the window's root) as nested dicts of plain Python values, for a developer inspector. |
 | `every(ms: float, fn: Callable[[], object]) -> TimerHandle` | Calls `fn` every `ms` milliseconds (at least 1) until the handle is cancelled. |
+| `export_handle() -> str \| None` | The string an XDG portal takes as `parent_window`, so that its dialog is shown over this window: `"x11:<xid in hex>"` on X11… |
 | `frame_stats(reset: bool=False) -> dict[str, Any]` | What this window's frames cost, as a dict: `frames` (drawn since the window opened), `skipped` (passes that found nothing to… |
 | `get_defaults(kind: str \| None=None) -> dict[str, Any]` | This window's own defaults (not its app's): `{property: value}` for `kind` (empty when none), or `{kind: {property: value}}` for… |
 | `hide_layer(node: Node) -> None` | Hides a layer, detaching it, and returns focus to where it was. |
@@ -195,6 +197,7 @@ Owns a node tree and its size and title; creates nodes, shows layers, docks pane
 | `pick(x: float, y: float, all: bool=False) -> Node \| list[Node] \| None` | (New) The node input at window point `(x, y)` reaches, found as a pointer event finds it, or `None`; with `all=True` the list… |
 | `read_clipboard() -> str \| None` | Returns the OS clipboard's text, or `None` when there is none or it can't be reached. |
 | `ready() -> None` | Tells a window made with `first_present="on_ready"` (or a deadline) that its first frame is complete: it is presented, and the… |
+| `release_export_handle() -> bool` | Revokes the handle `export_handle` made: on Wayland the compositor forgets it, and a dialog that had it as a parent loses the… |
 | `request_activation_token(callback: Callable[[str \| None], object], app_id: str \| None=None) -> None` | Asks the system for an activation token (`xdg_activation_v1` on Wayland, a startup-notification id on X11) and calls… |
 | `resize(width: int, height: int) -> None` | Sets the window's size from code; the root's layout box follows. |
 | `restore() -> None` | Restores a minimized or maximized window to its normal size; before `App.run()`, undoes `minimize()`/`maximize()`. |
