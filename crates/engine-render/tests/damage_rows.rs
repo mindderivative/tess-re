@@ -598,9 +598,23 @@ fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
         let full_glyphs = reference.renderer.text().counters().glyphs_emitted - before;
         let full = reference.pixels(&device, &queue);
         let differing = partial.iter().zip(&full).filter(|(a, b)| a != b).count();
+        let spots: Vec<(usize, usize, [u8; 4], [u8; 4])> = (0..partial.len() / 4)
+            .filter(|&i| partial[i * 4..i * 4 + 4] != full[i * 4..i * 4 + 4])
+            .take(6)
+            .map(|i| {
+                let at = |v: &[u8]| [v[i * 4], v[i * 4 + 1], v[i * 4 + 2], v[i * 4 + 3]];
+                (
+                    i % usize::from(W),
+                    i / usize::from(W),
+                    at(&partial),
+                    at(&full),
+                )
+            })
+            .collect();
         assert_eq!(
             differing, 0,
-            "scroll to {to}: {differing} bytes differ between partial and full redraw ({damage:?})"
+            "scroll to {to}: {differing} bytes differ between partial and full redraw \
+             ({damage:?}); first (x, y, partial, full): {spots:?}"
         );
         if !small {
             continue;
@@ -615,8 +629,9 @@ fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
             BOX.area()
         );
         assert!(
-            // (A selection is drawn whole: its foreground is painted over the text.)
-            full_glyphs > 0 && (selection || partial_glyphs * 4 < full_glyphs * 3),
+            // (A selection or a styled range is drawn whole into the scene: only the pixels
+            // are saved.)
+            full_glyphs > 0 && (selection || styled_ranges || partial_glyphs * 4 < full_glyphs * 3),
             "scroll to {to}: the partial redraw emitted {partial_glyphs} glyphs, the full one \
              {full_glyphs}"
         );
