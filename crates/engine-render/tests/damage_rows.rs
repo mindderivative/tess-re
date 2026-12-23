@@ -11,10 +11,16 @@
 //! underline or a strikethrough on a word in turn) in place of `syntax_spans`, with steps that
 //! change only a range's style, and one with a wavy underline, which is judged by the whole input.
 //!
+//! R1b: scrolling the input (its own `scroll_offset`, by whole pixels) moves what the last frame
+//! drew and redraws only the strip it uncovers and the scrollbar: the same byte-for-byte
+//! comparison, and the damage must be well under the box.
+//!
 //! GPU test; needs a wgpu adapter (CI runs it on lavapipe). Without one it prints a message and
 //! passes. CI also sets `TESS_RE_DAMAGE_VERIFY`, which checks the damage walk against a full one.
 
-use engine_core::{NodeId, NodeKind, PaintProperties, TextFieldState, Tree};
+use engine_core::{
+    NodeId, NodeKind, PaintProperties, PropValue, ScrollProp, Show, TextFieldState, Tree,
+};
 use engine_render::{Damage, WindowRenderer};
 use peniko::Color;
 use peniko::kurbo::Rect;
@@ -499,4 +505,121 @@ fn run(wrapped: bool, styled_ranges: bool) {
         narrow += 1;
     }
     assert_eq!(narrow, if styled_ranges { 9 } else { 6 });
+}
+
+#[test]
+fn a_scroll_redraws_the_strip_it_uncovers() {
+    run_scroll(false, false, false);
+}
+
+#[test]
+fn a_scroll_of_a_wrapped_input_redraws_the_strip_it_uncovers() {
+    run_scroll(true, false, false);
+}
+
+#[test]
+fn a_scroll_of_an_input_with_styled_ranges_redraws_the_strip_it_uncovers() {
+    run_scroll(false, true, false);
+}
+
+#[test]
+fn a_scroll_of_an_input_with_a_selection_redraws_the_strip_it_uncovers() {
+    run_scroll(true, true, true);
+}
+
+fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
+    STYLED.set(styled_ranges);
+    let Some((device, queue)) = gpu() else {
+        return;
+    };
+    let mut tree = Tree::new();
+    let root = tree.insert(
+        NodeKind::Container,
+        Style {
+            size: Size {
+                width: length(f32::from(W)),
+                height: length(f32::from(H)),
+            },
+            ..Default::default()
+        },
+        PaintProperties::new(Color::from_rgba8(0x22, 0x22, 0x28, 0xFF), 0.0, 1.0),
+    );
+    let mut state = TextFieldState::new(content(wrapped), "Roboto", 400.0, 14.0);
+    state.multiline = true;
+    state.wrap = Some(wrapped);
+    state.text_tint = engine_core::Animated::new(Color::from_rgba8(0xEE, 0xEE, 0xEE, 0xFF));
+    state.cursor = line_start(wrapped, 5) + 5;
+    if selection {
+        state.selection_anchor = Some(line_start(wrapped, 2) + 3);
+    }
+    state.bar.settings.set(
+        ScrollProp::Show,
+        Some(PropValue::Choice(Show::Always.index())),
+    );
+    retype(&mut state);
+    let field = tree.insert(
+        NodeKind::TextField(Box::new(state)),
+        support::placed(20.0, 20.0, 200.0, 360.0),
+        PaintProperties::new(Color::from_rgba8(0x30, 0x30, 0x38, 0xFF), 0.0, 1.0),
+    );
+    tree.add_child(root, field);
+    tree.set_focus_to(field);
+    layout(&mut tree, root);
+
+    let mut window = Window::new(&device, &queue);
+    assert_eq!(
+        window.frame(&device, &queue, &tree, root, true),
+        Damage::Full
+    );
+    let mut reference = Window::new(&device, &queue);
+
+    // (the offset the input is scrolled to, whether the move is small enough to be a copy)
+    let moves: [(f64, bool); 9] = [
+        (34.0, true),
+        (134.0, true),
+        (74.0, true),
+        (91.0, true),
+        (291.0, true),
+        (290.0, true),
+        (700.0, false),
+        (500.0, true),
+        (0.0, false),
+    ];
+    let mut copied = 0;
+    for (to, small) in moves {
+        edit(&mut tree, field, |s| s.scroll_offset.set_now(to));
+        layout(&mut tree, root);
+        let before = window.renderer.text().counters().glyphs_emitted;
+        let damage = window.frame(&device, &queue, &tree, root, true);
+        let partial_glyphs = window.renderer.text().counters().glyphs_emitted - before;
+        let partial = window.pixels(&device, &queue);
+        let before = reference.renderer.text().counters().glyphs_emitted;
+        reference.frame(&device, &queue, &tree, root, false);
+        let full_glyphs = reference.renderer.text().counters().glyphs_emitted - before;
+        let full = reference.pixels(&device, &queue);
+        let differing = partial.iter().zip(&full).filter(|(a, b)| a != b).count();
+        assert_eq!(
+            differing, 0,
+            "scroll to {to}: {differing} bytes differ between partial and full redraw ({damage:?})"
+        );
+        if !small {
+            continue;
+        }
+        let Damage::Rects(rects) = &damage else {
+            panic!("scroll to {to}: expected damage rects, got {damage:?}");
+        };
+        let area: f64 = rects.iter().map(Rect::area).sum();
+        assert!(
+            area < BOX.area() * 0.75,
+            "scroll to {to}: damaged {area} px of {}: {rects:?}",
+            BOX.area()
+        );
+        assert!(
+            full_glyphs > 0 && partial_glyphs * 4 < full_glyphs * 3,
+            "scroll to {to}: the partial redraw emitted {partial_glyphs} glyphs, the full one \
+             {full_glyphs}"
+        );
+        copied += 1;
+    }
+    assert_eq!(copied, 7);
 }
