@@ -795,7 +795,10 @@ fn run_scroll_with(
             continue;
         }
         let Damage::Rects(rects) = &damage else {
-            panic!("scroll to {to}: expected damage rects, got {damage:?}");
+            panic!(
+                "scroll to {to}: expected damage rects, got {damage:?} ({:?})",
+                window.renderer.damage_stats()
+            );
         };
         let area: f64 = rects.iter().map(Rect::area).sum();
         assert!(
