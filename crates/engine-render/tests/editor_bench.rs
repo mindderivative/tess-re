@@ -82,7 +82,10 @@
 //!
 //! Timings are printed, never compared: `BENCH_TIME <scenario> event_ms_median <ms>` (the input
 //! and the follow step, where a keystroke's one reshape happens), `event_ms_max`, `frame_ms_median`
-//! and `frame_ms_max`. They are wall time on a shared machine with a software GPU, so they are
+//! and `frame_ms_max`; and where a frame's time goes: `layout_ms_median`, `prepare_ms_median` (the
+//! damage), `draw_ms_median` (the scene, built and submitted) and `poll_ms_median` (the GPU), and,
+//! per frame, `row_sig_ms` (the damage tracker's row hashes) and `chunk_ms` (shaping a long text
+//! as chunks). They are wall time on a shared machine with a software GPU, so they are
 //! for a human to read next to the counters, not for a trend. The `BENCH ` lines do not include
 //! them.
 //!
@@ -334,6 +337,8 @@ struct Rig<'a> {
     field: NodeId,
     start: Instant,
     frames: u32,
+    /// Where the last frame's time went: layout, prepare, draw (build and submit), poll.
+    split: [Duration; 4],
     /// What layout is asked for: the window's size, which `editor_resize` changes.
     available: (f32, f32),
 }
@@ -349,6 +354,10 @@ struct Measured {
     frame_allocs: Allocs,
     event_times: Vec<Duration>,
     frame_times: Vec<Duration>,
+    /// `Rig::split` of each frame, and the nanoseconds the row hashes and the chunk shaping took
+    /// over all of them.
+    splits: Vec<[Duration; 4]>,
+    phase_ns: (u64, u64),
 }
 
 impl<'a> Rig<'a> {
@@ -571,6 +580,7 @@ impl<'a> Rig<'a> {
             field,
             start: Instant::now(),
             frames: 0,
+            split: [Duration::ZERO; 4],
             available: (f32::from(WIDTH), f32::from(HEIGHT)),
         };
         // Layout, the follow step (the caret into view, the bar's extent) and two frames: the
@@ -638,8 +648,11 @@ impl<'a> Rig<'a> {
     fn frame(&mut self) -> f64 {
         self.frames += 1;
         self.tree.tick_all(self.now());
+        let started = Instant::now();
         self.layout();
+        let laid_out = started.elapsed();
         let (width, height) = (WIDTH, HEIGHT);
+        let started = Instant::now();
         let damage = self.renderer.prepare(
             &self.tree,
             self.root,
@@ -649,6 +662,8 @@ impl<'a> Rig<'a> {
             self.device,
             self.queue,
         );
+        let prepared = started.elapsed();
+        let (mut drawn, mut polled) = (Duration::ZERO, Duration::ZERO);
         let fraction = match &damage {
             Damage::None => 0.0,
             Damage::Full => 1.0,
@@ -657,6 +672,7 @@ impl<'a> Rig<'a> {
             }
         };
         if !matches!(damage, Damage::None) {
+            let started = Instant::now();
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
@@ -673,10 +689,14 @@ impl<'a> Rig<'a> {
                 &self.view,
             );
             self.queue.submit([encoder.finish()]);
+            drawn = started.elapsed();
+            let started = Instant::now();
             self.device
                 .poll(wgpu::PollType::wait_indefinitely())
                 .expect("device poll failed");
+            polled = started.elapsed();
         }
+        self.split = [laid_out, prepared, drawn, polled];
         fraction
     }
 
@@ -788,6 +808,8 @@ impl<'a> Rig<'a> {
         let mut damage = 0.0;
         let (mut event_allocs, mut frame_allocs) = (Allocs::default(), Allocs::default());
         let (mut event_times, mut frame_times) = (Vec::new(), Vec::new());
+        let mut splits = Vec::new();
+        let phases = self.renderer.text().phase_ns();
         for i in 0..steps {
             let (started, before_event) = (Instant::now(), allocated());
             step(self, i);
@@ -798,13 +820,17 @@ impl<'a> Rig<'a> {
             damage += self.frame();
             frame_allocs += Allocs::since(before_frame);
             frame_times.push(started.elapsed());
+            splits.push(self.split);
         }
+        let after_phases = self.renderer.text().phase_ns();
         let after = self.renderer.text().counters();
         Measured {
             event_allocs,
             frame_allocs,
             event_times,
             frame_times,
+            splits,
+            phase_ns: (after_phases.0 - phases.0, after_phases.1 - phases.1),
             frames: u32::try_from(steps).unwrap(),
             counters: TextCounters {
                 paint_shapes: after.paint_shapes - before.paint_shapes,
@@ -912,6 +938,27 @@ fn report_times(scenario: &str, m: &Measured) {
         println!("BENCH_TIME {scenario} {what}_ms_median {median:.3}");
         println!("BENCH_TIME {scenario} {what}_ms_max {max:.3}");
     }
+    // Where the frame's time goes: the median of each phase, and, per frame, the time the damage
+    // row hashes and the shaping of a long text as chunks took.
+    for (at, what) in ["layout", "prepare", "draw", "poll"]
+        .into_iter()
+        .enumerate()
+    {
+        let times: Vec<Duration> = m.splits.iter().map(|split| split[at]).collect();
+        println!(
+            "BENCH_TIME {scenario} {what}_ms_median {:.3}",
+            stats(&times).0
+        );
+    }
+    let per_frame = |ns: u64| ns as f64 / 1e6 / f64::from(m.frames.max(1));
+    println!(
+        "BENCH_TIME {scenario} row_sig_ms {:.3}",
+        per_frame(m.phase_ns.0)
+    );
+    println!(
+        "BENCH_TIME {scenario} chunk_ms {:.3}",
+        per_frame(m.phase_ns.1)
+    );
 }
 
 fn lines() -> usize {
