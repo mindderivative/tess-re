@@ -223,9 +223,9 @@ fn case_with(
     let mut seen = Vec::new();
     for i in 0..6 {
         let on = i % 2 == 1;
-        if poke {
+        if let Some(&id) = pokes.get(i) {
             let shade = if on { 0x20 } else { 0xC0 };
-            tree.get_mut(pokes[i]).unwrap().paint.background.current =
+            tree.get_mut(id).unwrap().paint.background.current =
                 Color::from_rgba8(shade, 0x80, 0x20, 0xFF);
         } else {
             blink(&mut tree, field, on);
