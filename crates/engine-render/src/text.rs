@@ -2072,8 +2072,12 @@ pub struct TextCounters {
     pub field_builds: u64,
     /// Bytes of text given to `shaped_layout` and `build_field_layout` to shape.
     pub shaped_bytes: u64,
-    /// Glyphs `draw_field` put in the scene (every glyph of every line: no culling counts).
+    /// Glyphs `draw_field` put in the scene: those of the rows the clip culls are not counted.
     pub glyphs_emitted: u64,
+    /// Rows (shaped lines) `draw_field` put in the scene: the rows the clip culls are not counted.
+    pub rows_emitted: u64,
+    /// Glyph runs `draw_field` put in the scene: the runs the clip culls are not counted.
+    pub runs_emitted: u64,
     /// Offsets `draw_field` mapped to display offsets for syntax spans (two per span per paint).
     pub display_span_maps: u64,
     /// Bytes of an input's text hashed to make its follow, extent and line-block stamps. The text
@@ -2182,6 +2186,8 @@ pub struct TextRenderer {
     shaped_bytes: u64,
     /// The glyphs `draw_field_with` put in the scene.
     glyphs_emitted: u64,
+    rows_emitted: u64,
+    runs_emitted: u64,
     /// The offsets `draw_field_with` mapped to display offsets for syntax spans (two per span).
     display_span_maps: u64,
     /// Bytes hashed for follow, extent and line-block stamps (`note_stamp`).
@@ -2307,6 +2313,8 @@ impl TextRenderer {
             field_builds: 0,
             shaped_bytes: 0,
             glyphs_emitted: 0,
+            rows_emitted: 0,
+            runs_emitted: 0,
             display_span_maps: 0,
             stamp_hash_bytes: 0,
             measure_calls: 0,
@@ -2394,6 +2402,8 @@ impl TextRenderer {
             field_builds: self.field_builds,
             shaped_bytes: self.shaped_bytes,
             glyphs_emitted: self.glyphs_emitted,
+            rows_emitted: self.rows_emitted,
+            runs_emitted: self.runs_emitted,
             display_span_maps: self.display_span_maps,
             stamp_hash_bytes: self.stamp_hash_bytes,
             measure_calls: self.measure_calls,
@@ -2713,6 +2723,8 @@ impl TextRenderer {
             field_builds: _,
             shaped_bytes,
             glyphs_emitted: _,
+            rows_emitted: _,
+            runs_emitted: _,
             display_span_maps: _,
             access_cache: _,
             access_builds: _,
@@ -4055,10 +4067,12 @@ impl TextRenderer {
         );
     }
 
-    /// `draw_field_with` for a field the caller paints inside a clip: `clip_y` is the clip's
-    /// top and bottom in the scene's coordinates (what `at.y` is in). The lines whose glyphs,
-    /// decorations and selection highlight lie wholly outside it, a line's height of margin
-    /// aside, are not put in the scene; `None` paints everything.
+    /// `draw_field_with` for a field the caller paints inside a clip: `clip_y` is the spans of
+    /// the clip, each a top, a bottom, a left and a right in the scene's coordinates (what `at.y`
+    /// and `at.x` are in). The lines whose glyphs, decorations and selection highlight lie wholly
+    /// outside every span, a line's height of margin aside, are not put in the scene, and in a
+    /// line only the runs and glyphs that reach a span that reaches the line; `None` paints
+    /// everything.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_field_clipped(
         &mut self,
@@ -4069,7 +4083,7 @@ impl TextRenderer {
         show_caret: bool,
         node_id: NodeId,
         colors: FieldColors,
-        clip_y: Option<(f64, f64)>,
+        clip_y: Option<&[(f64, f64, f64, f64)]>,
     ) {
         // M17 Phase 2 (§8): a real, in-progress IME composition is
         // spliced into the *displayed* text at `cursor` -- purely for
@@ -4315,6 +4329,8 @@ impl TextRenderer {
         // `state.cursor` itself, remapped through `to_display_offset`
         // whenever whitespace substitution is active (M31 Phase 3).
         let mut emitted: u64 = 0;
+        let mut rows_emitted: u64 = 0;
+        let mut runs_emitted: u64 = 0;
         let mut rect_tests: u64 = 0;
         let mut selected_rects: Vec<(usize, Rect)> = Vec::new();
         if let Some(anchor) = anchor_for_layout
@@ -4324,10 +4340,10 @@ impl TextRenderer {
             scene.set_paint(colors.selection);
             // R5d: only the chunks that show in the clip.
             selected_rects = layout.selection_rects(anchor, cursor_for_layout, |top, bottom| {
-                span_is_visible(at.y + top, at.y + bottom, clip_y)
+                span_in_rows(at.y + top, at.y + bottom, clip_y)
             });
             for (_line, rect) in &selected_rects {
-                if !span_is_visible(at.y + rect.y0, at.y + rect.y1, clip_y) {
+                if !span_in_rows(at.y + rect.y0, at.y + rect.y1, clip_y) {
                     continue;
                 }
                 // 0.6.12 (P8): rounded by `selection_radius`.
@@ -4364,13 +4380,14 @@ impl TextRenderer {
             let line_index = row.index;
             // The row is `row.offset` below where its chunk's own layout has it (0 for a whole one).
             let top = at.y + f64::from(row.offset);
-            if !span_is_visible(
+            let Some((reach_left, reach_right)) = row_reach(
                 at.y + f64::from(row.top()),
                 at.y + f64::from(row.bottom()),
                 clip_y,
-            ) {
+            ) else {
                 continue;
-            }
+            };
+            rows_emitted += 1;
             if !images.is_empty() {
                 // Over the selection highlight, which shows around and through the image.
                 for placed in Laid::row_boxes(&row) {
@@ -4388,6 +4405,15 @@ impl TextRenderer {
                 let run = glyph_run.run();
                 let font = run.font();
                 let font_size = run.font_size();
+                // R1b: a run that is wholly beside what the clip reaches in this row (a font
+                // size of margin for what overhangs a glyph) is left out.
+                let margin = f64::from(font_size);
+                let run_left = at.x + f64::from(glyph_run.offset());
+                let run_right = run_left + f64::from(glyph_run.advance());
+                if run_right + margin < reach_left || run_left - margin > reach_right {
+                    continue;
+                }
+                runs_emitted += 1;
                 // M31 Phase 4 (§5, §8): real per-glyph syntax coloring
                 // -- each real `parley::Glyph` (from `positioned_
                 // glyphs()`) carries its own real `style_index` into
@@ -4414,6 +4440,12 @@ impl TextRenderer {
                 let mut batch: Vec<glifo::Glyph> = Vec::new();
                 let mut batch_color = text_color;
                 for g in glyph_run.positioned_glyphs() {
+                    let glyph_left = at.x + f64::from(g.x);
+                    if glyph_left + f64::from(g.advance) + margin < reach_left
+                        || glyph_left - margin > reach_right
+                    {
+                        continue;
+                    }
                     emitted += 1;
                     let color = match selection_foreground {
                         Some(foreground)
@@ -4543,6 +4575,8 @@ impl TextRenderer {
             self.caret_paints.remove(&node_id);
         }
         self.glyphs_emitted += emitted;
+        self.rows_emitted += rows_emitted;
+        self.runs_emitted += runs_emitted;
         self.selection_rect_tests += rect_tests;
     }
 
@@ -7296,6 +7330,27 @@ pub struct TextPlacement {
     /// node pass `Some`, so painting, caret, selection, hit testing and the IME's area all
     /// share the one offset.
     pub box_height: Option<f32>,
+}
+
+/// Whether something spanning `top..bottom` (in the scene's coordinates) can show inside any of
+/// the spans of `clip` (R1b: a scroll damages a strip at one end and a thumb in the middle, and
+/// the rows between are not to be painted). `None`, or no span, is everything.
+fn span_in_rows(top: f64, bottom: f64, clip: Option<&[(f64, f64, f64, f64)]>) -> bool {
+    row_reach(top, bottom, clip).is_some()
+}
+
+/// The span of x (left, right) that something spanning `top..bottom` has to be painted in: that
+/// of the spans of `clip` it can show inside, together; `None` when it is in none.
+fn row_reach(top: f64, bottom: f64, clip: Option<&[(f64, f64, f64, f64)]>) -> Option<(f64, f64)> {
+    let everything = (f64::NEG_INFINITY, f64::INFINITY);
+    let Some(spans) = clip.filter(|spans| !spans.is_empty()) else {
+        return Some(everything);
+    };
+    spans
+        .iter()
+        .filter(|&&(t, b, _, _)| span_is_visible(top, bottom, Some((t, b))))
+        .map(|&(_, _, left, right)| (left, right))
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
 }
 
 /// Whether something spanning `top..bottom` (in the scene's coordinates) can show inside `clip`

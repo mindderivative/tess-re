@@ -152,6 +152,12 @@ struct Snap {
     content: u64,
     parent: Option<NodeId>,
     scroll: Option<ScrollInfo>,
+    /// R1b: a text input's `Record::still`, `text`, `bar`, caret `overlay` and scroll offsets.
+    still: u64,
+    text: u64,
+    bar: u64,
+    overlay: u64,
+    field_scroll: (f64, f64),
 }
 
 /// One node's pixels changed (or it appeared, or it went).
@@ -186,6 +192,9 @@ struct Record {
     /// that is not one.
     text: u64,
     rest: u64,
+    /// R1b: `rest` without the scroll offsets, and the offsets (a text input only).
+    still: u64,
+    field_scroll: (f64, f64),
     /// Perf (F4): whether a change of only `overlay` is the caret appearing or going, and so is
     /// damaged as the caret's rect (`caret_eligible`).
     caret: bool,
@@ -240,6 +249,11 @@ impl Record {
             content: self.content,
             parent: self.parent,
             scroll: self.scroll,
+            still: self.still,
+            text: self.text,
+            bar: self.bar,
+            overlay: self.overlay,
+            field_scroll: self.field_scroll,
         }
     }
 
@@ -262,6 +276,11 @@ struct Overlay {
     text: u64,
     /// Perf (R1a): what `base` is without `text` (0 for a node that has none).
     rest: u64,
+    /// R1b: what `rest` is without the scroll offsets (0 for a node that is not a text input).
+    still: u64,
+    /// R1b: how far a text input is scrolled, `(vertical, horizontal)`: in `base`, `rest` and
+    /// `content` (`record_hasher`), and kept here raw for a scroll to be told from other changes.
+    scroll: (f64, f64),
 }
 
 impl Overlay {
@@ -1111,9 +1130,19 @@ impl DamageTracker {
         if self.scroll_blit
             && blit
             && !self.special
-            && let Some((shift, rects)) = self.plan_shift(tree, &changes)
+            && let Some((shift, rects, disjoint)) = self
+                .plan_shift(tree, &changes)
+                .map(|(shift, rects)| (shift, rects, false))
+                .or_else(|| {
+                    self.plan_field_shift(tree, &changes)
+                        .map(|(shift, rects)| (shift, rects, true))
+                })
         {
-            let damage = merge(rects, window);
+            let damage = if disjoint {
+                keep_apart(rects, window)
+            } else {
+                merge(rects, window)
+            };
             // Nothing to save when most of the window is redrawn anyway.
             if matches!(damage, Damage::Rects(_)) {
                 self.shift = Some(shift);
@@ -1121,6 +1150,176 @@ impl DamageTracker {
             }
         }
         merge(plain_rects(&changes), window)
+    }
+
+    /// R1b: whether `changes` are a text input scrolled up or down by whole device pixels and
+    /// nothing else (the text, the caret, the selection and everything the input is are as they
+    /// were, only `scroll_offset` moved): its box is then carried by a copy, and what is redrawn
+    /// is the strip the copy leaves uncovered (with a margin for what glyphs reach past a row)
+    /// and the scrollbar's box. The box must be plainly drawn, as for a scroll view
+    /// (`blittable`: an opaque plain background, no border, no rounded corners, no blur, blend,
+    /// mask or shader here or above), whole-pixel and not clipped by an ancestor, with no outline
+    /// and no children, and nothing else may paint within it (a copy would carry such pixels).
+    /// Anything else is `None`: the input is damaged as before.
+    fn plan_field_shift(&self, tree: &Tree, changes: &[Change]) -> Option<(Shift, Vec<Rect>)> {
+        let [change] = changes else {
+            return None;
+        };
+        let (Some(before), Some(after)) = (&change.before, &change.after) else {
+            return None;
+        };
+        let id = change.id;
+        if after.still == 0
+            || before.still != after.still
+            || before.text != after.text
+            || before.overlay != after.overlay
+            || before.bar != after.bar
+            || before.painted != after.painted
+            || before.composed != after.composed
+            || before.z_index != after.z_index
+            || before.parent != after.parent
+            // Only the vertical offset moved.
+            || before.field_scroll.1 != after.field_scroll.1
+            || before.field_scroll.0 == after.field_scroll.0
+        {
+            return None;
+        }
+        let record = self.records.get(id)?;
+        let node = tree.get(id)?;
+        if !matches!(&node.kind, NodeKind::TextField(state) if state.multiline)
+            || !node.children.is_empty()
+            || tree.outline_of(id).is_some()
+            || !blittable(tree, id)
+        {
+            return None;
+        }
+        // An input does not clip what is below it, so `child_visible` is what its ancestors leave
+        // visible: the box itself must lie within that (not clipped), and paint nothing outside.
+        let view = record.bounds;
+        let [a, b, c, d, _, _] = record.composed.as_coeffs();
+        let whole = |v: f64| (v - v.round()).abs() < 1e-6;
+        if b != 0.0
+            || c != 0.0
+            || a <= 0.0
+            || d <= 0.0
+            || !(whole(view.x0) && whole(view.y0) && whole(view.x1) && whole(view.y1))
+            || view.area() <= 0.0
+            || record.child_visible.intersect(view) != view
+            || view
+                .inflate(MARGIN + 1.0, MARGIN + 1.0)
+                .union(record.painted)
+                != view.inflate(MARGIN + 1.0, MARGIN + 1.0)
+            || (record.opacity - 1.0).abs() > 1e-9
+        {
+            return None;
+        }
+        // The content moves against the offset.
+        let dy = (before.field_scroll.0 - after.field_scroll.0) * d;
+        if !dy.is_finite() || !whole(dy) {
+            return None;
+        }
+        let dy = dy.round();
+        let kept = view.intersect(view + peniko::kurbo::Vec2::new(0.0, dy));
+        if kept.height() <= 0.0 || kept.area() < view.area() * 0.25 {
+            return None;
+        }
+        // Nothing but the input and what it is drawn over may paint within its box.
+        let above: HashSet<NodeId> = tree.ancestors(id).skip(1).collect();
+        for (other, record) in &self.records {
+            if other != id && !above.contains(&other) && record.painted.overlaps(view) {
+                return None;
+            }
+        }
+        let mut strip = if dy > 0.0 {
+            Rect::new(view.x0, view.y0, view.x1, view.y0 + dy + MARGIN)
+        } else {
+            Rect::new(view.x0, view.y1 + dy - MARGIN, view.x1, view.y1)
+        }
+        .intersect(view);
+        // R1b: what else the copy leaves wrong in the scrollbars. A vertical bar is a track the
+        // same all along but at its ends, and a thumb (the copy carries the old thumb, moved by
+        // `dy`, and the new one is not drawn): so its end caps and the two thumbs, not the whole
+        // box, which would reach from one end of the input to the other. A horizontal bar is a
+        // row, whole, where it is now and where the copy carried it.
+        let mut others: Vec<Rect> = Vec::new();
+        let mut rows: Vec<Rect> = Vec::new();
+        if let Some(thumbs) = tree.scroll_thumbs(id)
+            && thumbs.iter().flatten().next().is_some()
+        {
+            let before_offsets = (before.field_scroll.1, before.field_scroll.0);
+            let was = tree.scroll_thumbs_at(id, before_offsets)?;
+            let to_window = |rect: Rect| record.composed.transform_rect_bbox(rect);
+            let down = peniko::kurbo::Vec2::new(0.0, dy);
+            for (now_thumb, was_thumb) in thumbs.iter().zip(&was) {
+                let (now_thumb, was_thumb) = match (now_thumb, was_thumb) {
+                    (Some(now_thumb), Some(was_thumb)) => (now_thumb, was_thumb),
+                    (None, None) => continue,
+                    // A bar that came or went is not a scroll alone.
+                    _ => return None,
+                };
+                let track = to_window(now_thumb.track_rect);
+                if now_thumb.axis == engine_core::ScrollAxis::Vertical {
+                    let cap = track.width() + 2.0 * MARGIN;
+                    let (x0, x1) = (track.x0 - MARGIN, track.x1 + MARGIN);
+                    others.push(Rect::new(x0, track.y0 - MARGIN, x1, track.y0 + cap));
+                    others.push(Rect::new(x0, track.y1 - cap, x1, track.y1 + MARGIN));
+                    let thumb = to_window(now_thumb.thumb)
+                        .union(to_window(was_thumb.thumb) + down)
+                        .inflate(MARGIN, MARGIN);
+                    others.push(thumb);
+                    // The arrow buttons at its ends, where they are and where the copy put them.
+                    for arrow in now_thumb.arrows.iter().flatten() {
+                        let button = to_window(arrow.rect).inflate(MARGIN, MARGIN);
+                        others.push(button);
+                        others.push(button + down);
+                    }
+                } else {
+                    let mut row = track.union(to_window(now_thumb.thumb));
+                    for arrow in now_thumb.arrows.iter().flatten() {
+                        row = row.union(to_window(arrow.rect));
+                    }
+                    let row = row.inflate(MARGIN, MARGIN);
+                    rows.push(row);
+                    rows.push(row + down);
+                }
+            }
+        }
+        // A row joins the strip when they meet (the strip is as wide as the box).
+        for row in rows {
+            let row = row.intersect(view);
+            if row.width() <= 0.0 || row.height() <= 0.0 {
+                continue;
+            }
+            if row.overlaps(strip) {
+                strip = strip.union(row);
+            } else {
+                others.push(row);
+            }
+        }
+        // What the strip covers is not damaged twice.
+        let mut kept: Vec<Rect> = others
+            .into_iter()
+            .map(|r| {
+                let r = r.intersect(view);
+                if dy > 0.0 {
+                    Rect::new(r.x0, r.y0.max(strip.y1), r.x1, r.y1)
+                } else {
+                    Rect::new(r.x0, r.y0, r.x1, r.y1.min(strip.y0))
+                }
+            })
+            .filter(|r| r.width() > 0.0 && r.height() > 0.0)
+            .collect();
+        merge_overlapping(&mut kept);
+        let mut rects = vec![strip];
+        rects.extend(kept);
+        Some((
+            Shift {
+                region: view,
+                dx: 0.0,
+                dy,
+            },
+            rects,
+        ))
     }
 
     /// 0.5.4 (#126): whether `changes` are one scroller's content moving
@@ -1541,6 +1740,8 @@ impl Pass<'_> {
             bar: overlay.bar,
             text: overlay.text,
             rest: overlay.rest,
+            still: overlay.still,
+            field_scroll: overlay.scroll,
             caret: caret_eligible(self.tree, v.id, v.node),
             extent: painted,
             z_index: v.node.z_index,
@@ -1900,7 +2101,15 @@ fn record_hasher(
         Some(&mut overlay),
     );
     let content_base = content.finish();
-    let content = overlay.with(content_base);
+    let mut content = overlay.with(content_base);
+    if overlay.text != 0 {
+        // The scroll offsets are in what the node is, as they always were.
+        let mut mixed = FINGERPRINT.build_hasher();
+        content.hash(&mut mixed);
+        num(&mut mixed, overlay.scroll.0);
+        num(&mut mixed, overlay.scroll.1);
+        content = mixed.finish();
+    }
     let (offset, scroll) = match &v.node.kind {
         NodeKind::ScrollView(state) => (
             (state.scroll.current, state.scroll_x.current),
@@ -1931,7 +2140,13 @@ fn record_hasher(
         content_base.hash(&mut rest);
         num(&mut rest, offset.0);
         num(&mut rest, offset.1);
+        // R1b: `still` is `rest` as it is whatever the scroll.
+        overlay.still = rest.finish();
+        num(&mut rest, overlay.scroll.0);
+        num(&mut rest, overlay.scroll.1);
         overlay.rest = rest.finish();
+        num(&mut hasher, overlay.scroll.0);
+        num(&mut hasher, overlay.scroll.1);
         overlay.text.hash(&mut hasher);
     }
     (hasher, content, scroll, offset, overlay)
@@ -2010,6 +2225,8 @@ impl<'t> walk::Visitor<'t> for Recorder<'_> {
                 bar: overlay.bar,
                 text: overlay.text,
                 rest: overlay.rest,
+                still: overlay.still,
+                field_scroll: overlay.scroll,
                 caret: caret_eligible(self.tree, v.id, v.node),
                 extent: painted,
                 z_index: v.node.z_index,
@@ -2835,8 +3052,17 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState, overlay: Optio
         color(h, *fill);
     }
     state.fold_marker().hash(h);
-    num(h, scroll_offset.current);
-    num(h, horizontal_scroll_offset.current);
+    // R1b: for a damage record, how far the input is scrolled is kept apart (`Overlay::scroll`,
+    // mixed in again by `record_hasher`), so that a record can tell a scroll from any other
+    // change; hashed here for every other caller.
+    let mut overlay = overlay;
+    match overlay.as_deref_mut() {
+        Some(overlay) => overlay.scroll = (scroll_offset.current, horizontal_scroll_offset.current),
+        None => {
+            num(h, scroll_offset.current);
+            num(h, horizontal_scroll_offset.current);
+        }
+    }
     placeholder.hash(h);
     for fill in [placeholder_fill, selection_fill, selection_foreground] {
         fill.is_some().hash(h);
@@ -3220,6 +3446,28 @@ fn round_out(rect: Rect) -> Rect {
     )
 }
 
+/// `rects` as the damage when they are known not to overlap in area (R1b: a strip and a bar
+/// that meet along an edge): `merge` would take two rects that touch for one and damage their
+/// whole bounding box, an L-shape's included.
+fn keep_apart(rects: Vec<Rect>, window: Rect) -> Damage {
+    let rects: Vec<Rect> = rects
+        .into_iter()
+        .map(|r| r.intersect(window))
+        .filter(|r| !r.is_zero_area())
+        .collect();
+    let covered: f64 = rects.iter().map(Rect::area).sum();
+    if rects.is_empty() {
+        Damage::None
+    } else if rects.len() > MAX_RECTS {
+        // Too many to keep: the ones that grow least are joined.
+        merge(rects, window)
+    } else if covered > window.area() * FULL_FRACTION {
+        Damage::Full
+    } else {
+        Damage::Rects(rects)
+    }
+}
+
 /// Merges `rects` (D3): drops empty ones, merges overlapping ones, then
 /// merges the pair whose union grows least until at most `MAX_RECTS`
 /// remain -- re-merging any overlap a union creates; `Full` past
@@ -3525,7 +3773,15 @@ mod tests {
         whole_input(&rig.frame());
         rig.paint();
 
+        // R1b: a scroll alone is a copy of the box and the strip it uncovers (a scroll with
+        // anything else, or by a fraction of a pixel, is the whole input).
         rig.state().scroll_offset.current = 5.0;
+        let damage = rig.frame();
+        assert!(rig.tracker.take_shift().is_some(), "{damage:?}");
+        assert!(rects(&damage).iter().all(|r| r.area() < BOX.area() / 2.0));
+        rig.paint();
+
+        rig.state().scroll_offset.current = 6.5;
         whole_input(&rig.frame());
     }
 
@@ -3712,9 +3968,13 @@ mod tests {
     #[test]
     fn a_change_of_the_scroll_offset_still_damages_the_whole_input() {
         let mut rig = Rig::with_bar(true);
-        // The thumb moves with the offset: that is content, not a fade.
+        // The thumb moves with the offset: that is content, not a fade (R1b: the copy of the
+        // box carries the old thumb, so the bar's box is redrawn with the strip, in rects that
+        // do not overlap).
         rig.state().scroll_offset.current = 40.0;
-        whole_input(&rig.frame());
+        let damage = rig.frame();
+        assert!(rig.tracker.take_shift().is_some(), "{damage:?}");
+        assert!(rects(&damage).len() >= 2, "{damage:?}");
         rig.paint();
         // A fade along with it is no excuse to damage less.
         rig.state().scroll_offset.current = 80.0;

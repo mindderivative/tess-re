@@ -11,10 +11,18 @@
 //! underline or a strikethrough on a word in turn) in place of `syntax_spans`, with steps that
 //! change only a range's style, and one with a wavy underline, which is judged by the whole input.
 //!
+//! R1b: scrolling the input (its own `scroll_offset`, by whole pixels) moves what the last frame
+//! drew and redraws only the strip it uncovers and the scrollbar: the same comparison
+//! with a fresh full render, but each channel may differ by one level (a glyph copied from where
+//! it was drawn is the glyph drawn a few pixels along, as in `scroll_blit.rs`), and the damage
+//! must be well under the box.
+//!
 //! GPU test; needs a wgpu adapter (CI runs it on lavapipe). Without one it prints a message and
 //! passes. CI also sets `TESS_RE_DAMAGE_VERIFY`, which checks the damage walk against a full one.
 
-use engine_core::{NodeId, NodeKind, PaintProperties, TextFieldState, Tree};
+use engine_core::{
+    NodeId, NodeKind, PaintProperties, PropValue, ScrollProp, Show, TextFieldState, Tree,
+};
 use engine_render::{Damage, WindowRenderer};
 use peniko::Color;
 use peniko::kurbo::Rect;
@@ -125,11 +133,15 @@ fn layout(tree: &mut Tree, root: NodeId) {
 }
 
 const LINES: usize = 40;
+/// The scroll tests' text: long enough for the scrollbar's thumb to be a small part of its track,
+/// as in an editor, so that the scrollbar's pieces do not run into one another.
+const LONG_LINES: usize = 400;
 
 /// The text: short lines, or (for the wrapped input) lines of about 60 characters, which the
 /// 200 px box breaks into two or three rows.
 fn content(wrapped: bool) -> String {
-    (0..LINES)
+    let lines = if LONG.get() { LONG_LINES } else { LINES };
+    (0..lines)
         .map(|i| {
             if wrapped {
                 format!("line {i} alpha beta gamma delta epsilon zeta eta theta iota kappa")
@@ -177,6 +189,8 @@ fn edit(tree: &mut Tree, field: NodeId, change: impl FnOnce(&mut TextFieldState)
 }
 
 thread_local! {
+    /// Whether this test's text is `LONG_LINES` long (the scroll tests).
+    static LONG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Whether this test's input is colored by `style_spans` (the app's own, moved by the app
     /// after an edit) rather than `syntax_spans`.
     static STYLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -474,7 +488,13 @@ fn run(wrapped: bool, styled_ranges: bool) {
         reference.frame(&device, &queue, &tree, root, false);
         let full_glyphs = reference.renderer.text().counters().glyphs_emitted - before;
         let full = reference.pixels(&device, &queue);
-        let differing = partial.iter().zip(&full).filter(|(a, b)| a != b).count();
+        // A glyph copied from where it was drawn is the same glyph drawn a few pixels along, which
+        // differs by one level in a pixel or two (as in `scroll_blit.rs`); anything more is wrong.
+        let differing = partial
+            .iter()
+            .zip(&full)
+            .filter(|(a, b)| a.abs_diff(**b) > 1)
+            .count();
         assert_eq!(
             differing, 0,
             "{name}: {differing} bytes differ between partial and full redraw ({damage:?})"
@@ -499,4 +519,158 @@ fn run(wrapped: bool, styled_ranges: bool) {
         narrow += 1;
     }
     assert_eq!(narrow, if styled_ranges { 9 } else { 6 });
+}
+
+#[test]
+fn a_scroll_redraws_the_strip_it_uncovers() {
+    run_scroll(false, false, false);
+}
+
+#[test]
+fn a_scroll_of_a_wrapped_input_redraws_the_strip_it_uncovers() {
+    run_scroll(true, false, false);
+}
+
+#[test]
+fn a_scroll_of_an_input_with_styled_ranges_redraws_the_strip_it_uncovers() {
+    run_scroll(false, true, false);
+}
+
+#[test]
+fn a_scroll_of_an_input_with_a_selection_redraws_the_strip_it_uncovers() {
+    run_scroll(true, true, true);
+}
+
+fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
+    STYLED.set(styled_ranges);
+    LONG.set(true);
+    let Some((device, queue)) = gpu() else {
+        return;
+    };
+    let mut tree = Tree::new();
+    let root = tree.insert(
+        NodeKind::Container,
+        Style {
+            size: Size {
+                width: length(f32::from(W)),
+                height: length(f32::from(H)),
+            },
+            ..Default::default()
+        },
+        PaintProperties::new(Color::from_rgba8(0x22, 0x22, 0x28, 0xFF), 0.0, 1.0),
+    );
+    let mut state = TextFieldState::new(content(wrapped), "Roboto", 400.0, 14.0);
+    state.multiline = true;
+    state.wrap = Some(wrapped);
+    state.text_tint = engine_core::Animated::new(Color::from_rgba8(0xEE, 0xEE, 0xEE, 0xFF));
+    state.cursor = line_start(wrapped, 5) + 5;
+    if selection {
+        state.selection_anchor = Some(line_start(wrapped, 2) + 3);
+    }
+    state.bar.settings.set(
+        ScrollProp::Show,
+        Some(PropValue::Choice(Show::Always.index())),
+    );
+    retype(&mut state);
+    let field = tree.insert(
+        NodeKind::TextField(Box::new(state)),
+        support::placed(20.0, 20.0, 200.0, 360.0),
+        PaintProperties::new(Color::from_rgba8(0x30, 0x30, 0x38, 0xFF), 0.0, 1.0),
+    );
+    tree.add_child(root, field);
+    tree.set_focus_to(field);
+    layout(&mut tree, root);
+    // How tall the text is, which the scrollbar's thumb is sized from (a window measures it).
+    tree.set_text_field_extent(field, (180.0, 7000.0), 1);
+
+    let mut window = Window::new(&device, &queue);
+    assert_eq!(
+        window.frame(&device, &queue, &tree, root, true),
+        Damage::Full
+    );
+    let mut reference = Window::new(&device, &queue);
+
+    // (the offset the input is scrolled to, whether the move is small enough to be a copy)
+    let moves: [(f64, bool); 9] = [
+        (34.0, true),
+        (134.0, true),
+        (74.0, true),
+        (91.0, true),
+        (291.0, true),
+        (290.0, true),
+        (700.0, false),
+        (500.0, true),
+        (0.0, false),
+    ];
+    let mut copied = 0;
+    for (to, small) in moves {
+        edit(&mut tree, field, |s| s.scroll_offset.set_now(to));
+        layout(&mut tree, root);
+        let before = window.renderer.text().counters();
+        let damage = window.frame(&device, &queue, &tree, root, true);
+        let after = window.renderer.text().counters();
+        let partial_rows = after.rows_emitted - before.rows_emitted;
+        let partial_runs = after.runs_emitted - before.runs_emitted;
+        let partial_glyphs = after.glyphs_emitted - before.glyphs_emitted;
+        let partial = window.pixels(&device, &queue);
+        let before = reference.renderer.text().counters();
+        reference.frame(&device, &queue, &tree, root, false);
+        let after = reference.renderer.text().counters();
+        let full_rows = after.rows_emitted - before.rows_emitted;
+        let full_runs = after.runs_emitted - before.runs_emitted;
+        let full_glyphs = after.glyphs_emitted - before.glyphs_emitted;
+        let full = reference.pixels(&device, &queue);
+        // A glyph copied from where it was drawn is the same glyph drawn a few pixels along, which
+        // differs by one level in a pixel or two (as in `scroll_blit.rs`); anything more is wrong.
+        let differing = partial
+            .iter()
+            .zip(&full)
+            .filter(|(a, b)| a.abs_diff(**b) > 1)
+            .count();
+        let spots: Vec<(usize, usize, [u8; 4], [u8; 4])> = (0..partial.len() / 4)
+            .filter(|&i| (0..4).any(|c| partial[i * 4 + c].abs_diff(full[i * 4 + c]) > 1))
+            .take(6)
+            .map(|i| {
+                let at = |v: &[u8]| [v[i * 4], v[i * 4 + 1], v[i * 4 + 2], v[i * 4 + 3]];
+                (
+                    i % usize::from(W),
+                    i / usize::from(W),
+                    at(&partial),
+                    at(&full),
+                )
+            })
+            .collect();
+        assert_eq!(
+            differing, 0,
+            "scroll to {to}: {differing} bytes differ between partial and full redraw \
+             ({damage:?}); first (x, y, partial, full): {spots:?}"
+        );
+        if !small {
+            continue;
+        }
+        let Damage::Rects(rects) = &damage else {
+            panic!("scroll to {to}: expected damage rects, got {damage:?}");
+        };
+        let area: f64 = rects.iter().map(Rect::area).sum();
+        assert!(
+            area < BOX.area() * 0.75,
+            "scroll to {to}: damaged {area} px of {}: {rects:?}",
+            BOX.area()
+        );
+        // The rows between the strip and the scrollbar's pieces are not put in the scene.
+        assert!(
+            full_rows > 0 && partial_rows < full_rows,
+            "scroll to {to}: the partial redraw put {partial_rows} rows in the scene, the full one \
+             {full_rows} ({damage:?})"
+        );
+        // Of the rows that are left, only the runs and glyphs by the strip's width or the
+        // scrollbar's column are: fewer of them than the full frame's, not just fewer rows.
+        assert!(
+            partial_runs < full_runs && partial_glyphs < full_glyphs,
+            "scroll to {to}: the partial redraw put {partial_runs} runs and {partial_glyphs} glyphs \
+             in the scene, the full one {full_runs} and {full_glyphs} ({damage:?})"
+        );
+        copied += 1;
+    }
+    assert_eq!(copied, 7);
 }

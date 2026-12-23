@@ -189,6 +189,9 @@ tools/with_adapter.sh lvp -- cargo test -p engine-render --test editor_bench --r
 | `shapes_per_frame` | layouts shaped per frame: the paint cache's builds plus every `build_field_layout` (the layout memo's misses and anything shaping around it); `paint_shapes_per_frame` and `field_builds_per_frame` are its parts |
 | `memo_hits` | total answers of the interactive layout memo (`field_layout`) |
 | `glyphs_emitted_per_frame` | glyphs `draw_field` put in the scene (a field that culls to the visible lines lowers it) |
+| `runs_emitted_per_frame` | glyph runs `draw_field` put in the scene (`TextCounters::runs_emitted`; in a row that is in the clip only by a scrollbar's piece, the runs and glyphs beside that piece are culled too) |
+| `rows_emitted_per_frame` | rows (shaped lines) `draw_field` put in the scene (`TextCounters::rows_emitted`; the rows a partial redraw's clip culls are not counted, so a scroll that damages a strip and a scrollbar's thumb lowers it) |
+| `allocs_prepare_per_frame`, `allocs_draw_per_frame` | the part of `allocs_paint_per_frame` made by `prepare` (the damage walk) and by `draw` (the scene, a scroll's copy, the submit) |
 | `display_span_maps_per_frame` | syntax-span offsets mapped to display offsets per paint (two per span) |
 | `shaped_bytes_per_frame` | bytes of text handed to the shaper per frame |
 | `damage_area_fraction_per_frame` | mean damaged part of the window per frame (`Full` is 1, no change is 0) |

@@ -4132,7 +4132,9 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `field_memo_hits` | `u64` | Times that memo answered from a layout it had. |
 | `field_builds` | `u64` | Every `build_field_layout` run: the memo's misses and any caller that shapes around it. |
 | `shaped_bytes` | `u64` | Bytes of text given to `shaped_layout` and `build_field_layout` to shape. |
-| `glyphs_emitted` | `u64` | Glyphs `draw_field` put in the scene (every glyph of every line: no culling counts). |
+| `glyphs_emitted` | `u64` | Glyphs `draw_field` put in the scene: those of the rows the clip culls are not counted. |
+| `rows_emitted` | `u64` | Rows (shaped lines) `draw_field` put in the scene: the rows the clip culls are not counted. |
+| `runs_emitted` | `u64` | Glyph runs `draw_field` put in the scene: the runs the clip culls are not counted. |
 | `display_span_maps` | `u64` | Offsets `draw_field` mapped to display offsets for syntax spans (two per span per paint). |
 | `stamp_hash_bytes` | `u64` | Bytes of an input's text hashed to make its follow, extent and line-block stamps. |
 | `measure_calls` | `u64` | Calls of `TextRenderer::measure` (a fit-content text node's size). |
@@ -4166,7 +4168,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn counters(&self) -> TextCounters` | The text work done so far, as plain counts (see `TextCounters`). |
 | `fn draw(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TextState, at: TextPlacement, node_id: NodeId)` | Shapes and wraps a text node's content and draws its glyphs into the scene. |
 | `fn draw_field(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TextFieldState, at: TextPlacement, show_caret: bool, node_id: NodeId)` | Draws an editable text field, including its selection and optionally its caret. |
-| `fn draw_field_clipped(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TextFieldState, at: TextPlacement, show_caret: bool, node_id: NodeId, colors: FieldColors, clip_y: Option<(f64, f64)>)` | `draw_field_with` for a field the caller paints inside a clip: `clip_y` is the clip's top and bottom in the scene's coordinates (what `at.y` is in). |
+| `fn draw_field_clipped(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TextFieldState, at: TextPlacement, show_caret: bool, node_id: NodeId, colors: FieldColors, clip_y: Option<&[(f64, f64, f64, f64)]>)` | `draw_field_with` for a field the caller paints inside a clip: `clip_y` is the spans of the clip, each a top, a bottom, a left and a right in the… |
 | `fn draw_field_with(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TextFieldState, at: TextPlacement, show_caret: bool, node_id: NodeId, colors: FieldColors)` | `draw_field` with the placeholder, caret and selection colors given, for a field whose colors the window's scheme decides… |
 | `fn draw_painted(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TextState, at: TextPlacement, node_id: NodeId, gradient: Option<&Gradient>, selection_fill: Option<Color>)` | `draw`, with the glyphs painted by a gradient (0.5.4, #129) instead of the flat `at.color`, resolved against the shaped text's own extent (not the… |
 | `fn draw_terminal(&mut self, scene: &mut Scene, resources: &mut Resources, state: &TerminalState, at: TextPlacement, show_caret: bool, node_id: NodeId)` | Draws a terminal's cell grid with backgrounds, glyphs and optionally the cursor. |
