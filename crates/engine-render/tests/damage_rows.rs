@@ -618,23 +618,41 @@ fn run_scroll_with(wrapped: bool, styled_ranges: bool, selection: bool, caret_fo
     let mut reference = Window::new(&device, &queue);
 
     // (the offset the input is scrolled to, whether the move is small enough to be a copy)
-    let moves: [(f64, bool); 9] = [
-        (34.0, true),
-        (134.0, true),
-        (74.0, true),
-        (91.0, true),
-        (291.0, true),
-        (290.0, true),
-        (700.0, false),
-        (500.0, true),
-        (0.0, false),
-    ];
+    let moves: [(f64, bool); 9] = if caret_follows {
+        // The view follows a caret by a row or two at a time; with the caret's two rows to
+        // redraw next to the strip, a bigger move would be most of this small window.
+        [
+            (34.0, true),
+            (68.0, true),
+            (51.0, true),
+            (85.0, true),
+            (119.0, true),
+            (102.0, true),
+            (700.0, false),
+            (720.0, true),
+            (0.0, false),
+        ]
+    } else {
+        [
+            (34.0, true),
+            (134.0, true),
+            (74.0, true),
+            (91.0, true),
+            (291.0, true),
+            (290.0, true),
+            (700.0, false),
+            (500.0, true),
+            (0.0, false),
+        ]
+    };
     let mut copied = 0;
     for (step, (to, small)) in moves.into_iter().enumerate() {
         edit(&mut tree, field, |s| {
             s.scroll_offset.set_now(to);
             if caret_follows {
-                s.cursor = line_start(wrapped, 3 + 7 * step) + 5;
+                // A few rows below the top of the view, a different line each step.
+                let row = if wrapped { 50.0 } else { 18.0 };
+                s.cursor = line_start(wrapped, (to / row) as usize + 4 + step % 3) + 5;
             }
         });
         layout(&mut tree, root);
