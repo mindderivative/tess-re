@@ -2,6 +2,11 @@
 name: Bench
 on:
   workflow_dispatch:
+    inputs:
+      bench_lines:
+        description: "Lines of text in the editor input (BENCH_LINES; empty is the default, 400). The trend step compares against a baseline of 400 lines, so read other sizes by eye."
+        required: false
+        default: ""
 concurrency:
   group: bench-${{ github.ref }}
   cancel-in-progress: false
@@ -33,6 +38,8 @@ jobs:
           REF: ${{ github.ref_name }}
         run: tools/ci_cache_dir.sh bench "ref-$(printf %s "$REF" | tr -c "A-Za-z0-9._-" "-")"
       - name: Run the benchmark
+        env:
+          BENCH_LINES: ${{ inputs.bench_lines }}
         run: tools/with_adapter.sh lvp -- cargo test -p engine-render --test editor_bench --release -- --ignored --nocapture 2>&1 | tee bench.txt
       - name: The BENCH lines
         run: grep '^BENCH ' bench.txt
