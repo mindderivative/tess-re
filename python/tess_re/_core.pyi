@@ -543,7 +543,8 @@ class Node:
 
         (New) A `text_input`'s `style_spans` styles also take `font_size` (pixels, above 0) and
         `font_family`, as a `text`'s `spans` do: a row grows to its largest span, and the spans
-        move with edits and undo like the other styles. `link` is not accepted there yet.
+        move with edits and undo like the other styles, and `link` makes a range a link: a Ctrl+click on
+        it in an editable input (a plain click in a `read_only` one) fires `link`.
 
         OpenType features and variable-font axes shape text, on a `text` and
         a `text_input` and as keys of their span dicts (`spans`,

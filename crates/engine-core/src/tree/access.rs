@@ -508,7 +508,7 @@ pub const LONG_TEXT_NOTE: &str = "Long text: it can be read whole, not character
 struct TextSource<'a> {
     content: &'a str,
     /// The spans (only those with a `link` matter).
-    spans: &'a [crate::node::TextSpan],
+    spans: std::borrow::Cow<'a, [crate::node::TextSpan]>,
     /// (anchor, focus) as byte offsets: a text node's selection, or a text input's caret and
     /// anchor (a caret is an empty selection).
     selection: Option<(usize, usize)>,
@@ -528,7 +528,7 @@ impl Tree {
         match &node.kind {
             NodeKind::Text(state) if exposes_text(state) => Some(TextSource {
                 content: &state.content,
-                spans: &state.options.spans,
+                spans: std::borrow::Cow::Borrowed(&state.options.spans[..]),
                 selection: state.options.selection,
                 selectable: state.options.selectable,
                 field: false,
@@ -538,7 +538,20 @@ impl Tree {
             {
                 Some(TextSource {
                     content: &state.content,
-                    spans: &[],
+                    // A link of the input's `style_spans`, as the runs and links of a `text`.
+                    spans: std::borrow::Cow::Owned(
+                        state
+                            .style_spans()
+                            .iter()
+                            .filter(|s| s.link.is_some())
+                            .map(|s| crate::node::TextSpan {
+                                start: s.range.start,
+                                end: s.range.end,
+                                link: s.link.clone(),
+                                ..crate::node::TextSpan::default()
+                            })
+                            .collect(),
+                    ),
                     selection: Some((
                         state
                             .selection_anchor
