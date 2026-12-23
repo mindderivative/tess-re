@@ -120,16 +120,6 @@ fn layout(tree: &mut Tree, root: NodeId) {
     );
 }
 
-fn layout(tree: &mut Tree, root: NodeId) {
-    tree.compute_layout(
-        root,
-        Size {
-            width: AvailableSpace::Definite(f32::from(W)),
-            height: AvailableSpace::Definite(f32::from(H)),
-        },
-    );
-}
-
 const LINES: usize = 40;
 
 fn content() -> String {
