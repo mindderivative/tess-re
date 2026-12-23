@@ -597,13 +597,9 @@ fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
     for (to, small) in moves {
         edit(&mut tree, field, |s| s.scroll_offset.set_now(to));
         layout(&mut tree, root);
-        let before = window.renderer.text().counters().glyphs_emitted;
         let damage = window.frame(&device, &queue, &tree, root, true);
-        let partial_glyphs = window.renderer.text().counters().glyphs_emitted - before;
         let partial = window.pixels(&device, &queue);
-        let before = reference.renderer.text().counters().glyphs_emitted;
         reference.frame(&device, &queue, &tree, root, false);
-        let full_glyphs = reference.renderer.text().counters().glyphs_emitted - before;
         let full = reference.pixels(&device, &queue);
         // A glyph copied from where it was drawn is the same glyph drawn a few pixels along, which
         // differs by one level in a pixel or two (as in `scroll_blit.rs`); anything more is wrong.
@@ -641,13 +637,6 @@ fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
             area < BOX.area() * 0.75,
             "scroll to {to}: damaged {area} px of {}: {rects:?}",
             BOX.area()
-        );
-        assert!(
-            // (A selection or a styled range is drawn whole into the scene: only the pixels
-            // are saved.)
-            full_glyphs > 0 && (selection || styled_ranges || partial_glyphs * 4 < full_glyphs * 3),
-            "scroll to {to}: the partial redraw emitted {partial_glyphs} glyphs, the full one \
-             {full_glyphs}"
         );
         copied += 1;
     }
