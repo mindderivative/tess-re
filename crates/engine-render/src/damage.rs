@@ -1130,11 +1130,19 @@ impl DamageTracker {
         if self.scroll_blit
             && blit
             && !self.special
-            && let Some((shift, rects)) = self
+            && let Some((shift, rects, disjoint)) = self
                 .plan_shift(tree, &changes)
-                .or_else(|| self.plan_field_shift(tree, &changes))
+                .map(|(shift, rects)| (shift, rects, false))
+                .or_else(|| {
+                    self.plan_field_shift(tree, &changes)
+                        .map(|(shift, rects)| (shift, rects, true))
+                })
         {
-            let damage = merge(rects, window);
+            let damage = if disjoint {
+                keep_apart(rects, window)
+            } else {
+                merge(rects, window)
+            };
             // Nothing to save when most of the window is redrawn anyway.
             if matches!(damage, Damage::Rects(_)) {
                 self.shift = Some(shift);
@@ -3378,6 +3386,25 @@ fn round_out(rect: Rect) -> Rect {
         rect.x1.ceil(),
         rect.y1.ceil(),
     )
+}
+
+/// `rects` as the damage when they are known not to overlap in area (R1b: a strip and a bar
+/// that meet along an edge): `merge` would take two rects that touch for one and damage their
+/// whole bounding box, an L-shape's included.
+fn keep_apart(rects: Vec<Rect>, window: Rect) -> Damage {
+    let rects: Vec<Rect> = rects
+        .into_iter()
+        .map(|r| r.intersect(window))
+        .filter(|r| !r.is_zero_area())
+        .collect();
+    let covered: f64 = rects.iter().map(Rect::area).sum();
+    if rects.is_empty() {
+        Damage::None
+    } else if rects.len() > MAX_RECTS || covered > window.area() * FULL_FRACTION {
+        Damage::Full
+    } else {
+        Damage::Rects(rects)
+    }
 }
 
 /// Merges `rects` (D3): drops empty ones, merges overlapping ones, then
