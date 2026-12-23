@@ -8,6 +8,8 @@
 //! GPU) after the input and the follow step the window runs after an event:
 //!
 //! - `editor_keystroke`: the input is focused, 50 characters are typed through `Tree::dispatch`;
+//! - `editor_plain_keystroke`: the same input not wrapped, a character typed in the middle of a line
+//!   and deleted again, 50 steps (the plain input whose edits damage only the rows they change);
 //! - `editor_blink`: nothing but the caret's blink phase flips, 200 times;
 //! - `editor_scroll`: 100 wheel steps, and every tenth a caret move (arrow down);
 //! - `editor_bar_fade`: the scrollbar auto-hides (`scrollbar_show` `auto_hide`, hide delay 600
@@ -380,6 +382,21 @@ impl<'a> Rig<'a> {
                     .collect();
             });
         }
+        rig.follow();
+        rig.frame();
+        rig.frame();
+        rig
+    }
+
+    /// The window of `new` with the input's lines not wrapped (each laid out whole; the box clips
+    /// it, as a code editor's does): the plain input the damage tracker judges by its rows. The
+    /// setup frames run again, so none of it is measured.
+    fn unwrapped(device: &'a wgpu::Device, queue: &'a wgpu::Queue, lines: usize) -> Self {
+        let mut rig = Self::new(device, queue, lines);
+        if let NodeKind::TextField(state) = &mut rig.tree.get_mut(rig.field).unwrap().kind {
+            state.wrap = Some(false);
+        }
+        rig.layout();
         rig.follow();
         rig.frame();
         rig.frame();
@@ -941,6 +958,22 @@ fn editor_bench() {
         rig.dispatch(InputEvent::TextInput(letter.to_string()));
     });
     report("editor_keystroke", &m);
+
+    // editor_plain_keystroke: the same input not wrapped; a character is typed in the middle of a
+    // line and deleted again (so the longest line, and with it the bar's extent, stays), 50 steps.
+    let mut rig = Rig::unwrapped(&device, &queue, lines);
+    let m = rig.measure(50, |rig, i| {
+        if i % 2 == 0 {
+            let letter = char::from(b'a' + (i % 26) as u8);
+            rig.dispatch(InputEvent::TextInput(letter.to_string()));
+        } else {
+            rig.dispatch(InputEvent::KeyPressed {
+                key: Key::Backspace,
+                shift: false,
+            });
+        }
+    });
+    report("editor_plain_keystroke", &m);
 
     // editor_blink: the caret's phase flips, nothing else.
     let mut rig = Rig::new(&device, &queue, lines);
