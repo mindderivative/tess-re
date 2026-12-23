@@ -6,6 +6,7 @@ import math
 
 import pytest
 
+import tess_re
 from tess_re import Window
 
 BLACK = (0, 0, 0, 255)
@@ -126,10 +127,12 @@ def test_a_larger_span_widens_the_text_so_the_following_word_moves_right():
 
 
 def test_a_family_span_changes_the_width_of_its_range():
-    _, field = scene(text="iiii wwww")
+    window, field = scene(text="iiii wwww")
     before = field.text_rects(5, 9)[0][2]
-    field.set(style_spans=[(5, 9, {"font_family": "Roboto Mono"})])
-    assert field.text_rects(5, 9)[0][2] != pytest.approx(before, abs=0.5)
+    field.set(style_spans=[(5, 9, {"font_family": tess_re.MONOSPACE_FONT_FAMILY})])
+    window.advance(16)
+    rects = field.text_rects(5, 9)
+    assert rects and rects[0][2] != pytest.approx(before, abs=0.5)
 
 
 def key_input(window, text):
