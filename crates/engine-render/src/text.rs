@@ -161,12 +161,12 @@ struct ChunkRef<'a> {
 /// A layout as the code that paints and measures reads it: one `parley` layout (a static
 /// ellipsized line, or what `FieldLayout::whole` gives) or a `FieldLayout`'s chunks.
 #[derive(Clone, Copy)]
-enum Shown<'a> {
+enum Laid<'a> {
     One(&'a parley::Layout<[u8; 4]>),
     Stack(&'a FieldLayoutData),
 }
 
-/// One row of a `Shown`: the line, the chunk it is in and its index in the whole.
+/// One row of a `Laid`: the line, the chunk it is in and its index in the whole.
 struct Row<'a> {
     line: parley::layout::Line<'a, [u8; 4]>,
     chunk: ChunkRef<'a>,
@@ -190,10 +190,10 @@ impl Row<'_> {
     }
 }
 
-impl<'a> Shown<'a> {
+impl<'a> Laid<'a> {
     fn chunks(self) -> impl Iterator<Item = ChunkRef<'a>> {
         let (one, many): (Option<ChunkRef<'a>>, &'a [Chunk]) = match self {
-            Shown::One(layout) => (
+            Laid::One(layout) => (
                 Some(ChunkRef {
                     layout,
                     start: 0,
@@ -203,37 +203,37 @@ impl<'a> Shown<'a> {
                 }),
                 NO_CHUNKS,
             ),
-            Shown::Stack(data) => (None, &data.chunks),
+            Laid::Stack(data) => (None, &data.chunks),
         };
         one.into_iter().chain(many.iter().map(Chunk::view))
     }
 
     fn width(self) -> f32 {
         match self {
-            Shown::One(layout) => layout.width(),
-            Shown::Stack(data) => data.width,
+            Laid::One(layout) => layout.width(),
+            Laid::Stack(data) => data.width,
         }
     }
 
     fn full_width(self) -> f32 {
         match self {
-            Shown::One(layout) => layout.full_width(),
-            Shown::Stack(data) => data.full_width,
+            Laid::One(layout) => layout.full_width(),
+            Laid::Stack(data) => data.full_width,
         }
     }
 
     fn height(self) -> f32 {
         match self {
-            Shown::One(layout) => layout.height(),
-            Shown::Stack(data) => data.height,
+            Laid::One(layout) => layout.height(),
+            Laid::Stack(data) => data.height,
         }
     }
 
     /// The single `parley` layout, when this is one.
     fn whole(self) -> Option<&'a parley::Layout<[u8; 4]>> {
         match self {
-            Shown::One(layout) => Some(layout),
-            Shown::Stack(data) => match data.chunks.as_slice() {
+            Laid::One(layout) => Some(layout),
+            Laid::Stack(data) => match data.chunks.as_slice() {
                 [only] => Some(&*only.layout),
                 _ => None,
             },
@@ -259,24 +259,24 @@ impl<'a> Shown<'a> {
     /// The number of rows.
     fn len(self) -> usize {
         match self {
-            Shown::One(layout) => layout.len(),
-            Shown::Stack(data) => data.rows,
+            Laid::One(layout) => layout.len(),
+            Laid::Stack(data) => data.rows,
         }
     }
 
     /// Whether there is no text (and so no row).
     fn is_empty(self) -> bool {
         match self {
-            Shown::One(layout) => layout.is_empty(),
-            Shown::Stack(data) => data.chunks.len() == 1 && data.chunks[0].layout.is_empty(),
+            Laid::One(layout) => layout.is_empty(),
+            Laid::Stack(data) => data.chunks.len() == 1 && data.chunks[0].layout.is_empty(),
         }
     }
 
     /// Row `index`, if there is one.
     fn row(self, index: usize) -> Option<Row<'a>> {
         let chunk = match self {
-            Shown::One(_) => self.chunks().next()?,
-            Shown::Stack(data) => {
+            Laid::One(_) => self.chunks().next()?,
+            Laid::Stack(data) => {
                 let at = data
                     .chunks
                     .partition_point(|chunk| chunk.row0 <= index)
@@ -299,8 +299,8 @@ impl<'a> Shown<'a> {
     /// the chunk it is in, or the nearest.
     fn click(self, text: &str, x: f32, y: f32) -> usize {
         match self {
-            Shown::One(layout) => click_offset(layout, text, x, y),
-            Shown::Stack(data) => {
+            Laid::One(layout) => click_offset(layout, text, x, y),
+            Laid::Stack(data) => {
                 let at = data
                     .chunks
                     .partition_point(|chunk| chunk.y <= y)
@@ -320,14 +320,14 @@ impl<'a> Shown<'a> {
     /// the text is in the last.
     fn caret(self, offset: usize, affinity: Affinity, width: f32) -> Rect {
         let chunk = match self {
-            Shown::One(layout) => ChunkRef {
+            Laid::One(layout) => ChunkRef {
                 layout,
                 start: 0,
                 y: 0.0,
                 row0: 0,
                 rows: layout.len(),
             },
-            Shown::Stack(data) => {
+            Laid::Stack(data) => {
                 let at = data
                     .chunks
                     .partition_point(|chunk| chunk.start <= offset)
@@ -377,8 +377,8 @@ impl FieldLayout {
         Arc::as_ptr(&self.0) as usize
     }
 
-    fn shown(&self) -> Shown<'_> {
-        Shown::Stack(&self.0)
+    fn shown(&self) -> Laid<'_> {
+        Laid::Stack(&self.0)
     }
 
     /// Whether this is one layout of the whole text.
@@ -1198,7 +1198,7 @@ pub(crate) struct RowSig {
 /// `layout`'s rows as `RowSig`s, placed by `at` as `draw_field` places them. A glyph's place is
 /// relative to the layout, so a row that only moved down the text through an edit above it, with
 /// every row between unchanged, has the same signature only when it is at the same height too.
-fn row_sigs(layout: Shown<'_>, state: &TextFieldState, at: TextPlacement) -> Vec<RowSig> {
+fn row_sigs(layout: Laid<'_>, state: &TextFieldState, at: TextPlacement) -> Vec<RowSig> {
     fn mix(hash: &mut u64, value: u64) {
         *hash = (*hash ^ value)
             .wrapping_mul(0x0100_0000_01b3)
@@ -3656,8 +3656,8 @@ impl TextRenderer {
             Want::Whole
         };
         let shared;
-        let layout: Shown<'_> = if ellipsize {
-            Shown::One(self.shaped_layout(
+        let layout: Laid<'_> = if ellipsize {
+            Laid::One(self.shaped_layout(
                 node_id,
                 &display_content,
                 &state.font_family,
@@ -3949,7 +3949,7 @@ impl TextRenderer {
         (layout, map, caret_at)
     }
 
-    /// `field_geometry_layout` for a caller that can read a `FieldLayout` as `Shown` (a caret,
+    /// `field_geometry_layout` for a caller that can read a `FieldLayout` as `Laid` (a caret,
     /// the follow, the extent): a long plain text is then chunks of lines (`Want::Chunks`),
     /// which an edit shapes only where it is. While composing and with folds it is the whole.
     fn field_geometry_chunks(
@@ -4712,7 +4712,7 @@ impl TextRenderer {
             .map_or(0, |(_, row)| row.text_range().start);
         // The caret is in view when following it would not move the view (the test `follow_caret`
         // makes, so the two cannot disagree), give or take the pixel a row overlaps by.
-        let followed = follow_in(state, viewport, Shown::One(layout), at_offset, scroll);
+        let followed = follow_in(state, viewport, Laid::One(layout), at_offset, scroll);
         let in_view =
             (followed.0 - scroll.0).abs() <= ROW_SLOP && (followed.1 - scroll.1).abs() <= ROW_SLOP;
         (top, in_view)
@@ -4755,7 +4755,7 @@ impl TextRenderer {
         let (horizontal, vertical) = if follow {
             // A caret within a pixel of the edge is in view: the caret of the row at the top
             // starts a pixel above the row's block, and must not pull the view up a row.
-            let followed = follow_in(state, viewport, Shown::One(layout), at_offset, anchored);
+            let followed = follow_in(state, viewport, Laid::One(layout), at_offset, anchored);
             let keep = |anchored: f64, followed: f64| {
                 if (followed - anchored).abs() <= ROW_SLOP {
                     anchored
@@ -5241,7 +5241,7 @@ const ROW_SLOP: f64 = 1.0;
 fn follow_in(
     state: &TextFieldState,
     viewport: (f32, f32),
-    layout: Shown<'_>,
+    layout: Laid<'_>,
     at_offset: usize,
     from: (f64, f64),
 ) -> (f64, f64) {
@@ -6296,7 +6296,7 @@ impl FieldLineBlocks {
     /// 4 to 7, and line 3 is as tall as the rows it now shows.
     fn build(
         state: &TextFieldState,
-        layout: Shown<'_>,
+        layout: Laid<'_>,
         folds: bool,
         map: &dyn Fn(usize) -> usize,
         stamp: u64,
@@ -9553,7 +9553,7 @@ mod tests {
     }
 
     /// Every glyph of every run as (id, x, y in hundredths, brush).
-    fn glyph_trace(layout: Shown<'_>) -> Vec<(u64, i32, i32, [u8; 4])> {
+    fn glyph_trace(layout: Laid<'_>) -> Vec<(u64, i32, i32, [u8; 4])> {
         let mut out = Vec::new();
         for row in layout.rows() {
             for item in row.line.items() {
@@ -9679,7 +9679,7 @@ mod tests {
             );
             assert_eq!(
                 glyph_trace(held.shown()),
-                glyph_trace(Shown::One(&direct)),
+                glyph_trace(Laid::One(&direct)),
                 "{name}: glyphs"
             );
             assert_eq!(held.len(), direct.len(), "{name}: rows");
@@ -9778,7 +9778,7 @@ mod tests {
             );
             assert_eq!(
                 glyph_trace(held.shown()),
-                glyph_trace(Shown::One(&direct)),
+                glyph_trace(Laid::One(&direct)),
                 "{name}: glyphs and colors"
             );
             assert_eq!(held.len(), direct.len(), "{name}: rows");
@@ -10062,7 +10062,7 @@ mod tests {
             assert!(trace.iter().any(|g| g.3 != NO_BRUSH), "{width}: colored");
             assert_eq!(
                 trace,
-                glyph_trace(Shown::One(&want)),
+                glyph_trace(Laid::One(&want)),
                 "{width}: glyphs and colors"
             );
         }
@@ -10202,7 +10202,7 @@ mod tests {
         );
         assert_eq!(
             glyph_trace(entry.layout.shown()),
-            glyph_trace(Shown::One(&want)),
+            glyph_trace(Laid::One(&want)),
             "{name}: glyphs and colors"
         );
     }
