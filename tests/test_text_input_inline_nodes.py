@@ -1,6 +1,8 @@
 """`text_input`'s `inline_nodes`: the state, its checks, how edits move it and the boxes the
-layout gives them (nothing is painted yet). All headless."""
+layout gives them, and what the clipboard takes of them. All headless; the clipboard test is skipped where no
+clipboard service is reachable."""
 
+import time
 from typing import Any
 
 import pytest
@@ -130,3 +132,30 @@ def test_a_secret_input_takes_none() -> None:
     secret = window.create("secret_input")
     with pytest.raises(ValueError):
         secret.set(inline_nodes=[])
+
+
+def test_copy_gives_the_alt_text_cut_drops_the_entry_and_paste_drops_the_character() -> None:
+    window, field = scene(f"n{OBJ}m", inline_nodes=[entry(1, "[cat]")])
+    if not window.write_clipboard("probe") or window.read_clipboard() != "probe":
+        pytest.skip("no OS clipboard service reachable in this environment")
+
+    def clipboard_is(expected: str) -> str | None:
+        end = time.monotonic() + 2.0
+        while window.read_clipboard() != expected and time.monotonic() < end:
+            time.sleep(0.02)
+        return window.read_clipboard()
+
+    field.focus()
+    field.set(selection=(0, 5))
+    window.simulate("key_down", key="c", ctrl=True)
+    assert clipboard_is("n[cat]m") == "n[cat]m"
+    assert offsets(field) == [1]
+    field.set(selection=(0, 4))
+    window.simulate("key_down", key="x", ctrl=True)
+    assert clipboard_is("n[cat]") == "n[cat]"
+    assert (field.get("text"), offsets(field)) == ("m", [])
+    window.write_clipboard(f"x{OBJ}y")
+    assert clipboard_is(f"x{OBJ}y") == f"x{OBJ}y"
+    field.set(selection=(0, 0))
+    window.simulate("key_down", key="v", ctrl=True)
+    assert (field.get("text"), offsets(field)) == ("xym", [])

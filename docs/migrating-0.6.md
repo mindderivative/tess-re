@@ -1218,5 +1218,8 @@ An obscured (password) field is the exception: it shows one bullet per character
 
 New: `inline_nodes=[(offset, (rgba, pixel_width, pixel_height), width, height, alt)]` on a `text_input` records an image for
 each U+FFFC character that has an entry. The engine checks the list, moves and drops entries with edits, and reads it back.
-Each entry is laid out as a box among the text, with its image painted in it. Nothing changes for a field with
-no entries. See [Inline nodes](guide/text.md#inline-nodes).
+Each entry is laid out as a box among the text, with its image painted in it, and is an `image` child named by its
+`alt` to a screen reader. Copy and cut replace its character with `alt`.
+
+**Changed:** paste into any `text_input` now drops U+FFFC (the object replacement character) from the clipboard's
+text. Nothing else changes for a field with no entries. See [Inline nodes](guide/text.md#inline-nodes).

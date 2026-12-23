@@ -501,18 +501,23 @@ pub(crate) fn text_key_input(
     tree.borrow_mut().select_across(anchor, target)
 }
 
+/// Where each text input paints its inline nodes: `(byte offset, rectangle in the input)`.
+pub(crate) type InlineRects = std::collections::HashMap<NodeId, Vec<(usize, peniko::kurbo::Rect)>>;
+
 /// 0.5.4 (#153): the shaped lines of every text node the accessibility tree
 /// will expose as text, keyed by node. TRE-7: and of every text input that is not a password
 /// field, placed as it paints (scroll offsets in); the inputs too long to expose by character come
-/// back in the second set instead.
+/// back in the second set instead. The third is where each such input paints its inline nodes.
 pub(crate) fn text_access_lines(
     tree: &Rc<RefCell<Tree>>,
     text_renderer: &mut TextRenderer,
 ) -> (
     std::collections::HashMap<NodeId, Vec<engine_core::AccessLine>>,
     std::collections::HashSet<NodeId>,
+    InlineRects,
 ) {
     let tree = tree.borrow();
+    let mut images = std::collections::HashMap::new();
     let mut lines = std::collections::HashMap::new();
     let mut cut = std::collections::HashSet::new();
     for id in tree.text_nodes_needing_access_lines() {
@@ -527,6 +532,9 @@ pub(crate) fn text_access_lines(
                 let Some(at) = field_placement(&tree, id) else {
                     continue;
                 };
+                if !state.inline_nodes().is_empty() {
+                    images.insert(id, text_renderer.field_inline_rects(state, at));
+                }
                 match text_renderer.field_access_lines(id, state, at) {
                     Some(field_lines) => {
                         lines.insert(id, field_lines);
@@ -539,7 +547,7 @@ pub(crate) fn text_access_lines(
             _ => {}
         }
     }
-    (lines, cut)
+    (lines, cut, images)
 }
 
 /// 0.5.4 (#131): the pointer shape text asks for under `position`: a pointer

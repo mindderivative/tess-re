@@ -333,3 +333,31 @@ fn a_reader_places_the_caret_and_selects_a_range_in_a_text_input() {
     };
     assert_eq!((state.selection_anchor, state.cursor), (Some(1), 6));
 }
+
+#[test]
+fn an_inline_nodes_character_is_as_wide_as_its_box() {
+    let mut state = field("ab\u{FFFC}cd");
+    state.edit_hooks(|hooks| {
+        hooks.inline_nodes = vec![engine_core::InlineNode {
+            offset: 2,
+            image: engine_core::ImageState::blank().image,
+            width: 30.0,
+            height: 12.0,
+            alt: String::new(),
+        }];
+    });
+    let lines = lines(&state, WIDTH);
+    assert_eq!(lines.len(), 1);
+    let chars = &lines[0].chars;
+    assert_eq!(chars.len(), 5);
+    assert!((chars[2].1 - 30.0).abs() < 0.01, "{chars:?}");
+    // It fills the gap between its neighbors.
+    assert!(
+        (chars[2].0 - (chars[1].0 + chars[1].1)).abs() < 0.5,
+        "{chars:?}"
+    );
+    assert!(
+        (chars[3].0 - (chars[2].0 + chars[2].1)).abs() < 0.5,
+        "{chars:?}"
+    );
+}

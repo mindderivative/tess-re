@@ -4656,7 +4656,21 @@ impl TextRenderer {
         }
         self.access_builds += 1;
         let shaped = shaped_access_lines(layout, &display, layout.len(), &placed);
-        let lines = remap_access_lines(shaped, &display, &state.content, &*map);
+        let mut lines = remap_access_lines(shaped, &display, &state.content, &*map);
+        // An inline node's character is shaped with no width: it is as wide as its box, where
+        // the box is.
+        for (offset, rect) in self.field_inline_rects(state, at) {
+            let Some(line) = lines
+                .iter_mut()
+                .find(|line| line.start <= offset && offset < line.end)
+            else {
+                continue;
+            };
+            let index = state.content[line.start..offset].chars().count();
+            if let Some(slot) = line.chars.get_mut(index) {
+                *slot = ((rect.x0 - line.x0) as f32, rect.width() as f32);
+            }
+        }
         self.access_cache.insert(node_id, (key, lines.clone()));
         Some(lines)
     }

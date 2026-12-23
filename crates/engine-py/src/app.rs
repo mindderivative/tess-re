@@ -2746,11 +2746,12 @@ impl App {
                     let runtime = runtimes
                         .get_mut(&window_id)
                         .expect("build_access_update requested for a window with no runtime state");
-                    let (lines, cut) =
+                    let (lines, cut, images) =
                         text_access_lines(&runtime.handles.tree, runtime.gpu.renderer.text());
                     let mut tree = runtime.handles.tree.borrow_mut();
                     tree.set_text_access_lines(lines);
                     tree.set_text_access_cut(cut);
+                    tree.set_inline_access_rects(images);
                     lines_fresh = true;
                 }
                 let runtimes = runtimes_for_access.borrow();
@@ -2763,6 +2764,7 @@ impl App {
                     let mut tree = runtime.handles.tree.borrow_mut();
                     tree.set_text_access_lines(Default::default());
                     tree.set_text_access_cut(Default::default());
+                    tree.set_inline_access_rects(Default::default());
                 }
                 // 0.5.4 (#102): bounds in physical pixels, like the window.
                 // A window names its root after its title (a screen reader reads the window's

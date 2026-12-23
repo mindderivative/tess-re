@@ -794,8 +794,14 @@ The entries move with the text as `style_spans` do. Deleting the character drops
 `undo` brings back the character but not the entry, so set `inline_nodes` again after it (the
 `change` event is a good place). Each image takes a box of its size in the text, its bottom on the
 baseline, and wraps like a word; the caret and clicks go to either side of it. The image is
-painted in its box, cut to the input, and a selection shows behind it. See the Properties
-reference for the checks and the rest.
+painted in its box, cut to the input, and a selection shows behind it.
+
+Copy and cut put the selected text on the clipboard with each image's character replaced by its
+`alt` (an empty `alt` leaves nothing), and a cut removes the entries with their characters. Paste
+into a text input drops every U+FFFC, so pasted text never holds a character with no image; give
+your images again with `inline_nodes` if you paste them yourself. `undo` and `redo` restore the
+text, not the entries: set `inline_nodes` again. A screen reader finds an image named by its `alt`
+(see the Accessibility guide). See the Properties reference for the checks and the rest.
 
 ### Undo and redo
 

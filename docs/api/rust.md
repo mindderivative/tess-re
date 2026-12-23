@@ -1897,6 +1897,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn new(content: impl Into<String>, font_family: impl Into<String>, font_weight: f32, font_size: f32) -> Self` | Creates a field with the caret at the end of the content. |
 | `fn new_secret(font_family: impl Into<String>, font_weight: f32, font_size: f32) -> Self` | A `secret_input`'s state: an empty single-line field with a password buffer. |
 | `fn password(&self) -> bool` | Whether the field is a password field to assistive technology and the clipboard: an `obscured` text input or a `secret_input`. |
+| `fn plain_text(&self, range: Range<usize>) -> String` | New: the plain text of bytes `range` of `content` as the clipboard takes it: each inline node's character is replaced by its `alt` (nothing for an… |
 | `fn redo(&mut self) -> bool` | Redoes the newest undone transaction, then restores the selection from after it. |
 | `fn replay_preview(&self, forward: bool) -> Option<Edit>` | New: the net change `undo` (or, `forward`, `redo`) would make to the text, without making it, as the smallest differing span: bytes `start..start +… |
 | `fn resets_when_unfocused(&self) -> bool` | Whether a single-line input goes back to its start when it loses the focus. |
@@ -2118,6 +2119,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn outline_of(&self, id: NodeId) -> Option<Outline>` | The outline `id` draws now, if any: its `focus_outline_*` while it has keyboard focus that is visible, else its `outline_*`. |
 | `fn outline_when_inactive(&self) -> bool` |  |
 | `fn overlay_meta(&self, id: NodeId) -> Option<&OverlayMeta>` | Returns the settings of an open overlay, if the node is one. |
+| `fn pasted_text<'t>(&self, text: &'t str) -> Cow<'t, str>` | New: `text` as Paste inserts it into the focused node: a text input drops every U+FFFC, which pasted text has no image for. |
 | `fn pending_cut(&self, field: NodeId) -> Option<Edit>` | New: `pending_edit` for the Cut of the selected text of `field`: the selection, removed. |
 | `fn pending_edit(&self, field: NodeId, event: &InputEvent) -> Option<Edit>` | New: the text edit `event` is about to make to text input `field`, worked out without making it, by the rules the edit itself follows: `Edit {… |
 | `fn pending_replay(&self, field: NodeId, forward: bool) -> Option<Edit>` | New: `pending_edit` for undo (or, `forward`, redo) of `field`'s history: the net change of the transaction as the smallest differing span… |
@@ -2177,6 +2179,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn set_held_modifiers(&mut self, held: Modifiers)` | Tells the tree which modifier keys are held; the window calls it before each event. |
 | `fn set_hit_testable(&mut self, id: NodeId, hit_testable: Option<bool>)` | Sets whether a node can claim a hit by itself. |
 | `fn set_hovered(&mut self, hit: Option<NodeId>) -> Option<NodeId>` | Sets the hovered node and returns the previous one if it changed. |
+| `fn set_inline_access_rects(&mut self, rects: HashMap<NodeId, Vec<(usize, Rect)>>)` | Hands the tree where the renderer paints each text input's inline nodes, as `(byte offset, rectangle in the input's own coordinates)`, for their… |
 | `fn set_layer_defaults(&mut self, defaults: LayerDefaults)` | Sets that policy; every layer without its own is placed again at the next layout. |
 | `fn set_layout_style(&mut self, id: NodeId, style: Style)` | Updates a node's layout style and keeps the layout engine in sync. |
 | `fn set_logical_edges(&mut self, id: NodeId, edges: LogicalEdges)` | Replaces `id`'s logical (`start`/`end`) padding, margin and inset, and lays the node out again with them. |
@@ -2230,6 +2233,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn take_text_scroll_changes(&mut self) -> Vec<TextScrollChange>` | Every watched text input whose scroll offsets changed since this was last asked, as `(input, old, new)`, each `(x, y)`. |
 | `fn take_touched(&self) -> Touched` | The nodes handed out mutably since the last call (see `Touched`), and a fresh start. |
 | `fn terminal_selected_text(&self, id: NodeId) -> Option<String>` | Returns the text selected in a terminal, if any. |
+| `fn text_field_copy_text(&self, field: NodeId) -> Option<String>` | New: what Copy and Cut put on the clipboard for `field`'s selection: the selected text, each inline node replaced by its `alt`… |
 | `fn text_field_selected_text(&self, field: NodeId) -> Option<String>` | Returns the text selected in a text field, if any. |
 | `fn text_link_at(&self, id: NodeId, offset: usize) -> Option<&str>` | The link at byte `offset` of text node `id` (the last span covering it that has one), if any. |
 | `fn text_nodes_needing_access_lines(&self) -> Vec<NodeId>` | The text nodes that are exposed as text containers, which are the ones `set_text_access_lines` wants lines for. |

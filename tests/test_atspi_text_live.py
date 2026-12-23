@@ -29,6 +29,8 @@ LATIN = "Hello world"
 # "ab " + a Hebrew word (four letters, read right to left) + " cd": logical order a b _ S L V M _ c d.
 MIXED = "ab \u05e9\u05dc\u05d5\u05dd cd"
 FIELD_TEXT = "typed text"
+# A text input with an inline node: an image on the object replacement character at offset 4.
+PICTURED = "pic \ufffc end"
 
 CHILD = """
 import json, os, threading, time
@@ -43,13 +45,15 @@ w.root.add_child(w.create("text_input", text=%a, label="Field", width=300, heigh
 w.root.add_child(w.create("text_input", text="", label="Empty", width=300, height=30, flex_shrink=0))
 w.root.add_child(w.create("text_input", text="hunter2", obscured=True, label="Secret", width=300, height=30,
                           flex_shrink=0))
+w.root.add_child(w.create("text_input", text=%a, label="Pictured", width=300, height=30, flex_shrink=0,
+                          inline_nodes=[(4, (bytes(16), 2, 2), 16.0, 12.0, "a red square")]))
 app.add_window(w)
 threading.Thread(
     target=lambda: (time.sleep(2.0), print(json.dumps({"kind": "ready"}), flush=True), time.sleep(60), os._exit(0)),
     daemon=True,
 ).start()
 app.run()
-""" % (LATIN, MIXED, FIELD_TEXT)
+""" % (LATIN, MIXED, FIELD_TEXT, PICTURED)
 
 
 class Seen:
@@ -182,6 +186,20 @@ def test_a_reader_places_the_caret_and_selects_a_range_in_a_text_input(seen):
     while time.time() < deadline and seen.env.selections(*field) != [(1, 5)]:
         time.sleep(0.3)
     assert seen.env.selections(*field) == [(1, 5)]
+
+
+def test_an_inline_node_is_an_image_child_named_by_its_alt_at_its_character(seen):
+    field = _node(seen, PICTURED)
+    assert seen.env.character_count(*field) == len(PICTURED)
+    images = [child for child in seen.env.children(*field) if seen.env.name(*child) == "a red square"]
+    assert len(images) == 1, seen.dump
+    box = seen.env.character_extents(*field, 4)
+    assert box and abs(box[2] - 16) <= 1, box
+    found = seen.env.call(*images[0], "org.a11y.atspi.Component", "GetExtents", "u", "0")
+    assert found, seen.dump
+    x, y, width, height = found[0]
+    assert abs(x - box[0]) <= 1 and abs(width - 16) <= 1 and abs(height - 12) <= 1, (found, box)
+    assert box[1] <= y and y + height <= box[1] + box[3] + 1, (found, box)
 
 
 def test_an_empty_text_input_has_a_text_interface_for_its_caret(seen):

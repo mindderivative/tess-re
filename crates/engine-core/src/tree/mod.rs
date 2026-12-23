@@ -230,6 +230,8 @@ pub struct Tree {
     /// TRE-7: the text inputs the renderer left without lines for being too long, whose accessibility
     /// node says so (see `set_text_access_cut`).
     text_lines_cut: std::collections::HashSet<NodeId>,
+    /// Where each text input's inline nodes are painted, for their `Image` access nodes.
+    inline_access_rects: std::collections::HashMap<NodeId, Vec<(usize, peniko::kurbo::Rect)>>,
     /// 0.5.4 (#103): the nodes the last full scan found animating, and the
     /// `animations_started` count it was taken at. See `tick_all`.
     animating: Vec<NodeId>,
@@ -399,6 +401,7 @@ impl Tree {
             static_selection: Default::default(),
             text_lines: Default::default(),
             text_lines_cut: Default::default(),
+            inline_access_rects: Default::default(),
             last_layout: None,
             scanned_at: None,
             shader_epoch_seen: 0,
@@ -1039,6 +1042,7 @@ impl Tree {
         // 0.5.4 (#131, #153): a removed text node keeps no selection or lines.
         self.text_lines.remove(&id);
         self.text_lines_cut.remove(&id);
+        self.inline_access_rects.remove(&id);
         if self.static_selection.involves(id) {
             self.clear_text_selection();
         }
