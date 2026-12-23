@@ -145,6 +145,13 @@ fn content(wrapped: bool) -> String {
         .map(|i| {
             if wrapped {
                 format!("line {i} alpha beta gamma delta epsilon zeta eta theta iota kappa")
+            } else if WIDE.get() {
+                // About 1400 px of text, wider than the 200 px box seven times over.
+                format!(
+                    "line {i} alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu \
+                     nu xi omicron pi rho sigma tau upsilon phi chi psi omega alpha beta gamma \
+                     delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma"
+                )
             } else {
                 format!("line {i} alpha beta gamma")
             }
@@ -191,6 +198,8 @@ fn edit(tree: &mut Tree, field: NodeId, change: impl FnOnce(&mut TextFieldState)
 thread_local! {
     /// Whether this test's text is `LONG_LINES` long (the scroll tests).
     static LONG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether this test's lines are wider than its box (the sideways scroll tests).
+    static WIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Whether this test's input is colored by `style_spans` (the app's own, moved by the app
     /// after an edit) rather than `syntax_spans`.
     static STYLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -553,6 +562,21 @@ fn a_caret_that_the_view_follows_in_an_input_with_styled_ranges_redraws_the_stri
 }
 
 #[test]
+fn a_sideways_scroll_redraws_the_column_it_uncovers() {
+    run_sideways(false, false);
+}
+
+#[test]
+fn a_sideways_scroll_of_an_input_with_styled_ranges_redraws_the_column_it_uncovers() {
+    run_sideways(true, false);
+}
+
+#[test]
+fn a_caret_that_the_view_follows_sideways_redraws_the_column_and_its_two_rows() {
+    run_sideways(false, true);
+}
+
+#[test]
 fn a_scroll_of_an_input_with_a_selection_redraws_the_strip_it_uncovers() {
     run_scroll(true, true, true);
 }
@@ -561,14 +585,27 @@ fn a_scroll_of_an_input_with_a_selection_redraws_the_strip_it_uncovers() {
 /// the bottom of the box): the copy carries the old caret and the damage holds its row where the
 /// copy put it and the new caret's row.
 fn run_follow(wrapped: bool, styled_ranges: bool) {
-    run_scroll_with(wrapped, styled_ranges, false, true);
+    run_scroll_with(wrapped, styled_ranges, false, true, false);
+}
+
+/// R1d: the input is scrolled sideways, its lines wider than the box (not wrapped): a column strip
+/// is redrawn at one side, and the bars as for a vertical scroll, across and along.
+fn run_sideways(styled_ranges: bool, caret_follows: bool) {
+    run_scroll_with(false, styled_ranges, false, caret_follows, true);
 }
 
 fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
-    run_scroll_with(wrapped, styled_ranges, selection, false);
+    run_scroll_with(wrapped, styled_ranges, selection, false, false);
 }
 
-fn run_scroll_with(wrapped: bool, styled_ranges: bool, selection: bool, caret_follows: bool) {
+fn run_scroll_with(
+    wrapped: bool,
+    styled_ranges: bool,
+    selection: bool,
+    caret_follows: bool,
+    sideways: bool,
+) {
+    WIDE.set(sideways);
     STYLED.set(styled_ranges);
     LONG.set(true);
     let Some((device, queue)) = gpu() else {
@@ -608,7 +645,7 @@ fn run_scroll_with(wrapped: bool, styled_ranges: bool, selection: bool, caret_fo
     tree.set_focus_to(field);
     layout(&mut tree, root);
     // How tall the text is, which the scrollbar's thumb is sized from (a window measures it).
-    tree.set_text_field_extent(field, (180.0, 7000.0), 1);
+    tree.set_text_field_extent(field, (if sideways { 3000.0 } else { 180.0 }, 7000.0), 1);
 
     let mut window = Window::new(&device, &queue);
     assert_eq!(
@@ -618,7 +655,35 @@ fn run_scroll_with(wrapped: bool, styled_ranges: bool, selection: bool, caret_fo
     let mut reference = Window::new(&device, &queue);
 
     // (the offset the input is scrolled to, whether the move is small enough to be a copy)
-    let moves: [(f64, bool); 9] = if caret_follows {
+    let moves: [(f64, bool); 9] = if sideways && caret_follows {
+        // To the right only: the strip is then at the right edge, over the vertical bar, so that
+        // the strip, the horizontal bar's pieces and the caret's two rows stay within the four
+        // rects the damage keeps apart (a move to the left adds the vertical bar's column).
+        [
+            (34.0, true),
+            (54.0, true),
+            (74.0, true),
+            (94.0, true),
+            (114.0, true),
+            (134.0, true),
+            (700.0, false),
+            (720.0, true),
+            (0.0, false),
+        ]
+    } else if sideways {
+        // A column strip is as tall as the box, so the moves are small ones against its 200 px.
+        [
+            (34.0, true),
+            (100.0, true),
+            (60.0, true),
+            (90.0, true),
+            (130.0, true),
+            (110.0, true),
+            (700.0, false),
+            (720.0, true),
+            (0.0, false),
+        ]
+    } else if caret_follows {
         // The view follows a caret by a row or two at a time; with the caret's two rows to
         // redraw next to the strip, a bigger move would be most of this small window.
         [
@@ -648,11 +713,21 @@ fn run_scroll_with(wrapped: bool, styled_ranges: bool, selection: bool, caret_fo
     let mut copied = 0;
     for (step, (to, small)) in moves.into_iter().enumerate() {
         edit(&mut tree, field, |s| {
-            s.scroll_offset.set_now(to);
+            if sideways {
+                s.horizontal_scroll_offset.set_now(to);
+            } else {
+                s.scroll_offset.set_now(to);
+            }
             if caret_follows {
                 // A few rows below the top of the view, a different line each step.
                 let row = if wrapped { 50.0 } else { 18.0 };
-                s.cursor = line_start(wrapped, (to / row) as usize + 4 + step % 3) + 5;
+                let line = if sideways {
+                    // The view does not move down: a different line in it each step.
+                    4 + step
+                } else {
+                    (to / row) as usize + 4 + step % 3
+                };
+                s.cursor = line_start(wrapped, line) + 5;
             }
         });
         layout(&mut tree, root);
@@ -709,7 +784,7 @@ fn run_scroll_with(wrapped: bool, styled_ranges: bool, selection: bool, caret_fo
         );
         // The rows between the strip and the scrollbar's pieces are not put in the scene.
         assert!(
-            full_rows > 0 && partial_rows < full_rows,
+            full_rows > 0 && (sideways || partial_rows < full_rows),
             "scroll to {to}: the partial redraw put {partial_rows} rows in the scene, the full one \
              {full_rows} ({damage:?})"
         );

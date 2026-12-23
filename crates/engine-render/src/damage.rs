@@ -399,8 +399,8 @@ fn follow_rects(
         || !(before.caret && now.caret)
         || before.painted != now.painted
         || before.z_index != now.z_index
-        || before.field_scroll.1 != now.field_scroll.1
-        || before.field_scroll.0 == now.field_scroll.0
+        || (before.field_scroll.0 == now.field_scroll.0)
+            == (before.field_scroll.1 == now.field_scroll.1)
     {
         return None;
     }
@@ -1239,7 +1239,9 @@ impl DamageTracker {
     /// were, only `scroll_offset` moved; R1c: or the caret moved too, with the view following
     /// it, and the rows are the same, `follow_rects`): its box is then carried by a copy, and
     /// what is redrawn is the strip the copy leaves uncovered (with a margin for what glyphs
-    /// reach past a row), the scrollbar's pieces and, for a caret that moved, its two rows. The box must be plainly drawn, as for a scroll view
+    /// reach past a row), the scrollbar's pieces and, for a caret that moved, its two rows.
+    /// R1d: the same for the horizontal offset alone (a column strip at one side; the bar across
+    /// the move is redrawn whole, and the bar along it as its caps, arrows and thumbs). The box must be plainly drawn, as for a scroll view
     /// (`blittable`: an opaque plain background, no border, no rounded corners, no blur, blend,
     /// mask or shader here or above), whole-pixel and not clipped by an ancestor, with no outline
     /// and no children, and nothing else may paint within it (a copy would carry such pixels).
@@ -1263,12 +1265,14 @@ impl DamageTracker {
             || before.composed != after.composed
             || before.z_index != after.z_index
             || before.parent != after.parent
-            // Only the vertical offset moved.
-            || before.field_scroll.1 != after.field_scroll.1
-            || before.field_scroll.0 == after.field_scroll.0
+            // Exactly one of the two offsets moved.
+            || (before.field_scroll.0 == after.field_scroll.0)
+                == (before.field_scroll.1 == after.field_scroll.1)
         {
             return None;
         }
+        // R1d: the offset that moved is the horizontal one.
+        let horizontal = before.field_scroll.1 != after.field_scroll.1;
         let record = self.records.get(id)?;
         let node = tree.get(id)?;
         if !matches!(&node.kind, NodeKind::TextField(state) if state.multiline)
@@ -1299,12 +1303,17 @@ impl DamageTracker {
             return None;
         }
         // The content moves against the offset.
-        let dy = (before.field_scroll.0 - after.field_scroll.0) * d;
-        if !dy.is_finite() || !whole(dy) {
+        let (dx, dy) = if horizontal {
+            ((before.field_scroll.1 - after.field_scroll.1) * a, 0.0)
+        } else {
+            (0.0, (before.field_scroll.0 - after.field_scroll.0) * d)
+        };
+        if !dx.is_finite() || !dy.is_finite() || !whole(dx) || !whole(dy) {
             return None;
         }
-        let dy = dy.round();
-        let kept = view.intersect(view + peniko::kurbo::Vec2::new(0.0, dy));
+        let (dx, dy) = (dx.round(), dy.round());
+        let moved = peniko::kurbo::Vec2::new(dx, dy);
+        let kept = view.intersect(view + moved);
         if kept.height() <= 0.0 || kept.area() < view.area() * 0.25 {
             return None;
         }
@@ -1315,7 +1324,13 @@ impl DamageTracker {
                 return None;
             }
         }
-        let mut strip = if dy > 0.0 {
+        let mut strip = if horizontal {
+            if dx > 0.0 {
+                Rect::new(view.x0, view.y0, view.x0 + dx + MARGIN, view.y1)
+            } else {
+                Rect::new(view.x1 + dx - MARGIN, view.y0, view.x1, view.y1)
+            }
+        } else if dy > 0.0 {
             Rect::new(view.x0, view.y0, view.x1, view.y0 + dy + MARGIN)
         } else {
             Rect::new(view.x0, view.y1 + dy - MARGIN, view.x1, view.y1)
@@ -1334,7 +1349,6 @@ impl DamageTracker {
             let before_offsets = (before.field_scroll.1, before.field_scroll.0);
             let was = tree.scroll_thumbs_at(id, before_offsets)?;
             let to_window = |rect: Rect| record.composed.transform_rect_bbox(rect);
-            let down = peniko::kurbo::Vec2::new(0.0, dy);
             for (now_thumb, was_thumb) in thumbs.iter().zip(&was) {
                 let (now_thumb, was_thumb) = match (now_thumb, was_thumb) {
                     (Some(now_thumb), Some(was_thumb)) => (now_thumb, was_thumb),
@@ -1343,20 +1357,33 @@ impl DamageTracker {
                     _ => return None,
                 };
                 let track = to_window(now_thumb.track_rect);
-                if now_thumb.axis == engine_core::ScrollAxis::Vertical {
-                    let cap = track.width() + 2.0 * MARGIN;
-                    let (x0, x1) = (track.x0 - MARGIN, track.x1 + MARGIN);
-                    others.push(Rect::new(x0, track.y0 - MARGIN, x1, track.y0 + cap));
-                    others.push(Rect::new(x0, track.y1 - cap, x1, track.y1 + MARGIN));
+                let along = if horizontal {
+                    engine_core::ScrollAxis::Horizontal
+                } else {
+                    engine_core::ScrollAxis::Vertical
+                };
+                if now_thumb.axis == along {
+                    // R1d: the bar along the move, transposed for a horizontal one.
+                    if horizontal {
+                        let cap = track.height() + 2.0 * MARGIN;
+                        let (y0, y1) = (track.y0 - MARGIN, track.y1 + MARGIN);
+                        others.push(Rect::new(track.x0 - MARGIN, y0, track.x0 + cap, y1));
+                        others.push(Rect::new(track.x1 - cap, y0, track.x1 + MARGIN, y1));
+                    } else {
+                        let cap = track.width() + 2.0 * MARGIN;
+                        let (x0, x1) = (track.x0 - MARGIN, track.x1 + MARGIN);
+                        others.push(Rect::new(x0, track.y0 - MARGIN, x1, track.y0 + cap));
+                        others.push(Rect::new(x0, track.y1 - cap, x1, track.y1 + MARGIN));
+                    }
                     let thumb = to_window(now_thumb.thumb)
-                        .union(to_window(was_thumb.thumb) + down)
+                        .union(to_window(was_thumb.thumb) + moved)
                         .inflate(MARGIN, MARGIN);
                     others.push(thumb);
                     // The arrow buttons at its ends, where they are and where the copy put them.
                     for arrow in now_thumb.arrows.iter().flatten() {
                         let button = to_window(arrow.rect).inflate(MARGIN, MARGIN);
                         others.push(button);
-                        others.push(button + down);
+                        others.push(button + moved);
                     }
                 } else {
                     let mut row = track.union(to_window(now_thumb.thumb));
@@ -1365,7 +1392,7 @@ impl DamageTracker {
                     }
                     let row = row.inflate(MARGIN, MARGIN);
                     rows.push(row);
-                    rows.push(row + down);
+                    rows.push(row + moved);
                 }
             }
         }
@@ -1386,7 +1413,13 @@ impl DamageTracker {
             .into_iter()
             .map(|r| {
                 let r = r.intersect(view);
-                if dy > 0.0 {
+                if horizontal {
+                    if dx > 0.0 {
+                        Rect::new(r.x0.max(strip.x1), r.y0, r.x1, r.y1)
+                    } else {
+                        Rect::new(r.x0, r.y0, r.x1.min(strip.x0), r.y1)
+                    }
+                } else if dy > 0.0 {
                     Rect::new(r.x0, r.y0.max(strip.y1), r.x1, r.y1)
                 } else {
                     Rect::new(r.x0, r.y0, r.x1, r.y1.min(strip.y0))
@@ -1400,7 +1433,7 @@ impl DamageTracker {
         Some((
             Shift {
                 region: view,
-                dx: 0.0,
+                dx,
                 dy,
             },
             rects,
