@@ -1328,17 +1328,25 @@ fn draw_state_layer(
     scene.fill_path(box_path(node, id, w, h, geometry));
 }
 
-/// The parts of a node's box, each a top and a bottom in its own coordinates, that a partial
-/// redraw's `damage` (rects in the scene's pixels, as `composed` maps to) can change: what the
-/// scene would clip to anyway, so a line wholly outside all of them need not be put in the scene.
-/// Overlapping parts are one (R1b: not their hull: a scroll damages a strip at one end and a
-/// scrollbar's thumb in the middle, and the lines between are left out). The whole box (`0..h`)
-/// when there is no damage list (a full redraw) or the answer is in doubt: a transform that
-/// turns, flips or skews, an empty or not finite list, or damage that does not reach the box's
-/// rows. A couple of pixels of slack stand for the rounding of the rects; the text painter adds
-/// a line's height on each side for what overhangs a line box.
-fn damaged_rows(damage: Option<&[Rect]>, composed: Affine, h: f64) -> Vec<(f64, f64, f64, f64)> {
-    let whole = vec![(0.0, h, f64::NEG_INFINITY, f64::INFINITY)];
+/// The parts of a node's box, each a top, a bottom, a left and a right in its own coordinates,
+/// that a partial redraw's `damage` (rects in the scene's pixels, as `composed` maps to) can
+/// change: what the scene would clip to anyway, so a line wholly outside all of them, or a run
+/// of it beside all of them, need not be put in the scene. Parts that overlap in rows and in
+/// columns are one (R1b: not their hull: a scroll damages a strip at one end and a scrollbar's
+/// thumb in the middle, and the lines between are left out; R1d: a column strip at the left edge
+/// and a bar at the right are two, not the whole width). The whole box (`0..h` by `0..w`, which
+/// is what its clip shows) when there is no damage list (a full redraw) or the answer is in
+/// doubt: a transform that turns, flips or skews, an empty or not finite list, or damage that
+/// does not reach the box's rows; a transform that mirrors keeps the whole width. A couple of
+/// pixels of slack stand for the rounding of the rects; the text painter adds a line's height on
+/// each side for what overhangs a line box.
+fn damaged_rows(
+    damage: Option<&[Rect]>,
+    composed: Affine,
+    w: f64,
+    h: f64,
+) -> Vec<(f64, f64, f64, f64)> {
+    let whole = vec![(0.0, h, 0.0, w)];
     let Some(rects) = damage.filter(|r| !r.is_empty()) else {
         return whole;
     };
@@ -1358,26 +1366,35 @@ fn damaged_rows(damage: Option<&[Rect]>, composed: Affine, h: f64) -> Vec<(f64, 
             ((rect.y1 - f) / d + 2.0).min(h),
         );
         let (left, right) = if sideways {
-            ((rect.x0 - e) / a - 2.0, (rect.x1 - e) / a + 2.0)
+            (
+                ((rect.x0 - e) / a - 2.0).max(0.0),
+                ((rect.x1 - e) / a + 2.0).min(w),
+            )
         } else {
-            (f64::NEG_INFINITY, f64::INFINITY)
+            (0.0, w)
         };
-        if lo < hi {
+        if lo < hi && left <= right {
             spans.push((lo, hi, left, right));
         }
     }
-    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut merged: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(spans.len());
-    for (lo, hi, left, right) in spans {
-        match merged.last_mut() {
-            Some(last) if lo <= last.1 => {
-                last.1 = last.1.max(hi);
-                last.2 = last.2.min(left);
-                last.3 = last.3.max(right);
-            }
-            _ => merged.push((lo, hi, left, right)),
+    for mut span in spans {
+        // Joined with every part it overlaps (a union can reach another: repeat).
+        while let Some(at) = merged
+            .iter()
+            .position(|m| span.0 <= m.1 && m.0 <= span.1 && span.2 <= m.3 && m.2 <= span.3)
+        {
+            let m = merged.swap_remove(at);
+            span = (
+                span.0.min(m.0),
+                span.1.max(m.1),
+                span.2.min(m.2),
+                span.3.max(m.3),
+            );
         }
+        merged.push(span);
     }
+    merged.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.total_cmp(&b.2)));
     if merged.is_empty() { whole } else { merged }
 }
 
@@ -1599,7 +1616,7 @@ fn draw_own(
                 scene.push_layer(Some(clip), None, None, None, None);
                 // The clip is the node's box, narrowed in a partial redraw to the rows the damage
                 // reaches: lines wholly outside it are not painted.
-                let rows = damaged_rows(damage, composed, h);
+                let rows = damaged_rows(damage, composed, w, h);
                 text.draw_field_clipped(
                     scene,
                     resources,
@@ -2698,8 +2715,8 @@ mod tests {
         // (130 - 100) / 2 - 2 .. (140 - 100) / 2 + 2 and (150 - 100) / 2 - 2 .. (160 - 100) / 2 + 2:
         // two parts, with what is between them left out.
         assert_eq!(
-            damaged_rows(Some(&rects), composed, 500.0),
-            vec![(13.0, 22.0, -4.5, 4.5), (23.0, 32.0, -4.5, 4.5)]
+            damaged_rows(Some(&rects), composed, 500.0, 500.0),
+            vec![(13.0, 22.0, 0.0, 4.5), (23.0, 32.0, 0.0, 4.5)]
         );
         // Parts that overlap are one.
         let touching = [
@@ -2707,31 +2724,43 @@ mod tests {
             Rect::new(0.0, 140.0, 10.0, 160.0),
         ];
         assert_eq!(
-            damaged_rows(Some(&touching), composed, 500.0),
-            vec![(13.0, 32.0, -4.5, 4.5)]
+            damaged_rows(Some(&touching), composed, 500.0, 500.0),
+            vec![(13.0, 32.0, 0.0, 4.5)]
         );
-        // Mirrored in x (right-to-left parent): rows are unaffected.
+        // Mirrored in x (right-to-left parent): the rows are narrowed, the columns are the box's.
         let mirrored = Affine::new([-2.0, 0.0, 0.0, 2.0, 5.0, 100.0]);
         assert_eq!(
-            damaged_rows(Some(&rects), mirrored, 500.0),
-            vec![
-                (13.0, 22.0, f64::NEG_INFINITY, f64::INFINITY),
-                (23.0, 32.0, f64::NEG_INFINITY, f64::INFINITY)
-            ]
+            damaged_rows(Some(&rects), mirrored, 500.0, 500.0),
+            vec![(13.0, 22.0, 0.0, 500.0), (23.0, 32.0, 0.0, 500.0)]
+        );
+        // R1d: a column strip at the left and a bar at the right are two parts, not one that
+        // spans the width, and one under both is joined to both.
+        let sides = [
+            Rect::new(5.0, 100.0, 15.0, 300.0),
+            Rect::new(405.0, 100.0, 425.0, 300.0),
+        ];
+        assert_eq!(
+            damaged_rows(Some(&sides), composed, 500.0, 500.0),
+            vec![(0.0, 102.0, 0.0, 7.0), (0.0, 102.0, 198.0, 212.0)]
+        );
+        let across = [sides[0], sides[1], Rect::new(5.0, 100.0, 425.0, 200.0)];
+        assert_eq!(
+            damaged_rows(Some(&across), composed, 500.0, 500.0),
+            vec![(0.0, 102.0, 0.0, 212.0)]
         );
         // Clamped to the box (a part below it is none).
         assert_eq!(
-            damaged_rows(Some(&rects), composed, 20.0),
-            vec![(13.0, 20.0, -4.5, 4.5)]
+            damaged_rows(Some(&rects), composed, 500.0, 20.0),
+            vec![(13.0, 20.0, 0.0, 4.5)]
         );
         // A full redraw, an empty list: the box.
         assert_eq!(
-            damaged_rows(None, composed, 500.0),
-            vec![(0.0, 500.0, f64::NEG_INFINITY, f64::INFINITY)]
+            damaged_rows(None, composed, 500.0, 500.0),
+            vec![(0.0, 500.0, 0.0, 500.0)]
         );
         assert_eq!(
-            damaged_rows(Some(&[]), composed, 500.0),
-            vec![(0.0, 500.0, f64::NEG_INFINITY, f64::INFINITY)]
+            damaged_rows(Some(&[]), composed, 500.0, 500.0),
+            vec![(0.0, 500.0, 0.0, 500.0)]
         );
         // Rotated, skewed, flipped upside down, not finite: the box.
         for odd in [
@@ -2741,15 +2770,15 @@ mod tests {
             Affine::new([1.0, 0.0, 0.0, f64::NAN, 0.0, 100.0]),
         ] {
             assert_eq!(
-                damaged_rows(Some(&rects), odd, 500.0),
-                vec![(0.0, 500.0, f64::NEG_INFINITY, f64::INFINITY)]
+                damaged_rows(Some(&rects), odd, 500.0, 500.0),
+                vec![(0.0, 500.0, 0.0, 500.0)]
             );
         }
         // Damage that does not reach the box's rows: the box (the caller's culling then decides).
         let above = [Rect::new(0.0, 0.0, 10.0, 10.0)];
         assert_eq!(
-            damaged_rows(Some(&above), composed, 500.0),
-            vec![(0.0, 500.0, f64::NEG_INFINITY, f64::INFINITY)]
+            damaged_rows(Some(&above), composed, 500.0, 500.0),
+            vec![(0.0, 500.0, 0.0, 500.0)]
         );
     }
 

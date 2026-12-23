@@ -4376,17 +4376,21 @@ impl TextRenderer {
         };
 
         let mut underline_walk = UnderlineWalk::new(&field_spans);
+        // The columns a row has to be painted in (R1d: a few, when the damage is a strip at one
+        // side and a bar at the other).
+        let mut reach: Vec<(f64, f64)> = Vec::new();
         for row in layout.rows() {
             let line_index = row.index;
             // The row is `row.offset` below where its chunk's own layout has it (0 for a whole one).
             let top = at.y + f64::from(row.offset);
-            let Some((reach_left, reach_right)) = row_reach(
+            if !row_reach(
                 at.y + f64::from(row.top()),
                 at.y + f64::from(row.bottom()),
                 clip_y,
-            ) else {
+                &mut reach,
+            ) {
                 continue;
-            };
+            }
             rows_emitted += 1;
             if !images.is_empty() {
                 // Over the selection highlight, which shows around and through the image.
@@ -4410,7 +4414,7 @@ impl TextRenderer {
                 let margin = f64::from(font_size);
                 let run_left = at.x + f64::from(glyph_run.offset());
                 let run_right = run_left + f64::from(glyph_run.advance());
-                if run_right + margin < reach_left || run_left - margin > reach_right {
+                if !in_reach(&reach, run_left, run_right, margin) {
                     continue;
                 }
                 runs_emitted += 1;
@@ -4441,9 +4445,12 @@ impl TextRenderer {
                 let mut batch_color = text_color;
                 for g in glyph_run.positioned_glyphs() {
                     let glyph_left = at.x + f64::from(g.x);
-                    if glyph_left + f64::from(g.advance) + margin < reach_left
-                        || glyph_left - margin > reach_right
-                    {
+                    if !in_reach(
+                        &reach,
+                        glyph_left,
+                        glyph_left + f64::from(g.advance),
+                        margin,
+                    ) {
                         continue;
                     }
                     emitted += 1;
@@ -5996,12 +6003,15 @@ fn follow_in(
 ) -> (f64, f64) {
     let caret = layout.caret(at_offset, caret_affinity(state), state.caret_width.max(0.0));
     let (vw, vh) = (f64::from(viewport.0), f64::from(viewport.1));
-    let follow = |scroll: f64, lo: f64, hi: f64, extent: f64, view: f64| {
+    // R1d: a horizontal move is made in whole pixels (to the one that keeps the caret in view), so
+    // that the damage tracker can carry the box by a copy: a glyph moved by a fraction of a
+    // pixel is not the same raster. The vertical follow keeps its exact values.
+    let follow = |scroll: f64, lo: f64, hi: f64, extent: f64, view: f64, whole: bool| {
         let mut scroll = scroll;
         if lo < scroll {
-            scroll = lo;
+            scroll = if whole { lo.floor() } else { lo };
         } else if hi > scroll + view {
-            scroll = hi - view;
+            scroll = if whole { (hi - view).ceil() } else { hi - view };
         }
         scroll.clamp(0.0, (extent - view).max(0.0))
     };
@@ -6016,6 +6026,7 @@ fn follow_in(
             // reached with the caret in view, and stays so when the caret moves back.
             (f64::from(layout.full_width()) + f64::from(state.caret_width.max(0.0))).max(caret.x1),
             vw,
+            true,
         )
     };
     let vertical = if state.multiline {
@@ -6025,6 +6036,7 @@ fn follow_in(
             caret.y1,
             f64::from(layout.height()).max(caret.y1),
             vh,
+            false,
         )
     } else {
         from.1
@@ -7336,21 +7348,42 @@ pub struct TextPlacement {
 /// the spans of `clip` (R1b: a scroll damages a strip at one end and a thumb in the middle, and
 /// the rows between are not to be painted). `None`, or no span, is everything.
 fn span_in_rows(top: f64, bottom: f64, clip: Option<&[(f64, f64, f64, f64)]>) -> bool {
-    row_reach(top, bottom, clip).is_some()
+    clip.filter(|spans| !spans.is_empty()).is_none_or(|spans| {
+        spans
+            .iter()
+            .any(|&(t, b, _, _)| span_is_visible(top, bottom, Some((t, b))))
+    })
 }
 
-/// The span of x (left, right) that something spanning `top..bottom` has to be painted in: that
-/// of the spans of `clip` it can show inside, together; `None` when it is in none.
-fn row_reach(top: f64, bottom: f64, clip: Option<&[(f64, f64, f64, f64)]>) -> Option<(f64, f64)> {
-    let everything = (f64::NEG_INFINITY, f64::INFINITY);
+/// Whether something spanning `top..bottom` can show inside `clip` at all; `reach` is then the
+/// columns (left, right) it has to be painted in: those of the spans of `clip` it can show inside,
+/// one each (a strip at the left edge and a bar at the right are two, not the whole width).
+fn row_reach(
+    top: f64,
+    bottom: f64,
+    clip: Option<&[(f64, f64, f64, f64)]>,
+    reach: &mut Vec<(f64, f64)>,
+) -> bool {
+    reach.clear();
     let Some(spans) = clip.filter(|spans| !spans.is_empty()) else {
-        return Some(everything);
+        reach.push((f64::NEG_INFINITY, f64::INFINITY));
+        return true;
     };
-    spans
+    reach.extend(
+        spans
+            .iter()
+            .filter(|&&(t, b, _, _)| span_is_visible(top, bottom, Some((t, b))))
+            .map(|&(_, _, left, right)| (left, right)),
+    );
+    !reach.is_empty()
+}
+
+/// Whether something spanning `left..right` (a font size of `margin` more on each side, for what
+/// overhangs) is in any of the columns of `reach`.
+fn in_reach(reach: &[(f64, f64)], left: f64, right: f64, margin: f64) -> bool {
+    reach
         .iter()
-        .filter(|&&(t, b, _, _)| span_is_visible(top, bottom, Some((t, b))))
-        .map(|&(_, _, left, right)| (left, right))
-        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+        .any(|&(from, to)| !(right + margin < from || left - margin > to))
 }
 
 /// Whether something spanning `top..bottom` (in the scene's coordinates) can show inside `clip`
@@ -9432,6 +9465,36 @@ mod tests {
             .follow_caret(&state, viewport)
             .expect("must scroll back");
         assert_eq!(h0, 0.0);
+    }
+
+    /// R1d: a horizontal follow lands on a whole pixel, with the caret still in view.
+    #[test]
+    fn the_horizontal_follow_moves_by_whole_pixels() {
+        let text = "the quick brown fox jumps over the lazy dog and keeps going on";
+        let mut renderer = TextRenderer::new();
+        let mut state = TextFieldState::new(text, "Roboto", 400.0, 14.0);
+        state.overflow = Some(engine_core::FieldOverflow::Scroll);
+        let viewport = (100.0, 20.0);
+        let mut offset = 0.0;
+        let mut moved = 0;
+        // (Not to the very end: there the offset is clamped to the text's own, fractional, width.)
+        for cursor in (0..text.len() - 6).step_by(3) {
+            state.cursor = cursor;
+            if let Some((h, _, stamp)) = renderer.follow_caret(&state, viewport) {
+                assert!(
+                    (h - h.round()).abs() < 1e-9 || h == 0.0,
+                    "cursor {cursor}: scrolled to {h}"
+                );
+                offset = h;
+                moved += 1;
+                state.follow_stamp = stamp;
+                state.horizontal_scroll_offset.current = h;
+            }
+        }
+        assert!(
+            moved >= 2 && offset > 0.0,
+            "the caret walked off the box {moved} times"
+        );
     }
 
     /// 0.6.13: a wrapped multiline input WITHOUT the scrollbar follows its caret as it always did:
