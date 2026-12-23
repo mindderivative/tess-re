@@ -99,6 +99,9 @@ pub(crate) struct WindowHandles {
     /// and after. `window.set(title=...)` and `window.get("scale_factor")`
     /// reach it here; `App.run()` fills and clears it.
     pub(crate) os_window: SharedOsWindow,
+    /// The portal handle `Window.export_handle()` made for the open window (kept, so asking
+    /// again gives the same string, and revoked when the window closes).
+    pub(crate) exported: SharedExport,
     /// 0.4.0 M5: whether this window redraws only what changed (the
     /// default) -- `window.set(partial_redraw=False)` turns it off. Shared
     /// with `App.run()`'s frame loop, which reads it every frame.
@@ -257,6 +260,12 @@ pub struct WindowState {
 /// 0.5.0 M2: a window icon -- straight-alpha RGBA8 bytes, width, height.
 pub(crate) type IconPixels = (Vec<u8>, u32, u32);
 
+/// What `PyWindow::export_handle` keeps: see `engine_platform::portal_tails`.
+#[cfg(target_os = "linux")]
+pub(crate) type SharedExport = Rc<RefCell<Option<engine_platform::portal_tails::ExportedHandle>>>;
+#[cfg(not(target_os = "linux"))]
+pub(crate) type SharedExport = Rc<RefCell<Option<()>>>;
+
 /// M94: see `PyWindow::os_window`.
 pub(crate) type SharedOsWindow = Rc<RefCell<Option<std::sync::Arc<winit::window::Window>>>>;
 
@@ -404,6 +413,7 @@ impl PyWindow {
                 terminals: Rc::new(RefCell::new(HashMap::new())),
                 window_listeners: Rc::new(RefCell::new(HashMap::new())),
                 os_window: Rc::new(RefCell::new(None)),
+                exported: Rc::new(RefCell::new(None)),
                 partial_redraw: Rc::new(Cell::new(true)),
                 surface_partial: Rc::new(Cell::new(None)),
                 show_damage: Rc::new(Cell::new(false)),

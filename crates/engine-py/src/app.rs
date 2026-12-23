@@ -1948,6 +1948,8 @@ impl App {
                             // 0.5.6 (#159): a window added while the app runs
                             // closes alone; the call that added it has returned.
                             tracing::error!(%err, "a window added while the app runs could not be set up");
+                            // The portal handle goes before the window does (it is revoked).
+                            *setup.handles.exported.borrow_mut() = None;
                             *setup.handles.os_window.borrow_mut() = None;
                         } else {
                             *startup_error_for_created.borrow_mut() = Some(err);
@@ -3313,6 +3315,8 @@ impl App {
                         );
                         // A closing window keeps no password, whoever still holds its tree.
                         crate::secret_props::wipe_now_or_later(&runtime.handles.tree);
+                        // The portal handle goes before the window does (it is revoked).
+                        *runtime.handles.exported.borrow_mut() = None;
                         *runtime.handles.os_window.borrow_mut() = None;
                         runtime.handles.timers.borrow_mut().clear();
                         if let Some(layer) = layer {
@@ -3441,6 +3445,8 @@ impl App {
         timer_wake.borrow_mut().take(); // and the timer one
         // M94: no window is open any more.
         for setup in setups_for_cleanup.borrow().iter() {
+            // The portal handle goes before the window does (it is revoked).
+            *setup.handles.exported.borrow_mut() = None;
             *setup.handles.os_window.borrow_mut() = None;
             *setup.handles.waker.borrow_mut() = None;
             *setup.handles.alarm.borrow_mut() = None;

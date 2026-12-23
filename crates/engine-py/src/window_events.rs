@@ -802,6 +802,63 @@ impl PyWindow {
         Ok(())
     }
 
+    /// The string an XDG portal takes as `parent_window`, so its dialog is shown over this
+    /// window: `"x11:<xid in hex>"` on X11, `"wayland:<handle>"` on Wayland (exported with
+    /// `zxdg_exporter_v2`). `None` while the window is not open, for a layer window, and where
+    /// the compositor has no `xdg_foreign`. The handle is made on the first call and kept:
+    /// every call gives the same string until `release_export_handle` or the window's close,
+    /// which revoke it on Wayland. Call it from the thread that runs the app.
+    fn export_handle(&self) -> Option<String> {
+        #[cfg(target_os = "linux")]
+        {
+            if self.handles.layer.is_some() {
+                return None;
+            }
+            if let Some(kept) = self.handles.exported.borrow().as_ref() {
+                return Some(kept.handle().to_string());
+            }
+            let window = self.handles.os_window.borrow().as_ref().cloned()?;
+            let made = engine_platform::portal_tails::export_handle(&window)?;
+            let handle = made.handle().to_string();
+            *self.handles.exported.borrow_mut() = Some(made);
+            Some(handle)
+        }
+        #[cfg(not(target_os = "linux"))]
+        None
+    }
+
+    /// Revokes the handle `export_handle` made (on Wayland the compositor forgets it, and a
+    /// dialog that had it as a parent loses the parent); the next `export_handle` makes a new
+    /// one. `True` if there was one. Nothing to do on X11 (`True` only drops the kept string).
+    fn release_export_handle(&self) -> bool {
+        self.handles.exported.borrow_mut().take().is_some()
+    }
+
+    /// Asks the compositor to focus and raise this window for an XDG activation `token` (a
+    /// notification's `activation-token`, a second launch's `XDG_ACTIVATION_TOKEN` or
+    /// `DESKTOP_STARTUP_ID`): `xdg_activation_v1.activate` on Wayland, `_NET_STARTUP_ID` and
+    /// `_NET_ACTIVE_WINDOW` on X11. `True` means the request was sent; the compositor decides
+    /// whether to raise the window (a stale token only marks it as wanting attention). `False`
+    /// when nothing was sent: the window is not open, it is a layer window, the token is empty
+    /// or over 1024 bytes, or the compositor has no `xdg_activation_v1`.
+    fn activate(&self, token: &str) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            if self.handles.layer.is_some() {
+                return false;
+            }
+            let Some(window) = self.handles.os_window.borrow().as_ref().cloned() else {
+                return false;
+            };
+            engine_platform::portal_tails::activate(&window, token)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = token;
+            false
+        }
+    }
+
     /// TRE-REQ-021: raises one live announcement for this window through the accessibility
     /// tree, with no node of the caller's, so a screen reader reads `text`. `politeness` is
     /// `"polite"` (waits for the reader to finish) or `"assertive"` (interrupts). It works for a
