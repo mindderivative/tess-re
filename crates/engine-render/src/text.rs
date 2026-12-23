@@ -131,7 +131,7 @@ struct FieldLayoutData {
 struct Chunk {
     layout: Arc<parley::Layout<[u8; 4]>>,
     start: usize,
-    y: f32,
+    y: f64,
     row0: usize,
     rows: usize,
 }
@@ -153,9 +153,33 @@ impl Chunk {
 struct ChunkRef<'a> {
     layout: &'a parley::Layout<[u8; 4]>,
     start: usize,
-    y: f32,
+    y: f64,
     row0: usize,
     rows: usize,
+}
+
+impl<'a> ChunkRef<'a> {
+    /// The rows of the chunk, each with the whole pixels it is moved down by to be where it is in
+    /// one layout of the whole text: `parley` puts a row at the whole pixel its running height
+    /// rounds to, so a row `s` below its chunk's top, in a chunk `y` below the top, is at
+    /// `round(y + s)`, where the chunk's own layout put it at `round(s)`.
+    fn rows(self) -> impl Iterator<Item = Row<'a>> {
+        let mut below = 0.0_f64;
+        self.layout
+            .lines()
+            .take(self.rows)
+            .enumerate()
+            .map(move |(at, line)| {
+                let offset = ((self.y + below).round() - below.round()) as f32;
+                below += f64::from(line.metrics().line_height);
+                Row {
+                    line,
+                    chunk: self,
+                    offset,
+                    index: self.row0 + at,
+                }
+            })
+    }
 }
 
 /// A layout as the code that paints and measures reads it: one `parley` layout (a static
@@ -170,17 +194,19 @@ enum Laid<'a> {
 struct Row<'a> {
     line: parley::layout::Line<'a, [u8; 4]>,
     chunk: ChunkRef<'a>,
+    /// The whole pixels the row is below where its chunk's own layout has it.
+    offset: f32,
     index: usize,
 }
 
 impl Row<'_> {
     /// The top and bottom of the row's block, in the layout's coordinates.
     fn top(&self) -> f32 {
-        self.line.metrics().block_min_coord + self.chunk.y
+        self.line.metrics().block_min_coord + self.offset
     }
 
     fn bottom(&self) -> f32 {
-        self.line.metrics().block_max_coord + self.chunk.y
+        self.line.metrics().block_max_coord + self.offset
     }
 
     /// The bytes of the shaped text the row shows.
@@ -242,18 +268,7 @@ impl<'a> Laid<'a> {
 
     /// The rows, top to bottom.
     fn rows(self) -> impl Iterator<Item = Row<'a>> {
-        self.chunks().flat_map(|chunk| {
-            chunk
-                .layout
-                .lines()
-                .take(chunk.rows)
-                .enumerate()
-                .map(move |(at, line)| Row {
-                    line,
-                    chunk,
-                    index: chunk.row0 + at,
-                })
-        })
+        self.chunks().flat_map(ChunkRef::rows)
     }
 
     /// The number of rows.
@@ -287,11 +302,7 @@ impl<'a> Laid<'a> {
         let within = index
             .checked_sub(chunk.row0)
             .filter(|&at| at < chunk.rows)?;
-        Some(Row {
-            line: chunk.layout.get(within)?,
-            chunk,
-            index,
-        })
+        chunk.rows().nth(within)
     }
 
     /// The byte offset of `text` (the text this was shaped from) nearest the point `(x, y)` in the
@@ -303,14 +314,20 @@ impl<'a> Laid<'a> {
             Laid::Stack(data) => {
                 let at = data
                     .chunks
-                    .partition_point(|chunk| chunk.y <= y)
+                    .partition_point(|chunk| chunk.y <= f64::from(y))
                     .saturating_sub(1);
                 let chunk = &data.chunks[at];
                 let end = data
                     .chunks
                     .get(at + 1)
                     .map_or(text.len(), |next| next.start);
-                chunk.start + click_offset(&chunk.layout, &text[chunk.start..end], x, y - chunk.y)
+                chunk.start
+                    + click_offset(
+                        &chunk.layout,
+                        &text[chunk.start..end],
+                        x,
+                        y - chunk.y.round() as f32,
+                    )
             }
         }
     }
@@ -338,11 +355,20 @@ impl<'a> Laid<'a> {
         let local = offset.saturating_sub(chunk.start);
         let bounds =
             Cursor::from_byte_index(chunk.layout, local, affinity).geometry(chunk.layout, width);
+        // The row the caret is on: the one whose top is the caret's.
+        let offset = chunk
+            .rows()
+            .map(|row| {
+                let top = f64::from(row.line.metrics().block_min_coord);
+                ((top - bounds.y0).abs(), row.offset)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or(chunk.y.round() as f32, |(_, offset)| offset);
         Rect::new(
             bounds.x0,
-            bounds.y0 + f64::from(chunk.y),
+            bounds.y0 + f64::from(offset),
             bounds.x1,
-            bounds.y1 + f64::from(chunk.y),
+            bounds.y1 + f64::from(offset),
         )
     }
 }
@@ -1222,7 +1248,7 @@ fn row_sigs(layout: Laid<'_>, state: &TextFieldState, at: TextPlacement) -> Vec<
                 for glyph in run.positioned_glyphs() {
                     mix(&mut hash, u64::from(glyph.id));
                     mix(&mut hash, u64::from(glyph.x.to_bits()));
-                    mix(&mut hash, u64::from((glyph.y + row.chunk.y).to_bits()));
+                    mix(&mut hash, u64::from((glyph.y + row.offset).to_bits()));
                     mix(
                         &mut hash,
                         u64::from(u32::from_le_bytes(styles[glyph.style_index as usize].brush)),
@@ -2962,13 +2988,11 @@ impl TextRenderer {
             };
             width = width.max(layout.width());
             full_width = full_width.max(layout.full_width());
-            // `parley` puts a row at the whole pixel its running height rounds to, so a chunk is
-            // placed there, and its rows (at whole pixels from its own top) land where they would
-            // in one layout.
+            // Its top, exactly: the whole pixel each row is at is worked out from it (`ChunkRef::rows`).
             chunks.push(Chunk {
                 layout,
                 start,
-                y: y.round() as f32,
+                y,
                 row0,
                 rows,
             });
@@ -3775,8 +3799,8 @@ impl TextRenderer {
         let mut underline_walk = UnderlineWalk::new(&field_spans);
         for row in layout.rows() {
             let line_index = row.index;
-            // This row's chunk is `row.chunk.y` below the top of the layout (0 for a whole one).
-            let top = at.y + f64::from(row.chunk.y);
+            // The row is `row.offset` below where its chunk's own layout has it (0 for a whole one).
+            let top = at.y + f64::from(row.offset);
             if !span_is_visible(
                 at.y + f64::from(row.top()),
                 at.y + f64::from(row.bottom()),
@@ -9586,7 +9610,7 @@ mod tests {
                     out.push((
                         u64::from(glyph.id),
                         (glyph.x * 100.0).round() as i32,
-                        ((glyph.y + row.chunk.y) * 100.0).round() as i32,
+                        ((glyph.y + row.offset) * 100.0).round() as i32,
                         brush,
                     ));
                 }
