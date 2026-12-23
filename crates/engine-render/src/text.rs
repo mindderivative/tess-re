@@ -12,7 +12,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use engine_core::{
     FontSettings, NodeId, NodeKind, ResolvedPalette, TerminalCell, TerminalState, TextAlign,
@@ -134,6 +134,9 @@ struct Chunk {
     y: f64,
     row0: usize,
     rows: usize,
+    /// What `row_sigs` hashed of each row of the layout, kept with it (shared by every text this
+    /// layout is a chunk of): see `local_sigs`.
+    sigs: Arc<OnceLock<Vec<u64>>>,
 }
 
 impl Chunk {
@@ -144,6 +147,7 @@ impl Chunk {
             y: self.y,
             row0: self.row0,
             rows: self.rows,
+            sigs: Some(self.sigs.as_ref()),
         }
     }
 }
@@ -156,6 +160,7 @@ struct ChunkRef<'a> {
     y: f64,
     row0: usize,
     rows: usize,
+    sigs: Option<&'a OnceLock<Vec<u64>>>,
 }
 
 impl<'a> ChunkRef<'a> {
@@ -226,6 +231,7 @@ impl<'a> Laid<'a> {
                     y: 0.0,
                     row0: 0,
                     rows: layout.len(),
+                    sigs: None,
                 }),
                 NO_CHUNKS,
             ),
@@ -343,6 +349,7 @@ impl<'a> Laid<'a> {
                 y: 0.0,
                 row0: 0,
                 rows: layout.len(),
+                sigs: None,
             },
             Laid::Stack(data) => {
                 let at = data
@@ -389,6 +396,7 @@ impl FieldLayout {
                 y: 0.0,
                 row0: 0,
                 rows,
+                sigs: Arc::default(),
             }],
             width,
             full_width,
@@ -553,6 +561,7 @@ struct ChunkEntry {
     max_width: f32,
     brushes: Vec<(Range<usize>, Color)>,
     layout: Arc<parley::Layout<[u8; 4]>>,
+    sigs: Arc<OnceLock<Vec<u64>>>,
     /// The `chunk_epoch` of the last build of chunks that used it.
     used: u64,
 }
@@ -1225,41 +1234,66 @@ pub(crate) struct RowSig {
 /// relative to the layout, so a row that only moved down the text through an edit above it, with
 /// every row between unchanged, has the same signature only when it is at the same height too.
 fn row_sigs(layout: Laid<'_>, state: &TextFieldState, at: TextPlacement) -> Vec<RowSig> {
-    fn mix(hash: &mut u64, value: u64) {
-        *hash = (*hash ^ value)
-            .wrapping_mul(0x0100_0000_01b3)
-            .rotate_left(23);
-    }
     let at = aligned_field(at, state, layout.width(), layout.height());
+    let mut out = Vec::with_capacity(layout.len());
+    for chunk in layout.chunks() {
+        // What each row of the chunk's own layout paints, taken once per layout (the chunks of a
+        // text most of which an edit did not touch are the same layouts as before it).
+        let computed;
+        let local: &[u64] = match chunk.sigs {
+            Some(kept) => kept.get_or_init(|| local_sigs(chunk.layout)),
+            None => {
+                computed = local_sigs(chunk.layout);
+                &computed
+            }
+        };
+        for row in chunk.rows() {
+            let mut hash = local[row.index - chunk.row0];
+            mix_sig(&mut hash, u64::from(row.offset.to_bits()));
+            out.push(RowSig {
+                top: at.y + f64::from(row.top()),
+                bottom: at.y + f64::from(row.bottom()),
+                hash,
+            });
+        }
+    }
+    out
+}
+
+fn mix_sig(hash: &mut u64, value: u64) {
+    *hash = (*hash ^ value)
+        .wrapping_mul(0x0100_0000_01b3)
+        .rotate_left(23);
+}
+
+/// A hash of every glyph (font, size, glyph, place in the layout, color) of each row of `layout`,
+/// before the row is placed in a text: `row_sigs` mixes in how far down the row is moved.
+fn local_sigs(layout: &parley::Layout<[u8; 4]>) -> Vec<u64> {
+    let styles = layout.styles();
     layout
-        .rows()
-        .map(|row| {
-            let styles = row.chunk.layout.styles();
+        .lines()
+        .map(|line| {
             let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-            for item in row.line.items() {
+            for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = item else {
                     continue;
                 };
                 let font = run.run().font();
-                mix(&mut hash, font.data.id());
-                mix(&mut hash, u64::from(font.index));
-                mix(&mut hash, u64::from(run.run().font_size().to_bits()));
-                mix(&mut hash, u64::from(run.run().synthesis().skew().is_some()));
+                mix_sig(&mut hash, font.data.id());
+                mix_sig(&mut hash, u64::from(font.index));
+                mix_sig(&mut hash, u64::from(run.run().font_size().to_bits()));
+                mix_sig(&mut hash, u64::from(run.run().synthesis().skew().is_some()));
                 for glyph in run.positioned_glyphs() {
-                    mix(&mut hash, u64::from(glyph.id));
-                    mix(&mut hash, u64::from(glyph.x.to_bits()));
-                    mix(&mut hash, u64::from((glyph.y + row.offset).to_bits()));
-                    mix(
+                    mix_sig(&mut hash, u64::from(glyph.id));
+                    mix_sig(&mut hash, u64::from(glyph.x.to_bits()));
+                    mix_sig(&mut hash, u64::from(glyph.y.to_bits()));
+                    mix_sig(
                         &mut hash,
                         u64::from(u32::from_le_bytes(styles[glyph.style_index as usize].brush)),
                     );
                 }
             }
-            RowSig {
-                top: at.y + f64::from(row.top()),
-                bottom: at.y + f64::from(row.bottom()),
-                hash,
-            }
+            hash
         })
         .collect()
 }
@@ -2942,17 +2976,18 @@ impl TextRenderer {
             let found = self.chunk_memo.get_mut(&hash).and_then(|bucket| {
                 bucket.iter_mut().find(|e| e.matches(&key, mine)).map(|e| {
                     e.used = epoch;
-                    Arc::clone(&e.layout)
+                    (Arc::clone(&e.layout), Arc::clone(&e.sigs))
                 })
             });
-            let layout = match found {
-                Some(layout) => layout,
+            let (layout, sigs) = match found {
+                Some(found) => found,
                 None => {
                     self.chunk_shapes += 1;
                     let colors: Vec<(Range<usize>, Color)> = mine
                         .iter()
                         .map(|(_, range, color)| (range.clone(), *color))
                         .collect();
+                    let sigs = Arc::<OnceLock<Vec<u64>>>::default();
                     let layout = Arc::new(self.build_field_layout(
                         text,
                         font_family,
@@ -2976,10 +3011,11 @@ impl TextRenderer {
                         max_width,
                         brushes: colors,
                         layout: Arc::clone(&layout),
+                        sigs: Arc::clone(&sigs),
                         used: epoch,
                     });
                     self.chunk_count += 1;
-                    layout
+                    (layout, sigs)
                 }
             };
             let last = k + 1 == starts.len();
@@ -3009,6 +3045,7 @@ impl TextRenderer {
                 y,
                 row0,
                 rows,
+                sigs,
             });
             y += height;
             row0 += rows;
@@ -9984,6 +10021,119 @@ mod tests {
             Brushes::Exactly(&colors),
         );
         assert!(whole.is_whole(), "asked for whole");
+    }
+
+    /// The row hashes the damage tracker compares, taken from the chunks' kept hashes, show the
+    /// same rows changed by an edit as hashes of one layout of the whole text do, and place the
+    /// rows alike: an edit in the first, a middle and the last line, a split, a join, blank and
+    /// final lines, and a wrapped line.
+    #[test]
+    fn row_hashes_of_chunks_find_the_rows_an_edit_changed_as_a_whole_layout_does() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let font_settings = FontSettings::default();
+        let settings = (0.0_f32, None, &font_settings);
+        let mut state = TextFieldState::new("", "Roboto", 400.0, 14.0);
+        state.multiline = true;
+        let lines: Vec<String> = (0..40)
+            .map(|i| format!("line number {i} of the sample text"))
+            .collect();
+        let base = lines.join("\n");
+        let long = "words that go on and on and wrap more than once in a narrow box ".repeat(6);
+        let mut wrapped = lines.clone();
+        wrapped[12] = long;
+        let wrapped = wrapped.join("\n");
+        let middle_at: usize = lines[..20].iter().map(|l| l.len() + 1).sum();
+        let wrapped_at: usize = lines[..12].iter().map(|l| l.len() + 1).sum();
+        let edit = |text: &str, at: usize, insert: &str| {
+            let mut out = text.to_string();
+            out.insert_str(at, insert);
+            out
+        };
+        let mut joined = base.clone();
+        joined.remove(lines[0].len());
+        let cases: Vec<(&str, String, String, f32)> = vec![
+            ("first line", base.clone(), edit(&base, 3, "X"), 400.0),
+            (
+                "middle line",
+                base.clone(),
+                edit(&base, middle_at + 4, "Z"),
+                400.0,
+            ),
+            ("last line", base.clone(), format!("{base}!"), 400.0),
+            (
+                "split",
+                base.clone(),
+                edit(&base, middle_at + 8, "\n"),
+                400.0,
+            ),
+            ("join", base.clone(), joined, 400.0),
+            (
+                "blank line",
+                base.clone(),
+                edit(&base, middle_at, "\n"),
+                400.0,
+            ),
+            ("final line feed", base.clone(), format!("{base}\n"), 400.0),
+            (
+                "wrapped",
+                wrapped.clone(),
+                edit(&wrapped, wrapped_at + 20, "Q"),
+                120.0,
+            ),
+        ];
+        let at = field_at(400.0);
+        let sigs = |renderer: &mut TextRenderer, text: &str, width: f32| {
+            let held = renderer.field_layout_for(
+                text,
+                "Roboto",
+                400.0,
+                14.0,
+                settings,
+                width,
+                &[],
+                Brushes::Exactly(&[]),
+                Want::Chunks,
+            );
+            assert!(!held.is_whole());
+            let direct =
+                renderer.build_field_layout(text, "Roboto", 400.0, 14.0, settings, width, &[], &[]);
+            (
+                row_sigs(held.shown(), &state, at),
+                row_sigs(Laid::One(&direct), &state, at),
+            )
+        };
+        let changed = |old: &[RowSig], new: &[RowSig]| -> Vec<usize> {
+            (0..old.len().max(new.len()))
+                .filter(|&i| old.get(i) != new.get(i))
+                .collect()
+        };
+        for (name, before, after, width) in cases {
+            let (old_chunks, old_whole) = sigs(&mut renderer, &before, width);
+            let (new_chunks, new_whole) = sigs(&mut renderer, &after, width);
+            assert_eq!(old_chunks.len(), old_whole.len(), "{name}: rows before");
+            assert_eq!(new_chunks.len(), new_whole.len(), "{name}: rows after");
+            for (got, want) in new_chunks.iter().zip(&new_whole) {
+                assert_eq!(
+                    (got.top, got.bottom),
+                    (want.top, want.bottom),
+                    "{name}: place"
+                );
+            }
+            let found = changed(&old_chunks, &new_chunks);
+            assert!(!found.is_empty(), "{name}: the edit changes rows");
+            assert_eq!(
+                found,
+                changed(&old_whole, &new_whole),
+                "{name}: changed rows"
+            );
+            // Asked again, from the kept hashes: the same.
+            assert_eq!(
+                sigs(&mut renderer, &after, width).0,
+                new_chunks,
+                "{name}: kept"
+            );
+        }
     }
 
     /// R5b, stage 2: the caret and the extent of a long text, which are asked of chunks, are what
