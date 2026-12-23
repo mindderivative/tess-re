@@ -3269,6 +3269,7 @@ impl TextRenderer {
     ///
     /// The memo keeps the text of what it shaped, whether or not its input is still there, until
     /// newer layouts push it out (see `SharedFieldMemo`).
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     fn field_layout(
         &mut self,
