@@ -649,7 +649,9 @@ with the button still down, goes on from the same anchor. A Shift click is never
   as `change` doesn't.
 - **`node.caret_rect()`** gives the caret's rectangle at any time, shaped fresh so it is
   right straight after an edit, and **`node.text_rects(start, end)`** the rectangles
-  covering a byte range, one per line. Both are in the node's coordinates, with padding and
+  covering a byte range, one per line. **`node.offset_at(x, y)`** goes the other way: the byte
+  offset a click at that point would put the caret at (folds, wrapped rows, scrolling, mixed
+  sizes and right-to-left text agree with the click). All three are in the node's coordinates, with padding and
   scrolling in them: put an overlay of your own at the character just typed, or glide a
   caret of your own (with `caret_visible=False`) to the next position.
 - A shader on the input still sees only its pixels, not where a character is; the rectangles

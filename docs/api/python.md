@@ -655,6 +655,7 @@ A handle to one node in a window's tree: properties, animation, events, structur
 | `insert_child(index: int, child: Node) -> None` | Attaches `child` at `index`, moving it if it is attached elsewhere. |
 | `line_rect(line: int) -> tuple[float, float] \| None` | (new) Where logical line `line` (0-based: the text split at line feeds, so a text ending in a line feed has an empty last line)… |
 | `off(event: str) -> None` | Removes this node's listener for `event`, if any. |
+| `offset_at(x: float, y: float) -> int` | (new) The UTF-8 byte offset of the caret position nearest the point `(x, y)` in a text input's own coordinates (the ones… |
 | `on(event: str, handler: Callable[..., object]) -> None` | Registers `handler` for `event`, replacing any earlier listener for it. |
 | `parent() -> Node \| None` | This node's parent, or `None` for the root or a detached node. |
 | `redo() -> bool` | (new) Redoes what `undo` undid, restoring the selection from after the edit (Ctrl+Shift+Z and Ctrl+Y on a focused input). |

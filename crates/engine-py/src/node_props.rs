@@ -2829,6 +2829,28 @@ impl Node {
             .collect())
     }
 
+    /// New: the byte offset of the caret position nearest the point `(x, y)` in a text input's own
+    /// coordinates (the ones `text_rects` and `caret_rect` use): where a click there would put the
+    /// caret, found the same way, so folds, wrapped rows, scrolling, mixed font sizes and
+    /// right-to-left text agree. A point outside the text gives the nearest end of the nearest
+    /// row; an empty text gives 0. Raises `ValueError` for a point that is not finite.
+    fn offset_at(&self, x: f64, y: f64, py: Python<'_>) -> PyResult<usize> {
+        self.require_text_input("offset_at")?;
+        if !(x.is_finite() && y.is_finite()) {
+            return Err(PyValueError::new_err(format!(
+                "offset_at({x}, {y}): the point must be finite"
+            )));
+        }
+        self.layout_box(py);
+        crate::shaper::with(|shaper| crate::text_interaction::follow_fields(&self.tree, shaper));
+        crate::text_interaction::field_offset_at(
+            &self.tree,
+            self.id,
+            peniko::kurbo::Point::new(x, y),
+        )
+        .ok_or_else(|| crate::error::EngineError::Destroyed.into())
+    }
+
     /// M95: the value `name`'s running animation is heading to -- equal to
     /// `get(name)` when nothing is animating it. Animatable properties
     /// only.
