@@ -290,3 +290,191 @@ fn something_behind_a_backdrop_blur_damages_it_even_when_it_is_beside_the_box() 
         "the panel's box is damaged: {rects:?}"
     );
 }
+
+// ---- R2: a backdrop blur or a shader in the tree keeps the incremental damage walk -------------
+
+/// A window with a frosted panel (a backdrop blur, sigma 2) and, around it: a bar behind it, a
+/// child inside it, a node painted over it, and a node far from it.
+struct Glass {
+    tree: Tree,
+    root: engine_core::NodeId,
+    bar: engine_core::NodeId,
+    panel: engine_core::NodeId,
+    inner: engine_core::NodeId,
+    over: engine_core::NodeId,
+    far: engine_core::NodeId,
+    tracker: DamageTracker,
+    text: TextRenderer,
+}
+
+impl Glass {
+    fn new() -> Self {
+        let mut tree = Tree::new();
+        let root = tree.insert(
+            NodeKind::Container,
+            style(0.0, 0.0, f32::from(SIZE), f32::from(SIZE)),
+            PaintProperties::new(BG, 0.0, 1.0),
+        );
+        let rect = |tree: &mut Tree, parent, x, y, w, h, color| {
+            let id = tree.insert(
+                NodeKind::Rect,
+                style(x, y, w, h),
+                PaintProperties::new(color, 0.0, 1.0),
+            );
+            tree.add_child(parent, id);
+            id
+        };
+        let bar = rect(&mut tree, root, 45.0, 0.0, 10.0, 100.0, RED);
+        let mut paint = PaintProperties::new(CLEAR, 0.0, 1.0);
+        paint.backdrop_blur = Animated::new(2.0);
+        let panel = tree.insert(NodeKind::Rect, style(30.0, 30.0, 40.0, 40.0), paint);
+        tree.add_child(root, panel);
+        let inner = rect(&mut tree, panel, 5.0, 5.0, 10.0, 10.0, RED);
+        let over = rect(&mut tree, root, 60.0, 60.0, 20.0, 20.0, RED);
+        let far = rect(&mut tree, root, 85.0, 85.0, 10.0, 10.0, RED);
+        tree.compute_layout(
+            root,
+            Size {
+                width: AvailableSpace::Definite(f32::from(SIZE)),
+                height: AvailableSpace::Definite(f32::from(SIZE)),
+            },
+        );
+        let mut glass = Self {
+            tree,
+            root,
+            bar,
+            panel,
+            inner,
+            over,
+            far,
+            tracker: DamageTracker::with_verification(),
+            text: TextRenderer::new(),
+        };
+        assert_eq!(glass.frame(), Damage::Full);
+        assert_eq!(glass.frame(), Damage::None);
+        glass
+    }
+
+    fn frame(&mut self) -> Damage {
+        self.tracker
+            .damage(&self.tree, self.root, SIZE, SIZE, &mut self.text)
+    }
+
+    /// Paints `id` yellow and takes the next frame: its damage, and whether the incremental walk
+    /// made it (no full walk).
+    fn recolor(&mut self, id: engine_core::NodeId) -> (Damage, bool) {
+        let before = self.tracker.stats();
+        self.tree.get_mut(id).unwrap().paint.background = Animated::new(YELLOW);
+        let damage = self.frame();
+        let after = self.tracker.stats();
+        let incremental = after.full_walks == before.full_walks
+            && after.incremental_walks == before.incremental_walks + 1;
+        (damage, incremental)
+    }
+}
+
+fn covers(damage: &Damage, x0: f64, y0: f64, x1: f64, y1: f64) -> bool {
+    match damage {
+        Damage::Full => true,
+        Damage::None => false,
+        Damage::Rects(rects) => rects
+            .iter()
+            .any(|r| r.x0 <= x0 && r.y0 <= y0 && r.x1 >= x1 && r.y1 >= y1),
+    }
+}
+
+#[test]
+fn a_change_far_from_a_backdrop_blur_is_found_by_the_incremental_walk() {
+    let mut glass = Glass::new();
+    let (damage, incremental) = glass.recolor(glass.far);
+    assert!(incremental, "no full walk for a node the blur does not see");
+    let Damage::Rects(rects) = damage else {
+        panic!("part of the window: {damage:?}");
+    };
+    assert!(
+        rects.iter().all(|r| r.x0 >= 80.0 && r.y0 >= 80.0),
+        "only the far node: {rects:?}"
+    );
+}
+
+#[test]
+fn a_change_behind_a_backdrop_blur_damages_it_on_the_incremental_walk() {
+    let mut glass = Glass::new();
+    let (damage, incremental) = glass.recolor(glass.bar);
+    assert!(incremental);
+    assert!(
+        covers(&damage, 30.0, 30.0, 70.0, 70.0),
+        "the panel's box is damaged: {damage:?}"
+    );
+}
+
+#[test]
+fn a_change_within_the_reach_of_a_blur_but_painted_after_it_is_covered_too() {
+    let mut glass = Glass::new();
+    let (damage, incremental) = glass.recolor(glass.over);
+    assert!(incremental);
+    assert!(
+        covers(&damage, 60.0, 60.0, 80.0, 80.0),
+        "the node's own box is damaged: {damage:?}"
+    );
+}
+
+#[test]
+fn a_change_inside_a_backdrop_blur_does_not_redraw_the_whole_panel() {
+    let mut glass = Glass::new();
+    let (damage, incremental) = glass.recolor(glass.inner);
+    assert!(incremental);
+    assert!(
+        !covers(&damage, 30.0, 30.0, 70.0, 70.0),
+        "a child is painted after the blur and never shows through it: {damage:?}"
+    );
+    assert!(covers(&damage, 35.0, 35.0, 45.0, 45.0), "{damage:?}");
+}
+
+#[test]
+fn a_change_to_the_blur_itself_is_a_full_walk_and_is_judged_as_before() {
+    let mut glass = Glass::new();
+    let before = glass.tracker.stats();
+    glass.tree.get_mut(glass.panel).unwrap().paint.backdrop_blur = Animated::new(4.0);
+    let damage = glass.frame();
+    assert!(covers(&damage, 30.0, 30.0, 70.0, 70.0), "{damage:?}");
+    assert_eq!(glass.tracker.stats().full_walks, before.full_walks + 1);
+    // The next change is incremental again.
+    let (_, incremental) = glass.recolor(glass.far);
+    assert!(incremental);
+}
+
+#[test]
+fn a_still_shader_keeps_the_incremental_walk_and_an_animated_one_the_full_walk() {
+    let shader = |animated: bool| {
+        engine_core::Shader::new(
+            "fn shade(p: Pixel) -> vec4<f32> {\n    return vec4<f32>(p.uv.x, p.uv.y, 0.6, 1.0);\n}\n"
+                .into(),
+            vec![],
+            vec![],
+            engine_core::ShaderMode::Fill,
+            animated,
+        )
+        .expect("valid")
+    };
+    let mut glass = Glass::new();
+    glass.tree.get_mut(glass.far).unwrap().shader = Some(shader(false));
+    glass.frame();
+    glass.frame();
+    let (damage, incremental) = glass.recolor(glass.bar);
+    assert!(incremental, "a still shader is judged by its own state");
+    assert!(covers(&damage, 30.0, 30.0, 70.0, 70.0), "{damage:?}");
+
+    let mut glass = Glass::new();
+    glass.tree.get_mut(glass.far).unwrap().shader = Some(shader(true));
+    glass.frame();
+    let before = glass.tracker.stats();
+    glass.frame();
+    glass.frame();
+    let after = glass.tracker.stats();
+    assert_eq!(
+        after.full_walks - before.full_walks,
+        2,
+        "an animated shader paints from the clock: every call is a full walk"
+    );
+}

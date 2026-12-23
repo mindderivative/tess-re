@@ -5,8 +5,8 @@
 //! both on every call and panics on a miss, so these tests just drive trees
 //! through many random edits: colors, moves, opacity, visibility, z order,
 //! sizes (layout), reparenting, removal, new nodes, clipping, text, scrolling,
-//! sticky nodes, borders, shadows, a backdrop blur (which hands over to the
-//! full walk). Failures print the seed, frame and edits, so one can be
+//! sticky nodes, borders, shadows, a backdrop blur (whose own
+//! change hands over to the full walk). Failures print the seed, frame and edits, so one can be
 //! replayed by running that seed alone.
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};

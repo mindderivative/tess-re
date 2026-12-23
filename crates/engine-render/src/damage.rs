@@ -22,10 +22,14 @@
 //!   is rechecked: where it is placed (layout counts its own computations,
 //!   and a new count means a full walk), what it is placed under (every node
 //!   reached has its parent's transform, visible rect, opacity and index
-//!   hashed and compared), focus, fonts, scale, size and the root. A shader or
-//!   a backdrop blur paints from other nodes and the clock, and anything
-//!   else that cannot be judged from the changed nodes alone, hands the call
-//!   over to the full walk. The cost follows the changes, not the tree.
+//!   hashed and compared), focus, fonts, scale, size and the root. A shader
+//!   that paints from the clock or from other nodes (animated, or with
+//!   inputs), a node that is a shader or a backdrop blur and is itself
+//!   reached by a change, and anything else that cannot be judged from the
+//!   changed nodes alone, hands the call over to the full walk. A backdrop
+//!   blur that no change reaches stays out of the walk: what changes behind
+//!   it is added to the damage afterwards (`expand_backdrops`, the same for
+//!   both walks). The cost follows the changes, not the tree.
 //!
 //! **A scroll is a shift, not a change** (0.5.4, #126). Scrolling a view moves
 //! every node under it by the same whole number of pixels, which as changes
@@ -220,6 +224,9 @@ struct Record {
     /// Whether the node's children were painted in an order other than their
     /// own (a nonzero `z_index` among them).
     sorted: bool,
+    /// R2: the node is a shader or a backdrop blur (`is_special`): a walk that meets it again,
+    /// or its removal, is the full walk's.
+    special: bool,
 }
 
 impl Record {
@@ -628,6 +635,12 @@ pub struct DamageTracker {
     /// The last full walk met a shader or a backdrop blur: such a tree is
     /// walked in full, as those paint from other nodes and the clock.
     special: bool,
+    /// R2: the last full walk met a shader that paints from the clock (animated) or from other
+    /// nodes (inputs): every frame is its to judge, so every call is a full walk.
+    clock_bound: bool,
+    /// R2: the backdrop blurs of the last walk (the nodes recorded with a positive sigma). Their
+    /// pixels follow what is behind them, which `expand_backdrops` adds to the damage.
+    backdrops: Vec<NodeId>,
     /// Walk only the nodes that changed (default). Off, every call walks the
     /// whole tree.
     incremental: bool,
@@ -657,6 +670,8 @@ struct Recorder<'a> {
     /// `Record::context` of the root, which has no parent record to read.
     root_context: u64,
     special: bool,
+    clock_bound: bool,
+    backdrops: Vec<NodeId>,
     visited: usize,
     stats: &'a mut DamageStats,
 }
@@ -710,6 +725,8 @@ impl DamageTracker {
             fonts: 0,
             root: None,
             special: false,
+            clock_bound: false,
+            backdrops: Vec::new(),
             incremental: true,
             visited: 0,
             verify: None,
@@ -889,7 +906,7 @@ impl DamageTracker {
         let first = self.size != Some((width, height));
         let usable = self.incremental
             && !first
-            && !self.special
+            && !self.clock_bound
             && !touched.all
             && self.root == Some(root)
             && self.layout_epoch == Some(epoch)
@@ -900,10 +917,13 @@ impl DamageTracker {
         } else {
             Err(Bail)
         };
-        let changes = match result {
+        let mut changes = match result {
             Ok(changes) => Some(changes),
             Err(Bail) => self.full_walk(tree, root, window, width, height, text),
         };
+        if let Some(changes) = &mut changes {
+            self.expand_backdrops(tree, changes);
+        }
         // 0.6.18: what a drag of a `reorderable` row draws over the tree is no node's paint:
         // the frame that draws it, and the one that stops, redraw its rects, and a scroll is
         // never carried by a copy under it (the copy would carry the ghost's pixels too).
@@ -961,6 +981,51 @@ impl DamageTracker {
         damage
     }
 
+    /// R2: a backdrop blur shows what is behind it, so a node that changed within its reach
+    /// (its box and three sigma around it) and is not painted after it changes what it paints:
+    /// the blur is added to `changes` as repainted in place. A node under the blur is painted
+    /// after it and never shows through it, so its changes do not count. This is the same for
+    /// the full and the incremental walk, which is what lets the incremental one pass a tree
+    /// with a blur in it (the blur's own record does not hold what lies behind it).
+    fn expand_backdrops(&self, tree: &Tree, changes: &mut Vec<Change>) {
+        if self.backdrops.is_empty() || changes.is_empty() {
+            return;
+        }
+        let mut moved: Vec<(NodeId, Vec<Rect>)> = Vec::with_capacity(changes.len());
+        for change in changes.iter() {
+            let mut rects = Vec::new();
+            change_rects(change, &mut rects);
+            moved.push((change.id, rects));
+        }
+        let mut extra = Vec::new();
+        for &blur in &self.backdrops {
+            let Some(record) = self.records.get(blur) else {
+                continue;
+            };
+            if changes.iter().any(|change| change.id == blur) {
+                continue;
+            }
+            let sigma = tree
+                .get(blur)
+                .map_or(0.0, |n| n.paint.backdrop_blur.current);
+            let reach = record.bounds.inflate(sigma * 3.0, sigma * 3.0);
+            let behind = moved.iter().any(|(id, rects)| {
+                rects.iter().any(|r| r.overlaps(reach))
+                    && !tree.ancestors(*id).skip(1).any(|up| up == blur)
+            });
+            if behind {
+                let snap = record.snap();
+                extra.push(Change {
+                    id: blur,
+                    before: Some(snap),
+                    after: Some(snap),
+                    overlay: Vec::new(),
+                });
+            }
+        }
+        changes.extend(extra);
+    }
+
     /// The whole tree, compared with the last frame's records.
     fn full_walk(
         &mut self,
@@ -979,11 +1044,15 @@ impl DamageTracker {
             records: &mut self.spare,
             root_context: context_hash(Affine::scale(self.scale), window, 1.0, None, 0),
             special: false,
+            clock_bound: false,
+            backdrops: Vec::new(),
             visited: 0,
             stats: &mut self.stats,
         };
         walk::walk(tree, root, Affine::scale(self.scale), window, &mut recorder);
         self.special = recorder.special;
+        self.clock_bound = recorder.clock_bound;
+        self.backdrops = std::mem::take(&mut recorder.backdrops);
         self.visited = recorder.visited;
         self.stats.full_walks += 1;
 
@@ -1425,7 +1494,7 @@ impl Pass<'_> {
             }
             return Ok(None);
         };
-        if is_special(v.node) {
+        if is_special(v.node) || old.is_some_and(|o| o.special) {
             return Err(Bail);
         }
         self.stats.count_fingerprint();
@@ -1460,6 +1529,7 @@ impl Pass<'_> {
             children: Vec::new(),
             order,
             sorted: false,
+            special: false,
         };
         match old {
             Some(before) if before.same_pixels(&record) => {}
@@ -1612,6 +1682,9 @@ impl Pass<'_> {
         let Some(record) = self.old.get(id) else {
             return Ok(());
         };
+        if record.special {
+            return Err(Bail);
+        }
         self.changes.push(Change {
             id,
             before: Some(record.snap()),
@@ -1864,20 +1937,20 @@ impl<'t> walk::Visitor<'t> for Recorder<'_> {
         // Fast and fixed-seed: a frame's fingerprints compare with the
         // last frame's, and nothing adversarial picks what's hashed.
         self.stats.count_fingerprint();
-        let (mut hasher, content, scroll, offset, overlay) = record_hasher(self.tree, self.time, v);
-        // 0.5.4 (#110): a backdrop blur shows what is behind it, so anything
-        // painted before it that reaches its box or the blur's reach is part
-        // of what it paints. The records so far are exactly those nodes.
+        let (hasher, content, scroll, offset, overlay) = record_hasher(self.tree, self.time, v);
+        // 0.5.4 (#110): a backdrop blur shows what is behind it. What changes behind it is not
+        // in its record (so the incremental walk can leave it unvisited): `expand_backdrops`
+        // adds the blur to the damage of such a change, in both walks (R2).
         let sigma = v.node.paint.backdrop_blur.current;
         if sigma > 0.0 {
-            let reach = v.bounds.inflate(sigma * 3.0, sigma * 3.0);
-            for (id, record) in self.records.iter() {
-                if record.painted.overlaps(reach) {
-                    id.hash(&mut hasher);
-                    record.fingerprint.hash(&mut hasher);
-                    rect(&mut hasher, record.painted);
-                }
-            }
+            self.backdrops.push(v.id);
+        }
+        // R2: pixels that follow the clock or other nodes can be judged only by a walk of the
+        // whole tree.
+        if let Some(shader) = &v.node.shader
+            && (shader.animated() || !shader.inputs().is_empty())
+        {
+            self.clock_bound = true;
         }
         let (base, fingerprint) = seal(&hasher, overlay);
         if matches!(v.node.kind, NodeKind::TextField(_) | NodeKind::Terminal(_)) {
@@ -1900,6 +1973,7 @@ impl<'t> walk::Visitor<'t> for Recorder<'_> {
         self.records.insert(
             v.id,
             Record {
+                special: is_special(v.node),
                 painted,
                 fingerprint,
                 base,
