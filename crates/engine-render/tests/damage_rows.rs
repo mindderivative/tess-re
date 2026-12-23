@@ -606,13 +606,19 @@ fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
     for (to, small) in moves {
         edit(&mut tree, field, |s| s.scroll_offset.set_now(to));
         layout(&mut tree, root);
-        let before = window.renderer.text().counters().rows_emitted;
+        let before = window.renderer.text().counters();
         let damage = window.frame(&device, &queue, &tree, root, true);
-        let partial_rows = window.renderer.text().counters().rows_emitted - before;
+        let after = window.renderer.text().counters();
+        let partial_rows = after.rows_emitted - before.rows_emitted;
+        let partial_runs = after.runs_emitted - before.runs_emitted;
+        let partial_glyphs = after.glyphs_emitted - before.glyphs_emitted;
         let partial = window.pixels(&device, &queue);
-        let before = reference.renderer.text().counters().rows_emitted;
+        let before = reference.renderer.text().counters();
         reference.frame(&device, &queue, &tree, root, false);
-        let full_rows = reference.renderer.text().counters().rows_emitted - before;
+        let after = reference.renderer.text().counters();
+        let full_rows = after.rows_emitted - before.rows_emitted;
+        let full_runs = after.runs_emitted - before.runs_emitted;
+        let full_glyphs = after.glyphs_emitted - before.glyphs_emitted;
         let full = reference.pixels(&device, &queue);
         // A glyph copied from where it was drawn is the same glyph drawn a few pixels along, which
         // differs by one level in a pixel or two (as in `scroll_blit.rs`); anything more is wrong.
@@ -656,6 +662,13 @@ fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
             full_rows > 0 && partial_rows < full_rows,
             "scroll to {to}: the partial redraw put {partial_rows} rows in the scene, the full one \
              {full_rows} ({damage:?})"
+        );
+        // Of the rows that are left, only the runs and glyphs by the strip's width or the
+        // scrollbar's column are: fewer of them than the full frame's, not just fewer rows.
+        assert!(
+            partial_runs < full_runs && partial_glyphs < full_glyphs,
+            "scroll to {to}: the partial redraw put {partial_runs} runs and {partial_glyphs} glyphs \
+             in the scene, the full one {full_runs} and {full_glyphs} ({damage:?})"
         );
         copied += 1;
     }

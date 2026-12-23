@@ -142,7 +142,12 @@ fn paint(
         let clip = Rect::new(0.0, BOX_TOP, f64::from(WIDTH), BOX_TOP + box_height).to_path(0.1);
         scene.push_layer(Some(&clip), None, None, None, None);
         let at = placement(text_y, box_height);
-        let spans = [(BOX_TOP, BOX_TOP + box_height)];
+        let spans = [(
+            BOX_TOP,
+            BOX_TOP + box_height,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+        )];
         text.draw_field_clipped(
             &mut scene,
             &mut frame_renderer.resources_mut(),

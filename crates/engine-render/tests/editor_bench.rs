@@ -13,7 +13,10 @@
 //! - `editor_wrapped_keystroke`: the wrapped input of `editor_keystroke`, a character typed in the
 //!   middle of a line and deleted again, 50 steps;
 //! - `editor_blink`: nothing but the caret's blink phase flips, 200 times;
-//! - `editor_scroll`: 100 wheel steps, and every tenth a caret move (arrow down);
+//! - `editor_scroll`: 100 wheel steps, and every tenth a caret move (arrow down), which is a full
+//!   frame and weighs on the means;
+//! - `editor_scroll_only`: 100 wheel steps and nothing else (the frames a scroll's copy and strip
+//!   make), likewise `editor_style_spans_scroll_only` for the input colored by `style_spans`;
 //! - `editor_bar_fade`: the scrollbar auto-hides (`scrollbar_show` `auto_hide`, hide delay 600
 //!   ms, fade 300 ms): one wheel step shows it, 15 frames settle the scroll, then 60 frames with
 //!   no input while it waits and fades out. Prints `frames`, `fade_frames` (frames that damaged
@@ -61,6 +64,8 @@
 //! - `glyphs_emitted_per_frame`: glyphs `draw_field` put in the scene (the rows its clip culls are
 //!   not counted: a field that culls drops this);
 //! - `rows_emitted_per_frame`: rows (shaped lines) `draw_field` put in the scene, likewise;
+//! - `runs_emitted_per_frame`: glyph runs `draw_field` put in the scene, likewise (a row that is in
+//!   the clip only by a scrollbar's piece keeps only the runs by it);
 //! - `allocs_prepare_per_frame`, `allocs_draw_per_frame`: the part of `allocs_paint_per_frame`
 //!   made by `prepare` (the damage walk) and by `draw` (the scene, the copy, the submit);
 //! - `display_span_maps_per_frame`: syntax-span offsets mapped to display offsets per paint;
@@ -917,6 +922,7 @@ impl<'a> Rig<'a> {
                 shaped_bytes: after.shaped_bytes - before.shaped_bytes,
                 glyphs_emitted: after.glyphs_emitted - before.glyphs_emitted,
                 rows_emitted: after.rows_emitted - before.rows_emitted,
+                runs_emitted: after.runs_emitted - before.runs_emitted,
                 display_span_maps: after.display_span_maps - before.display_span_maps,
                 stamp_hash_bytes: after.stamp_hash_bytes - before.stamp_hash_bytes,
                 measure_calls: after.measure_calls - before.measure_calls,
@@ -982,6 +988,10 @@ fn report(scenario: &str, m: &Measured) {
     line(
         "rows_emitted_per_frame",
         format!("{:.1}", per(c.rows_emitted)),
+    );
+    line(
+        "runs_emitted_per_frame",
+        format!("{:.1}", per(c.runs_emitted)),
     );
     line(
         "display_span_maps_per_frame",
@@ -1158,6 +1168,16 @@ fn editor_bench() {
     });
     report("editor_scroll", &m);
 
+    // editor_scroll_only: the wheel steps alone, without the caret moves that are full frames.
+    let mut rig = Rig::new(&device, &queue, lines);
+    let m = rig.measure(100, |rig, _| {
+        rig.dispatch(InputEvent::Scroll {
+            delta: ScrollDelta::Pixels(0.0, -40.0),
+            position: over,
+        });
+    });
+    report("editor_scroll_only", &m);
+
     // editor_style_spans: the keystroke, blink and scroll scenarios again, with the input colored
     // by 2000 `style_spans` (sizes and weights in them) instead of `syntax_spans`.
     let mut rig = Rig::with_style_spans(&device, &queue, lines);
@@ -1189,6 +1209,14 @@ fn editor_bench() {
         }
     });
     report("editor_style_spans_scroll", &m);
+    let mut rig = Rig::with_style_spans(&device, &queue, lines);
+    let m = rig.measure(100, |rig, _| {
+        rig.dispatch(InputEvent::Scroll {
+            delta: ScrollDelta::Pixels(0.0, -40.0),
+            position: over,
+        });
+    });
+    report("editor_style_spans_scroll_only", &m);
 
     // editor_line_blink: the caret of a one-line input flips, nothing else.
     let mut rig = Rig::single_line(&device, &queue);
