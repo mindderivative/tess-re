@@ -10351,7 +10351,7 @@ mod tests {
             1
         );
         let mut after_ranges = base.clone();
-        after_ranges.insert_str(start_of(38) + 4, "Z");
+        after_ranges.insert(start_of(38) + 4, 'Z');
         assert_eq!(
             check(
                 &mut renderer,
