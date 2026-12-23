@@ -40,6 +40,7 @@ const REFUSED: [&str; 30] = [
     "syntax_spans",
     "folded_ranges",
     "style_spans",
+    "inline_nodes",
     "current_line_fill",
     "line_fills",
     "fold_marker",

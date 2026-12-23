@@ -548,6 +548,14 @@ class Node:
         the columns a tab character fills to, counted from its line's start;
         see the text guide's "Tab stops".
 
+        (New) A `text_input` takes `inline_nodes`: a list of
+        `(offset, (rgba, pixel_width, pixel_height), width, height, alt)`, one for each image,
+        sorted by offset, each offset (bytes) that of a U+FFFC in the text (`text` of the same
+        call, else the current one), sizes finite and above 0; a bad list raises `ValueError`
+        and changes nothing. Edits move the entries and drop one whose character goes; `undo`
+        does not bring a dropped one back, so set them again. Not laid out or painted yet: a
+        character with an entry takes no width. See the Properties reference.
+
         (New) A `text_input`'s `style_spans` styles also take `font_size` (pixels, above 0) and
         `font_family`, as a `text`'s `spans` do: a row grows to its largest span, and the spans
         move with edits and undo like the other styles, and `link` makes a range a link: a Ctrl+click on

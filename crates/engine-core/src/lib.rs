@@ -85,12 +85,12 @@ pub use layout_anim::{LayoutAnim, LayoutProp};
 pub use node::{
     Anchored, Blend, CalcLen, CalcSize, CaretShape, CellColor, ContentFit, CornerRadii, Cursor,
     DEFAULT_TAB_WIDTH, EditorHooks, FieldOverflow, FieldRanges, FieldSpan, FieldText, FitContent,
-    ImageSampling, ImageState, InputMode, ItemExtent, MAX_TAB_WIDTH, Mask, Node, NodeId, NodeKind,
-    NodeTransform, PaintProperties, ResolvedPalette, SCROLLBAR_GRAB_SLOP, SCROLLBAR_MARGIN,
-    SCROLLBAR_MIN_LENGTH, SCROLLBAR_THICKNESS, ScrollAnchor, ScrollViewState, Shadow, Shadows,
-    SnapAlign, TerminalCell, TerminalCells, TerminalPalette, TerminalState, TextAlign,
-    TextFieldState, TextOptions, TextSpan, TextState, UnderlineStyle, UnfocusedCursor,
-    VerticalAlign, VirtualListState, WindowRegion,
+    INLINE_NODE_CHAR, ImageSampling, ImageState, InlineNode, InputMode, ItemExtent, MAX_TAB_WIDTH,
+    Mask, Node, NodeId, NodeKind, NodeTransform, PaintProperties, ResolvedPalette,
+    SCROLLBAR_GRAB_SLOP, SCROLLBAR_MARGIN, SCROLLBAR_MIN_LENGTH, SCROLLBAR_THICKNESS, ScrollAnchor,
+    ScrollViewState, Shadow, Shadows, SnapAlign, TerminalCell, TerminalCells, TerminalPalette,
+    TerminalState, TextAlign, TextFieldState, TextOptions, TextSpan, TextState, UnderlineStyle,
+    UnfocusedCursor, VerticalAlign, VirtualListState, WindowRegion,
 };
 pub use outline::{OUTLINE_ROLE, Outline, OutlineStyle, Outlines};
 pub use overlay::{

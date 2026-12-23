@@ -3233,7 +3233,8 @@ impl TextRenderer {
         // into `state.content`'s own real byte space before this
         // returns it.
         let marker = marker_of(state);
-        let folded_content = elide_folded_ranges(&state.content, &state.folded_ranges, marker);
+        let shown = state.shown_content();
+        let folded_content = elide_folded_ranges(&shown, &state.folded_ranges, marker);
         // M67 (§8): `Cow` rather than `String` -- when `folded_content`
         // is already `Cow::Borrowed` (nothing folded, the common real
         // case), `.clone()` in the `!show_whitespace` branch is a
@@ -3573,7 +3574,7 @@ impl TextRenderer {
         // pass.
         let (preedit_display, preedit_range, caret_at) = match &state.preedit {
             Some(preedit) if !preedit.is_empty() => {
-                let mut combined = state.content.clone();
+                let mut combined = state.shown_content().into_owned();
                 combined.insert_str(state.cursor, preedit);
                 let end = state.cursor + preedit.len();
                 (Some(combined), Some(state.cursor..end), end)
@@ -3594,7 +3595,8 @@ impl TextRenderer {
         // selection/caret/spans would silently desync from what's
         // actually painted.
         let marker = marker_of(state);
-        let folded_content = elide_folded_ranges(&state.content, &state.folded_ranges, marker);
+        let shown = state.shown_content();
+        let folded_content = elide_folded_ranges(&shown, &state.folded_ranges, marker);
         let glyphs = Glyphs::of(state);
         let map = DisplayMap::new(
             state.content.len(),
@@ -4056,7 +4058,7 @@ impl TextRenderer {
         let preedit = state.preedit.as_deref().filter(|p| !p.is_empty());
         let marker = marker_of(state);
         let folded_content =
-            elide_folded_ranges(&state.content, &state.folded_ranges, marker).into_owned();
+            elide_folded_ranges(&state.shown_content(), &state.folded_ranges, marker).into_owned();
         let glyphs = Glyphs::of(state);
         // 0.6.17: `placeholder` is `false` for the line metrics, which are those of the text, not of
         // the hint shown in its place.
@@ -4067,7 +4069,7 @@ impl TextRenderer {
         let (display, map): (String, Box<dyn Fn(usize) -> usize>) = if showing_placeholder {
             (state.placeholder.clone(), Box::new(|_| 0))
         } else if let Some(preedit) = preedit {
-            let mut combined = state.content.clone();
+            let mut combined = state.shown_content().into_owned();
             combined.insert_str(state.cursor, preedit);
             let (cursor, len) = (state.cursor, preedit.len());
             (
@@ -4405,7 +4407,8 @@ impl TextRenderer {
             return None;
         }
         let marker = marker_of(state);
-        let folded = elide_folded_ranges(&state.content, &state.folded_ranges, marker).into_owned();
+        let shown = state.shown_content();
+        let folded = elide_folded_ranges(&shown, &state.folded_ranges, marker).into_owned();
         let glyphs = Glyphs::of(state);
         let display = if glyphs.active() {
             substitute(&folded, glyphs)
@@ -6496,6 +6499,10 @@ fn hash_style_shapes(state: &TextFieldState, h: &mut impl std::hash::Hasher) {
         span.font_size.map(f32::to_bits).hash(h);
         span.font_family.hash(h);
         span.font_settings.hash(h);
+    }
+    // Which characters are inline nodes changes what is shaped.
+    for inline in state.inline_nodes() {
+        inline.offset.hash(h);
     }
 }
 
