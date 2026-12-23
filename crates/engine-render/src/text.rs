@@ -1720,6 +1720,10 @@ pub struct TextRenderer {
     chunk_epoch: u64,
     /// How many chunks were really shaped (the memo missed), for tests.
     chunk_shapes: u64,
+    /// Wall time spent in the damage tracker's row hashes (`row_sigs`) and in `chunk_layouts`,
+    /// in nanoseconds, for the bench's timing split (`phase_ns`).
+    row_sig_ns: std::cell::Cell<u64>,
+    chunk_ns: std::cell::Cell<u64>,
     /// How many layouts `field_layout` really shaped (its memo missed).
     field_shapes: u64,
     /// How many times `field_layout` was answered from its memo.
@@ -1848,6 +1852,8 @@ impl TextRenderer {
             chunk_count: 0,
             chunk_epoch: 0,
             chunk_shapes: 0,
+            row_sig_ns: std::cell::Cell::new(0),
+            chunk_ns: std::cell::Cell::new(0),
             field_shapes: 0,
             field_memo_hits: 0,
             field_builds: 0,
@@ -1922,6 +1928,12 @@ impl TextRenderer {
 
     pub fn glyph_cache(&self) -> bool {
         self.glyph_cache
+    }
+
+    /// Nanoseconds spent so far in the damage tracker's row hashes and in shaping a long text as
+    /// chunks. Wall time, for the bench's `BENCH_TIME` split, never compared.
+    pub fn phase_ns(&self) -> (u64, u64) {
+        (self.row_sig_ns.get(), self.chunk_ns.get())
     }
 
     /// The text work done so far, as plain counts (see [`TextCounters`]). Read-only; for
@@ -2245,6 +2257,8 @@ impl TextRenderer {
             chunk_count: _,
             chunk_epoch: _,
             chunk_shapes: _,
+            row_sig_ns: _,
+            chunk_ns: _,
             field_shapes: _,
             field_memo_hits: _,
             field_builds: _,
@@ -3077,6 +3091,7 @@ impl TextRenderer {
         let layout =
             if want == Want::Chunks && spans.is_empty() && chunkable_lines(content).is_some() {
                 let builds = self.field_builds;
+                let started = std::time::Instant::now();
                 let layout = self.chunk_layouts(
                     content,
                     font_family,
@@ -3088,6 +3103,8 @@ impl TextRenderer {
                 );
                 // One input shaped, however many chunks it took (`chunk_shapes` counts those).
                 self.field_builds = builds + 1;
+                self.chunk_ns
+                    .set(self.chunk_ns.get() + started.elapsed().as_nanos() as u64);
                 layout
             } else {
                 FieldLayout::new(self.build_field_layout(
@@ -4319,7 +4336,10 @@ impl TextRenderer {
             Brushes::Exactly(&colors),
             Want::Chunks,
         );
+        let started = std::time::Instant::now();
         let rows = row_sigs(entry.layout.shown(), state, at);
+        self.row_sig_ns
+            .set(self.row_sig_ns.get() + started.elapsed().as_nanos() as u64);
         Some((rows, self.field_caret_rect(state, at)))
     }
 
@@ -4333,7 +4353,11 @@ impl TextRenderer {
         at: TextPlacement,
     ) -> Option<Vec<RowSig>> {
         let entry = self.field_pins.get(&id)?;
-        Some(row_sigs(entry.layout.shown(), state, at))
+        let started = std::time::Instant::now();
+        let rows = row_sigs(entry.layout.shown(), state, at);
+        self.row_sig_ns
+            .set(self.row_sig_ns.get() + started.elapsed().as_nanos() as u64);
+        Some(rows)
     }
 
     /// #288: the shaped rows of text input `state` laid out in `max_width`, with the text that was
