@@ -250,7 +250,7 @@ fn a_blink_in_a_tall_input_culls_the_lines_it_misses() {
 
 #[test]
 fn big_underlined_and_struck_spans_next_to_the_caret_are_painted_whole() {
-    case("overhang", true, |state| {
+    case("overhang", false, |state| {
         let (a, b) = (line_start(LINES / 2 - 1), line_start(LINES / 2 + 2));
         let (c, d) = (line_start(LINES / 2 - 3), line_start(LINES / 2 - 2));
         state.edit_hooks(|h| {
