@@ -128,7 +128,8 @@ works under a finger: a tap is a `click`, and a touch hovers what it is over whi
 it is down. When that finger starts to pan, the press is cancelled instead
 (`pointer_cancel`, no `click`), and the pan scrolls the scroll view or virtual
 list under it, content following the finger. If a `pan` listener sits on the node
-under the finger or an ancestor, the app has taken the pan and nothing scrolls.
+under the finger or an ancestor, the app has taken the pan and nothing scrolls,
+unless the listener claims only one direction (see [Claiming one axis](#claiming-one-axis)).
 A second finger is a pinch's, not a second pointer. Each touch event comes first,
 then the pointer events it stands for, then the gesture it completes.
 
@@ -141,6 +142,41 @@ coast either (its own code decides what a lift means; the `ended` event carries
 `velocity_x` and `velocity_y`). A trackpad or wheel with inertia of its own
 already sends its own steady stream of scroll events, so those are left alone.
 There is no overscroll bounce.
+
+### Claiming one axis
+
+A row that swipes sideways inside a list that scrolls up and down must take the
+sideways pans and leave the others to the list. `claim_axis` on a `pan` listener says
+which it takes: `"both"` (the default), `"x"`, `"y"` or `"none"`.
+
+<!-- doctest -->
+```python
+from tess_re import Window
+
+mail = Window(width=200, height=200)
+row = mail.create("box", width=200, height=48)
+mail.root.add_child(row)
+
+def follow(e):
+    if e.phase == "cancelled":
+        row.set(translate_x=0)       # the list has this one: snap back closed
+    else:
+        row.set(translate_x=e.total_x)
+
+row.on("pan", follow, claim_axis="x")
+```
+
+- The direction is decided once, when the touch passes `touch_slop`: the larger part of
+  its travel, on the screen (a tie is horizontal; a right-to-left layout does not mirror it).
+  Turning later changes nothing.
+- The nearest listener (the node under the finger, then its ancestors) that takes that
+  direction owns the whole pan: nothing scrolls and nothing coasts. With `"x"` its
+  `delta_y`, `total_y` and `velocity_y` are 0; with `"y"` the `x` ones are.
+- A listener that does not take it gets a single `pan` with `phase` `"cancelled"` (no
+  `began` before it), and no other event of that pan. If no listener takes it, the scroll
+  view or virtual list under the finger scrolls and coasts as usual. This holds even when
+  nothing there can scroll.
+- `swipe` is delivered as before, whoever owns the pan: check its `direction`.
 
 A rotation comes with the pinch the same fingers make (a pinch's wobble under about
 7 degrees is not one). A swipe is the pan plus its lift: a `pan` listener still gets

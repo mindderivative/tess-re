@@ -9,7 +9,8 @@
 //! mouse works under a finger: a tap is a `click`, a touch drags over a button
 //! and hovers it. Once that finger pans, the press is cancelled (`pointer_cancel`,
 //! no `click`) and the pan scrolls whatever scrolls under it, unless something
-//! under the finger listens for `pan` itself.
+//! under the finger listens for `pan` itself and claims the pan's direction
+//! (see [`PanClaim`]).
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -18,12 +19,140 @@ use engine_core::{
     Gesture, GestureConfig, GestureKind, GesturePhase, GestureRecognizer, InputEvent, NodeId,
     PointerButton, ScrollDelta, TouchPhase,
 };
-use peniko::kurbo::Point;
+use peniko::kurbo::{Point, Vec2};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use crate::dispatch::{HandlerKey, WindowIo, process_input};
+use crate::dispatch::{HandlerKey, HandlerMap, WindowIo, process_input};
 use crate::event::{Event, NodeContext};
-use crate::listeners::{EventType, deliver};
+use crate::listeners::{EventType, deliver, deliver_where};
+
+/// Which way a pan set off, on the screen (not mirrored right-to-left).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PanAxis {
+    X,
+    Y,
+}
+
+impl PanAxis {
+    /// The larger part of the travel; a tie is horizontal, as for a swipe.
+    fn dominant(total: Vec2) -> Self {
+        if total.x.abs() >= total.y.abs() {
+            Self::X
+        } else {
+            Self::Y
+        }
+    }
+}
+
+/// What a node's `pan` listener takes: `node.on("pan", fn, claim_axis=...)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum PanClaim {
+    /// Every pan (the default).
+    #[default]
+    Both,
+    /// A pan that sets off horizontally.
+    X,
+    /// A pan that sets off vertically.
+    Y,
+    /// No pan: the listener only hears that it did not get one.
+    Neither,
+}
+
+impl PanClaim {
+    pub(crate) fn parse(name: &str) -> PyResult<Self> {
+        match name {
+            "both" => Ok(Self::Both),
+            "x" => Ok(Self::X),
+            "y" => Ok(Self::Y),
+            "none" => Ok(Self::Neither),
+            _ => Err(PyValueError::new_err(format!(
+                "unknown claim_axis {name:?} -- valid values: both, x, y, none"
+            ))),
+        }
+    }
+
+    fn takes(self, axis: PanAxis) -> bool {
+        match self {
+            Self::Both => true,
+            Self::X => axis == PanAxis::X,
+            Self::Y => axis == PanAxis::Y,
+            Self::Neither => false,
+        }
+    }
+
+    /// `v` with the part this claim does not take zeroed.
+    fn mask(self, v: Vec2) -> Vec2 {
+        match self {
+            Self::X => Vec2::new(v.x, 0.0),
+            Self::Y => Vec2::new(0.0, v.y),
+            Self::Both | Self::Neither => v,
+        }
+    }
+
+    /// Every claim but the default, which is stored as no entry at all.
+    const STORED: [Self; 3] = [Self::X, Self::Y, Self::Neither];
+
+    /// Records this claim for `node`'s `pan` listener, in the listener map so
+    /// that it is dropped with the node.
+    pub(crate) fn store(self, handlers: &HandlerMap, node: NodeId, py: Python<'_>) {
+        Self::forget(handlers, node);
+        if self != Self::Both {
+            handlers
+                .borrow_mut()
+                .insert((node, HandlerKey::PanClaim(self)), (py.None(), false));
+        }
+    }
+
+    /// Back to the default for `node`.
+    pub(crate) fn forget(handlers: &HandlerMap, node: NodeId) {
+        // The stored values are `None`, so dropping one here runs no Python code.
+        let mut map = handlers.borrow_mut();
+        for claim in Self::STORED {
+            map.remove(&(node, HandlerKey::PanClaim(claim)));
+        }
+    }
+
+    fn of(handlers: &HandlerMap, node: NodeId) -> Self {
+        let map = handlers.borrow();
+        Self::STORED
+            .into_iter()
+            .find(|claim| map.contains_key(&(node, HandlerKey::PanClaim(*claim))))
+            .unwrap_or_default()
+    }
+}
+
+/// Who a pan belongs to, decided once, as it begins.
+#[derive(Default)]
+struct PanDecision {
+    /// The claim of the nearest listener that takes the pan's direction. With
+    /// none, the pan scrolls what is under the finger.
+    winner: Option<PanClaim>,
+    /// The listeners that do not take it: told `cancelled`, then left out.
+    lost: Vec<NodeId>,
+}
+
+impl PanDecision {
+    fn new(ctx: &NodeContext<'_>, target: NodeId, axis: PanAxis) -> Self {
+        let listeners: Vec<NodeId> = {
+            let tree = ctx.tree.borrow();
+            let handlers = ctx.handlers.borrow();
+            tree.ancestors(target)
+                .filter(|id| handlers.contains_key(&(*id, HandlerKey::Listener(EventType::Pan))))
+                .collect()
+        };
+        let mut decision = Self::default();
+        for id in listeners {
+            let claim = PanClaim::of(ctx.handlers, id);
+            if claim.takes(axis) {
+                decision.winner.get_or_insert(claim);
+            } else {
+                decision.lost.push(id);
+            }
+        }
+        decision
+    }
+}
 
 /// A window's touch state.
 pub(crate) struct TouchRouter {
@@ -34,6 +163,8 @@ pub(crate) struct TouchRouter {
     primary: Option<u64>,
     /// Where the current pan, and pinch, are delivered.
     pan_target: Option<NodeId>,
+    /// Who the current pan belongs to.
+    pan: PanDecision,
     pinch_target: Option<NodeId>,
     /// A trackpad pinch's scale so far.
     trackpad_scale: f64,
@@ -63,6 +194,7 @@ impl Default for TouchRouter {
             targets: HashMap::new(),
             primary: None,
             pan_target: None,
+            pan: PanDecision::default(),
             pinch_target: None,
             trackpad_scale: 1.0,
             target_slop: 0.0,
@@ -217,14 +349,6 @@ fn pointer_position(
     }
 }
 
-/// Whether `node` or an ancestor listens for `pan`.
-fn listens_for_pan(ctx: &NodeContext<'_>, node: NodeId) -> bool {
-    let tree = ctx.tree.borrow();
-    let handlers = ctx.handlers.borrow();
-    tree.ancestors(node)
-        .any(|id| handlers.contains_key(&(id, HandlerKey::Listener(EventType::Pan))))
-}
-
 /// Feeds a touch or trackpad pinch through the window.
 pub(crate) fn process(
     ctx: &NodeContext<'_>,
@@ -365,6 +489,7 @@ fn touch(
         }
         if r.targets.is_empty() {
             r.pan_target = None;
+            r.pan = PanDecision::default();
             r.pinch_target = None;
         }
     }
@@ -413,11 +538,11 @@ fn trackpad_pinch(
         phase: gesture_phase,
         position,
         origin: position,
-        delta: peniko::kurbo::Vec2::ZERO,
-        total: peniko::kurbo::Vec2::ZERO,
+        delta: Vec2::ZERO,
+        total: Vec2::ZERO,
         scale,
         scale_delta: step,
-        velocity: peniko::kurbo::Vec2::ZERO,
+        velocity: Vec2::ZERO,
         rotation: 0.0,
         rotation_delta: 0.0,
     };
@@ -446,6 +571,50 @@ pub(crate) fn poll(
     deliver_gestures(ctx, io, root, &gestures, target, py);
 }
 
+fn fill_event(e: &mut Event, gesture: &Gesture) {
+    e.phase = Some(phase_name(gesture.phase).to_string());
+    e.delta_x = Some(gesture.delta.x);
+    e.delta_y = Some(gesture.delta.y);
+    e.total_x = Some(gesture.total.x);
+    e.total_y = Some(gesture.total.y);
+    e.scale = Some(gesture.scale);
+    e.scale_delta = Some(gesture.scale_delta);
+    e.velocity_x = Some(gesture.velocity.x);
+    e.velocity_y = Some(gesture.velocity.y);
+    e.rotation = Some(gesture.rotation);
+    e.rotation_delta = Some(gesture.rotation_delta);
+}
+
+/// Tells each listener that does not get the pan that begins with `began`: one
+/// `cancelled` event, with no travel, delivered to that node alone (so its
+/// `stop()` keeps nothing from another).
+fn cancel_lost_pans(
+    ctx: &NodeContext<'_>,
+    py: Python<'_>,
+    target: NodeId,
+    lost: &[NodeId],
+    began: &Gesture,
+) {
+    let cancelled = Gesture {
+        phase: GesturePhase::Cancelled,
+        delta: Vec2::ZERO,
+        total: Vec2::ZERO,
+        velocity: Vec2::ZERO,
+        ..*began
+    };
+    for &node in lost {
+        deliver_where(
+            ctx,
+            py,
+            EventType::Pan,
+            target,
+            Some(began.position),
+            |id| id == node,
+            |e| fill_event(e, &cancelled),
+        );
+    }
+}
+
 fn deliver_gestures(
     ctx: &NodeContext<'_>,
     io: &WindowIo<'_>,
@@ -455,19 +624,7 @@ fn deliver_gestures(
     py: Python<'_>,
 ) {
     for gesture in gestures {
-        let fill = |e: &mut Event| {
-            e.phase = Some(phase_name(gesture.phase).to_string());
-            e.delta_x = Some(gesture.delta.x);
-            e.delta_y = Some(gesture.delta.y);
-            e.total_x = Some(gesture.total.x);
-            e.total_y = Some(gesture.total.y);
-            e.scale = Some(gesture.scale);
-            e.scale_delta = Some(gesture.scale_delta);
-            e.velocity_x = Some(gesture.velocity.x);
-            e.velocity_y = Some(gesture.velocity.y);
-            e.rotation = Some(gesture.rotation);
-            e.rotation_delta = Some(gesture.rotation_delta);
-        };
+        let fill = |e: &mut Event| fill_event(e, gesture);
         match gesture.kind {
             GestureKind::Tap { count } => {
                 if let Some(target) = touch_target {
@@ -499,29 +656,52 @@ fn deliver_gestures(
                 if gesture.phase == GesturePhase::Began {
                     // The press became a drag: no click now.
                     cancel_press(ctx, io, touch_target, py);
-                    io.window.touch.borrow_mut().pan_target = touch_target;
+                    let decision = touch_target.map_or_else(PanDecision::default, |target| {
+                        PanDecision::new(ctx, target, PanAxis::dominant(gesture.total))
+                    });
+                    let lost = decision.lost.clone();
+                    {
+                        let mut r = io.window.touch.borrow_mut();
+                        r.pan_target = touch_target;
+                        r.pan = decision;
+                    }
+                    if let Some(target) = touch_target {
+                        cancel_lost_pans(ctx, py, target, &lost, gesture);
+                    }
                 }
-                let target = io.window.touch.borrow().pan_target;
+                let (target, winner, lost) = {
+                    let r = io.window.touch.borrow();
+                    (r.pan_target, r.pan.winner, r.pan.lost.clone())
+                };
                 if let Some(target) = target {
-                    deliver(
+                    // A single-axis listener sees no travel on the other axis.
+                    let claim = winner.unwrap_or_default();
+                    let seen = Gesture {
+                        delta: claim.mask(gesture.delta),
+                        total: claim.mask(gesture.total),
+                        velocity: claim.mask(gesture.velocity),
+                        ..*gesture
+                    };
+                    deliver_where(
                         ctx,
                         py,
                         EventType::Pan,
                         target,
                         Some(gesture.position),
-                        fill,
+                        |id| !lost.contains(&id),
+                        |e| fill_event(e, &seen),
                     );
                     // The pan scrolls what is under the finger, unless the app
-                    // listens for `pan` there and does its own thing.
+                    // claimed it there and does its own thing.
                     // Lifting the finger mid-flick lets the content coast on.
-                    if gesture.phase == GesturePhase::Ended && !listens_for_pan(ctx, target) {
+                    if gesture.phase == GesturePhase::Ended && winner.is_none() {
                         let now = crate::clock::now(ctx.tree);
                         ctx.tree
                             .borrow_mut()
                             .fling_scroll(target, gesture.velocity, now);
                     }
                     if matches!(gesture.phase, GesturePhase::Began | GesturePhase::Changed)
-                        && !listens_for_pan(ctx, target)
+                        && winner.is_none()
                     {
                         process_input(
                             ctx,
