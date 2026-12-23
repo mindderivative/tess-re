@@ -537,11 +537,38 @@ fn a_scroll_of_an_input_with_styled_ranges_redraws_the_strip_it_uncovers() {
 }
 
 #[test]
+fn a_caret_that_the_view_follows_redraws_the_strip_and_its_two_rows() {
+    run_follow(false, false);
+}
+
+#[test]
+fn a_caret_that_the_view_follows_in_a_wrapped_input_redraws_the_strip_and_its_two_rows() {
+    run_follow(true, false);
+}
+
+#[test]
+fn a_caret_that_the_view_follows_in_an_input_with_styled_ranges_redraws_the_strip_and_its_two_rows()
+{
+    run_follow(false, true);
+}
+
+#[test]
 fn a_scroll_of_an_input_with_a_selection_redraws_the_strip_it_uncovers() {
     run_scroll(true, true, true);
 }
 
+/// R1c: the caret moves a few lines with each scroll, as when the view follows it (ArrowDown at
+/// the bottom of the box): the copy carries the old caret and the damage holds its row where the
+/// copy put it and the new caret's row.
+fn run_follow(wrapped: bool, styled_ranges: bool) {
+    run_scroll_with(wrapped, styled_ranges, false, true);
+}
+
 fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
+    run_scroll_with(wrapped, styled_ranges, selection, false);
+}
+
+fn run_scroll_with(wrapped: bool, styled_ranges: bool, selection: bool, caret_follows: bool) {
     STYLED.set(styled_ranges);
     LONG.set(true);
     let Some((device, queue)) = gpu() else {
@@ -603,8 +630,13 @@ fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
         (0.0, false),
     ];
     let mut copied = 0;
-    for (to, small) in moves {
-        edit(&mut tree, field, |s| s.scroll_offset.set_now(to));
+    for (step, (to, small)) in moves.into_iter().enumerate() {
+        edit(&mut tree, field, |s| {
+            s.scroll_offset.set_now(to);
+            if caret_follows {
+                s.cursor = line_start(wrapped, 3 + 7 * step) + 5;
+            }
+        });
         layout(&mut tree, root);
         let before = window.renderer.text().counters();
         let damage = window.frame(&device, &queue, &tree, root, true);
