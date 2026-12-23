@@ -23,6 +23,8 @@
 //!   highlight's color alternates, so the input repaints in full each frame). Prints the usual
 //!   metrics and `selection_rect_tests_per_frame` (`TextCounters::selection_rect_tests`:
 //!   rectangles the per-glyph selected check looked at);
+//! - `editor_select_extend`: 50 Shift+ArrowDown steps from the start of the text (a vertical step, a
+//!   growing selection painted and followed);
 //! - `terminal_output`: a 120 x 40 terminal grid of colored words, 200 frames each scrolling one
 //!   row and writing a new bottom row, then 50 idle frames in which only the cursor blink phase
 //!   flips. Prints, for the output phase (`terminal_output`) and the idle one (`terminal_idle`):
@@ -1305,6 +1307,19 @@ fn editor_bench() {
         "BENCH editor_select_all selection_rect_tests_per_frame {:.1}",
         m.counters.selection_rect_tests as f64 / f64::from(m.frames)
     );
+
+    // editor_select_extend (R5d): 50 Shift+ArrowDown steps from the start of the text: each frame
+    // asks for the row below (a vertical step, answered from the chunks of the layout), grows the
+    // selection by a line and follows the caret, so the selection is painted and its rects walked
+    // over more and more lines.
+    let mut rig = Rig::new(&device, &queue, lines);
+    let m = rig.measure(50, |rig, _| {
+        rig.dispatch(InputEvent::KeyPressed {
+            key: Key::ArrowDown,
+            shift: true,
+        });
+    });
+    report("editor_select_extend", &m);
 
     terminal_output(&device, &queue);
 
