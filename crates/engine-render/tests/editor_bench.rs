@@ -10,6 +10,8 @@
 //! - `editor_keystroke`: the input is focused, 50 characters are typed through `Tree::dispatch`;
 //! - `editor_plain_keystroke`: the same input not wrapped, a character typed in the middle of a line
 //!   and deleted again, 50 steps (the plain input whose edits damage only the rows they change);
+//! - `editor_wrapped_keystroke`: the wrapped input of `editor_keystroke`, a character typed in the
+//!   middle of a line and deleted again, 50 steps;
 //! - `editor_blink`: nothing but the caret's blink phase flips, 200 times;
 //! - `editor_scroll`: 100 wheel steps, and every tenth a caret move (arrow down);
 //! - `editor_bar_fade`: the scrollbar auto-hides (`scrollbar_show` `auto_hide`, hide delay 600
@@ -974,6 +976,22 @@ fn editor_bench() {
         }
     });
     report("editor_plain_keystroke", &m);
+
+    // editor_wrapped_keystroke: the wrapped input of `editor_keystroke`, a character typed in the
+    // middle of a line and deleted again (the rows below the edit keep their place and number).
+    let mut rig = Rig::new(&device, &queue, lines);
+    let m = rig.measure(50, |rig, i| {
+        if i % 2 == 0 {
+            let letter = char::from(b'a' + (i % 26) as u8);
+            rig.dispatch(InputEvent::TextInput(letter.to_string()));
+        } else {
+            rig.dispatch(InputEvent::KeyPressed {
+                key: Key::Backspace,
+                shift: false,
+            });
+        }
+    });
+    report("editor_wrapped_keystroke", &m);
 
     // editor_blink: the caret's phase flips, nothing else.
     let mut rig = Rig::new(&device, &queue, lines);

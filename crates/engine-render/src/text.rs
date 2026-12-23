@@ -3531,13 +3531,13 @@ impl TextRenderer {
     }
 
     /// Perf (R1a): whether the damage tracker may judge a change of `state`'s text by the rows it
-    /// paints: a multiline (clipping) input of plain, unwrapped, left-to-right text, shown as it is
+    /// paints: a multiline (clipping) input of plain, left-to-right text (wrapped or not: a wrap
+    /// point that moves changes the rows after it, which the row hashes show), shown as it is
     /// (no folds, no whitespace marks, no bullets, no tab expansion, no placeholder), with no
     /// `style_spans` (their underlines and sizes reach outside a row) and no composition or
     /// selection (the tracker checks those with the caret's own test).
     pub(crate) fn field_rows_plain(state: &TextFieldState) -> bool {
         state.clips()
-            && !state.wraps()
             && !state.content.is_empty()
             && state.folded_ranges.is_empty()
             && state.style_spans().is_empty()

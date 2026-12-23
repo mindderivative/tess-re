@@ -122,9 +122,17 @@ fn layout(tree: &mut Tree, root: NodeId) {
 
 const LINES: usize = 40;
 
-fn content() -> String {
+/// The text: short lines, or (for the wrapped input) lines of about 60 characters, which the
+/// 200 px box breaks into two or three rows.
+fn content(wrapped: bool) -> String {
     (0..LINES)
-        .map(|i| format!("line {i} alpha beta gamma"))
+        .map(|i| {
+            if wrapped {
+                format!("line {i} alpha beta gamma delta epsilon zeta eta theta iota kappa")
+            } else {
+                format!("line {i} alpha beta gamma")
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -150,8 +158,12 @@ fn syntax(text: &str, alpha: u8) -> Vec<(std::ops::Range<usize>, Color)> {
     spans
 }
 
-fn line_start(line: usize) -> usize {
-    content().split('\n').take(line).map(|l| l.len() + 1).sum()
+fn line_start(wrapped: bool, line: usize) -> usize {
+    content(wrapped)
+        .split('\n')
+        .take(line)
+        .map(|l| l.len() + 1)
+        .sum()
 }
 
 fn edit(tree: &mut Tree, field: NodeId, change: impl FnOnce(&mut TextFieldState)) {
@@ -166,6 +178,15 @@ fn retype(state: &mut TextFieldState) {
 
 #[test]
 fn an_edit_damages_the_rows_it_changes() {
+    run(false);
+}
+
+#[test]
+fn an_edit_in_a_wrapped_input_damages_the_rows_it_changes() {
+    run(true);
+}
+
+fn run(wrapped: bool) {
     let Some((device, queue)) = gpu() else {
         return;
     };
@@ -181,10 +202,14 @@ fn an_edit_damages_the_rows_it_changes() {
         },
         PaintProperties::new(Color::from_rgba8(0x22, 0x22, 0x28, 0xFF), 0.0, 1.0),
     );
-    let mut state = TextFieldState::new(content(), "Roboto", 400.0, 14.0);
+    // The caret is on a line the box shows from the start (the frames do not follow it).
+    let (caret_line, recolor_line) = if wrapped { (3, 2) } else { (LINES / 2, 10) };
+    let back = if wrapped { 100 } else { 72 };
+    let mut state = TextFieldState::new(content(wrapped), "Roboto", 400.0, 14.0);
     state.multiline = true;
+    state.wrap = Some(wrapped);
     state.text_tint = engine_core::Animated::new(Color::from_rgba8(0xEE, 0xEE, 0xEE, 0xFF));
-    state.cursor = line_start(LINES / 2) + 5;
+    state.cursor = line_start(wrapped, caret_line) + 5;
     retype(&mut state);
     let field = tree.insert(
         NodeKind::TextField(Box::new(state)),
@@ -204,7 +229,7 @@ fn an_edit_damages_the_rows_it_changes() {
 
     // (name, whether the rows keep their number: then the damage must be narrow, edit)
     type Edit = Box<dyn Fn(&mut TextFieldState)>;
-    let steps: Vec<(&str, bool, Edit)> = vec![
+    let mut steps: Vec<(&str, bool, Edit)> = vec![
         (
             "type a character",
             true,
@@ -236,13 +261,16 @@ fn an_edit_damages_the_rows_it_changes() {
         (
             "move the cursor to another row",
             true,
-            Box::new(|s| s.cursor -= 3 * 24),
+            Box::new(move |s| s.cursor -= back),
         ),
         (
             "recolor one line",
             true,
-            Box::new(|s| {
-                let (from, to) = (line_start(10), line_start(11));
+            Box::new(move |s| {
+                let (from, to) = (
+                    line_start(wrapped, recolor_line),
+                    line_start(wrapped, recolor_line + 1),
+                );
                 for (range, color) in &mut s.syntax_spans {
                     if range.start >= from && range.end <= to {
                         *color = Color::from_rgba8(0xFF, 0xFF, 0x40, 0xFF);
@@ -269,6 +297,37 @@ fn an_edit_damages_the_rows_it_changes() {
             }),
         ),
     ];
+    if wrapped {
+        // Text that reflows the rest of its paragraph, a word that moves a wrap point, and back:
+        // the rows below the edit change, so the damage is larger, and the pixels are the same.
+        steps.push((
+            "type a long word",
+            false,
+            Box::new(|s| {
+                s.content.insert_str(s.cursor, "mmmmmmmmmmmmmmmm ");
+                s.cursor += 17;
+                retype(s);
+            }),
+        ));
+        steps.push((
+            "delete it again",
+            false,
+            Box::new(|s| {
+                s.content.replace_range(s.cursor - 17..s.cursor, "");
+                s.cursor -= 17;
+                retype(s);
+            }),
+        ));
+        steps.push((
+            "type a character after the reflow",
+            false,
+            Box::new(|s| {
+                s.content.insert(s.cursor, 'q');
+                s.cursor += 1;
+                retype(s);
+            }),
+        ));
+    }
     let mut narrow = 0;
     for (name, keeps_rows, change) in &steps {
         edit(&mut tree, field, |s| change(s));
