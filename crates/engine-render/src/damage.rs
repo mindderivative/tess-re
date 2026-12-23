@@ -2706,6 +2706,10 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState, overlay: Optio
         span.font_family.hash(&mut t);
         span.font_settings.hash(&mut t);
     }
+    for inline in state.inline_nodes() {
+        inline.offset.hash(&mut t);
+        (inline.width.to_bits(), inline.height.to_bits()).hash(&mut t);
+    }
     for fill in [state.current_line_fill(), state.fold_marker_color()] {
         fill.is_some().hash(h);
         if let Some(c) = fill {

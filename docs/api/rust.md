@@ -361,6 +361,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `line_fills` | `Vec<(usize, Color)>` | `(line, fill)`: a fill behind each named logical line (0-based), focused or not. |
 | `fold_marker` | `Option<String>` | What a folded range shows in place of its text; `None` is "\u{22EF}". |
 | `fold_marker_color` | `Option<Color>` | The color of that marker; `None` is the text's. |
+| `inline_nodes` | `Vec<InlineNode>` | New: the inline nodes, sorted by offset. |
 
 | Method | Description |
 | --- | --- |
@@ -561,6 +562,20 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- |
 | `fn blank() -> Self` | Creates a 1x1 transparent placeholder image. |
 | `fn new(image: ImageData) -> Self` | Creates image state from pixel data with the default fit. |
+
+### InlineNode { #inlinenode }
+
+*struct.* New: one inline node of a text input (`inline_nodes`): an image that stands on the `INLINE_NODE_CHAR` at byte `offset` of the content.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `offset` | `usize` |  |
+| `image` | `ImageData` |  |
+| `width` | `f32` | The box in logical pixels. |
+| `height` | `f32` |  |
+| `alt` | `String` | The text that stands for the image. |
 
 ### KeyChord { #keychord }
 
@@ -1863,6 +1878,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn clear_history(&mut self)` | Empties the history, if there is one. |
 | `fn clips(&self) -> bool` | Whether the painted text is clipped to the box (every input but a legacy single line, which wraps inside it). |
 | `fn current_line_fill(&self) -> Option<Color>` | The `current_line_fill` in force (`None` by default). |
+| `fn drop_stale_inline_nodes(&mut self)` | New: drops the inline nodes that no longer stand on an `INLINE_NODE_CHAR`, after the content was replaced as a whole (an edit goes through `splice`… |
 | `fn edit(&mut self, edits: &[(usize, usize, String)], selection: Option<(usize, usize)>, merge: bool, now: Instant) -> Result<bool, EditRefused>` | Applies `edits` (see `normalize`) as one edit: validated first, so a refusal leaves the text, the selection and the history as they were; then… |
 | `fn edit_hooks(&mut self, edit: impl FnOnce(&mut EditorHooks))` | Runs `edit` on the editor hooks, creating them if there were none and dropping them again if `edit` left every hook at its default. |
 | `fn effective_vertical_align(&self) -> VerticalAlign` | The vertical alignment in force: what was set, or `Center` for a single-line input (text in a field taller than its line sits in the middle, as in… |
@@ -1873,6 +1889,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn follows_caret(&self, focused: bool) -> bool` | Whether the scroll offsets follow the caret by the shaped layout (`follow_caret`), rather than the editor heuristic in… |
 | `fn history_begin(&mut self, kind: EditKind, whitespace: bool, now: Instant)` | Starts recording an action (see `History::begin`); nothing without a history. |
 | `fn history_end(&mut self)` | Ends the action, with the selection as it is now. |
+| `fn inline_nodes(&self) -> &[InlineNode]` | New: the `inline_nodes` in force (none by default). |
 | `fn insert(&mut self, at: usize, text: &str)` | New: inserts `text` at byte `at`: `splice(at..at, text)`. |
 | `fn line_count(&self) -> usize` | How many logical lines the text has: one more than its line feeds, so a text that ends in "\n" has a last, empty line, as an editor counts. |
 | `fn line_fills(&self) -> &[(usize, Color)]` | The `line_fills` in force (none by default). |
@@ -1888,6 +1905,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn sel(&self) -> Sel` | The selection as the history records it. |
 | `fn set_history(&mut self, on: bool)` | Turns undo and redo on (an empty history) or off (dropping it). |
 | `fn shaped_scroll(&self) -> bool` | Whether a multiline input's scroll follows its caret by the shaped layout: one that has a `wrap`, and one whose scrollbar is on (`bar_on`), whose… |
+| `fn shown_content(&self) -> Cow<'_, str>` | New: the content as it is shaped: each inline node's character is a word joiner, which has no width of its own (the node's box is laid out beside it). |
 | `fn splice(&mut self, range: Range<usize>, replacement: &str)` | New: replaces bytes `range` of `content` with `replacement`. |
 | `fn style_spans(&self) -> &[FieldSpan]` | The `style_spans` in force (none by default). |
 | `fn sync_secret(&mut self)` | Shows the secret field's password as bullets: `content` becomes one bullet per character and the caret goes where the password's is. |
@@ -3741,6 +3759,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `FIT_CONTENT_SLACK` | `f32` | Pixels added to a fit width. |
 | `FRAME_BLOCK_SIZE` | `usize` | The size in bytes of the per-frame shader uniform block. |
 | `HORIZONTAL_SIDE_NAMES` | `[&str; 4]` | The names `scrollbar_side_h` takes. |
+| `INLINE_NODE_CHAR` | `char` | The character an inline node of a text input stands on: U+FFFC, the object replacement character. |
 | `KEY_LINE` | `f64` | How far an arrow key, or a click on an arrow button, scrolls: `key_line`, `scrollbar_arrow_step`. |
 | `KEY_SCROLL_LINE` | `f64` | How far an arrow key scrolls a scroll view, in pixels. |
 | `LONG_TEXT_NOTE` | `&str` | What a reader is told about a text input too long to be read by character (US English, like every string the engine makes; an app that translates… |
@@ -4139,6 +4158,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn field_access_lines(&mut self, node_id: NodeId, state: &TextFieldState, at: TextPlacement) -> Option<Vec<AccessLine>>` | TRE-7: the shown lines of text input `state`, for its accessibility runs: one per shaped row with where each character of `content` sits, so a… |
 | `fn field_caret_rect(&mut self, state: &TextFieldState, at: TextPlacement) -> Rect` | The caret's rectangle in the field's own coordinates (`at` placing the text in the node, scroll offsets already in it): the bar's, with… |
 | `fn field_content_extent(&mut self, state: &TextFieldState, viewport: (f32, f32)) -> Option<((f64, f64), u64)>` | How big the shaped text of input `state` is, `(width, height)` in pixels, for a content box `viewport` wide (a wrapped input's lines break at it)… |
+| `fn field_inline_rects(&mut self, state: &TextFieldState, at: TextPlacement) -> Vec<(usize, Rect)>` | New: where the layout puts the image of each inline node of `state`: its offset in `content` and its rectangle in the field's own coordinates (`at`… |
 | `fn field_line_fills(&mut self, node_id: NodeId, state: &TextFieldState, at: TextPlacement, focused: bool) -> Vec<(f64, f64, Color)>` | The fills text input `node_id` paints behind its lines, as `(y, height, color)` in the node's own coordinates, in paint order: its… |
 | `fn field_line_rect(&mut self, node_id: NodeId, state: &TextFieldState, at: TextPlacement, line: usize) -> Option<(f64, f64)>` | The block of logical line `line` (0-based) of text input `node_id`. |
 | `fn field_range_rects(&mut self, state: &TextFieldState, at: TextPlacement, start: usize, end: usize) -> Vec<Rect>` | The rectangles covering `start..end` (bytes of `state.content`), one per line it crosses, in the field's coordinates. |

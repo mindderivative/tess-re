@@ -1531,6 +1531,28 @@ pub struct FieldSpan {
     pub font_settings: FontSettings,
 }
 
+/// The character an inline node of a text input stands on: U+FFFC, the object replacement
+/// character.
+pub const INLINE_NODE_CHAR: char = '\u{FFFC}';
+
+/// What an inline node's character is shaped as: U+2060, the word joiner, which has no width and
+/// no glyph. Its UTF-8 length is that of `INLINE_NODE_CHAR`, so byte offsets are the same in the
+/// text and in what is shaped.
+const INLINE_NODE_SHAPED: &str = "\u{2060}";
+
+/// New: one inline node of a text input (`inline_nodes`): an image that stands on the
+/// `INLINE_NODE_CHAR` at byte `offset` of the content.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InlineNode {
+    pub offset: usize,
+    pub image: peniko::ImageData,
+    /// The box in logical pixels.
+    pub width: f32,
+    pub height: f32,
+    /// The text that stands for the image.
+    pub alt: String,
+}
+
 /// 0.6.17: a text input's code-editor hooks, all off by default (see `TextFieldState::editor`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EditorHooks {
@@ -1544,6 +1566,8 @@ pub struct EditorHooks {
     pub fold_marker: Option<String>,
     /// The color of that marker; `None` is the text's.
     pub fold_marker_color: Option<Color>,
+    /// New: the inline nodes, sorted by offset.
+    pub inline_nodes: Vec<InlineNode>,
 }
 
 impl EditorHooks {
@@ -1596,6 +1620,7 @@ pub struct FieldRanges {
     folded: Vec<std::ops::Range<usize>>,
     syntax: Vec<(std::ops::Range<usize>, Color)>,
     style: Vec<FieldSpan>,
+    inline: Vec<InlineNode>,
 }
 
 impl TextFieldState {
@@ -1631,8 +1656,8 @@ impl TextFieldState {
     }
 
     /// New: replaces bytes `range` of `content` with `replacement` -- the one place the engine
-    /// edits the text -- and moves the app's byte ranges (`folded_ranges`, `syntax_spans` and
-    /// `style_spans`) with it, so they stay on the same text between the edit and the app
+    /// edits the text -- and moves the app's byte ranges (`folded_ranges`, `syntax_spans`,
+    /// `style_spans` and `inline_nodes`) with it, so they stay on the same text between the edit and the app
     /// setting them again: see `shifted` for the rules. A range nothing is left of is dropped.
     /// The caret and the selection are the caller's. Costs nothing extra for a field with no
     /// ranges.
@@ -1672,13 +1697,22 @@ impl TextFieldState {
                 .collect();
         }
         if let Some(hooks) = self.editor.as_deref_mut()
-            && !hooks.style_spans.is_empty()
+            && !(hooks.style_spans.is_empty() && hooks.inline_nodes.is_empty())
         {
             hooks.style_spans = std::mem::take(&mut hooks.style_spans)
                 .into_iter()
                 .filter_map(|mut span| {
                     span.range = shifted(&span.range, a, b, n)?;
                     Some(span)
+                })
+                .collect();
+            // An inline node's range is its one character: it moves whole or goes with it.
+            hooks.inline_nodes = std::mem::take(&mut hooks.inline_nodes)
+                .into_iter()
+                .filter_map(|mut inline| {
+                    let at = inline.offset..inline.offset + INLINE_NODE_CHAR.len_utf8();
+                    inline.offset = shifted(&at, a, b, n)?.start;
+                    Some(inline)
                 })
                 .collect();
             if hooks.is_default() {
@@ -1699,6 +1733,7 @@ impl TextFieldState {
             folded: self.folded_ranges.clone(),
             syntax: self.syntax_spans.clone(),
             style: self.style_spans().to_vec(),
+            inline: self.inline_nodes().to_vec(),
         }
     }
 
@@ -1712,8 +1747,11 @@ impl TextFieldState {
         if let Some(ranges) = ranges {
             self.folded_ranges = ranges.folded;
             self.syntax_spans = ranges.syntax;
-            if !ranges.style.is_empty() || self.editor.is_some() {
-                self.edit_hooks(|hooks| hooks.style_spans = ranges.style);
+            if !(ranges.style.is_empty() && ranges.inline.is_empty()) || self.editor.is_some() {
+                self.edit_hooks(|hooks| {
+                    hooks.style_spans = ranges.style;
+                    hooks.inline_nodes = ranges.inline;
+                });
             }
         }
     }
@@ -1729,6 +1767,49 @@ impl TextFieldState {
     /// 0.6.17: the `style_spans` in force (none by default).
     pub fn style_spans(&self) -> &[FieldSpan] {
         self.editor.as_deref().map_or(&[], |h| &h.style_spans)
+    }
+
+    /// New: the `inline_nodes` in force (none by default).
+    pub fn inline_nodes(&self) -> &[InlineNode] {
+        self.editor.as_deref().map_or(&[], |h| &h.inline_nodes)
+    }
+
+    /// New: drops the inline nodes that no longer stand on an `INLINE_NODE_CHAR`, after the
+    /// content was replaced as a whole (an edit goes through `splice`, which moves them).
+    pub fn drop_stale_inline_nodes(&mut self) {
+        if self.inline_nodes().is_empty() {
+            return;
+        }
+        let mut hooks = self.editor.take().unwrap_or_default();
+        hooks.inline_nodes.retain(|inline| {
+            self.content
+                .get(inline.offset..)
+                .is_some_and(|rest| rest.starts_with(INLINE_NODE_CHAR))
+        });
+        self.editor = (!hooks.is_default()).then_some(hooks);
+    }
+
+    /// New: the content as it is shaped: each inline node's character is a word joiner, which has
+    /// no width of its own (the node's box is laid out beside it). Same length and same offsets as
+    /// `content`, and borrowed when there is no inline node.
+    pub fn shown_content(&self) -> std::borrow::Cow<'_, str> {
+        let inline = self.inline_nodes();
+        if inline.is_empty() {
+            return std::borrow::Cow::Borrowed(&self.content);
+        }
+        let mut shown = String::with_capacity(self.content.len());
+        let mut copied = 0;
+        for node in inline {
+            let end = node.offset + INLINE_NODE_CHAR.len_utf8();
+            if node.offset < copied || self.content.get(node.offset..end) != Some("\u{FFFC}") {
+                continue;
+            }
+            shown.push_str(&self.content[copied..node.offset]);
+            shown.push_str(INLINE_NODE_SHAPED);
+            copied = end;
+        }
+        shown.push_str(&self.content[copied..]);
+        std::borrow::Cow::Owned(shown)
     }
 
     /// 0.6.17: the `current_line_fill` in force (`None` by default).

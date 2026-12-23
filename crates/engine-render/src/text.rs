@@ -21,7 +21,7 @@ use engine_core::{
 use parley::fontique::{Collection, CollectionOptions};
 use parley::{
     Affinity, Alignment, AlignmentOptions, Cursor, FontContext, FontFamily, FontStyle, FontWeight,
-    LayoutContext, PositionedLayoutItem, Selection, StyleProperty,
+    InlineBox, InlineBoxKind, LayoutContext, PositionedLayoutItem, Selection, StyleProperty,
 };
 use peniko::kurbo::{Affine, Point, Rect, Shape};
 use peniko::{Blob, Color};
@@ -99,6 +99,100 @@ const FIELD_LAYOUT_MEMO_BYTES: usize = 8 << 20;
 /// per character (clusters, glyphs, line and run data, about 40 to 60 bytes a character).
 fn field_layout_bytes(content_len: usize, spans: usize) -> usize {
     4096 + content_len * 65 + spans * std::mem::size_of::<TextSpan>()
+}
+
+/// The room left under an inline box for the row's descenders, as a part of the font size:
+/// `parley` makes a row only as tall as the taller of its text and its boxes, and puts a box's
+/// bottom on the baseline, so without it a tall box would stick out into the row above.
+const BOX_DESCENT: f32 = 0.25;
+
+/// One inline node as the shaping takes it: at byte `at` of the shaped text, the box's size in
+/// pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FieldBox {
+    at: usize,
+    width: f32,
+    height: f32,
+}
+
+impl FieldBox {
+    /// The box as `parley` is given it. Its id carries the offset and the box's own height, which
+    /// is not the height `parley` sees (see `BOX_DESCENT`): `placed_box` reads both back.
+    fn inline_box(self, font_size: f32) -> InlineBox {
+        InlineBox {
+            id: (u64::from(self.height.to_bits()) << 32) | self.at as u64,
+            kind: InlineBoxKind::InFlow,
+            index: self.at,
+            width: self.width,
+            height: self.height + BOX_DESCENT * font_size,
+        }
+    }
+}
+
+/// An inline box where the layout put it: the shaped byte offset of its character, the row it is
+/// on, and the image's rectangle in the layout's coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PlacedBox {
+    at: usize,
+    row: usize,
+    rect: Rect,
+}
+
+fn placed_box(row: &Row<'_>, placed: &parley::PositionedInlineBox) -> PlacedBox {
+    let height = f32::from_bits((placed.id >> 32) as u32);
+    let bottom = f64::from(placed.y + placed.height + row.offset);
+    PlacedBox {
+        at: row.chunk.start + (placed.id & u64::from(u32::MAX)) as usize,
+        row: row.index,
+        rect: Rect::new(
+            f64::from(placed.x),
+            bottom - f64::from(height),
+            f64::from(placed.x + placed.width),
+            bottom,
+        ),
+    }
+}
+
+/// The boxes of the inline nodes of `state`, at their offsets in the shaped text: `map` takes an
+/// offset in `content` there (not used while `preedit` is composed in at the cursor). A box wider
+/// than `max_width` is scaled to it, keeping its shape. A node a fold hides, or whose character
+/// is gone, has none, and an obscured input shows only bullets.
+fn field_boxes(
+    state: &TextFieldState,
+    preedit: Option<&str>,
+    max_width: f32,
+    map: impl Fn(usize) -> usize,
+) -> Vec<FieldBox> {
+    if state.obscured {
+        return Vec::new();
+    }
+    state
+        .inline_nodes()
+        .iter()
+        .filter(|node| {
+            state
+                .content
+                .get(node.offset..)
+                .is_some_and(|rest| rest.starts_with(engine_core::INLINE_NODE_CHAR))
+                && !state
+                    .folded_ranges
+                    .iter()
+                    .any(|fold| fold.start <= node.offset && node.offset < fold.end)
+        })
+        .map(|node| {
+            let at = match preedit {
+                Some(preedit) if node.offset >= state.cursor => node.offset + preedit.len(),
+                Some(_) => node.offset,
+                None => map(node.offset),
+            };
+            let scale = (max_width.max(1.0) / node.width).min(1.0);
+            FieldBox {
+                at,
+                width: node.width * scale,
+                height: node.height * scale,
+            }
+        })
+        .collect()
 }
 
 /// R5b: the shaped layout of a text input's text, as the field code holds it. Every user of the
@@ -185,6 +279,31 @@ impl<'a> ChunkRef<'a> {
                 }
             })
     }
+}
+
+/// `parley`'s `caret` at shaped byte `offset`, moved to the side of an inline box it is next to.
+/// A box sits before its own character, which has no width, so `parley` puts a caret before a
+/// box that starts a row after the box.
+fn beside_box(chunk: ChunkRef<'_>, offset: usize, affinity: Affinity, caret: Rect) -> Rect {
+    for row in chunk.rows() {
+        let same_row = (f64::from(row.top()) - caret.y0).abs() < 0.5;
+        for placed in Laid::row_boxes(&row) {
+            let x = if placed.at == offset && (same_row || affinity == Affinity::Downstream) {
+                placed.rect.x0
+            } else if placed.at + engine_core::INLINE_NODE_CHAR.len_utf8() == offset && same_row {
+                placed.rect.x1
+            } else {
+                continue;
+            };
+            return Rect::new(
+                x,
+                f64::from(row.top()),
+                x + caret.width(),
+                f64::from(row.bottom()),
+            );
+        }
+    }
+    caret
 }
 
 /// A layout as the code that paints and measures reads it: one `parley` layout (a static
@@ -277,6 +396,34 @@ impl<'a> Laid<'a> {
         self.chunks().flat_map(ChunkRef::rows)
     }
 
+    /// The inline boxes of one row, left to right.
+    fn row_boxes(row: &Row<'a>) -> Vec<PlacedBox> {
+        row.line
+            .items()
+            .filter_map(|item| match item {
+                PositionedLayoutItem::InlineBox(placed) => Some(placed_box(row, &placed)),
+                PositionedLayoutItem::GlyphRun(_) => None,
+            })
+            .collect()
+    }
+
+    /// Whether there is any inline box.
+    fn has_boxes(self) -> bool {
+        self.chunks()
+            .any(|chunk| !chunk.layout.inline_boxes().is_empty())
+    }
+
+    /// Every inline box, in text order.
+    fn boxes(self) -> Vec<PlacedBox> {
+        let mut out = Vec::new();
+        if self.has_boxes() {
+            for row in self.rows() {
+                out.extend(Self::row_boxes(&row));
+            }
+        }
+        out
+    }
+
     /// The number of rows.
     fn len(self) -> usize {
         match self {
@@ -315,6 +462,25 @@ impl<'a> Laid<'a> {
     /// layout's coordinates, on a grapheme boundary (`click_offset`). The point is resolved in
     /// the chunk it is in, or the nearest.
     fn click(self, text: &str, x: f32, y: f32) -> usize {
+        // On an inline box the caret goes to its nearer side.
+        if self.has_boxes() {
+            for row in self.rows() {
+                if y < row.top() || y >= row.bottom() {
+                    continue;
+                }
+                let x = f64::from(x);
+                if let Some(hit) = Self::row_boxes(&row)
+                    .into_iter()
+                    .find(|b| b.rect.x0 <= x && x < b.rect.x1)
+                {
+                    return if x < hit.rect.center().x {
+                        hit.at
+                    } else {
+                        hit.at + engine_core::INLINE_NODE_CHAR.len_utf8()
+                    };
+                }
+            }
+        }
         match self {
             Laid::One(layout) => click_offset(layout, text, x, y),
             Laid::Stack(data) => {
@@ -371,12 +537,17 @@ impl<'a> Laid<'a> {
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map_or(chunk.y.round() as f32, |(_, offset)| offset);
-        Rect::new(
+        let caret = Rect::new(
             bounds.x0,
             bounds.y0 + f64::from(offset),
             bounds.x1,
             bounds.y1 + f64::from(offset),
-        )
+        );
+        if chunk.layout.inline_boxes().is_empty() {
+            caret
+        } else {
+            beside_box(chunk, chunk.start + local, affinity, caret)
+        }
     }
 }
 
@@ -492,6 +663,7 @@ struct FieldLayoutEntry {
     line_height: Option<f32>,
     max_width: f32,
     spans: Vec<TextSpan>,
+    boxes: Vec<FieldBox>,
     /// The colors the layout's glyph runs carry (the syntax coloring `draw_field` paints with).
     /// They change no geometry (a brush is not a shaping input), so the interactive paths take
     /// any layout of the same shaping (`Brushes::Any`), and painting only one with its own colors
@@ -513,6 +685,7 @@ struct FieldKey<'a> {
     line_height: Option<f32>,
     max_width: f32,
     spans: &'a [TextSpan],
+    boxes: &'a [FieldBox],
 }
 
 impl FieldLayoutEntry {
@@ -531,6 +704,7 @@ impl FieldLayoutEntry {
             && self.content.len() == key.content.len()
             && self.font_family == key.font_family
             && self.spans == key.spans
+            && self.boxes == key.boxes
             && self.content == key.content
             && brushes.is_none_or(|colors| self.brushes == colors)
     }
@@ -562,6 +736,8 @@ struct ChunkEntry {
     brushes: Vec<(Range<usize>, Color)>,
     /// The styled ranges that touch the chunk, cut at its ends and relative to its start.
     spans: Vec<TextSpan>,
+    /// The boxes of the chunk, at offsets relative to its start.
+    boxes: Vec<FieldBox>,
     layout: Arc<parley::Layout<[u8; 4]>>,
     sigs: Arc<OnceLock<Vec<u64>>>,
     /// The `chunk_epoch` of the last build of chunks that used it.
@@ -599,6 +775,7 @@ impl ChunkEntry {
                 .all(|(mine, (other, start, end))| {
                     mine.start == start && mine.end == end && same_style(mine, other)
                 })
+            && self.boxes == key.boxes
             && self.text == key.content
     }
 }
@@ -675,6 +852,9 @@ fn chunk_hash(key: &FieldKey<'_>, brushes: &[ChunkBrush], spans: &ChunkSpans<'_>
     key.line_height.map(f32::to_bits).hash(&mut h);
     key.font_settings.hash(&mut h);
     key.max_width.to_bits().hash(&mut h);
+    for b in key.boxes {
+        (b.at, b.width.to_bits(), b.height.to_bits()).hash(&mut h);
+    }
     for (_, range, color) in brushes {
         (range.start, range.end, brush_of(*color)).hash(&mut h);
     }
@@ -718,6 +898,8 @@ fn chunkable_lines(content: &str) -> Option<usize> {
         match c {
             '\n' => lines += 1,
             '\r' | '\x0b' | '\x0c' | '\u{85}' | '\u{2028}' | '\u{2029}' => return None,
+            // An inline node's character, and what it is shaped as: neutral, not right to left.
+            '\u{FFFC}' | '\u{2060}' => {}
             c if u32::from(c) >= 0x590 => return None,
             _ => {}
         }
@@ -1365,8 +1547,16 @@ fn local_sigs(layout: &parley::Layout<[u8; 4]>) -> Vec<u64> {
         .map(|line| {
             let mut hash = 0xcbf2_9ce4_8422_2325_u64;
             for item in line.items() {
-                let PositionedLayoutItem::GlyphRun(run) = item else {
-                    continue;
+                let run = match item {
+                    PositionedLayoutItem::GlyphRun(run) => run,
+                    PositionedLayoutItem::InlineBox(placed) => {
+                        // Where the box is and how big: a box that moves repaints its row.
+                        mix_sig(&mut hash, placed.id);
+                        for value in [placed.x, placed.y, placed.width, placed.height] {
+                            mix_sig(&mut hash, u64::from(value.to_bits()));
+                        }
+                        continue;
+                    }
                 };
                 let font = run.run().font();
                 mix_sig(&mut hash, font.data.id());
@@ -2346,6 +2536,7 @@ impl TextRenderer {
             f32::MAX,
             &[],
             &[],
+            &[],
         );
         let size = (layout.width(), layout.height());
         self.monospace_cell_cache.insert(key, size);
@@ -2587,6 +2778,7 @@ impl TextRenderer {
                 font_size,
                 (0.0, None, &FontSettings::default()),
                 f32::MAX,
+                &[],
                 &[],
                 &[],
             );
@@ -2897,6 +3089,7 @@ impl TextRenderer {
         (letter_spacing, line_height, font_settings): (f32, Option<f32>, &FontSettings),
         max_width: f32,
         spans: &[TextSpan],
+        boxes: &[FieldBox],
         brushes: &[(Range<usize>, Color)],
     ) -> parley::Layout<[u8; 4]> {
         self.field_builds += 1;
@@ -2933,6 +3126,11 @@ impl TextRenderer {
         // 0.6.17: a text input's `style_spans` (display offsets), so a bold range is as wide here
         // as where it is painted.
         push_span_styles(&mut builder, content, spans, &fallback);
+        for b in boxes {
+            if content.is_char_boundary(b.at) {
+                builder.push_inline_box(b.inline_box(font_size));
+            }
+        }
         let mut layout = builder.build(content);
         layout.break_all_lines(Some(max_width));
         layout.align(Alignment::Start, AlignmentOptions::default());
@@ -2973,6 +3171,7 @@ impl TextRenderer {
         spacing_and_line_height: (f32, Option<f32>, &FontSettings),
         max_width: f32,
         spans: &[TextSpan],
+        boxes: &[FieldBox],
         brushes: Brushes<'_>,
     ) -> FieldLayout {
         self.field_layout_for(
@@ -2983,6 +3182,7 @@ impl TextRenderer {
             spacing_and_line_height,
             max_width,
             spans,
+            boxes,
             brushes,
             Want::Whole,
         )
@@ -3000,6 +3200,7 @@ impl TextRenderer {
         spacing_and_line_height: (f32, Option<f32>, &FontSettings),
         max_width: f32,
         spans: &[TextSpan],
+        boxes: &[FieldBox],
         brushes: Brushes<'_>,
         want: Want,
     ) -> FieldLayout {
@@ -3011,6 +3212,7 @@ impl TextRenderer {
             spacing_and_line_height,
             max_width,
             spans,
+            boxes,
             brushes,
             want,
         );
@@ -3033,6 +3235,7 @@ impl TextRenderer {
         (letter_spacing, line_height, font_settings): (f32, Option<f32>, &FontSettings),
         max_width: f32,
         spans: &[TextSpan],
+        boxes: &[FieldBox],
         brushes: &[(Range<usize>, Color)],
     ) -> FieldLayout {
         self.chunk_epoch += 1;
@@ -3124,6 +3327,20 @@ impl TextRenderer {
                 font_settings,
                 max_width,
                 spans: &[],
+                boxes: &[],
+            };
+            let first_box = boxes.partition_point(|b| b.at < start);
+            let chunk_boxes: Vec<FieldBox> = boxes[first_box..]
+                .iter()
+                .take_while(|b| b.at < end)
+                .map(|b| FieldBox {
+                    at: b.at - start,
+                    ..*b
+                })
+                .collect();
+            let key = FieldKey {
+                boxes: &chunk_boxes,
+                ..key
             };
             let hash = chunk_hash(&key, mine, &mine_spans);
             let found = self.chunk_memo.get_mut(&hash).and_then(|bucket| {
@@ -3160,6 +3377,7 @@ impl TextRenderer {
                         (letter_spacing, line_height, font_settings),
                         max_width,
                         &relative_spans,
+                        &chunk_boxes,
                         &colors,
                     ));
                     self.chunk_memo.entry(hash).or_default().push(ChunkEntry {
@@ -3175,6 +3393,7 @@ impl TextRenderer {
                         max_width,
                         brushes: colors,
                         spans: relative_spans,
+                        boxes: chunk_boxes.clone(),
                         layout: Arc::clone(&layout),
                         sigs: Arc::clone(&sigs),
                         used: epoch,
@@ -3248,6 +3467,7 @@ impl TextRenderer {
         (letter_spacing, line_height, font_settings): (f32, Option<f32>, &FontSettings),
         max_width: f32,
         spans: &[TextSpan],
+        boxes: &[FieldBox],
         brushes: Brushes<'_>,
         want: Want,
     ) -> Arc<FieldLayoutEntry> {
@@ -3263,6 +3483,7 @@ impl TextRenderer {
             font_settings,
             max_width,
             spans,
+            boxes,
         };
         let wanted = match &brushes {
             Brushes::Any(_) => None,
@@ -3303,6 +3524,7 @@ impl TextRenderer {
                     settings,
                     max_width,
                     spans,
+                    boxes,
                     &colors,
                 );
                 // One input shaped, however many chunks it took (`chunk_shapes` counts those).
@@ -3319,13 +3541,15 @@ impl TextRenderer {
                     settings,
                     max_width,
                     spans,
+                    boxes,
                     &colors,
                 ))
             };
         let entry = Arc::new(FieldLayoutEntry {
             generation: key.generation,
             fonts: key.fonts,
-            bytes: field_memo_bytes(content.len(), spans.len(), colors.len()),
+            bytes: field_memo_bytes(content.len(), spans.len(), colors.len())
+                + std::mem::size_of_val(boxes),
             content: content.to_string(),
             font_family: font_family.to_string(),
             font_weight,
@@ -3335,6 +3559,7 @@ impl TextRenderer {
             line_height,
             max_width,
             spans: spans.to_vec(),
+            boxes: boxes.to_vec(),
             brushes: colors,
             layout,
         });
@@ -3400,7 +3625,8 @@ impl TextRenderer {
         // into `state.content`'s own real byte space before this
         // returns it.
         let marker = marker_of(state);
-        let folded_content = elide_folded_ranges(&state.content, &state.folded_ranges, marker);
+        let shown = state.shown_content();
+        let folded_content = elide_folded_ranges(&shown, &state.folded_ranges, marker);
         // M67 (§8): `Cow` rather than `String` -- when `folded_content`
         // is already `Cow::Borrowed` (nothing folded, the common real
         // case), `.clone()` in the `!show_whitespace` branch is a
@@ -3441,6 +3667,17 @@ impl TextRenderer {
         } else {
             Want::Whole
         };
+        let max_width = field_max_width(state, at.max_width);
+        let boxes = field_boxes(state, None, max_width, |offset| {
+            DisplayMap::new(
+                state.content.len(),
+                &state.folded_ranges,
+                marker,
+                Cow::Borrowed(&*folded_content),
+                glyphs,
+            )
+            .map(offset)
+        });
         let layout = self.field_layout_for(
             &content,
             &state.font_family,
@@ -3451,8 +3688,9 @@ impl TextRenderer {
                 state.line_height,
                 &state.font_settings,
             ),
-            field_max_width(state, at.max_width),
+            max_width,
             &spans,
+            &boxes,
             Brushes::Any(&brushes),
             want,
         );
@@ -3740,7 +3978,7 @@ impl TextRenderer {
         // pass.
         let (preedit_display, preedit_range, caret_at) = match &state.preedit {
             Some(preedit) if !preedit.is_empty() => {
-                let mut combined = state.content.clone();
+                let mut combined = state.shown_content().into_owned();
                 combined.insert_str(state.cursor, preedit);
                 let end = state.cursor + preedit.len();
                 (Some(combined), Some(state.cursor..end), end)
@@ -3761,7 +3999,8 @@ impl TextRenderer {
         // selection/caret/spans would silently desync from what's
         // actually painted.
         let marker = marker_of(state);
-        let folded_content = elide_folded_ranges(&state.content, &state.folded_ranges, marker);
+        let shown = state.shown_content();
+        let folded_content = elide_folded_ranges(&shown, &state.folded_ranges, marker);
         let glyphs = Glyphs::of(state);
         let map = DisplayMap::new(
             state.content.len(),
@@ -3843,7 +4082,9 @@ impl TextRenderer {
         let ellipsize = !state.multiline
             && state.overflow == Some(engine_core::FieldOverflow::Ellipsis)
             && !show_caret
-            && !showing_placeholder;
+            && !showing_placeholder
+            // The cut text is shaped again, where an inline node's offset would not hold.
+            && state.inline_nodes().is_empty();
         // 0.6.17: `style_spans` and the fold marker's color as spans over the shaped text. Not on
         // the line cut with an ellipsis, which is shaped again from the cut text, where these
         // offsets would not hold.
@@ -3906,6 +4147,12 @@ impl TextRenderer {
             ))
         } else {
             let max_width = field_max_width(state, at.max_width);
+            let boxes = if showing_placeholder {
+                Vec::new()
+            } else {
+                let preedit = preedit_range.as_ref().and(state.preedit.as_deref());
+                field_boxes(state, preedit, max_width, to_display)
+            };
             let key = FieldKey {
                 generation: self.font_generation,
                 fonts: self.font_tag,
@@ -3918,6 +4165,7 @@ impl TextRenderer {
                 font_settings: &state.font_settings,
                 max_width,
                 spans: &field_spans,
+                boxes: &boxes,
             };
             let pinned = self
                 .field_pins
@@ -3939,6 +4187,7 @@ impl TextRenderer {
                         ),
                         max_width,
                         &field_spans,
+                        &boxes,
                         Brushes::Exactly(&display_spans),
                         want,
                     );
@@ -4223,7 +4472,7 @@ impl TextRenderer {
         let preedit = state.preedit.as_deref().filter(|p| !p.is_empty());
         let marker = marker_of(state);
         let folded_content =
-            elide_folded_ranges(&state.content, &state.folded_ranges, marker).into_owned();
+            elide_folded_ranges(&state.shown_content(), &state.folded_ranges, marker).into_owned();
         let glyphs = Glyphs::of(state);
         // 0.6.17: `placeholder` is `false` for the line metrics, which are those of the text, not of
         // the hint shown in its place.
@@ -4234,7 +4483,7 @@ impl TextRenderer {
         let (display, map): (String, Box<dyn Fn(usize) -> usize>) = if showing_placeholder {
             (state.placeholder.clone(), Box::new(|_| 0))
         } else if let Some(preedit) = preedit {
-            let mut combined = state.content.clone();
+            let mut combined = state.shown_content().into_owned();
             combined.insert_str(state.cursor, preedit);
             let (cursor, len) = (state.cursor, preedit.len());
             (
@@ -4288,6 +4537,12 @@ impl TextRenderer {
                 display_syntax_spans(state, &map)
             }
         };
+        let max_width = field_max_width(state, at.max_width);
+        let boxes = if showing_placeholder {
+            Vec::new()
+        } else {
+            field_boxes(state, preedit, max_width, &map)
+        };
         let layout = self.field_layout_for(
             &display,
             &state.font_family,
@@ -4298,8 +4553,9 @@ impl TextRenderer {
                 state.line_height,
                 &state.font_settings,
             ),
-            field_max_width(state, at.max_width),
+            max_width,
             &spans,
+            &boxes,
             Brushes::Any(&brushes),
             want,
         );
@@ -4548,6 +4804,8 @@ impl TextRenderer {
             ),
             field_max_width(state, at.max_width),
             &spans,
+            // `field_rows_plain` leaves out a text with U+FFFC, so there are no boxes.
+            &[],
             Brushes::Exactly(&colors),
             Want::Chunks,
         );
@@ -4583,7 +4841,8 @@ impl TextRenderer {
             return None;
         }
         let marker = marker_of(state);
-        let folded = elide_folded_ranges(&state.content, &state.folded_ranges, marker).into_owned();
+        let shown = state.shown_content();
+        let folded = elide_folded_ranges(&shown, &state.folded_ranges, marker).into_owned();
         let glyphs = Glyphs::of(state);
         let display = if glyphs.active() {
             substitute(&folded, glyphs)
@@ -4613,6 +4872,16 @@ impl TextRenderer {
             );
             display_syntax_spans(state, |offset| map.map(offset))
         };
+        let boxes = field_boxes(state, None, max_width, |offset| {
+            DisplayMap::new(
+                state.content.len(),
+                &state.folded_ranges,
+                marker,
+                Cow::Borrowed(folded.as_str()),
+                glyphs,
+            )
+            .map(offset)
+        });
         let layout = self.field_layout(
             &display,
             &state.font_family,
@@ -4625,6 +4894,7 @@ impl TextRenderer {
             ),
             max_width,
             &spans,
+            &boxes,
             Brushes::Any(&brushes),
         );
         Some(RowsLayout {
@@ -5057,6 +5327,40 @@ impl TextRenderer {
         Some(((width, f64::from(layout.height())), stamp))
     }
 
+    /// New: where the layout puts the image of each inline node of `state`: its offset in
+    /// `content` and its rectangle in the field's own coordinates (`at` placing the text in the
+    /// node, scroll offsets included), in text order. A node a fold hides, and every node of an
+    /// obscured input or under the placeholder, has none. Not clipped to the field.
+    pub fn field_inline_rects(
+        &mut self,
+        state: &TextFieldState,
+        at: TextPlacement,
+    ) -> Vec<(usize, Rect)> {
+        if state.inline_nodes().is_empty() {
+            return Vec::new();
+        }
+        let (layout, map, _) = self.field_geometry_chunks(state, at, true);
+        let at = aligned_field(at, state, layout.width(), layout.height());
+        let placed = layout.shown().boxes();
+        let preedit = state.preedit.as_deref().filter(|p| !p.is_empty());
+        state
+            .inline_nodes()
+            .iter()
+            .filter_map(|node| {
+                let shaped = match preedit {
+                    Some(preedit) if node.offset >= state.cursor => node.offset + preedit.len(),
+                    Some(_) => node.offset,
+                    None => map(node.offset),
+                };
+                let found = placed.iter().find(|b| b.at == shaped)?;
+                Some((
+                    node.offset,
+                    found.rect + peniko::kurbo::Vec2::new(at.x, at.y),
+                ))
+            })
+            .collect()
+    }
+
     /// 0.5.6 (#165): the rectangles covering `start..end` (bytes of
     /// `state.content`), one per line it crosses, in the field's coordinates.
     pub fn field_range_rects(
@@ -5072,10 +5376,9 @@ impl TextRenderer {
         let at_offset =
             |offset: usize| Cursor::from_byte_index(layout, map(offset), Affinity::Downstream);
         let selection = Selection::new(at_offset(start), at_offset(end));
-        selection
-            .geometry(layout)
+        selection_rects(layout, &selection)
             .into_iter()
-            .map(|(bounds, _)| {
+            .map(|(_, bounds)| {
                 Rect::new(
                     bounds.x0 + at.x,
                     bounds.y0 + at.y,
@@ -6675,6 +6978,11 @@ fn hash_style_shapes(state: &TextFieldState, h: &mut impl std::hash::Hasher) {
         span.font_family.hash(h);
         span.font_settings.hash(h);
     }
+    // Which characters are inline nodes changes what is shaped.
+    for inline in state.inline_nodes() {
+        inline.offset.hash(h);
+        (inline.width.to_bits(), inline.height.to_bits()).hash(h);
+    }
 }
 
 /// 0.6.11: the three colors a text input paints besides its text: what `draw_field_with` takes.
@@ -6837,11 +7145,47 @@ impl RunGlyphs<'_> {
 /// 0.6.12 (P8): the rectangles `selection` highlights in `layout`, each with the index of its
 /// line, in the layout's own coordinates.
 fn selection_rects(layout: &parley::Layout<[u8; 4]>, selection: &Selection) -> Vec<(usize, Rect)> {
-    selection
+    let mut rects: Vec<(usize, Rect)> = selection
         .geometry(layout)
         .into_iter()
         .map(|(b, line)| (line, Rect::new(b.x0, b.y0, b.x1, b.y1)))
-        .collect()
+        .collect();
+    cover_leading_boxes(layout, selection.text_range(), &mut rects);
+    rects
+}
+
+/// `parley` leaves a box that starts its row out of the highlight (it has no run before it):
+/// adds each such selected box to its row's first rectangle, or as a rectangle of its own.
+fn cover_leading_boxes(
+    layout: &parley::Layout<[u8; 4]>,
+    selected: Range<usize>,
+    rects: &mut Vec<(usize, Rect)>,
+) {
+    if layout.inline_boxes().is_empty() {
+        return;
+    }
+    for row in Laid::One(layout).rows() {
+        for item in row.line.items() {
+            let PositionedLayoutItem::InlineBox(placed) = item else {
+                break;
+            };
+            let placed = placed_box(&row, &placed);
+            if !selected.contains(&placed.at) {
+                continue;
+            }
+            let (x0, x1) = (placed.rect.x0, placed.rect.x1);
+            let next = rects
+                .iter_mut()
+                .find(|(line, r)| *line == row.index && (r.x0 - x1).abs() < 0.5);
+            match next {
+                Some((_, r)) => r.x0 = x0,
+                None => rects.push((
+                    row.index,
+                    Rect::new(x0, f64::from(row.top()), x1, f64::from(row.bottom())),
+                )),
+            }
+        }
+    }
 }
 
 /// 0.6.12 (P8): the selection's rectangles grouped by the layout line they lie on, built once a
@@ -8203,6 +8547,7 @@ mod tests {
                 f32::MAX,
                 &[],
                 &[],
+                &[],
             )
             .width();
         let i_width = renderer
@@ -8213,6 +8558,7 @@ mod tests {
                 16.0,
                 (0.0, None, &FontSettings::default()),
                 f32::MAX,
+                &[],
                 &[],
                 &[],
             )
@@ -8233,6 +8579,7 @@ mod tests {
                 f32::MAX,
                 &[],
                 &[],
+                &[],
             )
             .width();
         let roboto_i_width = renderer
@@ -8243,6 +8590,7 @@ mod tests {
                 16.0,
                 (0.0, None, &FontSettings::default()),
                 f32::MAX,
+                &[],
                 &[],
                 &[],
             )
@@ -8964,6 +9312,7 @@ mod tests {
                 (self.letter_spacing, self.line_height, &self.font_settings),
                 self.max_width,
                 &self.spans,
+                &[],
                 Brushes::Any(&Vec::new),
             )
         }
@@ -9325,6 +9674,7 @@ mod tests {
                 14.0,
                 (0.0, None, &FontSettings::default()),
                 200.0,
+                &[],
                 &[],
                 Brushes::Any(&Vec::new),
             )
@@ -9789,6 +10139,7 @@ mod tests {
                 (0.0, None, &FontSettings::default()),
                 200.0,
                 &[],
+                &[],
                 brushes,
             )
         };
@@ -9925,6 +10276,7 @@ mod tests {
                 max_width,
                 &spans,
                 &[],
+                &[],
             );
             let held = renderer.field_layout(
                 &display,
@@ -9934,6 +10286,7 @@ mod tests {
                 settings,
                 max_width,
                 &spans,
+                &[],
                 Brushes::Exactly(&[]),
             );
             assert_eq!(
@@ -10020,6 +10373,7 @@ mod tests {
                 settings,
                 width,
                 &[],
+                &[],
                 Brushes::Exactly(colors),
                 Want::Chunks,
             );
@@ -10032,6 +10386,7 @@ mod tests {
                 14.0,
                 settings,
                 width,
+                &[],
                 &[],
                 colors,
             );
@@ -10170,6 +10525,7 @@ mod tests {
                 settings,
                 400.0,
                 &[],
+                &[],
                 Brushes::Exactly(&[]),
                 Want::Chunks,
             );
@@ -10183,6 +10539,7 @@ mod tests {
             settings,
             400.0,
             &[],
+            &[],
             Brushes::Exactly(&[]),
             Want::Chunks,
         );
@@ -10195,6 +10552,7 @@ mod tests {
             14.0,
             settings,
             400.0,
+            &[],
             &[],
             Brushes::Exactly(&colors),
         );
@@ -10221,6 +10579,7 @@ mod tests {
                 settings,
                 400.0,
                 spans,
+                &[],
                 Brushes::Exactly(&[]),
                 Want::Chunks,
             );
@@ -10292,6 +10651,7 @@ mod tests {
                     settings,
                     400.0,
                     spans,
+                    &[],
                     Brushes::Exactly(&[]),
                     Want::Chunks,
                 );
@@ -10305,6 +10665,7 @@ mod tests {
                     settings,
                     400.0,
                     spans,
+                    &[],
                     &[],
                 );
                 assert_eq!(
@@ -10500,6 +10861,7 @@ mod tests {
             settings,
             400.0,
             &dotted,
+            &[],
             Brushes::Exactly(&[]),
             Want::Chunks,
         );
@@ -10575,12 +10937,22 @@ mod tests {
                 settings,
                 width,
                 &[],
+                &[],
                 Brushes::Exactly(&[]),
                 Want::Chunks,
             );
             assert!(!held.is_whole());
-            let direct =
-                renderer.build_field_layout(text, "Roboto", 400.0, 14.0, settings, width, &[], &[]);
+            let direct = renderer.build_field_layout(
+                text,
+                "Roboto",
+                400.0,
+                14.0,
+                settings,
+                width,
+                &[],
+                &[],
+                &[],
+            );
             (
                 row_sigs(held.shown(), &state, at),
                 row_sigs(Laid::One(&direct), &state, at),
@@ -10643,6 +11015,7 @@ mod tests {
                 &state.font_settings,
             ),
             field_max_width(&state, at.max_width),
+            &[],
             &[],
             &[],
         );
@@ -10730,6 +11103,7 @@ mod tests {
                 (0.0, Some(1.4), &FontSettings::default()),
                 width,
                 &spans,
+                &[],
                 Brushes::Exactly(&colors),
             );
             assert_eq!(got.len(), want.len(), "{width}: lines");
@@ -10998,6 +11372,7 @@ mod tests {
                 (0.0, None, &FontSettings::default()),
                 200.0,
                 &[],
+                &[],
                 Brushes::Any(&Vec::new),
             )
         };
@@ -11085,6 +11460,254 @@ mod tests {
         s.set_features(features.iter().map(|(t, v)| (**t, *v)).collect());
         s.set_variations(variations.iter().map(|(t, v)| (**t, *v)).collect());
         s
+    }
+
+    /// A multiline input holding `content` with an inline node `(offset, width, height)` on each
+    /// of the listed U+FFFC.
+    fn boxed(content: &str, nodes: &[(usize, f32, f32)]) -> TextFieldState {
+        let mut state = TextFieldState::new(content, "Roboto", 400.0, 14.0);
+        state.multiline = true;
+        state.edit_hooks(|hooks| {
+            hooks.inline_nodes = nodes
+                .iter()
+                .map(|&(offset, width, height)| engine_core::InlineNode {
+                    offset,
+                    image: engine_core::ImageState::blank().image,
+                    width,
+                    height,
+                    alt: String::new(),
+                })
+                .collect();
+        });
+        state
+    }
+
+    fn caret_at(
+        renderer: &mut TextRenderer,
+        state: &mut TextFieldState,
+        width: f32,
+        offset: usize,
+    ) -> Rect {
+        state.cursor = offset;
+        renderer.field_caret_rect(state, field_at(width))
+    }
+
+    /// An inline node is a box of its size with the image's bottom on the baseline, and the caret
+    /// stands on either side of it, at the start of a text too.
+    #[test]
+    fn an_inline_node_takes_a_box_and_the_caret_goes_round_it() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        for content in ["ab\u{FFFC}cd", "\u{FFFC}cd", "ab\u{FFFC}"] {
+            let offset = content.find('\u{FFFC}').unwrap();
+            let mut state = boxed(content, &[(offset, 20.0, 30.0)]);
+            let rects = renderer.field_inline_rects(&state, field_at(300.0));
+            assert_eq!(rects.len(), 1, "{content:?}");
+            let (at, rect) = rects[0];
+            assert_eq!(at, offset);
+            assert!((rect.width() - 20.0).abs() < 0.01, "{content:?}: {rect:?}");
+            assert!((rect.height() - 30.0).abs() < 0.01, "{content:?}: {rect:?}");
+            let before = caret_at(&mut renderer, &mut state, 300.0, offset);
+            let after = caret_at(&mut renderer, &mut state, 300.0, offset + 3);
+            assert!(
+                (before.x0 - rect.x0).abs() < 0.01,
+                "{content:?}: {before:?}"
+            );
+            assert!((after.x0 - rect.x1).abs() < 0.01, "{content:?}: {after:?}");
+            // The row holds the whole box.
+            assert!(
+                before.y0 <= rect.y0 + 0.01 && rect.y1 <= before.y1 + 0.01,
+                "{content:?}: {before:?} {rect:?}"
+            );
+            // A click on a half of the box goes to that side.
+            let y = rect.center().y;
+            let at = field_at(300.0);
+            let left = renderer.hit_test_position(&state, at, Point::new(rect.x0 + 2.0, y));
+            let right = renderer.hit_test_position(&state, at, Point::new(rect.x1 - 2.0, y));
+            assert_eq!((left, right), (offset, offset + 3), "{content:?}");
+            // The selection of the box covers it, at the start of a row too.
+            let selected = renderer.field_range_rects(&state, at, offset, offset + 3);
+            assert!(
+                selected
+                    .iter()
+                    .any(|r| r.x0 <= rect.x0 + 0.01 && r.x1 >= rect.x1 - 0.01),
+                "{content:?}: {selected:?}"
+            );
+        }
+    }
+
+    /// A box that does not fit goes to the next row, and one wider than the line is scaled to it,
+    /// keeping its shape.
+    #[test]
+    fn an_inline_box_wraps_and_is_clamped_to_the_line() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let mut state = boxed("aaaa \u{FFFC}", &[(5, 90.0, 20.0)]);
+        state.wrap = Some(true);
+        let (_, wide) = renderer.field_inline_rects(&state, field_at(400.0))[0];
+        let (_, wrapped) = renderer.field_inline_rects(&state, field_at(100.0))[0];
+        assert!(
+            wrapped.y0 > wide.y0 && wrapped.x0 < wide.x0,
+            "{wide:?} {wrapped:?}"
+        );
+        let mut clamped = boxed("\u{FFFC}", &[(0, 300.0, 60.0)]);
+        clamped.wrap = Some(true);
+        let (_, rect) = renderer.field_inline_rects(&clamped, field_at(100.0))[0];
+        let max_width = f64::from(field_max_width(&clamped, 100.0));
+        assert!((rect.width() - max_width).abs() < 0.01, "{rect:?}");
+        assert!((rect.height() - max_width / 5.0).abs() < 0.01, "{rect:?}");
+    }
+
+    /// The layout memo keys on the boxes: the same sizes hit it, another size shapes again, and an
+    /// edit moves the box with its character.
+    #[test]
+    fn a_box_size_is_part_of_the_layout_key_and_edits_move_the_box() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let at = field_at(300.0);
+        let mut state = boxed("ab\u{FFFC}cd", &[(2, 20.0, 20.0)]);
+        let first = renderer.field_inline_rects(&state, at)[0].1;
+        let shapes = renderer.field_shapes;
+        renderer.field_inline_rects(&state, at);
+        assert_eq!(renderer.field_shapes, shapes, "the same boxes hit the memo");
+        state.edit_hooks(|hooks| hooks.inline_nodes[0].width = 40.0);
+        let wider = renderer.field_inline_rects(&state, at)[0].1;
+        assert_eq!(renderer.field_shapes, shapes + 1);
+        assert!((wider.width() - 40.0).abs() < 0.01);
+        // Typing before the box moves it right; after it, not; deleting it removes it.
+        state.splice(0..0, "xx");
+        let moved = renderer.field_inline_rects(&state, at);
+        assert_eq!(moved[0].0, 4);
+        assert!(moved[0].1.x0 > first.x0);
+        state.splice(9..9, "yy");
+        assert_eq!(renderer.field_inline_rects(&state, at)[0].1, moved[0].1);
+        state.splice(4..7, "");
+        assert!(renderer.field_inline_rects(&state, at).is_empty());
+    }
+
+    /// A long text with inline nodes held as chunks of lines is the layout shaping it whole gives:
+    /// glyphs, rows, boxes and carets, wrapped or not, and an edit shapes only its line.
+    #[test]
+    fn a_chunked_layout_with_inline_boxes_is_the_whole_one() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let font_settings = FontSettings::default();
+        let settings = (0.0_f32, None, &font_settings);
+        let lines: Vec<String> = (0..24)
+            .map(|i| match i % 4 {
+                0 => "\u{FFFC} starts the line".to_string(),
+                1 => "ends the line with \u{FFFC}".to_string(),
+                2 => "two \u{FFFC}\u{FFFC} side by side, and more words to wrap".to_string(),
+                _ => format!("plain line {i}"),
+            })
+            .collect();
+        let content = lines.join("\n") + "\n";
+        let boxes: Vec<FieldBox> = content
+            .match_indices('\u{FFFC}')
+            .enumerate()
+            .map(|(n, (at, _))| FieldBox {
+                at,
+                width: 24.0,
+                height: 10.0 + (n % 3) as f32 * 20.0,
+            })
+            .collect();
+        // What is shaped: the characters of the boxes as word joiners, which are as long.
+        let content = content.replace('\u{FFFC}', "\u{2060}");
+        for width in [f32::MAX, 110.0] {
+            let held = renderer.field_layout_for(
+                &content,
+                "Roboto",
+                400.0,
+                14.0,
+                settings,
+                width,
+                &[],
+                &boxes,
+                Brushes::Exactly(&[]),
+                Want::Chunks,
+            );
+            assert!(!held.is_whole(), "{width}: chunks");
+            let direct = renderer.build_field_layout(
+                &content,
+                "Roboto",
+                400.0,
+                14.0,
+                settings,
+                width,
+                &[],
+                &boxes,
+                &[],
+            );
+            assert_eq!(
+                glyph_trace(held.shown()),
+                glyph_trace(Laid::One(&direct)),
+                "{width}: glyphs"
+            );
+            assert_eq!(held.len(), direct.len(), "{width}: rows");
+            assert!((held.height() - direct.height()).abs() < 0.01, "{width}");
+            assert_eq!(held.width(), direct.width(), "{width}: width");
+            let got = held.shown().boxes();
+            let want = Laid::One(&direct).boxes();
+            assert_eq!(got.len(), boxes.len(), "{width}");
+            for (got, want) in got.iter().zip(&want) {
+                assert_eq!((got.at, got.row), (want.at, want.row), "{width}");
+                assert!(near_rect(got.rect, want.rect), "{width}: {got:?} {want:?}");
+            }
+            for placed in &want {
+                for offset in [placed.at, placed.at + 3] {
+                    let a = held.shown().caret(offset, Affinity::Downstream, 1.0);
+                    let b = Laid::One(&direct).caret(offset, Affinity::Downstream, 1.0);
+                    assert!(near_rect(a, b), "{width}: caret at {offset}: {a:?} {b:?}");
+                }
+            }
+        }
+        // A size change shapes the one line it is in.
+        let shapes = renderer.chunk_shapes;
+        let mut taller = boxes.clone();
+        taller[0].height += 5.0;
+        renderer.field_layout_for(
+            &content,
+            "Roboto",
+            400.0,
+            14.0,
+            settings,
+            110.0,
+            &[],
+            &taller,
+            Brushes::Exactly(&[]),
+            Want::Chunks,
+        );
+        assert_eq!(renderer.chunk_shapes, shapes + 1);
+    }
+
+    /// The row hashes the damage tracker compares include the boxes: a box of another size
+    /// changes its row's and leaves a row it did not move alone.
+    #[test]
+    fn a_row_hash_sees_an_inline_box() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let font_settings = FontSettings::default();
+        let mut sigs = |width: f32| {
+            let layout = renderer.build_field_layout(
+                "one\n\u{2060}",
+                "Roboto",
+                400.0,
+                14.0,
+                (0.0, None, &font_settings),
+                f32::MAX,
+                &[],
+                &[FieldBox {
+                    at: 4,
+                    width,
+                    height: 20.0,
+                }],
+                &[],
+            );
+            local_sigs(&layout)
+        };
+        let (narrow, wide) = (sigs(10.0), sigs(12.0));
+        assert_eq!(narrow[0], wide[0]);
+        assert_ne!(narrow[1], wide[1]);
     }
 }
 

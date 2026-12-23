@@ -16,7 +16,7 @@ use crate::node_layout::lookup;
 use crate::node_props::{color_to_py, parse_color, parse_non_negative};
 
 /// Every kind-specific property this module handles, in error order.
-pub(crate) const KIND_PROPS: [&str; 66] = [
+pub(crate) const KIND_PROPS: [&str; 67] = [
     // New: undo and redo of a text input's edits, opt in.
     "history",
     "text",
@@ -48,6 +48,7 @@ pub(crate) const KIND_PROPS: [&str; 66] = [
     "folded_ranges",
     // 0.6.17: a text input's code-editor hooks.
     "style_spans",
+    "inline_nodes",
     "current_line_fill",
     "line_fills",
     "fold_marker",
@@ -300,6 +301,78 @@ pub(crate) fn svg_fonts() -> engine_core::SvgFonts {
     let fonts = engine_core::SvgFonts::new(&files, engine_render::system_fonts());
     *cache = Some((generation, fonts.clone()));
     fonts
+}
+
+/// `inline_nodes`: `(offset, (rgba, pixel_width, pixel_height), width, height, alt)` entries,
+/// sorted by offset, each offset that of a U+FFFC in `content`.
+fn parse_inline_nodes(
+    value: &Bound<'_, PyAny>,
+    content: &str,
+) -> PyResult<Vec<engine_core::InlineNode>> {
+    let name = "inline_nodes";
+    let expected = "a list of (offset, (rgba, pixel_width, pixel_height), width, height, alt) \
+                    tuples";
+    let items: Vec<Bound<'_, PyAny>> = value.extract().map_err(|_| invalid(name, expected))?;
+    let mut out: Vec<engine_core::InlineNode> = Vec::with_capacity(items.len());
+    for item in &items {
+        type Entry<'py> = (
+            Bound<'py, PyAny>,
+            Bound<'py, PyAny>,
+            Bound<'py, PyAny>,
+            Bound<'py, PyAny>,
+            Bound<'py, PyAny>,
+        );
+        let (offset, image, width, height, alt): Entry =
+            item.extract().map_err(|_| invalid(name, expected))?;
+        not_bool(&offset, name, expected)?;
+        let offset: usize = offset.extract().map_err(|_| invalid(name, expected))?;
+        if out.last().is_some_and(|last| last.offset >= offset) {
+            return Err(invalid(name, "sorted by offset, one entry for each offset"));
+        }
+        if !content
+            .get(offset..)
+            .is_some_and(|rest| rest.starts_with(engine_core::INLINE_NODE_CHAR))
+        {
+            return Err(invalid(
+                name,
+                &format!("on a U+FFFC of the text: there is none at byte {offset}"),
+            ));
+        }
+        let (rgba, pixel_width, pixel_height): (Vec<u8>, u32, u32) =
+            image.extract().map_err(|_| invalid(name, expected))?;
+        if pixel_width == 0 || pixel_height == 0 {
+            return Err(invalid(name, "images of at least 1x1 pixels"));
+        }
+        validate_rgba_frame_len(
+            &format!("node property `{name}` entry at byte {offset}"),
+            rgba.len(),
+            pixel_width,
+            pixel_height,
+        )?;
+        let size = |value: &Bound<'_, PyAny>| -> PyResult<f32> {
+            let expected = "sizes that are finite numbers above 0";
+            not_bool(value, name, expected)?;
+            value
+                .extract::<f32>()
+                .ok()
+                .filter(|s| s.is_finite() && *s > 0.0)
+                .ok_or_else(|| invalid(name, expected))
+        };
+        out.push(engine_core::InlineNode {
+            offset,
+            image: peniko::ImageData {
+                data: peniko::Blob::from(rgba),
+                format: peniko::ImageFormat::Rgba8,
+                alpha_type: peniko::ImageAlphaType::Alpha,
+                width: pixel_width,
+                height: pixel_height,
+            },
+            width: size(&width)?,
+            height: size(&height)?,
+            alt: string(&alt, name)?,
+        });
+    }
+    Ok(out)
 }
 
 fn invalid(name: &str, expected: &str) -> PyErr {
@@ -572,9 +645,8 @@ fn applies(name: &str) -> (&'static str, fn(&NodeKind) -> bool) {
         "tab_width" => ("a text or text_input", text_like),
         "multiline" | "overwrite" | "tab_navigates" | "show_whitespace" | "syntax_spans"
         | "folded_ranges" | "selection_start" | "selection_end" | "style_spans"
-        | "current_line_fill" | "line_fills" | "fold_marker" | "fold_marker_color" | "history" => {
-            ("a text_input", text_input)
-        }
+        | "inline_nodes" | "current_line_fill" | "line_fills" | "fold_marker"
+        | "fold_marker_color" | "history" => ("a text_input", text_input),
         "selection" => ("a text, text_input or terminal", selectable),
         "rgba" | "pixel_width" | "pixel_height" | "fit" | "image_sampling" => ("an image", image),
         "stroke_cap" | "stroke_join" | "stroke_miter_limit" | "stroke_dash"
@@ -687,6 +759,7 @@ fn parse_known(
                     state.cursor = text.len();
                     state.selection_anchor = None;
                     state.content.set(text);
+                    state.drop_stale_inline_nodes();
                     // A different text is a new document: there is nothing to undo back to.
                     state.clear_history();
                 }
@@ -1357,6 +1430,24 @@ fn parse_known(
                 }
             })
         }
+        "inline_nodes" => {
+            // The offsets are those of the text this call leaves: `text` if it is given.
+            let given: Option<String> = match props.get_item("text")? {
+                Some(text) => Some(string(&text, "text")?),
+                None => None,
+            };
+            let content: &str = match (&given, kind) {
+                (Some(text), _) => text,
+                (None, NodeKind::TextField(state)) => &state.content,
+                _ => "",
+            };
+            let inline = parse_inline_nodes(value, content)?;
+            change(move |node| {
+                if let NodeKind::TextField(state) = &mut node.kind {
+                    state.edit_hooks(|hooks| hooks.inline_nodes = inline);
+                }
+            })
+        }
         "current_line_fill" | "fold_marker_color" => {
             let color = if value.is_none() {
                 None
@@ -1900,6 +1991,24 @@ fn read_known(name: &str, kind: &NodeKind, py: Python<'_>) -> PyResult<Py<PyAny>
                 }
                 put_font_settings(&style, &span.font_settings)?;
                 out.push((span.range.start, span.range.end, style));
+            }
+            to_py(out, py)
+        }
+        ("inline_nodes", NodeKind::TextField(s)) => {
+            let mut out = Vec::with_capacity(s.inline_nodes().len());
+            for inline in s.inline_nodes() {
+                let image = (
+                    pyo3::types::PyBytes::new(py, inline.image.data.data()),
+                    inline.image.width,
+                    inline.image.height,
+                );
+                out.push((
+                    inline.offset,
+                    image,
+                    f64::from(inline.width),
+                    f64::from(inline.height),
+                    inline.alt.as_str(),
+                ));
             }
             to_py(out, py)
         }

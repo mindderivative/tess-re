@@ -13672,3 +13672,94 @@ mod bidi_caret {
         );
     }
 }
+
+/// "ab", an inline node, "cd" and another one, the cursor at `cursor`.
+fn inline_scene(cursor: usize) -> (Tree, NodeId, NodeId) {
+    let (mut tree, root, field) = multiline_field_scene("ab\u{FFFC}cd\u{FFFC}");
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.cursor = cursor;
+        state.history = Some(Box::default());
+        state.edit_hooks(|h| h.inline_nodes = vec![inline_node(2), inline_node(7)]);
+    }
+    (tree, root, field)
+}
+
+fn inline_node(offset: usize) -> crate::InlineNode {
+    crate::InlineNode {
+        offset,
+        image: crate::ImageState::blank().image,
+        width: 10.0,
+        height: 10.0,
+        alt: "a".to_string(),
+    }
+}
+
+fn inline_offsets(tree: &Tree, field: NodeId) -> Vec<usize> {
+    let state = field_state(tree, field);
+    state.inline_nodes().iter().map(|n| n.offset).collect()
+}
+
+#[test]
+fn an_edit_moves_inline_nodes_with_their_characters() {
+    // Typing before the first one, and exactly at its offset, moves both.
+    let (mut tree, root, field) = inline_scene(0);
+    type_text(&mut tree, root, "xy");
+    assert_eq!(inline_offsets(&tree, field), vec![4, 9]);
+    let (mut tree, root, field) = inline_scene(2);
+    type_text(&mut tree, root, "Q");
+    assert_eq!(inline_offsets(&tree, field), vec![3, 8]);
+    // Typing right after one leaves it and moves the later one.
+    let (mut tree, root, field) = inline_scene(5);
+    type_text(&mut tree, root, "Q");
+    assert_eq!(inline_offsets(&tree, field), vec![2, 8]);
+}
+
+#[test]
+fn deleting_an_inline_nodes_character_drops_it_and_undo_does_not_bring_it_back() {
+    let (mut tree, root, field) = inline_scene(5);
+    dispatch_key(&mut tree, root, Key::Backspace);
+    assert_eq!(field_state(&tree, field).content, "abcd\u{FFFC}");
+    assert_eq!(inline_offsets(&tree, field), vec![4]);
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        assert!(state.undo());
+    }
+    assert_eq!(field_state(&tree, field).content, "ab\u{FFFC}cd\u{FFFC}");
+    assert_eq!(inline_offsets(&tree, field), vec![7]);
+}
+
+#[test]
+fn an_edit_over_every_inline_node_drops_the_hooks() {
+    let (mut tree, _root, field) = inline_scene(0);
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.splice(0..state.content.len(), "");
+        assert!(state.editor.is_none());
+    }
+}
+
+#[test]
+fn a_replaced_content_keeps_only_the_inline_nodes_still_on_their_character() {
+    let (mut tree, _root, field) = inline_scene(0);
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.content.set("ab\u{FFFC}");
+        state.drop_stale_inline_nodes();
+    }
+    assert_eq!(inline_offsets(&tree, field), vec![2]);
+}
+
+#[test]
+fn an_inline_nodes_character_is_shaped_as_a_word_joiner_of_the_same_length() {
+    let (mut tree, _root, field) = inline_scene(0);
+    let state = field_state(&tree, field);
+    assert_eq!(state.shown_content(), "ab\u{2060}cd\u{2060}");
+    assert_eq!(state.shown_content().len(), state.content.len());
+    // A U+FFFC with no entry is ordinary text.
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.edit_hooks(|h| h.inline_nodes = vec![inline_node(7)]);
+        assert_eq!(state.shown_content(), "ab\u{FFFC}cd\u{2060}");
+        state.edit_hooks(|h| h.inline_nodes.clear());
+        assert!(matches!(
+            state.shown_content(),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
+}
