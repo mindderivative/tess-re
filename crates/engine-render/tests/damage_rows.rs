@@ -580,6 +580,8 @@ fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
     tree.add_child(root, field);
     tree.set_focus_to(field);
     layout(&mut tree, root);
+    // How tall the text is, which the scrollbar's thumb is sized from (a window measures it).
+    tree.set_text_field_extent(field, (180.0, 7000.0), 1);
 
     let mut window = Window::new(&device, &queue);
     assert_eq!(

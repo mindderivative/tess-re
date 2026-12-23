@@ -1309,9 +1309,6 @@ impl DamageTracker {
             })
             .filter(|r| r.width() > 0.0 && r.height() > 0.0)
             .collect();
-        if true {
-            eprintln!("field shift: dy {dy} strip {strip:?} pieces {kept:?} view {view:?}");
-        }
         merge_overlapping(&mut kept);
         let mut rects = vec![strip];
         rects.extend(kept);
