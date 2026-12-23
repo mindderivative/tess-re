@@ -178,6 +178,10 @@ struct Record {
     /// without a bar): the other part. A change of only this is damaged as the bar's rects
     /// (`bar_rects`).
     bar: u64,
+    /// Perf (R1a): a text input's text part, and `base` without it (see `Overlay`); 0 for a node
+    /// that is not one.
+    text: u64,
+    rest: u64,
     /// Perf (F4): whether a change of only `overlay` is the caret appearing or going, and so is
     /// damaged as the caret's rect (`caret_eligible`).
     caret: bool,
@@ -245,11 +249,17 @@ impl Record {
 struct Overlay {
     caret: u64,
     bar: u64,
+    /// Perf (R1a): a text input's content-driven part: its text, cursor, anchor, composition and
+    /// colored ranges (0 for every other node). It is in `base`, as it always was, and is kept
+    /// apart so that `rest` (everything else) can show that only the text changed.
+    text: u64,
+    /// Perf (R1a): what `base` is without `text` (0 for a node that has none).
+    rest: u64,
 }
 
 impl Overlay {
     fn is_none(self) -> bool {
-        self.caret == 0 && self.bar == 0
+        self.caret == 0 && self.bar == 0 && self.text == 0
     }
 
     /// `base` with the overlay added (`base` itself for a node without one).
@@ -261,6 +271,7 @@ impl Overlay {
         base.hash(&mut whole);
         self.caret.hash(&mut whole);
         self.bar.hash(&mut whole);
+        self.text.hash(&mut whole);
         whole.finish()
     }
 }
@@ -314,16 +325,145 @@ fn change_of(
     id: NodeId,
     before: Option<&Record>,
     now: &Record,
-    text: &TextRenderer,
+    text: &mut TextRenderer,
 ) -> Change {
+    let overlay = before.map_or_else(Vec::new, |before| {
+        let rects = overlay_rects(tree, id, before, now, text);
+        if rects.is_empty() {
+            row_rects(tree, id, before, now, text)
+        } else {
+            rects
+        }
+    });
     Change {
         id,
         before: before.map(Record::snap),
         after: Some(now.snap()),
-        overlay: before.map_or_else(Vec::new, |before| {
-            overlay_rects(tree, id, before, now, text)
-        }),
+        overlay,
     }
+}
+
+/// Perf (R1a): the window rects that a change of only the text of a text input damages, in place
+/// of its whole box: the rows from the first that differs to the last (to the bottom of the box
+/// if the number of rows changed), and the rows of the old and the new caret, each with a margin
+/// of a row's height. Empty (the whole node is damaged, as before) for anything else: a change in
+/// more than the text (`rest`), a caret that was not painted or not painted in the state before,
+/// text that is not plain (`TextRenderer::field_rows_plain`), or rows that cannot be read.
+///
+/// A row is compared by the glyphs it paints (font, size, glyph, place, color) and its place, so
+/// what an edit moves is damaged and what it leaves is not; a scroll, a resize or any other
+/// change is in `rest`, and a composition or a selection ends `caret`.
+fn row_rects(
+    tree: &Tree,
+    id: NodeId,
+    before: &Record,
+    now: &Record,
+    text: &mut TextRenderer,
+) -> Vec<Rect> {
+    if now.rest == 0
+        || before.rest != now.rest
+        || before.text == now.text
+        || before.bar != now.bar
+        || !(before.caret && now.caret)
+        || before.painted != now.painted
+        || before.z_index != now.z_index
+    {
+        return Vec::new();
+    }
+    let Some(node) = tree.get(id) else {
+        return Vec::new();
+    };
+    let NodeKind::TextField(state) = &node.kind else {
+        return Vec::new();
+    };
+    let size = tree.layout(id).size;
+    let content = crate::content_box(tree, id, f64::from(size.width), f64::from(size.height));
+    let at = crate::TextPlacement {
+        x: content.x - state.horizontal_scroll_offset.current,
+        y: content.y - state.scroll_offset.current,
+        max_width: content.w as f32,
+        color: Color::TRANSPARENT,
+        box_height: Some(content.h as f32),
+    };
+    // The caret the last paint drew (or would have drawn) is the one of the state before, only if
+    // that paint was of it.
+    let Some(old_caret) = text.caret_paint(id, before.base) else {
+        return Vec::new();
+    };
+    let Some(old_rows) = text.field_rows_painted(id, state, at) else {
+        return Vec::new();
+    };
+    let Some((new_rows, new_caret)) = text.field_rows_now(state, at) else {
+        return Vec::new();
+    };
+    let height = f64::from(size.height);
+    let bands = row_bands(
+        &old_rows,
+        &new_rows,
+        (old_caret.y0, old_caret.y1),
+        (new_caret.y0, new_caret.y1),
+        height,
+    );
+    let width = f64::from(size.width);
+    let rects: Vec<Rect> = bands
+        .into_iter()
+        .map(|(top, bottom)| {
+            round_out(
+                now.composed
+                    .transform_rect_bbox(Rect::new(0.0, top, width, bottom))
+                    .inflate(MARGIN, MARGIN),
+            )
+            .intersect(now.painted)
+        })
+        .filter(|rect| rect.area() > 0.0)
+        .collect();
+    if rects.is_empty() { Vec::new() } else { rects }
+}
+
+/// Perf (R1a): the node-coordinate bands (top, bottom) that a change from `old` rows to `new`
+/// damages: the span of the rows that differ (to `height`, the bottom of the node, when there are
+/// more or fewer rows, since everything below moved), and each caret's row, all with a margin of
+/// the tallest row on each side, for what a glyph reaches past its row.
+fn row_bands(
+    old: &[crate::text::RowSig],
+    new: &[crate::text::RowSig],
+    old_caret: (f64, f64),
+    new_caret: (f64, f64),
+    height: f64,
+) -> Vec<(f64, f64)> {
+    let margin = old
+        .iter()
+        .chain(new)
+        .map(|row| row.bottom - row.top)
+        .fold(0.0_f64, f64::max);
+    let common = old.len().min(new.len());
+    let first = (0..common).find(|&i| old[i] != new[i]);
+    let mut bands = Vec::new();
+    if old.len() != new.len() {
+        let from = match first {
+            Some(i) => old[i].top.min(new[i].top),
+            None => old
+                .get(common)
+                .or(new.get(common))
+                .map_or(0.0, |row| row.top),
+        };
+        bands.push((from, height.max(from)));
+    } else if let Some(first) = first {
+        let last = (0..common)
+            .rev()
+            .find(|&i| old[i] != new[i])
+            .unwrap_or(first);
+        bands.push((
+            old[first].top.min(new[first].top),
+            old[last].bottom.max(new[last].bottom),
+        ));
+    }
+    bands.push(old_caret);
+    bands.push(new_caret);
+    bands
+        .into_iter()
+        .map(|(top, bottom)| (top - margin, bottom + margin))
+        .collect()
 }
 
 /// Perf (F4): the window rects that a change of `id`'s overlay damages, if that is all that
@@ -1302,6 +1442,8 @@ impl Pass<'_> {
             base,
             overlay: overlay.caret,
             bar: overlay.bar,
+            text: overlay.text,
+            rest: overlay.rest,
             caret: caret_eligible(self.tree, v.id, v.node),
             extent: painted,
             z_index: v.node.z_index,
@@ -1678,6 +1820,19 @@ fn record_hasher(
     content_base.hash(&mut hasher);
     num(&mut hasher, offset.0);
     num(&mut hasher, offset.1);
+    if overlay.text != 0 {
+        // Perf (R1a): `rest` is everything the text input is apart from its text; `base` has the
+        // text as well, as it did before.
+        let mut rest = FINGERPRINT.build_hasher();
+        v.parent.hash(&mut rest);
+        v.order.hash(&mut rest);
+        affine(&mut rest, v.composed);
+        content_base.hash(&mut rest);
+        num(&mut rest, offset.0);
+        num(&mut rest, offset.1);
+        overlay.rest = rest.finish();
+        overlay.text.hash(&mut hasher);
+    }
     (hasher, content, scroll, offset, overlay)
 }
 
@@ -1749,6 +1904,8 @@ impl<'t> walk::Visitor<'t> for Recorder<'_> {
                 base,
                 overlay: overlay.caret,
                 bar: overlay.bar,
+                text: overlay.text,
+                rest: overlay.rest,
                 caret: caret_eligible(self.tree, v.id, v.node),
                 extent: painted,
                 z_index: v.node.z_index,
@@ -2122,10 +2279,10 @@ fn node_fingerprint_with(
         NodeKind::Text(state) => text_fingerprint(h, state),
         NodeKind::TextField(state) => {
             focused.hash(h); // the caret
-            field_fingerprint(h, state);
+            let mut overlay = overlay;
+            field_fingerprint(h, state, overlay.as_deref_mut());
             // Perf (F4): the blink phase, apart when the caller keeps the overlay apart (the
             // damage records), so that a blink can be told from every other change.
-            let mut overlay = overlay;
             match overlay.as_deref_mut() {
                 Some(overlay) => overlay.caret = 1 + u64::from(state.caret_on),
                 None => state.caret_on.hash(h),
@@ -2427,7 +2584,7 @@ fn text_fingerprint(h: &mut impl Hasher, state: &TextState) {
     options_fingerprint(h, options);
 }
 
-fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
+fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState, overlay: Option<&mut Overlay>) {
     let TextFieldState {
         base_direction,
         content,
@@ -2494,6 +2651,10 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
         // painted (the bullets, hashed here as `content`) depends on the character count only.
         secret: _,
     } = state;
+    // Perf (R1a): the content-driven part (text, cursor, anchor, composition, colored ranges,
+    // `style_spans`) is hashed apart, and joins `h` (or the overlay, for the damage records) at
+    // the end.
+    let mut t = FINGERPRINT.build_hasher();
     // Neutral text sits on the side the direction names (the bar, off, never hashes it).
     state.bar.direction.is_rtl().hash(h);
     base_direction.name().hash(h);
@@ -2507,42 +2668,42 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
     selection_radius.to_bits().hash(h);
     (*caret_shape as u8).hash(h);
     // (`caret_on` is not here: see `node_fingerprint_with`.)
-    content.hash(h);
+    content.hash(&mut t);
     font_family.hash(h);
     font_weight.to_bits().hash(h);
     font_size.to_bits().hash(h);
-    cursor.hash(h);
+    cursor.hash(&mut t);
     // Which side of its offset the caret is drawn on (bidirectional text).
-    (*caret_upstream == Some(*cursor)).hash(h);
-    selection_anchor.hash(h);
-    preedit.hash(h);
+    (*caret_upstream == Some(*cursor)).hash(&mut t);
+    selection_anchor.hash(&mut t);
+    preedit.hash(&mut t);
     color(h, text_tint.current);
     tint_scheme.hash(h);
     multiline.hash(h);
     show_whitespace.hash(h);
     for (range, span_color) in syntax_spans {
-        range.hash(h);
-        color(h, *span_color);
+        range.hash(&mut t);
+        color(&mut t, *span_color);
     }
-    folded_ranges.hash(h);
+    folded_ranges.hash(&mut t);
     // 0.6.17: the code-editor hooks: ranges, fills, and what a fold shows. Whether the caret's line
     // is filled follows `cursor` and the focus, which are hashed already.
     for span in state.style_spans() {
-        span.range.hash(h);
-        span.color.is_some().hash(h);
+        span.range.hash(&mut t);
+        span.color.is_some().hash(&mut t);
         if let Some(c) = span.color {
-            color(h, c);
+            color(&mut t, c);
         }
-        span.weight.map(f32::to_bits).hash(h);
-        (span.italic, span.underline, span.strikethrough).hash(h);
-        span.underline_style.hash(h);
-        span.underline_color.is_some().hash(h);
+        span.weight.map(f32::to_bits).hash(&mut t);
+        (span.italic, span.underline, span.strikethrough).hash(&mut t);
+        span.underline_style.hash(&mut t);
+        span.underline_color.is_some().hash(&mut t);
         if let Some(c) = span.underline_color {
-            color(h, c);
+            color(&mut t, c);
         }
-        span.font_size.map(f32::to_bits).hash(h);
-        span.font_family.hash(h);
-        span.font_settings.hash(h);
+        span.font_size.map(f32::to_bits).hash(&mut t);
+        span.font_family.hash(&mut t);
+        span.font_settings.hash(&mut t);
     }
     for fill in [state.current_line_fill(), state.fold_marker_color()] {
         fill.is_some().hash(h);
@@ -2581,6 +2742,14 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
     tab_width.hash(h);
     line_height.map(f32::to_bits).hash(h);
     font_settings.hash(h);
+    // Perf (R1a): what a change of only the text must not change, for `rest` to show it.
+    content.is_empty().hash(h);
+    (folded_ranges.is_empty() && state.style_spans().is_empty()).hash(h);
+    let text = t.finish();
+    match overlay {
+        Some(overlay) => overlay.text = text | 1,
+        None => text.hash(h),
+    }
 }
 
 fn image_fingerprint(h: &mut impl Hasher, state: &ImageState) {
@@ -2994,6 +3163,43 @@ mod tests {
     //! (`set_caret_paint_for_test`); the paint side is covered by `tests/partial_redraw.rs`.
 
     use super::*;
+
+    /// Perf (R1a): which bands a change of rows damages.
+    #[test]
+    fn row_bands_cover_the_changed_rows_and_both_carets() {
+        use crate::text::RowSig;
+        let rows = |hashes: &[u64]| -> Vec<RowSig> {
+            hashes
+                .iter()
+                .enumerate()
+                .map(|(i, &hash)| RowSig {
+                    top: 10.0 * i as f64,
+                    bottom: 10.0 * (i + 1) as f64,
+                    hash,
+                })
+                .collect()
+        };
+        let old = rows(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        // One row differs: its band, the carets', each with a row's height of margin.
+        let new = rows(&[1, 2, 3, 40, 5, 6, 7, 8]);
+        let bands = row_bands(&old, &new, (30.0, 40.0), (30.0, 40.0), 80.0);
+        assert_eq!(bands[0], (20.0, 50.0));
+        assert_eq!(bands.len(), 3);
+        // Two rows apart: the span from the first to the last.
+        let new = rows(&[1, 20, 3, 4, 5, 60, 7, 8]);
+        let bands = row_bands(&old, &new, (50.0, 60.0), (50.0, 60.0), 80.0);
+        assert_eq!(bands[0], (0.0, 70.0));
+        // Nothing differs: only the carets (a cursor move).
+        let bands = row_bands(&old, &old, (20.0, 30.0), (60.0, 70.0), 80.0);
+        assert_eq!(bands, vec![(10.0, 40.0), (50.0, 80.0)]);
+        // A row more: everything from the first change to the bottom moved.
+        let new = rows(&[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        let bands = row_bands(&old, &new, (70.0, 80.0), (80.0, 90.0), 90.0);
+        assert_eq!(bands[0], (70.0, 100.0));
+        let new = rows(&[1, 2, 33, 4, 5, 6, 7, 8, 9]);
+        let bands = row_bands(&old, &new, (70.0, 80.0), (80.0, 90.0), 90.0);
+        assert_eq!(bands[0], (10.0, 100.0));
+    }
     use engine_core::{PaintProperties, TextFieldState};
     use peniko::Color;
     use taffy::prelude::{AvailableSpace, Position, Rect as TaffyRect, Size, Style, auto, length};
@@ -4705,7 +4911,7 @@ mod terminal_tests {
             hashed(|h| {
                 let mut state = TextFieldState::new("abc", "Roboto", 400.0, 14.0);
                 state.edit_hooks(|hooks| hooks.style_spans = vec![span]);
-                field_fingerprint(h, &state)
+                field_fingerprint(h, &state, None)
             })
         };
         let base = FieldSpan {

@@ -1,0 +1,309 @@
+//! Perf (renderer audit R1a): a keystroke in a tall multiline input damages the rows that changed
+//! (and the old and new caret's), not the whole input, and the pixels are exactly those of a full
+//! redraw. A 40-line input with syntax colors and the caret in the middle: a first frame in full,
+//! then edits (a typed character, a deleted one, a cursor move, a recolor, a typed newline), each
+//! followed by a partial frame, compared byte for byte with a fresh full render of the same tree.
+//! The edits that keep the number of rows must give damage rects well under the box and put far
+//! fewer glyphs in the scene than the full frame (`TextCounters::glyphs_emitted`), so the test
+//! cannot pass without the row damage and the culling it relies on.
+//!
+//! GPU test; needs a wgpu adapter (CI runs it on lavapipe). Without one it prints a message and
+//! passes. CI also sets `TESS_RE_DAMAGE_VERIFY`, which checks the damage walk against a full one.
+
+use engine_core::{NodeId, NodeKind, PaintProperties, TextFieldState, Tree};
+use engine_render::{Damage, WindowRenderer};
+use peniko::Color;
+use peniko::kurbo::Rect;
+use taffy::prelude::{AvailableSpace, Size, Style, length};
+
+mod support;
+
+const W: u16 = 240;
+const H: u16 = 400;
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// The input's box, from `support::placed(20, 20, 200, 360)`.
+const BOX: Rect = Rect::new(20.0, 20.0, 220.0, 380.0);
+
+fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
+    let found = pollster::block_on(wgpu::Instance::default().request_adapter(
+        &wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::default(),
+            force_fallback_adapter: std::env::var_os("TESS_RE_TEST_FORCE_FALLBACK").is_some(),
+            apply_limit_buckets: false,
+            compatible_surface: None,
+        },
+    ));
+    if found.is_err() {
+        eprintln!("damage_rows: no wgpu adapter available, skipping");
+        return None;
+    }
+    Some(pollster::block_on(support::device(
+        "damage rows test device",
+    )))
+}
+
+/// A window as the app drives one: a `WindowRenderer` and a stand-in swapchain image.
+struct Window {
+    renderer: WindowRenderer,
+    surface: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+impl Window {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let surface = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("stand-in swapchain image"),
+            size: wgpu::Extent3d {
+                width: u32::from(W),
+                height: u32::from(H),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = surface.create_view(&wgpu::TextureViewDescriptor::default());
+        Self {
+            renderer: WindowRenderer::new(device, queue, FORMAT, u32::from(W), u32::from(H), true),
+            surface,
+            view,
+        }
+    }
+
+    /// One frame: full, partial, or nothing, as the damage says. Returns the damage.
+    fn frame(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        tree: &Tree,
+        root: NodeId,
+        partial: bool,
+    ) -> Damage {
+        let damage = self
+            .renderer
+            .prepare(tree, root, W, H, partial, device, queue);
+        let mut encoder =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        self.renderer.draw(
+            tree,
+            root,
+            W,
+            H,
+            &damage,
+            device,
+            queue,
+            &mut encoder,
+            &self.surface,
+            &self.view,
+        );
+        queue.submit([encoder.finish()]);
+        damage
+    }
+
+    fn pixels(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<u8> {
+        support::read_texture(device, queue, &self.surface)
+    }
+}
+
+fn layout(tree: &mut Tree, root: NodeId) {
+    tree.compute_layout(
+        root,
+        Size {
+            width: AvailableSpace::Definite(f32::from(W)),
+            height: AvailableSpace::Definite(f32::from(H)),
+        },
+    );
+}
+
+const LINES: usize = 40;
+
+fn content() -> String {
+    (0..LINES)
+        .map(|i| format!("line {i} alpha beta gamma"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Colors every word of every line, by its place in the line: after an edit the ranges move, as an
+/// app's highlighter gives them anew.
+fn syntax(text: &str, alpha: u8) -> Vec<(std::ops::Range<usize>, Color)> {
+    let palette = [
+        Color::from_rgba8(0xE0, 0x6C, 0x75, alpha),
+        Color::from_rgba8(0x61, 0xAF, 0xEF, alpha),
+        Color::from_rgba8(0x98, 0xC3, 0x79, alpha),
+    ];
+    let mut spans = Vec::new();
+    let mut start = 0;
+    for line in text.split('\n') {
+        let mut at = start;
+        for (n, word) in line.split(' ').enumerate() {
+            spans.push((at..at + word.len(), palette[n % palette.len()]));
+            at += word.len() + 1;
+        }
+        start += line.len() + 1;
+    }
+    spans
+}
+
+fn line_start(line: usize) -> usize {
+    content().split('\n').take(line).map(|l| l.len() + 1).sum()
+}
+
+fn edit(tree: &mut Tree, field: NodeId, change: impl FnOnce(&mut TextFieldState)) {
+    if let NodeKind::TextField(state) = &mut tree.get_mut(field).unwrap().kind {
+        change(state);
+    }
+}
+
+fn retype(state: &mut TextFieldState) {
+    state.syntax_spans = syntax(&state.content, 0xFF);
+}
+
+#[test]
+fn an_edit_damages_the_rows_it_changes() {
+    let Some((device, queue)) = gpu() else {
+        return;
+    };
+    let mut tree = Tree::new();
+    let root = tree.insert(
+        NodeKind::Container,
+        Style {
+            size: Size {
+                width: length(f32::from(W)),
+                height: length(f32::from(H)),
+            },
+            ..Default::default()
+        },
+        PaintProperties::new(Color::from_rgba8(0x22, 0x22, 0x28, 0xFF), 0.0, 1.0),
+    );
+    let mut state = TextFieldState::new(content(), "Roboto", 400.0, 14.0);
+    state.multiline = true;
+    state.text_tint = engine_core::Animated::new(Color::from_rgba8(0xEE, 0xEE, 0xEE, 0xFF));
+    state.cursor = line_start(LINES / 2) + 5;
+    retype(&mut state);
+    let field = tree.insert(
+        NodeKind::TextField(Box::new(state)),
+        support::placed(20.0, 20.0, 200.0, 360.0),
+        PaintProperties::new(Color::from_rgba8(0x30, 0x30, 0x38, 0xFF), 0.0, 1.0),
+    );
+    tree.add_child(root, field);
+    tree.set_focus_to(field);
+    layout(&mut tree, root);
+
+    let mut window = Window::new(&device, &queue);
+    assert_eq!(
+        window.frame(&device, &queue, &tree, root, true),
+        Damage::Full
+    );
+    let mut reference = Window::new(&device, &queue);
+
+    // (name, whether the rows keep their number: then the damage must be narrow, edit)
+    type Edit = Box<dyn Fn(&mut TextFieldState)>;
+    let steps: Vec<(&str, bool, Edit)> = vec![
+        (
+            "type a character",
+            true,
+            Box::new(|s| {
+                s.content.insert(s.cursor, 'x');
+                s.cursor += 1;
+                retype(s);
+            }),
+        ),
+        (
+            "type another",
+            true,
+            Box::new(|s| {
+                s.content.insert(s.cursor, 'y');
+                s.cursor += 1;
+                retype(s);
+            }),
+        ),
+        (
+            "delete one",
+            true,
+            Box::new(|s| {
+                s.cursor -= 1;
+                s.content.remove(s.cursor);
+                retype(s);
+            }),
+        ),
+        ("move the cursor", true, Box::new(|s| s.cursor += 4)),
+        (
+            "move the cursor to another row",
+            true,
+            Box::new(|s| s.cursor -= 3 * 24),
+        ),
+        (
+            "recolor one line",
+            true,
+            Box::new(|s| {
+                let (from, to) = (line_start(10), line_start(11));
+                for (range, color) in &mut s.syntax_spans {
+                    if range.start >= from && range.end <= to {
+                        *color = Color::from_rgba8(0xFF, 0xFF, 0x40, 0xFF);
+                    }
+                }
+            }),
+        ),
+        (
+            "type a line break",
+            false,
+            Box::new(|s| {
+                s.content.insert(s.cursor, '\n');
+                s.cursor += 1;
+                retype(s);
+            }),
+        ),
+        (
+            "type after the break",
+            false,
+            Box::new(|s| {
+                s.content.insert(s.cursor, 'z');
+                s.cursor += 1;
+                retype(s);
+            }),
+        ),
+    ];
+    let mut narrow = 0;
+    for (name, keeps_rows, change) in &steps {
+        edit(&mut tree, field, |s| change(s));
+        layout(&mut tree, root);
+        let before = window.renderer.text().counters().glyphs_emitted;
+        let damage = window.frame(&device, &queue, &tree, root, true);
+        let partial_glyphs = window.renderer.text().counters().glyphs_emitted - before;
+        let partial = window.pixels(&device, &queue);
+        let before = reference.renderer.text().counters().glyphs_emitted;
+        reference.frame(&device, &queue, &tree, root, false);
+        let full_glyphs = reference.renderer.text().counters().glyphs_emitted - before;
+        let full = reference.pixels(&device, &queue);
+        let differing = partial.iter().zip(&full).filter(|(a, b)| a != b).count();
+        assert_eq!(
+            differing, 0,
+            "{name}: {differing} bytes differ between partial and full redraw ({damage:?})"
+        );
+        if !keeps_rows {
+            continue;
+        }
+        let Damage::Rects(rects) = &damage else {
+            panic!("{name}: expected damage rects, got {damage:?}");
+        };
+        let area: f64 = rects.iter().map(Rect::area).sum();
+        assert!(
+            area < BOX.area() / 2.0,
+            "{name}: damaged {area} px of {}: {rects:?}",
+            BOX.area()
+        );
+        assert!(
+            full_glyphs > 0 && partial_glyphs * 4 < full_glyphs * 3,
+            "{name}: the partial redraw emitted {partial_glyphs} glyphs, the full one \
+             {full_glyphs}: the rows the damage misses were not culled"
+        );
+        narrow += 1;
+    }
+    assert_eq!(narrow, 6);
+}
