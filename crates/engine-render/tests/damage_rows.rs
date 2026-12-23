@@ -31,7 +31,9 @@ use taffy::prelude::{AvailableSpace, Size, Style, length};
 mod support;
 
 const W: u16 = 240;
-const H: u16 = 400;
+/// Taller than the box needs: a scroll with a caret move damages the strip, the scrollbar's lanes and the
+/// caret's two rows, which are over half of a window that is the box and little more (`FULL_FRACTION`).
+const H: u16 = 600;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// The input's box, from `support::placed(20, 20, 200, 360)`.
 const BOX: Rect = Rect::new(20.0, 20.0, 220.0, 380.0);
