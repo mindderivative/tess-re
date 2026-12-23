@@ -368,6 +368,15 @@ fn run(wrapped: bool, styled_ranges: bool) {
         let (strike_line, big_line, wavy_line) = if wrapped { (0, 1, 1) } else { (13, 11, 12) };
         // A change of a range's style alone: the text and the number of rows stay.
         steps.push((
+            "type in the styled lines",
+            true,
+            Box::new(|s| {
+                s.content.insert(s.cursor, 'v');
+                s.cursor += 1;
+                retype(s);
+            }),
+        ));
+        steps.push((
             "underline a line's words",
             true,
             Box::new(move |s| restyle(s, wrapped, recolor_line, |span| span.underline = true)),
@@ -377,15 +386,6 @@ fn run(wrapped: bool, styled_ranges: bool) {
             true,
             Box::new(move |s| {
                 restyle(s, wrapped, strike_line, |span| span.strikethrough = true);
-            }),
-        ));
-        steps.push((
-            "type below the styled lines",
-            true,
-            Box::new(|s| {
-                s.content.insert(s.cursor, 'v');
-                s.cursor += 1;
-                retype(s);
             }),
         ));
         // Larger text makes its rows taller, so everything below moves.
