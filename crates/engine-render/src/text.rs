@@ -9853,10 +9853,30 @@ mod tests {
         renderer.follow_caret(&state, (300.0, 200.0));
         renderer.hit_test_position(&state, at, Point::new(10.0, 10.0));
         assert_eq!(renderer.field_shapes, 1);
-        // What asks `parley` itself (the ranges, the rows) is given one layout of the whole text,
-        // once, which then serves them all and the callers above.
+        // R5d: the ranges and the rows are asked of the same chunks, so they shape nothing more.
         renderer.field_range_rects(&state, at, 10, 3000);
         renderer.field_rows(&state, (300.0, 200.0), engine_core::RowQuery::Start);
+        renderer.field_rows(
+            &state,
+            (300.0, 200.0),
+            engine_core::RowQuery::Vertical {
+                down: true,
+                page: false,
+                goal_x: None,
+            },
+        );
+        assert_eq!(renderer.field_shapes, 1);
+        // The visual steps and a double click ask `parley` itself, which is given one layout of
+        // the whole text, once, which then serves them all.
+        renderer.field_rows(
+            &state,
+            (300.0, 200.0),
+            engine_core::RowQuery::Visual {
+                right: true,
+                word: false,
+                extend: false,
+            },
+        );
         assert_eq!(renderer.field_shapes, 2);
         // Another input with the same text is its own line blocks but not another shape.
         let other = a_node();
