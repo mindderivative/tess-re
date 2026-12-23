@@ -101,6 +101,36 @@ fn field_layout_bytes(content_len: usize, spans: usize) -> usize {
     4096 + content_len * 65 + spans * std::mem::size_of::<TextSpan>()
 }
 
+/// R5b, stage 1: the shaped layout of a text input's whole text, as the field code holds it.
+/// Today it is one `parley` layout, shared (`Arc`) between the memo and the nodes that paint from
+/// it. Stage 2 makes it a stack of per-paragraph layouts, so that an edit shapes only the
+/// paragraph it is in; every user of the field code asks this type, not `parley`, for geometry,
+/// so that move is made here. `Deref` is the stage 1 bridge: it lets the callers that have not
+/// moved read the one layout, and goes in stage 2, which turns each such call into a question to
+/// the paragraph that holds the offset or the row.
+#[derive(Clone)]
+struct FieldLayout(Arc<parley::Layout<[u8; 4]>>);
+
+impl FieldLayout {
+    fn new(layout: parley::Layout<[u8; 4]>) -> Self {
+        Self(Arc::new(layout))
+    }
+
+    /// Which layout this is: the same for clones, different for every shaping. Keys a cache of
+    /// what was derived from it (the accessibility lines).
+    fn id(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
+}
+
+impl std::ops::Deref for FieldLayout {
+    type Target = parley::Layout<[u8; 4]>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 /// One layout `TextRenderer::field_layout` shaped, with every input `build_field_layout` was given
 /// (the whole key: equal inputs give an equal layout, for the fonts the renderer has) and the
 /// font set it was shaped under: the registry generation the renderer had synced to (the families
@@ -127,7 +157,7 @@ struct FieldLayoutEntry {
     /// any layout of the same shaping (`Brushes::Any`), and painting only one with its own colors
     /// (`Brushes::Exactly`).
     brushes: Vec<(Range<usize>, Color)>,
-    layout: Arc<parley::Layout<[u8; 4]>>,
+    layout: FieldLayout,
 }
 
 /// The shaping inputs of a field layout, borrowed: what a `FieldLayoutEntry` is compared with.
@@ -2335,7 +2365,7 @@ impl TextRenderer {
         max_width: f32,
         spans: &[TextSpan],
         brushes: Brushes<'_>,
-    ) -> Arc<parley::Layout<[u8; 4]>> {
+    ) -> FieldLayout {
         let entry = self.field_entry(
             content,
             font_family,
@@ -2346,7 +2376,7 @@ impl TextRenderer {
             spans,
             brushes,
         );
-        Arc::clone(&entry.layout)
+        entry.layout.clone()
     }
 
     /// `field_layout`, as the entry (key and layout) so that a painting node can keep it.
@@ -2398,7 +2428,7 @@ impl TextRenderer {
             Brushes::Any(colors) => colors(),
             Brushes::Exactly(colors) => colors.to_vec(),
         };
-        let layout = Arc::new(self.build_field_layout(
+        let layout = FieldLayout::new(self.build_field_layout(
             content,
             font_family,
             font_weight,
@@ -3376,7 +3406,7 @@ impl TextRenderer {
         // The layout is shared and only replaced when its inputs change; the content is in the
         // key as well because two contents can show the same text (a tab and the spaces it shows).
         let key = (
-            Arc::as_ptr(&layout) as usize as u64 ^ state.content.hash64().rotate_left(17),
+            layout.id() as u64 ^ state.content.hash64().rotate_left(17),
             placed.x.to_bits(),
             placed.y.to_bits(),
         );
@@ -4704,7 +4734,7 @@ const OBSCURED_GLYPH: char = engine_core::OBSCURED_GLYPH;
 /// offsets between the real content and what's shaped.
 /// #288: a text input's shaped rows and what maps their text back to the input's `content`.
 struct RowsLayout {
-    layout: Arc<parley::Layout<[u8; 4]>>,
+    layout: FieldLayout,
     display: String,
     folded: String,
     glyphs: Glyphs,
@@ -4879,18 +4909,9 @@ fn f64_x(layout: &parley::Layout<[u8; 4]>, d: usize) -> f32 {
 /// 0.5.6 (#165): a field's shaped layout, the map from a byte offset in its
 /// content to one in what is shaped, and where the caret is (in content bytes).
 /// `FieldGeometry` and the text that was shaped.
-type FieldGeometryShown = (
-    Arc<parley::Layout<[u8; 4]>>,
-    Box<dyn Fn(usize) -> usize>,
-    usize,
-    String,
-);
+type FieldGeometryShown = (FieldLayout, Box<dyn Fn(usize) -> usize>, usize, String);
 
-type FieldGeometry = (
-    Arc<parley::Layout<[u8; 4]>>,
-    Box<dyn Fn(usize) -> usize>,
-    usize,
-);
+type FieldGeometry = (FieldLayout, Box<dyn Fn(usize) -> usize>, usize);
 
 #[derive(Clone, Copy)]
 struct Glyphs {
@@ -7980,7 +8001,7 @@ mod tests {
             }
         }
 
-        fn shape(&self, renderer: &mut TextRenderer) -> Arc<parley::Layout<[u8; 4]>> {
+        fn shape(&self, renderer: &mut TextRenderer) -> FieldLayout {
             renderer.field_layout(
                 &self.content,
                 &self.family,
@@ -8841,6 +8862,154 @@ mod tests {
             }
         }
         out
+    }
+
+    /// R5b, stage 1: the layout the field code holds (`FieldLayout`, from the memo) is the one
+    /// `build_field_layout` makes of the same inputs, glyph for glyph, and the caret and a range
+    /// of the field come out where that layout puts them: a plain text, a wrapped one, a mixed
+    /// left-to-right and right-to-left one, one with `style_spans`, and one with a composition.
+    /// Stage 2 changes what is behind `FieldLayout`, and this is what it must keep giving.
+    #[test]
+    fn the_field_layout_is_the_layout_a_direct_build_makes() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let mut cases: Vec<(&str, TextFieldState, f32)> = Vec::new();
+        let mut plain = TextFieldState::new("hello world\nsecond line here", "Roboto", 400.0, 14.0);
+        plain.multiline = true;
+        plain.cursor = 8;
+        cases.push(("plain", plain, 300.0));
+        let mut wrapped = TextFieldState::new(
+            "the quick brown fox jumps over the lazy dog\nand a second paragraph that wraps too",
+            "Roboto",
+            400.0,
+            14.0,
+        );
+        wrapped.multiline = true;
+        wrapped.wrap = Some(true);
+        wrapped.cursor = 30;
+        cases.push(("wrapped", wrapped, 90.0));
+        let mut mixed = TextFieldState::new(
+            "abc \u{5E9}\u{5DC}\u{5D5}\u{5DD} def\nxyz \u{645}\u{631}\u{62D}\u{628}\u{627} 123",
+            "Roboto",
+            400.0,
+            14.0,
+        );
+        mixed.multiline = true;
+        mixed.cursor = 6;
+        cases.push(("mixed directions", mixed, 300.0));
+        let mut styled =
+            TextFieldState::new("big and bold words here\nnext line", "Roboto", 400.0, 14.0);
+        styled.multiline = true;
+        styled.cursor = 9;
+        styled.edit_hooks(|hooks| {
+            hooks.style_spans = vec![
+                engine_core::FieldSpan {
+                    range: 0..3,
+                    font_size: Some(24.0),
+                    ..engine_core::FieldSpan::default()
+                },
+                engine_core::FieldSpan {
+                    range: 8..12,
+                    weight: Some(700.0),
+                    ..engine_core::FieldSpan::default()
+                },
+            ];
+        });
+        cases.push(("style spans", styled, 300.0));
+        let mut composing = TextFieldState::new("one two three\nfour", "Roboto", 400.0, 14.0);
+        composing.multiline = true;
+        composing.cursor = 7;
+        composing.preedit = Some("xyz".to_string());
+        cases.push(("composition", composing, 300.0));
+
+        for (name, state, width) in &cases {
+            let at = field_at(*width);
+            let composing = state.preedit.as_deref().filter(|p| !p.is_empty());
+            let display = match composing {
+                Some(p) => {
+                    let mut combined = state.content.clone();
+                    combined.insert_str(state.cursor, p);
+                    combined
+                }
+                None => state.content.clone(),
+            };
+            let spans = field_text_spans(state, composing.is_none(), || {
+                |offset: usize, starts: bool| match composing {
+                    Some(p) if offset > state.cursor || (starts && offset == state.cursor) => {
+                        offset + p.len()
+                    }
+                    _ => offset,
+                }
+            });
+            let settings = (
+                state.letter_spacing,
+                state.line_height,
+                &state.font_settings,
+            );
+            let max_width = field_max_width(state, at.max_width);
+            let direct = renderer.build_field_layout(
+                &display,
+                &state.font_family,
+                state.font_weight,
+                state.font_size,
+                settings,
+                max_width,
+                &spans,
+                &[],
+            );
+            let held = renderer.field_layout(
+                &display,
+                &state.font_family,
+                state.font_weight,
+                state.font_size,
+                settings,
+                max_width,
+                &spans,
+                Brushes::Exactly(&[]),
+            );
+            assert_eq!(glyph_trace(&held), glyph_trace(&direct), "{name}: glyphs");
+            assert_eq!(held.len(), direct.len(), "{name}: rows");
+            assert_eq!(held.height(), direct.height(), "{name}: height");
+            assert_eq!(held.width(), direct.width(), "{name}: width");
+
+            // The caret, at the end of the composition while composing.
+            let placed = aligned_field(at, state, direct.width(), direct.height());
+            let caret_at = state.cursor + composing.map_or(0, str::len);
+            let bounds = Cursor::from_byte_index(&direct, caret_at, caret_affinity(state))
+                .geometry(&direct, state.caret_width.max(0.0));
+            let caret = Rect::new(
+                bounds.x0 + placed.x,
+                bounds.y0 + placed.y,
+                bounds.x1 + placed.x,
+                bounds.y1 + placed.y,
+            );
+            assert_eq!(renderer.field_caret_rect(state, at), caret, "{name}: caret");
+
+            // A range before the caret, across the first rows.
+            let (start, end) = (2, 6.min(state.cursor));
+            let selection = Selection::new(
+                Cursor::from_byte_index(&direct, start, Affinity::Downstream),
+                Cursor::from_byte_index(&direct, end, Affinity::Downstream),
+            );
+            let wanted: Vec<Rect> = selection
+                .geometry(&direct)
+                .into_iter()
+                .map(|(b, _)| {
+                    Rect::new(
+                        b.x0 + placed.x,
+                        b.y0 + placed.y,
+                        b.x1 + placed.x,
+                        b.y1 + placed.y,
+                    )
+                })
+                .collect();
+            assert!(!wanted.is_empty(), "{name}: a range with rects");
+            assert_eq!(
+                renderer.field_range_rects(state, at, start, end),
+                wanted,
+                "{name}: range"
+            );
+        }
     }
 
     /// The layout the memo gives a paint is the one the paint's own shaping (`shaped_layout`'s
