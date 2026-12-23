@@ -12,6 +12,7 @@ use engine_core::{
 use engine_render::{Damage, TextPlacement, TextRenderer, WindowRenderer};
 use peniko::Color;
 use peniko::kurbo::Rect;
+use taffy::prelude::{AvailableSpace, Size, Style, length};
 
 mod support;
 
@@ -156,6 +157,10 @@ fn an_image_is_cut_to_the_input() {
     );
 }
 
+/// The height of the window the partial redraws are judged in. Damage over half of a window
+/// redraws all of it, so the window is well over twice what the rows of an edit cover.
+const TALL: u16 = 300;
+
 struct Window {
     renderer: WindowRenderer,
     surface: wgpu::Texture,
@@ -169,7 +174,7 @@ impl Window {
             label: Some("stand-in swapchain image"),
             size: wgpu::Extent3d {
                 width: u32::from(SIZE),
-                height: u32::from(SIZE),
+                height: u32::from(TALL),
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -188,7 +193,7 @@ impl Window {
                 queue,
                 format,
                 u32::from(SIZE),
-                u32::from(SIZE),
+                u32::from(TALL),
                 true,
             ),
             surface,
@@ -206,14 +211,14 @@ impl Window {
     ) -> (Damage, Vec<u8>) {
         let damage = self
             .renderer
-            .prepare(tree, root, SIZE, SIZE, partial, device, queue);
+            .prepare(tree, root, SIZE, TALL, partial, device, queue);
         let mut encoder =
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         self.renderer.draw(
             tree,
             root,
             SIZE,
-            SIZE,
+            TALL,
             &damage,
             device,
             queue,
@@ -266,16 +271,37 @@ fn a_partial_redraw_of_a_styled_input_with_images_is_a_full_one() {
 
 fn partial_redraws(with_spans: bool) {
     let (device, queue) = pollster::block_on(support::device("inline image damage test"));
-    let (mut tree, root) = scene();
+    let mut tree = Tree::new();
+    let window_size = Size {
+        width: length(f32::from(SIZE)),
+        height: length(f32::from(TALL)),
+    };
+    let root = tree.insert(
+        NodeKind::Container,
+        Style {
+            size: window_size,
+            ..Default::default()
+        },
+        PaintProperties::new(support::BACKGROUND, 0.0, 1.0),
+    );
     let mut state = input("aa\nbb \u{FFFC} \ncc\ndd\nee\nff", true, 14.0, 12.0);
     state.cursor = 3;
     if with_spans {
         restyle(&mut state);
     }
-    let at = Rect::new(2.0, 2.0, 98.0, 98.0);
+    let at = Rect::new(2.0, 2.0, 98.0, 202.0);
     let field = add(&mut tree, root, state, at);
     tree.set_focus_to(field);
-    layout(&mut tree, root);
+    let lay_out = |tree: &mut Tree| {
+        tree.compute_layout(
+            root,
+            Size {
+                width: AvailableSpace::Definite(f32::from(SIZE)),
+                height: AvailableSpace::Definite(f32::from(TALL)),
+            },
+        );
+    };
+    lay_out(&mut tree);
     let mut window = Window::new(&device, &queue);
     let mut reference = Window::new(&device, &queue);
     window.frame(&device, &queue, &tree, root, true);
@@ -345,7 +371,7 @@ fn partial_redraws(with_spans: bool) {
                 restyle(state);
             }
         }
-        layout(&mut tree, root);
+        lay_out(&mut tree);
         let (damage, partial) = window.frame(&device, &queue, &tree, root, true);
         let (_, full) = reference.frame(&device, &queue, &tree, root, false);
         let differing = partial.iter().zip(&full).filter(|(a, b)| a != b).count();
@@ -359,7 +385,7 @@ fn partial_redraws(with_spans: bool) {
             };
             let damaged: f64 = rects.iter().map(Rect::area).sum();
             assert!(
-                damaged < at.area() * 0.75,
+                damaged < at.area() * 0.6,
                 "{name}: damaged {damaged} px of {}: {rects:?}",
                 at.area()
             );
