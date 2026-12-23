@@ -641,6 +641,10 @@ pub struct DamageTracker {
     /// R2: the backdrop blurs of the last walk (the nodes recorded with a positive sigma). Their
     /// pixels follow what is behind them, which `expand_backdrops` adds to the damage.
     backdrops: Vec<NodeId>,
+    /// R2: the shader nodes of the last walk, each with what its shader was then
+    /// (`shader_stamp`). A shader's uniforms and module are set through the shared shader, not
+    /// through the node, so nothing marks the node as written: the stamps are compared first.
+    shaders: Vec<(NodeId, u64)>,
     /// Walk only the nodes that changed (default). Off, every call walks the
     /// whole tree.
     incremental: bool,
@@ -672,6 +676,7 @@ struct Recorder<'a> {
     special: bool,
     clock_bound: bool,
     backdrops: Vec<NodeId>,
+    shaders: Vec<(NodeId, u64)>,
     visited: usize,
     stats: &'a mut DamageStats,
 }
@@ -727,6 +732,7 @@ impl DamageTracker {
             special: false,
             clock_bound: false,
             backdrops: Vec::new(),
+            shaders: Vec::new(),
             incremental: true,
             visited: 0,
             verify: None,
@@ -907,6 +913,7 @@ impl DamageTracker {
         let usable = self.incremental
             && !first
             && !self.clock_bound
+            && self.shaders_unchanged(tree)
             && !touched.all
             && self.root == Some(root)
             && self.layout_epoch == Some(epoch)
@@ -981,6 +988,16 @@ impl DamageTracker {
         damage
     }
 
+    /// R2: every shader node still has the shader (and the uniforms and module versions) it had
+    /// at the last walk.
+    fn shaders_unchanged(&self, tree: &Tree) -> bool {
+        self.shaders.iter().all(|&(id, stamp)| {
+            tree.get(id)
+                .and_then(|node| node.shader.as_ref())
+                .is_some_and(|shader| shader_stamp(tree, self.time, shader) == stamp)
+        })
+    }
+
     /// R2: a backdrop blur shows what is behind it, so a node that changed within its reach
     /// (its box and three sigma around it) and is not painted after it changes what it paints:
     /// the blur is added to `changes` as repainted in place. A node under the blur is painted
@@ -1046,6 +1063,7 @@ impl DamageTracker {
             special: false,
             clock_bound: false,
             backdrops: Vec::new(),
+            shaders: Vec::new(),
             visited: 0,
             stats: &mut self.stats,
         };
@@ -1053,6 +1071,7 @@ impl DamageTracker {
         self.special = recorder.special;
         self.clock_bound = recorder.clock_bound;
         self.backdrops = std::mem::take(&mut recorder.backdrops);
+        self.shaders = std::mem::take(&mut recorder.shaders);
         self.visited = recorder.visited;
         self.stats.full_walks += 1;
 
@@ -1947,10 +1966,12 @@ impl<'t> walk::Visitor<'t> for Recorder<'_> {
         }
         // R2: pixels that follow the clock or other nodes can be judged only by a walk of the
         // whole tree.
-        if let Some(shader) = &v.node.shader
-            && (shader.animated() || !shader.inputs().is_empty())
-        {
-            self.clock_bound = true;
+        if let Some(shader) = &v.node.shader {
+            if shader.animated() || !shader.inputs().is_empty() {
+                self.clock_bound = true;
+            }
+            self.shaders
+                .push((v.id, shader_stamp(self.tree, self.time, shader)));
         }
         let (base, fingerprint) = seal(&hasher, overlay);
         if matches!(v.node.kind, NodeKind::TextField(_) | NodeKind::Terminal(_)) {
@@ -2172,6 +2193,13 @@ fn shader_fingerprint(
             },
         }
     }
+}
+
+/// R2: what a shader was, for `DamageTracker::shaders_unchanged`.
+fn shader_stamp(tree: &Tree, time: f32, shader: &std::sync::Arc<engine_core::Shader>) -> u64 {
+    let mut h = FINGERPRINT.build_hasher();
+    shader_fingerprint(&mut h, tree, time, shader, 0);
+    h.finish()
 }
 
 /// 0.5.1 (#69): what `id`'s descendants paint, for an effect node: each one's
