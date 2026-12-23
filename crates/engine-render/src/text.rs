@@ -752,6 +752,63 @@ fn aligned_field(
     at
 }
 
+/// Perf (R1a): one shaped row of a text input as the damage tracker compares it: where it is (in
+/// the node's coordinates) and a hash of every glyph it paints (font, size, glyph, place, color).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RowSig {
+    pub top: f64,
+    pub bottom: f64,
+    pub hash: u64,
+}
+
+/// `layout`'s rows as `RowSig`s, placed by `at` as `draw_field` places them. A glyph's place is
+/// relative to the layout, so a row that only moved down the text through an edit above it, with
+/// every row between unchanged, has the same signature only when it is at the same height too.
+fn row_sigs(
+    layout: &parley::Layout<[u8; 4]>,
+    state: &TextFieldState,
+    at: TextPlacement,
+) -> Vec<RowSig> {
+    fn mix(hash: &mut u64, value: u64) {
+        *hash = (*hash ^ value)
+            .wrapping_mul(0x0100_0000_01b3)
+            .rotate_left(23);
+    }
+    let at = aligned_field(at, state, layout.width(), layout.height());
+    let styles = layout.styles();
+    layout
+        .lines()
+        .map(|line| {
+            let metrics = line.metrics();
+            let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+            for item in line.items() {
+                let PositionedLayoutItem::GlyphRun(run) = item else {
+                    continue;
+                };
+                let font = run.run().font();
+                mix(&mut hash, font.data.id());
+                mix(&mut hash, u64::from(font.index));
+                mix(&mut hash, u64::from(run.run().font_size().to_bits()));
+                mix(&mut hash, u64::from(run.run().synthesis().skew().is_some()));
+                for glyph in run.positioned_glyphs() {
+                    mix(&mut hash, u64::from(glyph.id));
+                    mix(&mut hash, u64::from(glyph.x.to_bits()));
+                    mix(&mut hash, u64::from(glyph.y.to_bits()));
+                    mix(
+                        &mut hash,
+                        u64::from(u32::from_le_bytes(styles[glyph.style_index as usize].brush)),
+                    );
+                }
+            }
+            RowSig {
+                top: at.y + f64::from(metrics.block_min_coord),
+                bottom: at.y + f64::from(metrics.block_max_coord),
+                hash,
+            }
+        })
+        .collect()
+}
+
 /// The accessibility lines of the first `shown` lines of `layout`, shaped from `content` (the text
 /// the layout was built from), placed by `at`: each line's box, where each character sits and the
 /// stretches that run right to left. Byte offsets are in `content`.
@@ -3471,6 +3528,70 @@ impl TextRenderer {
             bounds.x1 + at.x,
             bounds.y1 + at.y,
         )
+    }
+
+    /// Perf (R1a): whether the damage tracker may judge a change of `state`'s text by the rows it
+    /// paints: a multiline (clipping) input of plain, unwrapped, left-to-right text, shown as it is
+    /// (no folds, no whitespace marks, no bullets, no tab expansion, no placeholder), with no
+    /// `style_spans` (their underlines and sizes reach outside a row) and no composition or
+    /// selection (the tracker checks those with the caret's own test).
+    pub(crate) fn field_rows_plain(state: &TextFieldState) -> bool {
+        state.clips()
+            && !state.wraps()
+            && !state.content.is_empty()
+            && state.folded_ranges.is_empty()
+            && state.style_spans().is_empty()
+            && state.preedit.as_deref().is_none_or(str::is_empty)
+            && state.selection_anchor.is_none_or(|anchor| anchor == state.cursor)
+            && !Glyphs::of(state).active()
+            // Bidirectional and right-to-left text is laid out by the text's own rules: left to
+            // the full paint.
+            && state.content.chars().all(|c| u32::from(c) < 0x590)
+    }
+
+    /// Perf (R1a): the rows `state` would paint now, as the painting would shape them (the same
+    /// text, spans and colors, so the paint that follows finds this layout in the memo), and the
+    /// caret's rectangle, both in the node's coordinates. `at` is the painting's own placement.
+    /// `None` unless `field_rows_plain`.
+    pub(crate) fn field_rows_now(
+        &mut self,
+        state: &TextFieldState,
+        at: TextPlacement,
+    ) -> Option<(Vec<RowSig>, Rect)> {
+        if !Self::field_rows_plain(state) {
+            return None;
+        }
+        let length = state.content.len();
+        let colors = display_syntax_spans(state, |offset| offset.min(length));
+        let entry = self.field_entry(
+            &state.content,
+            &state.font_family,
+            state.font_weight,
+            state.font_size,
+            (
+                state.letter_spacing,
+                state.line_height,
+                &state.font_settings,
+            ),
+            field_max_width(state, at.max_width),
+            &[],
+            Brushes::Exactly(&colors),
+        );
+        let rows = row_sigs(&entry.layout, state, at);
+        Some((rows, self.field_caret_rect(state, at)))
+    }
+
+    /// Perf (R1a): the rows `id`'s last paint put on the screen, from the layout that paint kept
+    /// (`None` if there is none). The caller knows, from `caret_paint`'s stamp, that the last paint
+    /// was of the state it is comparing against.
+    pub(crate) fn field_rows_painted(
+        &self,
+        id: NodeId,
+        state: &TextFieldState,
+        at: TextPlacement,
+    ) -> Option<Vec<RowSig>> {
+        let entry = self.field_pins.get(&id)?;
+        Some(row_sigs(&entry.layout, state, at))
     }
 
     /// #288: the shaped rows of text input `state` laid out in `max_width`, with the text that was
