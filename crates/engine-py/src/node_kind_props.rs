@@ -1269,7 +1269,8 @@ fn parse_known(
         "style_spans" => {
             let expected = "a list of (start, end, style) tuples, each style a dict with any of \
                             color, weight (100 to 900), italic, underline, underline_style, \
-                            underline_color, strikethrough, font_features, font_variations";
+                            underline_color, strikethrough, font_size (above 0), font_family, \
+                            font_features, font_variations";
             let items: Vec<Bound<'_, PyAny>> =
                 value.extract().map_err(|_| invalid(name, expected))?;
             let mut spans = Vec::with_capacity(items.len());
@@ -1305,6 +1306,21 @@ fn parse_known(
                         }
                         "underline_color" => span.underline_color = Some(parse_color(&v, name)?),
                         "strikethrough" => span.strikethrough = boolean(&v, name)?,
+                        "font_size" => {
+                            not_bool(&v, name, "a font size above 0")?;
+                            span.font_size = Some(
+                                v.extract::<f32>()
+                                    .ok()
+                                    .filter(|s| s.is_finite() && *s > 0.0)
+                                    .ok_or_else(|| invalid(name, "a font size above 0"))?,
+                            );
+                        }
+                        "font_family" => {
+                            span.font_family = Some(
+                                v.extract::<String>()
+                                    .map_err(|_| invalid(name, "a font family name (a str)"))?,
+                            );
+                        }
                         "font_features" => {
                             span.font_settings
                                 .set_features(parse_font_features(&v, name)?);
@@ -1319,7 +1335,8 @@ fn parse_known(
                                 &format!(
                                     "spans styled with color, weight, italic, underline, \
                                      underline_style, underline_color, strikethrough, \
-                                     font_features or font_variations, not {other:?}"
+                                     font_size, font_family, font_features or \
+                                     font_variations, not {other:?}"
                                 ),
                             ));
                         }
@@ -1865,6 +1882,12 @@ fn read_known(name: &str, kind: &NodeKind, py: Python<'_>) -> PyResult<Py<PyAny>
                 }
                 if span.strikethrough {
                     style.set_item("strikethrough", true)?;
+                }
+                if let Some(size) = span.font_size {
+                    style.set_item("font_size", f64::from(size))?;
+                }
+                if let Some(family) = &span.font_family {
+                    style.set_item("font_family", family)?;
                 }
                 put_font_settings(&style, &span.font_settings)?;
                 out.push((span.range.start, span.range.end, style));

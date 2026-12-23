@@ -386,6 +386,8 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `underline_style` | `UnderlineStyle` | How the underline is drawn; only read where `underline` is on. |
 | `underline_color` | `Option<Color>` | The underline's color; `None` is the glyph color. |
 | `strikethrough` | `bool` |  |
+| `font_size` | `Option<f32>` | The font size in pixels for this range; `None` is the input's own. |
+| `font_family` | `Option<String>` | The font family for this range; `None` is the input's own. |
 | `font_settings` | `FontSettings` | OpenType features and variation-axis values for this range; a kind left empty keeps the input's own, one given replaces it for the range (see… |
 
 ### FieldText { #fieldtext }

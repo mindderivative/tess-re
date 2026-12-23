@@ -2540,6 +2540,8 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState) {
         if let Some(c) = span.underline_color {
             color(h, c);
         }
+        span.font_size.map(f32::to_bits).hash(h);
+        span.font_family.hash(h);
         span.font_settings.hash(h);
     }
     for fill in [state.current_line_fill(), state.fold_marker_color()] {

@@ -1518,6 +1518,11 @@ pub struct FieldSpan {
     /// The underline's color; `None` is the glyph color.
     pub underline_color: Option<Color>,
     pub strikethrough: bool,
+    /// The font size in pixels for this range; `None` is the input's own. A larger one makes its
+    /// row taller.
+    pub font_size: Option<f32>,
+    /// The font family for this range; `None` is the input's own.
+    pub font_family: Option<String>,
     /// OpenType features and variation-axis values for this range; a kind left empty keeps the
     /// input's own, one given replaces it for the range (see `FontSettings`).
     pub font_settings: FontSettings,

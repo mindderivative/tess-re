@@ -945,6 +945,11 @@ New: `Window.read_clipboard()`, `Window.write_clipboard(text)` and the copy, cut
   on or off changes the next update. A role other than a plain text input (`textbox`, `searchbox`) that you set on the
   node is kept. Nothing to change in an app; `node.get("text")` still returns the text to the app.
 
+- **New: `font_size` and `font_family` in a `text_input`'s `style_spans`.** A span's style takes the two keys a `text`
+  span already took, so a styled range of a multi-line field can be a heading or a code word: a row grows to its
+  largest span, and the caret, the selection and a click follow the shaped rows. They read back from `get`. Before, the
+  keys raised `ValueError`; nothing to change in an app. `link` is not accepted yet.
+
 ## New: layout direction
 
 New: nodes have a layout direction, `ltr` (the default) or `rtl`, and logical `start`/`end` edges that follow it. Nothing changes for an app that does not use them.

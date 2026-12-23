@@ -397,7 +397,7 @@ field.on("change", lambda e: validate(e.new_value))
 | `caret_visible`, `caret_width`, `caret_shape` | (0.5.6) draw the caret or leave it to you, its width in pixels (an underline's thickness; default `1.5`), and `"bar"`, `"block"` or `"underline"` |
 | `caret_blink` | (0.5.6) milliseconds between the caret going off and on, or `None` for steady. A keystroke or click restarts it, so it is solid while you type, and an idle field wakes only at each edge |
 | `syntax_spans` | `[(start, end, color), ...]` byte ranges to color |
-| `style_spans` | (0.6.17) `[(start, end, style), ...]`: bold, italic, underline, strikethrough and color for byte ranges; see [A code editor from a text input](#a-code-editor-from-a-text-input) |
+| `style_spans` | (0.6.17) `[(start, end, style), ...]`: bold, italic, underline, strikethrough, color, `font_size` and `font_family` for byte ranges; see [A code editor from a text input](#a-code-editor-from-a-text-input) |
 | `current_line_fill`, `line_fills` | (0.6.17) a fill behind the caret's line (while focused) and behind named lines |
 | `fold_marker`, `fold_marker_color` | (0.6.17) what a folded range shows (default "⋯") and its color |
 | `line_count`, `text_scroll`, `first_visible_line`, `last_visible_line` | (0.6.17) read only: the logical lines, the scroll in pixels and the lines that show; and `line_rect(line)` below |
@@ -716,6 +716,11 @@ assert editor.get("fold_marker") == " … "
   or inside a character is skipped when painting, never an error. Spans follow the text through
   `show_whitespace` and folds. While an IME composition is in progress, a range that starts exactly
   at the caret starts after the composition and does not style it.
+- **Size and family.** A span's style also takes `font_size` (pixels, above 0) and `font_family`,
+  as the `spans` of a `text` do. A row grows to its largest span, so `line_rect`, `text_rects` and
+  `caret_rect` follow it, a click lands on the right character in a row of mixed sizes, and the
+  spans move with typing, `node.edit` and undo like every other style. `link` is not accepted
+  yet. `style_spans=[(0, 5, {"font_size": 32, "weight": 700})]` makes a heading's first word.
 - **The current line** is the whole logical line the caret is on: all the rows of a wrapped line,
   from the box's left edge to its right edge, under the selection and the text. It is drawn
   **only while the input is focused**; `line_fills` are drawn focused or not, over it.
