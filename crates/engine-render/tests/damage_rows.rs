@@ -804,8 +804,10 @@ fn run_scroll_with(
             BOX.area()
         );
         // The rows between the strip and the scrollbar's pieces are not put in the scene.
+        // (A scrollbar's lane is as tall as the box, so every row is still in the scene for a
+        // vertical scroll; it is the runs and glyphs below that are fewer.)
         assert!(
-            full_rows > 0 && (sideways || partial_rows < full_rows),
+            full_rows > 0 && partial_rows <= full_rows,
             "scroll to {to}: the partial redraw put {partial_rows} rows in the scene, the full one \
              {full_rows} ({damage:?})"
         );

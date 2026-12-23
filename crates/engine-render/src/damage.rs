@@ -1476,7 +1476,7 @@ impl DamageTracker {
             })
             .filter(|r| r.width() > 0.0 && r.height() > 0.0)
             .collect();
-        merge_overlapping(&mut kept);
+        merge_sharing_area(&mut kept);
         let mut rects = vec![strip];
         rects.extend(kept);
         Some((
@@ -3700,6 +3700,24 @@ fn merge(rects: Vec<Rect>, window: Rect) -> Damage {
         Damage::Full
     } else {
         Damage::Rects(rects)
+    }
+}
+
+/// R1e: unions rects that share area until none do. Rects that only touch along an edge are left
+/// apart (`merge_overlapping` joins them, and a column that meets a row would become their whole
+/// bounding box).
+fn merge_sharing_area(rects: &mut Vec<Rect>) {
+    let sharing = |a: Rect, b: Rect| a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    let mut i = 0;
+    while i < rects.len() {
+        match (i + 1..rects.len()).find(|&j| sharing(rects[i], rects[j])) {
+            Some(j) => {
+                rects[i] = rects[i].union(rects[j]);
+                rects.swap_remove(j);
+                i = 0;
+            }
+            None => i += 1,
+        }
     }
 }
 
