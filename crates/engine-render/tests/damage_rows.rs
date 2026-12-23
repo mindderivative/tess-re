@@ -655,7 +655,22 @@ fn run_scroll_with(
     let mut reference = Window::new(&device, &queue);
 
     // (the offset the input is scrolled to, whether the move is small enough to be a copy)
-    let moves: [(f64, bool); 9] = if sideways {
+    let moves: [(f64, bool); 9] = if sideways && caret_follows {
+        // To the right only: the strip is then at the right edge, over the vertical bar, so that
+        // the strip, the horizontal bar's pieces and the caret's two rows stay within the four
+        // rects the damage keeps apart (a move to the left adds the vertical bar's column).
+        [
+            (34.0, true),
+            (54.0, true),
+            (74.0, true),
+            (94.0, true),
+            (114.0, true),
+            (134.0, true),
+            (700.0, false),
+            (720.0, true),
+            (0.0, false),
+        ]
+    } else if sideways {
         // A column strip is as tall as the box, so the moves are small ones against its 200 px.
         [
             (34.0, true),
