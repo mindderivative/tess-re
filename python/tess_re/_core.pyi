@@ -541,6 +541,10 @@ class Node:
         the columns a tab character fills to, counted from its line's start;
         see the text guide's "Tab stops".
 
+        (New) A `text_input`'s `style_spans` styles also take `font_size` (pixels, above 0) and
+        `font_family`, as a `text`'s `spans` do: a row grows to its largest span, and the spans
+        move with edits and undo like the other styles. `link` is not accepted there yet.
+
         OpenType features and variable-font axes shape text, on a `text` and
         a `text_input` and as keys of their span dicts (`spans`,
         `style_spans`): `font_features` takes a dict of 4-character tags to

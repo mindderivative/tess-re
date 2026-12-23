@@ -5407,6 +5407,8 @@ fn field_text_spans<M: Fn(usize, bool) -> usize>(
             underline_style: span.underline_style,
             underline_color: span.underline_color,
             strikethrough: span.strikethrough,
+            font_size: span.font_size,
+            font_family: span.font_family.clone(),
             font_settings: span.font_settings.clone(),
             ..TextSpan::default()
         });
@@ -5575,6 +5577,8 @@ fn hash_style_shapes(state: &TextFieldState, h: &mut impl std::hash::Hasher) {
         (span.range.start, span.range.end).hash(h);
         span.weight.map(f32::to_bits).hash(h);
         span.italic.hash(h);
+        span.font_size.map(f32::to_bits).hash(h);
+        span.font_family.hash(h);
         span.font_settings.hash(h);
     }
 }
