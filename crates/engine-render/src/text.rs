@@ -1563,6 +1563,32 @@ fn local_sigs(layout: &parley::Layout<[u8; 4]>) -> Vec<u64> {
                 mix_sig(&mut hash, u64::from(font.index));
                 mix_sig(&mut hash, u64::from(run.run().font_size().to_bits()));
                 mix_sig(&mut hash, u64::from(run.run().synthesis().skew().is_some()));
+                // A range's variation axes change the outlines, not the glyph ids, and its
+                // underline and strikethrough (what `paint_decorations` draws from the run) are
+                // no glyph at all: both are part of what the row paints.
+                for &coord in run.run().normalized_coords() {
+                    mix_sig(&mut hash, u64::from(coord as u16));
+                }
+                mix_sig(&mut hash, u64::from(run.offset().to_bits()));
+                mix_sig(&mut hash, u64::from(run.advance().to_bits()));
+                let style = run.style();
+                for decoration in [&style.underline, &style.strikethrough] {
+                    match decoration {
+                        None => mix_sig(&mut hash, 0),
+                        Some(decoration) => {
+                            mix_sig(&mut hash, 1);
+                            mix_sig(&mut hash, u64::from(u32::from_le_bytes(decoration.brush)));
+                            mix_sig(
+                                &mut hash,
+                                decoration.offset.map_or(0, |v| 1 + u64::from(v.to_bits())),
+                            );
+                            mix_sig(
+                                &mut hash,
+                                decoration.size.map_or(0, |v| 1 + u64::from(v.to_bits())),
+                            );
+                        }
+                    }
+                }
                 for glyph in run.positioned_glyphs() {
                     mix_sig(&mut hash, u64::from(glyph.id));
                     mix_sig(&mut hash, u64::from(glyph.x.to_bits()));
@@ -4727,12 +4753,20 @@ impl TextRenderer {
     /// point that moves changes the rows after it, which the row hashes show), shown as it is
     /// (no folds, no whitespace marks, no bullets, no tab expansion, no placeholder), with no
     /// `style_spans` (their underlines and sizes reach outside a row) and no composition or
-    /// selection (the tracker checks those with the caret's own test).
+    /// selection (the tracker checks those with the caret's own test). `style_spans` are allowed
+    /// (R5c follow-up): a range's color, weight, size, family, italic, variation axes, solid
+    /// underline and strikethrough are all in a row's hash (`local_sigs`), and a taller row moves
+    /// the rows below it, which shows in their places. A range underlined in a style that is not
+    /// solid is drawn from offsets over the whole text (`UnderlineWalk`), so it keeps the full
+    /// paint.
     pub(crate) fn field_rows_plain(state: &TextFieldState) -> bool {
         state.clips()
             && !state.content.is_empty()
             && state.folded_ranges.is_empty()
-            && state.style_spans().is_empty()
+            && state
+                .style_spans()
+                .iter()
+                .all(|span| !span.underline || span.underline_style == UnderlineStyle::Solid)
             && state.preedit.as_deref().is_none_or(str::is_empty)
             && state.selection_anchor.is_none_or(|anchor| anchor == state.cursor)
             && !Glyphs::of(state).active()
@@ -4755,6 +4789,9 @@ impl TextRenderer {
         }
         let length = state.content.len();
         let colors = display_syntax_spans(state, |offset| offset.min(length));
+        // The ranges as the paint passes them (no folds, no composition, nothing shown in place
+        // of the text: the display offsets are the offsets), so that it finds this layout.
+        let spans = field_text_spans(state, true, || |offset: usize, _: bool| offset);
         let entry = self.field_entry_for(
             &state.content,
             &state.font_family,
@@ -4766,7 +4803,7 @@ impl TextRenderer {
                 &state.font_settings,
             ),
             field_max_width(state, at.max_width),
-            &[],
+            &spans,
             // `field_rows_plain` leaves out a text with U+FFFC, so there are no boxes.
             &[],
             Brushes::Exactly(&colors),
@@ -10520,6 +10557,76 @@ mod tests {
             Brushes::Exactly(&colors),
         );
         assert!(whole.is_whole(), "asked for whole");
+    }
+
+    /// A row's hash shows what a range changes without moving a glyph: an underline or a
+    /// strikethrough (drawn from the run, not as glyphs), and its color; and only that row's.
+    #[test]
+    fn a_rows_hash_shows_a_decoration_that_moves_no_glyph() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let font_settings = FontSettings::default();
+        let settings = (0.0_f32, None, &font_settings);
+        let lines: Vec<String> = (0..20).map(|i| format!("line number {i} here")).collect();
+        let base = lines.join("\n");
+        let at: usize = lines[..7].iter().map(|l| l.len() + 1).sum();
+        let sigs = |renderer: &mut TextRenderer, spans: &[TextSpan]| -> Vec<u64> {
+            let held = renderer.field_layout_for(
+                &base,
+                "Roboto",
+                400.0,
+                14.0,
+                settings,
+                400.0,
+                spans,
+                &[],
+                Brushes::Exactly(&[]),
+                Want::Chunks,
+            );
+            assert!(!held.is_whole());
+            let state = TextFieldState::new("", "Roboto", 400.0, 14.0);
+            let at = TextPlacement {
+                x: 0.0,
+                y: 0.0,
+                max_width: 400.0,
+                color: Color::TRANSPARENT,
+                box_height: None,
+            };
+            row_sigs(held.shown(), &state, at)
+                .into_iter()
+                .map(|row| row.hash)
+                .collect()
+        };
+        let span = |f: &dyn Fn(&mut TextSpan)| {
+            let mut span = TextSpan {
+                start: at + 5,
+                end: at + 11,
+                ..TextSpan::default()
+            };
+            f(&mut span);
+            [span]
+        };
+        let plain = sigs(&mut renderer, &[]);
+        let variants: Vec<(&str, [TextSpan; 1])> = vec![
+            ("underline", span(&|s| s.underline = true)),
+            ("strikethrough", span(&|s| s.strikethrough = true)),
+            (
+                "underline in a color",
+                span(&|s| {
+                    s.underline = true;
+                    s.underline_color = Some(Color::from_rgba8(200, 0, 0, 255));
+                }),
+            ),
+        ];
+        let mut seen = vec![plain.clone()];
+        for (name, spans) in &variants {
+            let got = sigs(&mut renderer, spans);
+            assert_eq!(got.len(), plain.len(), "{name}");
+            let changed: Vec<usize> = (0..got.len()).filter(|&i| got[i] != plain[i]).collect();
+            assert_eq!(changed, vec![7], "{name}: only the styled row differs");
+            assert!(!seen.contains(&got), "{name}: each is told from the others");
+            seen.push(got);
+        }
     }
 
     /// R5c: a long plain text with styled ranges (`style_spans`) held as chunks is, glyph for glyph

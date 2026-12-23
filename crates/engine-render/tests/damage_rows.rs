@@ -7,6 +7,10 @@
 //! fewer glyphs in the scene than the full frame (`TextCounters::glyphs_emitted`), so the test
 //! cannot pass without the row damage and the culling it relies on.
 //!
+//! Each runs again with the colors as `style_spans` (a color, a weight, a size, an italic, a solid
+//! underline or a strikethrough on a word in turn) in place of `syntax_spans`, with steps that
+//! change only a range's style, and one with a wavy underline, which is judged by the whole input.
+//!
 //! GPU test; needs a wgpu adapter (CI runs it on lavapipe). Without one it prints a message and
 //! passes. CI also sets `TESS_RE_DAMAGE_VERIFY`, which checks the damage walk against a full one.
 
@@ -172,21 +176,80 @@ fn edit(tree: &mut Tree, field: NodeId, change: impl FnOnce(&mut TextFieldState)
     }
 }
 
+thread_local! {
+    /// Whether this test's input is colored by `style_spans` (the app's own, moved by the app
+    /// after an edit) rather than `syntax_spans`.
+    static STYLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The words' ranges as styled ranges: each word's color, and in turn a weight, a size, an
+/// italic, a solid underline and a strikethrough (a larger size makes its row taller).
+fn styled(text: &str) -> Vec<engine_core::FieldSpan> {
+    syntax(text, 0xFF)
+        .into_iter()
+        .enumerate()
+        .map(|(i, (range, color))| engine_core::FieldSpan {
+            range,
+            color: Some(color),
+            weight: (i % 4 == 1).then_some(700.0),
+            font_size: (i % 11 == 2).then_some(18.0),
+            italic: (i % 9 == 3).then_some(true),
+            underline: i % 6 == 5,
+            strikethrough: i % 7 == 6,
+            ..engine_core::FieldSpan::default()
+        })
+        .collect()
+}
+
 fn retype(state: &mut TextFieldState) {
-    state.syntax_spans = syntax(&state.content, 0xFF);
+    if STYLED.get() {
+        let spans = styled(&state.content);
+        state.syntax_spans = Vec::new();
+        state.edit_hooks(|hooks| hooks.style_spans = spans);
+    } else {
+        state.syntax_spans = syntax(&state.content, 0xFF);
+    }
+}
+
+/// Changes the styled ranges that lie in `line`.
+fn restyle(
+    state: &mut TextFieldState,
+    wrapped: bool,
+    line: usize,
+    change: impl Fn(&mut engine_core::FieldSpan),
+) {
+    let (from, to) = (line_start(wrapped, line), line_start(wrapped, line + 1));
+    state.edit_hooks(|hooks| {
+        for span in &mut hooks.style_spans {
+            if span.range.start >= from && span.range.end <= to {
+                change(span);
+            }
+        }
+    });
 }
 
 #[test]
 fn an_edit_damages_the_rows_it_changes() {
-    run(false);
+    run(false, false);
 }
 
 #[test]
 fn an_edit_in_a_wrapped_input_damages_the_rows_it_changes() {
-    run(true);
+    run(true, false);
 }
 
-fn run(wrapped: bool) {
+#[test]
+fn an_edit_in_a_styled_input_damages_the_rows_it_changes() {
+    run(false, true);
+}
+
+#[test]
+fn an_edit_in_a_wrapped_styled_input_damages_the_rows_it_changes() {
+    run(true, true);
+}
+
+fn run(wrapped: bool, styled_ranges: bool) {
+    STYLED.set(styled_ranges);
     let Some((device, queue)) = gpu() else {
         return;
     };
@@ -276,6 +339,9 @@ fn run(wrapped: bool) {
                         *color = Color::from_rgba8(0xFF, 0xFF, 0x40, 0xFF);
                     }
                 }
+                restyle(s, wrapped, recolor_line, |span| {
+                    span.color = Some(Color::from_rgba8(0xFF, 0xFF, 0x40, 0xFF));
+                });
             }),
         ),
         (
@@ -297,6 +363,74 @@ fn run(wrapped: bool) {
             }),
         ),
     ];
+    if styled_ranges {
+        // Lines before the caret's, which the earlier edits did not move.
+        let (strike_line, big_line, wavy_line) = if wrapped { (0, 1, 1) } else { (13, 11, 12) };
+        // A change of a range's style alone: the text and the number of rows stay.
+        steps.push((
+            "type in the styled lines",
+            true,
+            Box::new(|s| {
+                s.content.insert(s.cursor, 'v');
+                s.cursor += 1;
+                retype(s);
+            }),
+        ));
+        steps.push((
+            "underline a line's words",
+            true,
+            Box::new(move |s| restyle(s, wrapped, recolor_line, |span| span.underline = true)),
+        ));
+        steps.push((
+            "strike another line's words through",
+            true,
+            Box::new(move |s| {
+                restyle(s, wrapped, strike_line, |span| span.strikethrough = true);
+            }),
+        ));
+        // Larger text makes its rows taller, so everything below moves.
+        steps.push((
+            "enlarge a line's words",
+            false,
+            Box::new(move |s| {
+                restyle(s, wrapped, big_line, |span| span.font_size = Some(22.0));
+            }),
+        ));
+        steps.push((
+            "type after the larger words",
+            false,
+            Box::new(|s| {
+                s.content.insert(s.cursor, 'w');
+                s.cursor += 1;
+                retype(s);
+            }),
+        ));
+        // A wavy underline is drawn from offsets over the whole text: the whole input is
+        // damaged, and the pixels are the same.
+        steps.push((
+            "wavy underline on a line's words",
+            false,
+            Box::new(move |s| {
+                restyle(s, wrapped, wavy_line, |span| {
+                    span.underline = true;
+                    span.underline_style = engine_core::UnderlineStyle::Wavy;
+                });
+            }),
+        ));
+        steps.push((
+            "type with a wavy underline in the text",
+            false,
+            Box::new(move |s| {
+                s.content.insert(s.cursor, 'u');
+                s.cursor += 1;
+                retype(s);
+                restyle(s, wrapped, wavy_line, |span| {
+                    span.underline = true;
+                    span.underline_style = engine_core::UnderlineStyle::Wavy;
+                });
+            }),
+        ));
+    }
     if wrapped {
         // Text that reflows the rest of its paragraph, a word that moves a wrap point, and back:
         // the rows below the edit change, so the damage is larger, and the pixels are the same.
@@ -364,5 +498,5 @@ fn run(wrapped: bool) {
         );
         narrow += 1;
     }
-    assert_eq!(narrow, 6);
+    assert_eq!(narrow, if styled_ranges { 9 } else { 6 });
 }
