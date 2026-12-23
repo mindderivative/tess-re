@@ -560,6 +560,8 @@ struct ChunkEntry {
     line_height: Option<f32>,
     max_width: f32,
     brushes: Vec<(Range<usize>, Color)>,
+    /// The styled ranges that touch the chunk, cut at its ends and relative to its start.
+    spans: Vec<TextSpan>,
     layout: Arc<parley::Layout<[u8; 4]>>,
     sigs: Arc<OnceLock<Vec<u64>>>,
     /// The `chunk_epoch` of the last build of chunks that used it.
@@ -570,7 +572,7 @@ struct ChunkEntry {
 type ChunkBrush = (usize, Range<usize>, Color);
 
 impl ChunkEntry {
-    fn matches(&self, key: &FieldKey<'_>, brushes: &[ChunkBrush]) -> bool {
+    fn matches(&self, key: &FieldKey<'_>, brushes: &[ChunkBrush], spans: &ChunkSpans<'_>) -> bool {
         self.generation == key.generation
             && self.fonts == key.fonts
             && self.max_width == key.max_width
@@ -589,12 +591,78 @@ impl ChunkEntry {
                 .all(|((range, color), (_, other, other_color))| {
                     range == other && brush_of(*color) == brush_of(*other_color)
                 })
+            && self.spans.len() == spans.refs.len()
+            && self
+                .spans
+                .iter()
+                .zip(spans.relative())
+                .all(|(mine, (other, start, end))| {
+                    mine.start == start && mine.end == end && same_style(mine, other)
+                })
             && self.text == key.content
     }
 }
 
+/// The styled ranges (`TextSpan`s of a text) that touch one chunk: which of them, by index, and
+/// the clamped ends each has in the whole text.
+struct ChunkSpans<'a> {
+    all: &'a [TextSpan],
+    /// Each span's ends, clamped to the text and down to character boundaries as `push_span_styles`
+    /// does.
+    clamped: &'a [(usize, usize)],
+    /// `(chunk, index into all)` of the spans of this chunk, in the order they were given.
+    refs: &'a [(usize, usize)],
+    start: usize,
+    end: usize,
+}
+
+impl<'a> ChunkSpans<'a> {
+    /// Each with its ends cut to the chunk and relative to its start.
+    fn relative(&self) -> impl Iterator<Item = (&'a TextSpan, usize, usize)> + '_ {
+        self.refs.iter().map(|&(_, at)| {
+            let (from, to) = self.clamped[at];
+            (
+                &self.all[at],
+                from.max(self.start) - self.start,
+                to.min(self.end) - self.start,
+            )
+        })
+    }
+}
+
+/// Whether two spans style text alike: everything but where they are. Every field is named, so a
+/// new one has to be put on a side here.
+fn same_style(a: &TextSpan, b: &TextSpan) -> bool {
+    let TextSpan {
+        start: _,
+        end: _,
+        color,
+        weight,
+        italic,
+        underline,
+        underline_style,
+        underline_color,
+        strikethrough,
+        font_size,
+        font_family,
+        link,
+        font_settings,
+    } = a;
+    *color == b.color
+        && *weight == b.weight
+        && *italic == b.italic
+        && *underline == b.underline
+        && *underline_style == b.underline_style
+        && *underline_color == b.underline_color
+        && *strikethrough == b.strikethrough
+        && *font_size == b.font_size
+        && *font_family == b.font_family
+        && *link == b.link
+        && *font_settings == b.font_settings
+}
+
 /// A hash of what `ChunkEntry::matches` compares.
-fn chunk_hash(key: &FieldKey<'_>, brushes: &[ChunkBrush]) -> u64 {
+fn chunk_hash(key: &FieldKey<'_>, brushes: &[ChunkBrush], spans: &ChunkSpans<'_>) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     key.generation.hash(&mut h);
@@ -610,12 +678,34 @@ fn chunk_hash(key: &FieldKey<'_>, brushes: &[ChunkBrush]) -> u64 {
     for (_, range, color) in brushes {
         (range.start, range.end, brush_of(*color)).hash(&mut h);
     }
+    for (span, start, end) in spans.relative() {
+        (
+            start,
+            end,
+            span.color.map(brush_of),
+            span.weight.map(f32::to_bits),
+            span.italic,
+            span.underline,
+            span.font_size.map(f32::to_bits),
+            &span.font_family,
+        )
+            .hash(&mut h);
+    }
     h.finish()
 }
 
 /// How many chunks the chunk memo holds before it lets go of the ones the last few builds did not
 /// use.
 const FIELD_CHUNK_MEMO: usize = 32768;
+
+/// Whether styled ranges can be cut at line ends and shaped per line: all but a range underlined
+/// in a style that is not solid, whose segments `UnderlineWalk` works out from the offsets in the
+/// whole text.
+fn chunkable_spans(spans: &[TextSpan]) -> bool {
+    spans
+        .iter()
+        .all(|span| !span.underline || span.underline_style == UnderlineStyle::Solid)
+}
 
 /// The number of lines of `content` if it can be shaped as chunks of whole lines, and give what
 /// shaping it whole gives: it has `FIELD_CHUNK_MIN_LINES` or more, and is left-to-right text
@@ -2916,6 +3006,7 @@ impl TextRenderer {
         font_size: f32,
         (letter_spacing, line_height, font_settings): (f32, Option<f32>, &FontSettings),
         max_width: f32,
+        spans: &[TextSpan],
         brushes: &[(Range<usize>, Color)],
     ) -> FieldLayout {
         self.chunk_epoch += 1;
@@ -2948,6 +3039,31 @@ impl TextRenderer {
             }
         }
         relative.sort_by_key(|(k, _, _)| *k);
+        // The styled ranges the same way: clamped as `push_span_styles` clamps them, and listed
+        // under each chunk they touch.
+        let clamp = |mut offset: usize| {
+            offset = offset.min(content.len());
+            while !content.is_char_boundary(offset) {
+                offset -= 1;
+            }
+            offset
+        };
+        let mut clamped = Vec::with_capacity(spans.len());
+        let mut span_refs: Vec<(usize, usize)> = Vec::new();
+        for (at, span) in spans.iter().enumerate() {
+            let (from, to) = (clamp(span.start), clamp(span.end));
+            clamped.push((from, to));
+            if from >= to {
+                continue;
+            }
+            let mut k = starts.partition_point(|&start| start <= from) - 1;
+            while k < starts.len() && starts[k] < to {
+                span_refs.push((k, at));
+                k += 1;
+            }
+        }
+        span_refs.sort_by_key(|(k, _)| *k);
+        let mut next_span = 0;
         let mut chunks = Vec::with_capacity(starts.len());
         let (mut y, mut row0, mut width, mut full_width) = (0.0f64, 0usize, 0.0f32, 0.0f32);
         let mut next_brush = 0;
@@ -2959,6 +3075,17 @@ impl TextRenderer {
                 next_brush += 1;
             }
             let mine = &relative[from..next_brush];
+            let first_span = next_span;
+            while next_span < span_refs.len() && span_refs[next_span].0 == k {
+                next_span += 1;
+            }
+            let mine_spans = ChunkSpans {
+                all: spans,
+                clamped: &clamped,
+                refs: &span_refs[first_span..next_span],
+                start,
+                end,
+            };
             let key = FieldKey {
                 generation: self.font_generation,
                 fonts: self.font_tag,
@@ -2972,12 +3099,15 @@ impl TextRenderer {
                 max_width,
                 spans: &[],
             };
-            let hash = chunk_hash(&key, mine);
+            let hash = chunk_hash(&key, mine, &mine_spans);
             let found = self.chunk_memo.get_mut(&hash).and_then(|bucket| {
-                bucket.iter_mut().find(|e| e.matches(&key, mine)).map(|e| {
-                    e.used = epoch;
-                    (Arc::clone(&e.layout), Arc::clone(&e.sigs))
-                })
+                bucket
+                    .iter_mut()
+                    .find(|e| e.matches(&key, mine, &mine_spans))
+                    .map(|e| {
+                        e.used = epoch;
+                        (Arc::clone(&e.layout), Arc::clone(&e.sigs))
+                    })
             });
             let (layout, sigs) = match found {
                 Some(found) => found,
@@ -2988,6 +3118,14 @@ impl TextRenderer {
                         .map(|(_, range, color)| (range.clone(), *color))
                         .collect();
                     let sigs = Arc::<OnceLock<Vec<u64>>>::default();
+                    let relative_spans: Vec<TextSpan> = mine_spans
+                        .relative()
+                        .map(|(span, start, end)| TextSpan {
+                            start,
+                            end,
+                            ..span.clone()
+                        })
+                        .collect();
                     let layout = Arc::new(self.build_field_layout(
                         text,
                         font_family,
@@ -2995,7 +3133,7 @@ impl TextRenderer {
                         font_size,
                         (letter_spacing, line_height, font_settings),
                         max_width,
-                        &[],
+                        &relative_spans,
                         &colors,
                     ));
                     self.chunk_memo.entry(hash).or_default().push(ChunkEntry {
@@ -3010,6 +3148,7 @@ impl TextRenderer {
                         line_height,
                         max_width,
                         brushes: colors,
+                        spans: relative_spans,
                         layout: Arc::clone(&layout),
                         sigs: Arc::clone(&sigs),
                         used: epoch,
@@ -3126,7 +3265,8 @@ impl TextRenderer {
         };
         let settings = (letter_spacing, line_height, font_settings);
         let layout =
-            if want == Want::Chunks && spans.is_empty() && chunkable_lines(content).is_some() {
+            if want == Want::Chunks && chunkable_spans(spans) && chunkable_lines(content).is_some()
+            {
                 let builds = self.field_builds;
                 let started = std::time::Instant::now();
                 let layout = self.chunk_layouts(
@@ -3136,6 +3276,7 @@ impl TextRenderer {
                     font_size,
                     settings,
                     max_width,
+                    spans,
                     &colors,
                 );
                 // One input shaped, however many chunks it took (`chunk_shapes` counts those).
@@ -10021,6 +10162,242 @@ mod tests {
             Brushes::Exactly(&colors),
         );
         assert!(whole.is_whole(), "asked for whole");
+    }
+
+    /// R5c: a long plain text with styled ranges (`style_spans`) held as chunks is, glyph for glyph
+    /// and row for row, the layout shaping it whole with them gives: a color, a weight, a size, a
+    /// family, a link, an italic, a range across a line feed, one over a whole line or the whole
+    /// text, several over one another; and an edit shapes only its own line, also before and
+    /// after a range (whose offsets move with the text).
+    #[test]
+    fn a_chunked_layout_with_styled_ranges_is_the_layout_a_whole_shaping_makes() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let font_settings = FontSettings::default();
+        let settings = (0.0_f32, None, &font_settings);
+        let check =
+            |renderer: &mut TextRenderer, name: &str, content: &str, spans: &[TextSpan]| -> u64 {
+                let before = renderer.chunk_shapes;
+                let held = renderer.field_layout_for(
+                    content,
+                    "Roboto",
+                    400.0,
+                    14.0,
+                    settings,
+                    400.0,
+                    spans,
+                    Brushes::Exactly(&[]),
+                    Want::Chunks,
+                );
+                let shaped = renderer.chunk_shapes - before;
+                assert!(!held.is_whole(), "{name}: chunks");
+                let direct = renderer.build_field_layout(
+                    content,
+                    "Roboto",
+                    400.0,
+                    14.0,
+                    settings,
+                    400.0,
+                    spans,
+                    &[],
+                );
+                assert_eq!(
+                    glyph_trace(held.shown()),
+                    glyph_trace(Laid::One(&direct)),
+                    "{name}: glyphs and colors"
+                );
+                assert_eq!(held.len(), direct.len(), "{name}: rows");
+                assert!(
+                    (held.height() - direct.height()).abs() < 0.01,
+                    "{name}: height"
+                );
+                assert_eq!(held.width(), direct.width(), "{name}: width");
+                let tops: Vec<(f32, f32)> =
+                    held.shown().rows().map(|r| (r.top(), r.bottom())).collect();
+                let wanted: Vec<(f32, f32)> = direct
+                    .lines()
+                    .map(|l| (l.metrics().block_min_coord, l.metrics().block_max_coord))
+                    .collect();
+                assert_eq!(tops, wanted, "{name}: where each row is");
+                for (at, _) in content.match_indices('\n') {
+                    for offset in [at, at + 1] {
+                        let bar = Cursor::from_byte_index(&direct, offset, Affinity::Downstream)
+                            .geometry(&direct, 1.5);
+                        let got = held.shown().caret(offset, Affinity::Downstream, 1.5);
+                        assert!(
+                            near_rect(got, Rect::new(bar.x0, bar.y0, bar.x1, bar.y1)),
+                            "{name}: caret at {offset}: {got:?}"
+                        );
+                    }
+                }
+                shaped
+            };
+        let lines: Vec<String> = (0..40)
+            .map(|i| format!("line number {i} of the sample text"))
+            .collect();
+        let base = lines.join("\n");
+        let start_of = |line: usize| -> usize { lines[..line].iter().map(|l| l.len() + 1).sum() };
+        let span = |start: usize, end: usize| TextSpan {
+            start,
+            end,
+            ..TextSpan::default()
+        };
+        let red = Color::from_rgba8(200, 0, 0, 255);
+        let styled = vec![
+            TextSpan {
+                color: Some(red),
+                ..span(start_of(2) + 5, start_of(2) + 11)
+            },
+            TextSpan {
+                weight: Some(700.0),
+                ..span(start_of(5), start_of(5) + 20)
+            },
+            TextSpan {
+                font_size: Some(24.0),
+                ..span(start_of(8) + 3, start_of(8) + 9)
+            },
+            TextSpan {
+                font_family: Some("Roboto".into()),
+                italic: Some(true),
+                ..span(start_of(11) + 2, start_of(11) + 15)
+            },
+            TextSpan {
+                link: Some("https://example.org".into()),
+                color: Some(red),
+                underline: true,
+                ..span(start_of(14), start_of(14) + 10)
+            },
+            // Across a line feed.
+            TextSpan {
+                weight: Some(600.0),
+                strikethrough: true,
+                ..span(start_of(20) + 25, start_of(22) + 6)
+            },
+            // A whole line, with and without its line feed.
+            TextSpan {
+                font_size: Some(18.0),
+                ..span(start_of(30), start_of(31) - 1)
+            },
+            TextSpan {
+                color: Some(red),
+                ..span(start_of(33), start_of(34))
+            },
+            // Over one another, the later winning.
+            TextSpan {
+                weight: Some(300.0),
+                ..span(start_of(36), start_of(36) + 20)
+            },
+            TextSpan {
+                weight: Some(800.0),
+                ..span(start_of(36) + 5, start_of(36) + 12)
+            },
+        ];
+        assert_eq!(check(&mut renderer, "plain", &base, &[]), 40);
+        let first = check(&mut renderer, "styled", &base, &styled);
+        assert!(
+            first < 40,
+            "only the lines with a range are shaped again: {first}"
+        );
+        assert_eq!(check(&mut renderer, "styled again", &base, &styled), 0);
+        for (at, one) in styled.iter().enumerate() {
+            check(
+                &mut renderer,
+                &format!("range {at} alone"),
+                &base,
+                std::slice::from_ref(one),
+            );
+        }
+        check(
+            &mut renderer,
+            "the whole text",
+            &base,
+            &[span(0, base.len())],
+        );
+        check(
+            &mut renderer,
+            "past the end",
+            &base,
+            &[TextSpan {
+                weight: Some(700.0),
+                ..span(base.len() - 8, base.len() + 100)
+            }],
+        );
+
+        // An edit in a line with no range shapes that line; before or after a range, the
+        // ranges (whose offsets are moved by the app) cost no more.
+        let moved = |from: usize, by: usize| -> Vec<TextSpan> {
+            styled
+                .iter()
+                .map(|s| TextSpan {
+                    start: if s.start >= from {
+                        s.start + by
+                    } else {
+                        s.start
+                    },
+                    end: if s.end >= from { s.end + by } else { s.end },
+                    ..s.clone()
+                })
+                .collect()
+        };
+        let mut before_ranges = base.clone();
+        before_ranges.insert_str(3, "XY");
+        assert_eq!(
+            check(
+                &mut renderer,
+                "edit before the ranges",
+                &before_ranges,
+                &moved(3, 2)
+            ),
+            1
+        );
+        let mut after_ranges = base.clone();
+        after_ranges.insert_str(start_of(38) + 4, "Z");
+        assert_eq!(
+            check(
+                &mut renderer,
+                "edit after the ranges",
+                &after_ranges,
+                &styled
+            ),
+            1
+        );
+        let mut inside = base.clone();
+        let at = start_of(5) + 8;
+        inside.insert(at, 'W');
+        let grown: Vec<TextSpan> = styled
+            .iter()
+            .map(|s| TextSpan {
+                start: if s.start >= at { s.start + 1 } else { s.start },
+                end: if s.end > at { s.end + 1 } else { s.end },
+                ..s.clone()
+            })
+            .collect();
+        assert_eq!(
+            check(&mut renderer, "edit inside a range", &inside, &grown),
+            1
+        );
+        let mut split = base.clone();
+        split.insert(start_of(20) + 30, '\n');
+        check(&mut renderer, "a split inside a range", &split, &styled);
+
+        // A range underlined in a style that is not solid is the whole layout's.
+        let dotted = [TextSpan {
+            underline: true,
+            underline_style: UnderlineStyle::Dotted,
+            ..span(5, 20)
+        }];
+        let held = renderer.field_layout_for(
+            &base,
+            "Roboto",
+            400.0,
+            14.0,
+            settings,
+            400.0,
+            &dotted,
+            Brushes::Exactly(&[]),
+            Want::Chunks,
+        );
+        assert!(held.is_whole(), "a dotted underline is one layout");
     }
 
     /// The row hashes the damage tracker compares, taken from the chunks' kept hashes, show the
