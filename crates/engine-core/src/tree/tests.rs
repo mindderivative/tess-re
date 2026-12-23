@@ -13763,3 +13763,151 @@ fn an_inline_nodes_character_is_shaped_as_a_word_joiner_of_the_same_length() {
         ));
     }
 }
+
+/// The accessibility nodes of `field`'s children, in order: `(role, label, bounds)`.
+fn field_children(
+    tree: &Tree,
+    root: NodeId,
+    field: NodeId,
+) -> Vec<(accesskit::Role, Option<String>, Option<accesskit::Rect>)> {
+    let update = tree.build_access_update(root);
+    let node = |id| {
+        &update
+            .nodes
+            .iter()
+            .find(|(n, _)| *n == id)
+            .expect("in the update")
+            .1
+    };
+    node(to_access_id(field))
+        .children()
+        .iter()
+        .map(|&child| {
+            let child = node(child);
+            (
+                child.role(),
+                child.label().map(str::to_owned),
+                child.bounds(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn each_inline_node_is_an_image_child_with_its_alt_and_where_it_is_painted() {
+    use accesskit::Role;
+    use peniko::kurbo::Rect;
+
+    let (mut tree, root, field) = inline_scene(0);
+    let (_, style, _) = leaf(120.0, 32.0);
+    tree.set_layout_style(field, style);
+    let (_, style, _) = leaf(200.0, 100.0);
+    tree.set_layout_style(root, style);
+    tree.compute_layout(
+        root,
+        Size {
+            width: AvailableSpace::Definite(200.0),
+            height: AvailableSpace::Definite(100.0),
+        },
+    );
+    let bounds = field_children(&tree, root, field);
+    // No renderer: no runs (the input is read by its value), and each image has the input's box.
+    let roles: Vec<Role> = bounds.iter().map(|c| c.0).collect();
+    assert_eq!(roles, [Role::Image, Role::Image]);
+    let own = bounds[0].2.expect("bounds");
+    assert_eq!(bounds[0].1.as_deref(), Some("a"));
+    assert_eq!(bounds[0].2, bounds[1].2);
+
+    // As painted, one inside the input and one scrolled past its top.
+    tree.set_inline_access_rects(
+        [(
+            field,
+            vec![
+                (2, Rect::new(5.0, 2.0, 15.0, 12.0)),
+                (7, Rect::new(5.0, -40.0, 15.0, -30.0)),
+            ],
+        )]
+        .into(),
+    );
+    let children = field_children(&tree, root, field);
+    let first = children[0].2.expect("bounds");
+    assert_eq!(
+        (first.x0, first.y0, first.x1, first.y1),
+        (own.x0 + 5.0, own.y0 + 2.0, own.x0 + 15.0, own.y0 + 12.0)
+    );
+    let second = children[1].2.expect("bounds");
+    assert_eq!((second.y0, second.y1), (own.y0, own.y0), "cut to the input");
+
+    // One with no rectangle (a fold hides it) is left out.
+    tree.set_inline_access_rects([(field, vec![(7, Rect::new(0.0, 0.0, 1.0, 1.0))])].into());
+    assert_eq!(field_children(&tree, root, field).len(), 1);
+}
+
+#[test]
+fn an_image_follows_the_row_its_character_is_in() {
+    use accesskit::Role;
+
+    let (mut tree, root, field) = inline_scene(0);
+    let row = |start: usize, end: usize| AccessLine {
+        start,
+        end,
+        x0: 0.0,
+        y0: 0.0,
+        x1: 1.0,
+        y1: 1.0,
+        chars: vec![
+            (0.0, 1.0);
+            field_state(&tree, field).content[start..end]
+                .chars()
+                .count()
+        ],
+        rtl: Vec::new(),
+    };
+    let lines = vec![row(0, 7), row(7, 10)];
+    tree.set_text_access_lines([(field, lines)].into());
+    let roles: Vec<Role> = field_children(&tree, root, field)
+        .iter()
+        .map(|c| c.0)
+        .collect();
+    assert_eq!(
+        roles,
+        [Role::TextRun, Role::Image, Role::TextRun, Role::Image]
+    );
+}
+
+#[test]
+fn copy_gives_each_inline_nodes_alt_and_cut_removes_the_entries() {
+    let (mut tree, _root, field) = inline_scene(0);
+    let select = |tree: &mut Tree, anchor: usize, cursor: usize| {
+        if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+            state.selection_anchor = Some(anchor);
+            state.cursor = cursor;
+        }
+    };
+    select(&mut tree, 10, 1);
+    assert_eq!(tree.text_field_copy_text(field).as_deref(), Some("bacda"));
+    assert_eq!(
+        tree.text_field_selected_text(field).as_deref(),
+        Some("b\u{FFFC}cd\u{FFFC}"),
+        "the text itself is the content's"
+    );
+    select(&mut tree, 5, 2);
+    if let NodeKind::TextField(state) = &mut tree.nodes[field].kind {
+        state.edit_hooks(|h| h.inline_nodes[0].alt.clear());
+    }
+    assert_eq!(tree.text_field_copy_text(field).as_deref(), Some(""));
+    select(&mut tree, 1, 6);
+    tree.cut_text_field_selection(field);
+    assert_eq!(field_state(&tree, field).content, "ad\u{FFFC}");
+    assert_eq!(inline_offsets(&tree, field), vec![2]);
+}
+
+#[test]
+fn paste_into_a_text_input_drops_every_object_replacement_character() {
+    let (mut tree, _root, field) = inline_scene(0);
+    tree.focused = None;
+    assert_eq!(tree.pasted_text("x\u{FFFC}y"), "x\u{FFFC}y", "no input");
+    tree.focused = Some(field);
+    assert_eq!(tree.pasted_text("x\u{FFFC}y\u{FFFC}"), "xy");
+    assert_eq!(tree.pasted_text("\u{FFFC}"), "");
+}

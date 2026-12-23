@@ -1774,6 +1774,25 @@ impl TextFieldState {
         self.editor.as_deref().map_or(&[], |h| &h.inline_nodes)
     }
 
+    /// New: the plain text of bytes `range` of `content` as the clipboard takes it: each inline
+    /// node's character is replaced by its `alt` (nothing for an empty one). A U+FFFC without an
+    /// entry is ordinary text and stays.
+    pub fn plain_text(&self, range: std::ops::Range<usize>) -> String {
+        let mut out = String::with_capacity(range.len());
+        let mut copied = range.start;
+        for node in self.inline_nodes() {
+            let end = node.offset + INLINE_NODE_CHAR.len_utf8();
+            if node.offset < copied || end > range.end {
+                continue;
+            }
+            out.push_str(&self.content[copied..node.offset]);
+            out.push_str(&node.alt);
+            copied = end;
+        }
+        out.push_str(&self.content[copied..range.end]);
+        out
+    }
+
     /// New: drops the inline nodes that no longer stand on an `INLINE_NODE_CHAR`, after the
     /// content was replaced as a whole (an edit goes through `splice`, which moves them).
     pub fn drop_stale_inline_nodes(&mut self) {

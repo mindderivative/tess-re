@@ -429,15 +429,37 @@ impl Tree {
                 .filter(|&child| self.nodes.get(child).is_some_and(|c| c.visible))
         };
         let mut children: Vec<accesskit::NodeId> = visible_children().map(to_access_id).collect();
+        // New: the images of a text input's inline nodes, each a child beside the text.
+        let mut images = if node.access.hidden {
+            Vec::new()
+        } else {
+            self.inline_image_access(id, (x, y, w, h))
+        }
+        .into_iter()
+        .peekable();
         // 0.5.4 (#151): text with a selection or links is a text container.
         let mut text_nodes = Vec::new();
         if !node.access.hidden
             && let Some(source) = self.text_source(id)
         {
-            children =
+            let parts =
                 self.text_access(id, &source, (x, y, w, h), &mut access_node, &mut text_nodes);
+            // In the order of the text: an image follows the run (or link) its character is in.
+            children = Vec::with_capacity(parts.len());
+            for (end, part) in parts {
+                children.push(part);
+                while let Some((_, image_id, image)) = images.next_if(|(at, ..)| *at < end) {
+                    children.push(image_id);
+                    text_nodes.push((image_id, image));
+                }
+            }
             // TRE-7: a text input has its value and its runs; a role that says it is text needs no
             // more.
+        }
+        // Those with no run to follow: an input too long for runs has its images still.
+        for (_, image_id, image) in images {
+            children.push(image_id);
+            text_nodes.push((image_id, image));
         }
         access_node.set_children(children);
 
@@ -491,6 +513,9 @@ fn text_part_id(owner: NodeId, part: usize) -> accesskit::NodeId {
         TEXT_PART | ((to_access_id(owner).0 & OWNER_MASK) << 16) | (part as u64 & 0xFFFF),
     )
 }
+
+/// Parts from here on are the images of a text input's inline nodes, apart from runs and links.
+const IMAGE_PART: usize = 0x8000;
 
 /// Whether a text node needs the text-container treatment: something to
 /// select, or links to follow.
@@ -715,6 +740,60 @@ pub enum TextPart {
 }
 
 impl Tree {
+    /// The `Image` node of each inline node of text input `id`, with its byte offset, in text
+    /// order; none for other nodes and password inputs. `alt` is its label. Its bounds are where
+    /// the renderer paints it (`set_inline_access_rects`), cut to the input's box `(x, y, w, h)`,
+    /// empty at the edge when it is scrolled out. A node with no rectangle is one a fold hides,
+    /// and is left out; with no rectangles at all (no renderer) each has the input's box.
+    fn inline_image_access(
+        &self,
+        id: NodeId,
+        (x, y, w, h): (f64, f64, f64, f64),
+    ) -> Vec<(usize, accesskit::NodeId, accesskit::Node)> {
+        let Some(NodeKind::TextField(state)) = self.nodes.get(id).map(|n| &n.kind) else {
+            return Vec::new();
+        };
+        if state.password() {
+            return Vec::new();
+        }
+        let rects = self.inline_access_rects.get(&id);
+        state
+            .inline_nodes()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, inline)| {
+                let (x0, y0, x1, y1) = match rects {
+                    Some(rects) => {
+                        let (_, rect) = rects.iter().find(|(at, _)| *at == inline.offset)?;
+                        (
+                            (x + rect.x0).clamp(x, x + w),
+                            (y + rect.y0).clamp(y, y + h),
+                            (x + rect.x1).clamp(x, x + w),
+                            (y + rect.y1).clamp(y, y + h),
+                        )
+                    }
+                    None => (x, y, x + w, y + h),
+                };
+                let mut image = accesskit::Node::new(accesskit::Role::Image);
+                if !inline.alt.is_empty() {
+                    image.set_label(inline.alt.clone());
+                }
+                image.set_bounds(accesskit::Rect { x0, y0, x1, y1 });
+                Some((inline.offset, text_part_id(id, IMAGE_PART + index), image))
+            })
+            .collect()
+    }
+
+    /// Hands the tree where the renderer paints each text input's inline nodes, as `(byte offset,
+    /// rectangle in the input's own coordinates)`, for their `Image` children. Replaces any it
+    /// had, so call it with `set_text_access_lines`.
+    pub fn set_inline_access_rects(
+        &mut self,
+        rects: std::collections::HashMap<NodeId, Vec<(usize, peniko::kurbo::Rect)>>,
+    ) {
+        self.inline_access_rects = rects;
+    }
+
     /// Builds the container's own properties and its run and link nodes.
     fn text_access(
         &self,
@@ -723,7 +802,7 @@ impl Tree {
         (x, y, w, h): (f64, f64, f64, f64),
         container: &mut accesskit::Node,
         out: &mut Vec<(accesskit::NodeId, accesskit::Node)>,
-    ) -> Vec<accesskit::NodeId> {
+    ) -> Vec<(usize, accesskit::NodeId)> {
         if container.role() == accesskit::Role::Unknown {
             container.set_role(accesskit::Role::Label);
         }
@@ -819,7 +898,7 @@ impl Tree {
             out.push((run_id, run));
             match piece.link {
                 Some(_) => link_runs.push((run_id, run_bounds)),
-                None => top.push(run_id),
+                None => top.push((piece.end, run_id)),
             }
             // A link node closes after the last piece of its segment.
             let last_of_segment = pieces
@@ -844,7 +923,7 @@ impl Tree {
                 });
                 node.set_children(link_runs.iter().map(|r| r.0).collect::<Vec<_>>());
                 out.push((link_id, node));
-                top.push(link_id);
+                top.push((piece.end, link_id));
                 link_runs.clear();
             }
         }
@@ -921,6 +1000,13 @@ impl Tree {
         })?;
         let state = self.text_source(owner)?;
         let state = &state;
+        // An inline node's image is neither a run nor a link.
+        if part >= IMAGE_PART
+            && let Some(NodeKind::TextField(field)) = self.nodes.get(owner).map(|n| &n.kind)
+            && part - IMAGE_PART < field.inline_nodes().len()
+        {
+            return None;
+        }
         let lines = self.text_lines.get(&owner).map(Vec::as_slice);
         if part.is_multiple_of(2) {
             let piece = text_pieces(state, lines).into_iter().nth(part / 2)?;

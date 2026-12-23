@@ -258,6 +258,12 @@ comes first). The runs are made when a screen reader asks for the window's tree,
 text, its layout or its place changes, so a window nobody reads pays nothing. Typing and editing from the
 reader (`InsertText`, `SetTextContents`) are not offered. Checked over a private AT-SPI bus; not yet with Orca.
 
+Each entry of a text input's `inline_nodes` is an `image` child of the input, after the run its character is in,
+named by its `alt` (give one: without it the image has no name). Its bounds are where it is painted, cut to the
+input's box; one scrolled out has an empty box at the edge, and one a fold hides is left out. The character itself,
+U+FFFC (the object replacement character), stays in the text, so caret and selection offsets are those of the
+text, and its place and width are the box's. An input too long to be read by character still has its images.
+
 ## Announcing and hiding
 
 `live="polite"` or `"assertive"` makes a node a live region: a screen reader

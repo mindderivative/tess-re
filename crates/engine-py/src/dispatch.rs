@@ -1368,7 +1368,10 @@ fn shortcuts(
             cut_focused_selection_to_clipboard(ctx.tree, ctx.handlers, ctx.completions, py);
         }
         InputEvent::PasteRequested => {
-            if let Some(text) = read_clipboard() {
+            let text =
+                read_clipboard().map(|text| ctx.tree.borrow().pasted_text(&text).into_owned());
+            // (Nothing but dropped characters is nothing to paste: a selection is kept.)
+            if let Some(text) = text.filter(|text| !text.is_empty()) {
                 let _pasting = PastingGuard::new();
                 process_input(ctx, io, root, &InputEvent::TextInput(text), py);
             }
@@ -1630,9 +1633,10 @@ pub(crate) fn copy_focused_selection_to_clipboard(tree: &Rc<RefCell<Tree>>) -> b
     let selected = tree
         .borrow()
         .focused()
-        .and_then(|field| tree.borrow().text_field_selected_text(field))
+        .and_then(|field| tree.borrow().text_field_copy_text(field))
         .or_else(|| tree.borrow().static_selected_text());
-    selected.is_some_and(|text| write_clipboard(&text))
+    // (An image with no `alt`, alone, is nothing to put there.)
+    selected.is_some_and(|text| !text.is_empty() && write_clipboard(&text))
 }
 
 /// New: whether text input `field` has a `before_input` listener (the event does not bubble).
@@ -1785,7 +1789,7 @@ pub(crate) fn cut_focused_selection_to_clipboard(
     };
     let field_and_text = tree.borrow().focused().and_then(|field| {
         tree.borrow()
-            .text_field_selected_text(field)
+            .text_field_copy_text(field)
             .map(|text| (field, text))
     });
     let Some((field, text)) = field_and_text else {
@@ -1798,8 +1802,9 @@ pub(crate) fn cut_focused_selection_to_clipboard(
             return false;
         }
     }
-    // A failed write leaves the selection untouched.
-    if !write_clipboard(&text) {
+    // A failed write leaves the selection untouched. Images with no `alt` alone have nothing to
+    // write: they are removed and the clipboard is left as it was.
+    if !text.is_empty() && !write_clipboard(&text) {
         return false;
     }
     let old = read_new_changed_value(&tree.borrow(), field, py);

@@ -555,7 +555,9 @@ class Node:
         and changes nothing. Edits move the entries and drop one whose character goes; `undo`
         does not bring a dropped one back, so set them again. Each entry is laid out as a box of its
         size, its bottom on the baseline, wrapping like a word (scaled to the line in an input that
-        wraps); each image is painted in its box. See the Properties reference.
+        wraps); each image is painted in its box, and is an `image` child named `alt` to a screen
+        reader. Copy and cut replace its character with `alt`; paste drops every U+FFFC. See the
+        Properties reference.
 
         (New) A `text_input`'s `style_spans` styles also take `font_size` (pixels, above 0) and
         `font_family`, as a `text`'s `spans` do: a row grows to its largest span, and the spans

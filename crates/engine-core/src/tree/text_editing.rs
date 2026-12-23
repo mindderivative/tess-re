@@ -1163,6 +1163,32 @@ impl Tree {
         Some(state.content[start..end].to_string())
     }
 
+    /// New: what Copy and Cut put on the clipboard for `field`'s selection: the selected text,
+    /// each inline node replaced by its `alt` (`TextFieldState::plain_text`). `None` where
+    /// `text_field_selected_text` is.
+    pub fn text_field_copy_text(&self, field: NodeId) -> Option<String> {
+        self.text_field_selected_text(field)?;
+        let NodeKind::TextField(state) = &self.nodes.get(field)?.kind else {
+            return None;
+        };
+        let anchor = state.selection_anchor?;
+        Some(state.plain_text(anchor.min(state.cursor)..anchor.max(state.cursor)))
+    }
+
+    /// New: `text` as Paste inserts it into the focused node: a text input drops every U+FFFC,
+    /// which pasted text has no image for. Anything else takes `text` as it is.
+    pub fn pasted_text<'t>(&self, text: &'t str) -> std::borrow::Cow<'t, str> {
+        let into_field = self
+            .focused
+            .and_then(|field| self.nodes.get(field))
+            .is_some_and(|node| matches!(node.kind, NodeKind::TextField(_)));
+        if into_field && text.contains(crate::INLINE_NODE_CHAR) {
+            text.replace(crate::INLINE_NODE_CHAR, "").into()
+        } else {
+            text.into()
+        }
+    }
+
     /// M17 Phase 1 (§8): `text_field_selected_text`'s own real cut
     /// counterpart -- reads the same real selected text, then deletes
     /// it via the identical shared `delete_selection` helper `Backspace`
