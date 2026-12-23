@@ -953,6 +953,10 @@ New: `Window.read_clipboard()`, `Window.write_clipboard(text)` and the copy, cut
   it in an editable input (a plain click in a `read_only` one) fires `link` with `href`, the caret still goes where
   the click was, and a screen reader gets link nodes. Before, the key raised `ValueError`; nothing to change in an app.
 
+- **New: `node.offset_at(x, y)` on a `text_input`.** The byte offset of the caret position nearest a point in the
+  node's coordinates: where a click there would put the caret. With `text_rects` and `caret_rect` it lets an app turn
+  a pointer position into a text offset, for a hover on a link, a tooltip or a drag. Nothing to change in an app.
+
 ## New: layout direction
 
 New: nodes have a layout direction, `ltr` (the default) or `rtl`, and logical `start`/`end` edges that follow it. Nothing changes for an app that does not use them.

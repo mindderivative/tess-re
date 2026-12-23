@@ -434,6 +434,13 @@ class Node:
         text, one per line, as `(x, y, width, height)` in the node's
         coordinates. Offsets are UTF-8 byte offsets on character boundaries."""
         ...
+    def offset_at(self, x: float, y: float) -> int:
+        """(new) The UTF-8 byte offset of the caret position nearest the point `(x, y)` in a text input's
+        own coordinates (the ones `text_rects` and `caret_rect` use): where a click there would put the
+        caret, found the same way, so folds, wrapped rows, scrolling, mixed font sizes and right-to-left
+        text agree. A point outside the text gives the nearest end of the nearest row; an empty text gives
+        0. Raises `ValueError` for a point that is not finite or a node that is not a text input."""
+        ...
     def animate_param(
         self,
         name: str,

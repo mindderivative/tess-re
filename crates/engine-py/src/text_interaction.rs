@@ -366,6 +366,19 @@ pub(crate) fn field_range_rects(
     }))
 }
 
+/// The byte offset in text input `id`'s text of the caret position nearest `point` (in the
+/// node's coordinates): what a click there would place the caret at.
+pub(crate) fn field_offset_at(tree: &Rc<RefCell<Tree>>, id: NodeId, point: Point) -> Option<usize> {
+    let tree = tree.borrow();
+    let at = field_placement(&tree, id)?;
+    let NodeKind::TextField(state) = &tree.get(id)?.kind else {
+        return None;
+    };
+    Some(crate::shaper::with(|shaper| {
+        shaper.hit_test_position(state, at, point)
+    }))
+}
+
 /// 0.5.4 (review): a press that was taken from the pointer (a cancelled touch,
 /// or one that became a pan) starts no drag and clicks no link, whatever its
 /// release does afterwards.

@@ -74,7 +74,8 @@ offset (step 3) and decide for itself.
 
 `node.offset_at(x, y)` on a `text_input`: the byte offset of the character boundary nearest the
 point (node coordinates, the same as `caret_rect`), through the same hit test a click uses, so folds
-and wrapped rows agree. `None` if there is no layout yet. Read only, no event.
+and wrapped rows agree. Always an int (0 for an empty text); a point that is not finite raises
+`ValueError`. Read only, no event.
 
 ## Not planned in this series
 
