@@ -1269,7 +1269,7 @@ fn parse_known(
         "style_spans" => {
             let expected = "a list of (start, end, style) tuples, each style a dict with any of \
                             color, weight (100 to 900), italic, underline, underline_style, \
-                            underline_color, strikethrough, font_size (above 0), font_family, \
+                            underline_color, strikethrough, font_size (above 0), font_family, link, \
                             font_features, font_variations";
             let items: Vec<Bound<'_, PyAny>> =
                 value.extract().map_err(|_| invalid(name, expected))?;
@@ -1321,6 +1321,12 @@ fn parse_known(
                                     .map_err(|_| invalid(name, "a font family name (a str)"))?,
                             );
                         }
+                        "link" => {
+                            span.link = Some(
+                                v.extract::<String>()
+                                    .map_err(|_| invalid(name, "a link target (a str)"))?,
+                            );
+                        }
                         "font_features" => {
                             span.font_settings
                                 .set_features(parse_font_features(&v, name)?);
@@ -1335,7 +1341,7 @@ fn parse_known(
                                 &format!(
                                     "spans styled with color, weight, italic, underline, \
                                      underline_style, underline_color, strikethrough, \
-                                     font_size, font_family, font_features or \
+                                     font_size, font_family, link, font_features or \
                                      font_variations, not {other:?}"
                                 ),
                             ));
@@ -1888,6 +1894,9 @@ fn read_known(name: &str, kind: &NodeKind, py: Python<'_>) -> PyResult<Py<PyAny>
                 }
                 if let Some(family) = &span.font_family {
                     style.set_item("font_family", family)?;
+                }
+                if let Some(link) = &span.link {
+                    style.set_item("link", link)?;
                 }
                 put_font_settings(&style, &span.font_settings)?;
                 out.push((span.range.start, span.range.end, style));

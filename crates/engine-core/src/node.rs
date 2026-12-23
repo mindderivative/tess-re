@@ -1523,6 +1523,9 @@ pub struct FieldSpan {
     pub font_size: Option<f32>,
     /// The font family for this range; `None` is the input's own.
     pub font_family: Option<String>,
+    /// Makes the range a link: a Ctrl+click on it in an editable input (a plain click in a
+    /// `read_only` one) fires a `link` event carrying this string. It adds no styling of its own.
+    pub link: Option<String>,
     /// OpenType features and variation-axis values for this range; a kind left empty keeps the
     /// input's own, one given replaces it for the range (see `FontSettings`).
     pub font_settings: FontSettings,

@@ -719,8 +719,15 @@ assert editor.get("fold_marker") == " … "
 - **Size and family.** A span's style also takes `font_size` (pixels, above 0) and `font_family`,
   as the `spans` of a `text` do. A row grows to its largest span, so `line_rect`, `text_rects` and
   `caret_rect` follow it, a click lands on the right character in a row of mixed sizes, and the
-  spans move with typing, `node.edit` and undo like every other style. `link` is not accepted
-  yet. `style_spans=[(0, 5, {"font_size": 32, "weight": 700})]` makes a heading's first word.
+  spans move with typing, `node.edit` and undo like every other style.
+  `style_spans=[(0, 5, {"font_size": 32, "weight": 700})]` makes a heading's first word.
+- **Links.** A style may also carry `link`, a string, as a `text` span does. It adds no styling:
+  color and underline it yourself. A **Ctrl+click** on a link in an editable input fires a `link`
+  event (`event.href`) on the input, and the caret goes where it was clicked, so the text stays
+  editable; a plain click only places the caret. In a `read_only` input a plain click fires it.
+  A press that turned into a drag selecting text is not a click, and the pointer is a hand over
+  a link where a click would fire it. The character is the one under the pointer, or the nearest
+  on its row. A screen reader gets link nodes for these spans, as for a `text`.
 - **The current line** is the whole logical line the caret is on: all the rows of a wrapped line,
   from the box's left edge to its right edge, under the selection and the text. It is drawn
   **only while the input is focused**; `line_fills` are drawn focused or not, over it.

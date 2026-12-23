@@ -948,7 +948,10 @@ New: `Window.read_clipboard()`, `Window.write_clipboard(text)` and the copy, cut
 - **New: `font_size` and `font_family` in a `text_input`'s `style_spans`.** A span's style takes the two keys a `text`
   span already took, so a styled range of a multi-line field can be a heading or a code word: a row grows to its
   largest span, and the caret, the selection and a click follow the shaped rows. They read back from `get`. Before, the
-  keys raised `ValueError`; nothing to change in an app. `link` is not accepted yet.
+  keys raised `ValueError`; nothing to change in an app.
+- **New: `link` in a `text_input`'s `style_spans`.** A style takes `link`, a string, as a `text` span does. A Ctrl+click on
+  it in an editable input (a plain click in a `read_only` one) fires `link` with `href`, the caret still goes where
+  the click was, and a screen reader gets link nodes. Before, the key raised `ValueError`; nothing to change in an app.
 
 ## New: layout direction
 

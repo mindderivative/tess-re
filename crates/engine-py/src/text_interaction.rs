@@ -379,6 +379,15 @@ pub(crate) fn text_press_cancelled(
     clicks.link_press = None;
 }
 
+/// Whether text input `id` has a selection that is not empty: a drag that selected text across a
+/// link is not a click on it.
+fn field_selection_made(tree: &Rc<RefCell<Tree>>, id: NodeId) -> bool {
+    matches!(
+        tree.borrow().get(id).map(|n| &n.kind),
+        Some(NodeKind::TextField(s)) if s.selection_anchor.is_some_and(|a| a != s.cursor)
+    )
+}
+
 /// 0.5.4 (#131): the link under `local_point` in text node `hit`, if it has
 /// link spans and the point is on a character of one.
 fn link_under(
@@ -387,6 +396,32 @@ fn link_under(
     hit: NodeId,
     local_point: Point,
 ) -> Option<String> {
+    // A text input's `style_spans` link: a Ctrl+click in an editable one (a plain click would
+    // only place the caret), a plain click in a `read_only` one. The character is the one under
+    // the pointer, the nearest on its row.
+    let field = match &tree.borrow().get(hit)?.kind {
+        NodeKind::TextField(state) => Some(
+            state.style_spans().iter().any(|s| s.link.is_some())
+                && (state.read_only || crate::listeners::modifiers().ctrl),
+        ),
+        _ => None,
+    };
+    if let Some(wanted) = field {
+        if !wanted {
+            return None;
+        }
+        let (offset, _, _) = text_field_unit(tree, text_renderer, hit, local_point)?;
+        let tree = tree.borrow();
+        let NodeKind::TextField(state) = &tree.get(hit)?.kind else {
+            return None;
+        };
+        return state
+            .style_spans()
+            .iter()
+            .rev()
+            .find(|s| s.link.is_some() && s.range.start <= offset && offset < s.range.end)
+            .and_then(|s| s.link.clone());
+    }
     let tree = tree.borrow();
     let node = tree.get(hit)?;
     let NodeKind::Text(state) = &node.kind else {
@@ -504,6 +539,17 @@ pub(crate) fn text_cursor_at(
     position: Point,
 ) -> Option<Cursor> {
     let (hit, local) = tree.borrow().hit_test_local(root, position)?;
+    if matches!(
+        tree.borrow().get(hit).map(|n| &n.kind),
+        Some(NodeKind::TextField(_))
+    ) {
+        // A link of a text input's `style_spans` shows the pointer; the rest is the input's own.
+        let own = tree.borrow().get(hit)?.cursor;
+        if own.is_none() && link_under(tree, text_renderer, hit, local).is_some() {
+            return Some(Cursor::Pointer);
+        }
+        return None;
+    }
     let (own, selectable) = {
         let tree = tree.borrow();
         let node = tree.get(hit)?;
@@ -900,6 +946,7 @@ pub(crate) fn text_pointer_input(
                     && hit == node
                     && link_under(tree, text, hit, point).as_deref() == Some(href.as_str())
                     && tree.borrow().static_selected_text().is_none()
+                    && !field_selection_made(tree, hit)
                 {
                     link_click = Some(LinkClick {
                         node,

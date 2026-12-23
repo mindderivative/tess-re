@@ -388,6 +388,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `strikethrough` | `bool` |  |
 | `font_size` | `Option<f32>` | The font size in pixels for this range; `None` is the input's own. |
 | `font_family` | `Option<String>` | The font family for this range; `None` is the input's own. |
+| `link` | `Option<String>` | Makes the range a link: a Ctrl+click on it in an editable input (a plain click in a `read_only` one) fires a `link` event carrying this string. |
 | `font_settings` | `FontSettings` | OpenType features and variation-axis values for this range; a kind left empty keeps the input's own, one given replaces it for the range (see… |
 
 ### FieldText { #fieldtext }
