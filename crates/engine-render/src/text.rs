@@ -1930,14 +1930,14 @@ impl TextRenderer {
         self.glyph_cache
     }
 
-    /// The text work done so far, as plain counts (see [`TextCounters`]). Read-only; for
-    /// benchmarks (`tests/editor_bench.rs`), which subtract two readings to count a span of work.
     /// Nanoseconds spent so far in the damage tracker's row hashes and in shaping a long text as
-    /// chunks: wall time, for the bench's `BENCH_TIME` split, never compared.
+    /// chunks. Wall time, for the bench's `BENCH_TIME` split, never compared.
     pub fn phase_ns(&self) -> (u64, u64) {
         (self.row_sig_ns.get(), self.chunk_ns.get())
     }
 
+    /// The text work done so far, as plain counts (see [`TextCounters`]). Read-only; for
+    /// benchmarks (`tests/editor_bench.rs`), which subtract two readings to count a span of work.
     pub fn counters(&self) -> TextCounters {
         TextCounters {
             paint_shapes: self.shapes,
