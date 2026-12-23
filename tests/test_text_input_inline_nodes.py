@@ -90,7 +90,7 @@ def test_edits_move_and_drop_entries_and_undo_keeps_dropped_ones_dropped() -> No
     field.set(selection=(0, 0))
     window.simulate("input", field, text="xy")
     assert offsets(field) == [4, 9]
-    field.apply_edits([(4, 7, "")])
+    field.edit([(4, 7, "")])
     assert offsets(field) == [6]
     assert field.undo()
     assert field.get("text") == f"xy{TEXT}"
