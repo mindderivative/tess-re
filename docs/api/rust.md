@@ -1905,7 +1905,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `fn sel(&self) -> Sel` | The selection as the history records it. |
 | `fn set_history(&mut self, on: bool)` | Turns undo and redo on (an empty history) or off (dropping it). |
 | `fn shaped_scroll(&self) -> bool` | Whether a multiline input's scroll follows its caret by the shaped layout: one that has a `wrap`, and one whose scrollbar is on (`bar_on`), whose… |
-| `fn shown_content(&self) -> Cow<'_, str>` | New: the content as it is shaped: each inline node's character is a word joiner, so it takes no width (an inline node has no layout yet). |
+| `fn shown_content(&self) -> Cow<'_, str>` | New: the content as it is shaped: each inline node's character is a word joiner, which has no width of its own (the node's box is laid out beside it). |
 | `fn splice(&mut self, range: Range<usize>, replacement: &str)` | New: replaces bytes `range` of `content` with `replacement`. |
 | `fn style_spans(&self) -> &[FieldSpan]` | The `style_spans` in force (none by default). |
 | `fn sync_secret(&mut self)` | Shows the secret field's password as bullets: `content` becomes one bullet per character and the caret goes where the password's is. |
@@ -4158,6 +4158,7 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn field_access_lines(&mut self, node_id: NodeId, state: &TextFieldState, at: TextPlacement) -> Option<Vec<AccessLine>>` | TRE-7: the shown lines of text input `state`, for its accessibility runs: one per shaped row with where each character of `content` sits, so a… |
 | `fn field_caret_rect(&mut self, state: &TextFieldState, at: TextPlacement) -> Rect` | The caret's rectangle in the field's own coordinates (`at` placing the text in the node, scroll offsets already in it): the bar's, with… |
 | `fn field_content_extent(&mut self, state: &TextFieldState, viewport: (f32, f32)) -> Option<((f64, f64), u64)>` | How big the shaped text of input `state` is, `(width, height)` in pixels, for a content box `viewport` wide (a wrapped input's lines break at it)… |
+| `fn field_inline_rects(&mut self, state: &TextFieldState, at: TextPlacement) -> Vec<(usize, Rect)>` | New: where the layout puts the image of each inline node of `state`: its offset in `content` and its rectangle in the field's own coordinates (`at`… |
 | `fn field_line_fills(&mut self, node_id: NodeId, state: &TextFieldState, at: TextPlacement, focused: bool) -> Vec<(f64, f64, Color)>` | The fills text input `node_id` paints behind its lines, as `(y, height, color)` in the node's own coordinates, in paint order: its… |
 | `fn field_line_rect(&mut self, node_id: NodeId, state: &TextFieldState, at: TextPlacement, line: usize) -> Option<(f64, f64)>` | The block of logical line `line` (0-based) of text input `node_id`. |
 | `fn field_range_rects(&mut self, state: &TextFieldState, at: TextPlacement, start: usize, end: usize) -> Vec<Rect>` | The rectangles covering `start..end` (bytes of `state.content`), one per line it crosses, in the field's coordinates. |

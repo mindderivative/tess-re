@@ -553,8 +553,9 @@ class Node:
         sorted by offset, each offset (bytes) that of a U+FFFC in the text (`text` of the same
         call, else the current one), sizes finite and above 0; a bad list raises `ValueError`
         and changes nothing. Edits move the entries and drop one whose character goes; `undo`
-        does not bring a dropped one back, so set them again. Not laid out or painted yet: a
-        character with an entry takes no width. See the Properties reference.
+        does not bring a dropped one back, so set them again. Each entry is laid out as a box of its
+        size, its bottom on the baseline, wrapping like a word (scaled to the line in an input that
+        wraps); the images are not painted yet. See the Properties reference.
 
         (New) A `text_input`'s `style_spans` styles also take `font_size` (pixels, above 0) and
         `font_family`, as a `text`'s `spans` do: a row grows to its largest span, and the spans
