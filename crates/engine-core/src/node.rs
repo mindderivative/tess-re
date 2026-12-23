@@ -122,6 +122,15 @@ impl NodeKind {
         }
     }
 
+    /// Hands a text node or a text input its resolved `text_direction`; any other kind ignores it.
+    pub(crate) fn set_base_direction(&mut self, base: crate::direction::TextDirection) {
+        match self {
+            NodeKind::Text(state) => state.options.base_direction = base,
+            NodeKind::TextField(state) => state.base_direction = base,
+            _ => {}
+        }
+    }
+
     pub fn scroller_mut(&mut self) -> Option<&mut dyn crate::scrollbar::Scroller> {
         match self {
             NodeKind::ScrollView(state) => Some(state),
@@ -1275,6 +1284,10 @@ pub struct TextFieldState {
     /// #288: overwrite mode (the Insert key toggles it): a typed character replaces the one
     /// after the caret instead of being added before it. Off by default.
     pub overwrite: bool,
+    /// The node's resolved `text_direction`, kept by the tree: how the paragraph direction of
+    /// the input's text is chosen (its first strong character, the node's `direction`, or a
+    /// fixed one). Decides which edge the text starts at: see `aligned_field` in the renderer.
+    pub base_direction: crate::direction::TextDirection,
     /// T-018 (TRE-REQ-018): Tab and Shift+Tab move focus out of a multi-line input instead of
     /// typing a tab character, as they do from a single-line one. Off by default.
     pub tab_navigates: bool,
@@ -1851,6 +1864,7 @@ impl TextFieldState {
             follow_stamp: 0,
             scroll_anchor: None,
             overwrite: false,
+            base_direction: crate::direction::TextDirection::default(),
             tab_navigates: false,
             goal_x: None,
             obscured: false,
@@ -2185,6 +2199,9 @@ pub struct TextOptions {
     /// `Tree::resolved_direction`, not from here). Text with no strong character takes its
     /// side from it: see `TextAlign`. It moves lines and sizes none: not in `same_layout`.
     pub direction: crate::direction::Direction,
+    /// The node's resolved `text_direction`, kept by the tree (`Tree::set_text_direction`): how
+    /// the paragraph direction is chosen. Moves lines and sizes none: not in `same_layout`.
+    pub base_direction: crate::direction::TextDirection,
     /// TRE-9: how many columns a tab stop spans in this text (1 to 32, default 8, see
     /// `DEFAULT_TAB_WIDTH`). Layout and paint only: the content keeps its `"\t"`, and selection
     /// offsets stay in content bytes. Text with no tab ignores it.
@@ -2250,6 +2267,7 @@ impl TextOptions {
             selection_foreground: _,
             selection_radius: _,
             direction: _,
+            base_direction: _,
             tab_width,
         } = self;
         *tab_width == other.tab_width
@@ -2315,6 +2333,7 @@ impl Default for TextOptions {
             selection_foreground: None,
             selection_radius: 0.0,
             direction: crate::direction::Direction::default(),
+            base_direction: crate::direction::TextDirection::default(),
             tab_width: DEFAULT_TAB_WIDTH,
         }
     }
@@ -2834,6 +2853,12 @@ pub struct Node {
     /// one, else left to right. Written by the tree (`Tree::set_direction`, and whenever the
     /// node moves under another parent); read it with `Tree::resolved_direction`.
     pub resolved_direction: crate::direction::Direction,
+    /// The `text_direction` the node was given; `None` inherits its parent's. Set with
+    /// `Tree::set_text_direction`, which also resolves it.
+    pub text_direction: Option<crate::direction::TextDirection>,
+    /// The `text_direction` that applies: the node's own, else its parent's, else `Auto`. Written
+    /// by the tree; read it with `Tree::resolved_text_direction`.
+    pub resolved_text_direction: crate::direction::TextDirection,
     /// `padding_start`/`padding_end`, `margin_start`/`margin_end` and
     /// `inset_start`/`inset_end`: kept apart from `layout_style` because which physical side
     /// they mean follows `resolved_direction`. Boxed: most nodes have none.

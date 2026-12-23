@@ -294,3 +294,98 @@ fn a_number_between_right_to_left_words_starts_at_the_edge() {
         "the ink's right edge is not at the edge it should start at (dp short of it):{table}"
     );
 }
+
+// `text_direction`: the paragraph direction of a text node or input is chosen, not only read from
+// its first strong character.
+
+use engine_core::TextDirection;
+
+fn with_base(
+    content: &str,
+    direction: Direction,
+    base: TextDirection,
+    align: TextAlign,
+) -> (f64, f64) {
+    let mut state = state(content, align, direction);
+    state.options.base_direction = base;
+    ink(&TextRenderer::new().access_lines(node_id(), &state, at())[0])
+}
+
+const NODE: TextDirection = TextDirection::Node;
+const AUTO: TextDirection = TextDirection::Auto;
+
+#[test]
+fn a_number_with_a_unit_follows_the_node_direction_with_node() {
+    let edge = f64::from(WIDTH);
+    // Auto: the Latin letters decide, so it starts at the left even in a right-to-left node.
+    let (left, _) = with_base("12 ms", RTL, AUTO, TextAlign::Start);
+    assert!(left.abs() < 1.0, "{left}");
+    // Node: it starts at the right edge, and `End` is the left one.
+    let (_, right) = with_base("12 ms", RTL, NODE, TextAlign::Start);
+    assert!((right - edge).abs() < 1.0, "{right}");
+    let (left, _) = with_base("12 ms", RTL, NODE, TextAlign::End);
+    assert!(left.abs() < 1.0, "{left}");
+    // A left-to-right node is unchanged.
+    let (left, _) = with_base("12 ms", LTR, NODE, TextAlign::Start);
+    assert!(left.abs() < 1.0, "{left}");
+}
+
+#[test]
+fn right_to_left_text_in_a_left_to_right_node_follows_it_with_node() {
+    let edge = f64::from(WIDTH);
+    let (_, right) = with_base(ARABIC, LTR, AUTO, TextAlign::Start);
+    assert!(
+        (right - edge).abs() < 1.0,
+        "auto: the text decides: {right}"
+    );
+    let (left, _) = with_base(ARABIC, LTR, NODE, TextAlign::Start);
+    assert!(left.abs() < 1.0, "node: the node decides: {left}");
+    let (_, right) = with_base(ARABIC, LTR, NODE, TextAlign::End);
+    assert!((right - edge).abs() < 1.0, "{right}");
+}
+
+#[test]
+fn a_fixed_direction_ignores_both_the_node_and_the_text() {
+    let edge = f64::from(WIDTH);
+    let rtl = TextDirection::Fixed(RTL);
+    let ltr = TextDirection::Fixed(LTR);
+    let (_, right) = with_base("abc", LTR, rtl, TextAlign::Start);
+    assert!((right - edge).abs() < 1.0, "{right}");
+    let (left, _) = with_base(ARABIC, RTL, ltr, TextAlign::Start);
+    assert!(left.abs() < 1.0, "{left}");
+    // Center never moves.
+    let (a, b) = with_base("abc", LTR, rtl, TextAlign::Center);
+    let (c, d) = with_base("abc", LTR, ltr, TextAlign::Center);
+    assert!((a - c).abs() < 0.01 && (b - d).abs() < 0.01);
+}
+
+#[test]
+fn auto_is_what_text_always_did() {
+    // Neutral text takes the node's direction; strong text its own.
+    let edge = f64::from(WIDTH);
+    let (_, right) = with_base("123", RTL, AUTO, TextAlign::Start);
+    assert!((right - edge).abs() < 1.0);
+    let (left, _) = with_base("123", LTR, AUTO, TextAlign::Start);
+    assert!(left.abs() < 1.0);
+}
+
+#[test]
+fn an_input_starts_where_its_paragraph_direction_says() {
+    let mut renderer = TextRenderer::new();
+    let edge = f64::from(WIDTH);
+    // Latin in a right-to-left node: left with auto, at the right edge with node.
+    let mut auto = scroll_field("abc", RTL);
+    auto.cursor = 3;
+    let mut node = scroll_field("abc", RTL);
+    node.base_direction = NODE;
+    node.cursor = 3;
+    let end_auto = renderer.field_caret_rect(&auto, at());
+    let end_node = renderer.field_caret_rect(&node, at());
+    assert!(end_auto.x1 < 60.0, "{end_auto:?}");
+    assert!(end_node.x1 > edge - 3.0, "{end_node:?}");
+    // Arabic in a left-to-right node with a fixed left-to-right paragraph: not moved.
+    let mut fixed = scroll_field(ARABIC, LTR);
+    fixed.base_direction = TextDirection::Fixed(LTR);
+    fixed.cursor = 0;
+    assert!(renderer.field_caret_rect(&fixed, at()).x0 < 80.0);
+}
