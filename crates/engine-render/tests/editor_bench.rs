@@ -21,6 +21,10 @@
 //!   caret walks down and, once it reaches the bottom, the view follows it by a row a press;
 //!   `editor_plain_arrow_down` is the same in the input not wrapped and
 //!   `editor_style_spans_arrow_down` in the one colored by `style_spans`;
+//! - `editor_hscroll`, `editor_arrow_right_edge`: the input not wrapped with lines of 240 columns
+//!   (wider than its box). `editor_hscroll`: 100 horizontal wheel steps, 10 right and 10 left in turn
+//!   (the bar is always shown); `editor_arrow_right_edge`: 100 presses of ArrowRight from 100
+//!   characters into a line, so the caret reaches the right edge and the view follows it;
 //! - `editor_bar_fade`: the scrollbar auto-hides (`scrollbar_show` `auto_hide`, hide delay 600
 //!   ms, fade 300 ms): one wheel step shows it, 15 frames settle the scroll, then 60 frames with
 //!   no input while it waits and fades out. Prints `frames`, `fade_frames` (frames that damaged
@@ -204,6 +208,10 @@ impl std::ops::AddAssign for Allocs {
 const WIDTH: u16 = 1100;
 const HEIGHT: u16 = 700;
 const COLUMNS: usize = 60;
+/// The columns of a line of `Rig::long_lines`: wider than the input, so that it scrolls sideways.
+const LONG_COLUMNS: usize = 240;
+/// The columns `source` makes a line of: `COLUMNS`, or `LONG_COLUMNS` while `Rig::long_lines` builds.
+static LINE_COLUMNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(COLUMNS);
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// The input's width when a background tree sits to its right.
 const FIELD_WIDTH: f32 = 700.0;
@@ -246,7 +254,7 @@ fn source(lines: usize) -> (String, Vec<(std::ops::Range<usize>, Color)>) {
         let mut column = 0;
         loop {
             let len = 2 + (rng.next() % 7) as usize;
-            if column + len > COLUMNS {
+            if column + len > LINE_COLUMNS.load(std::sync::atomic::Ordering::Relaxed) {
                 break;
             }
             if column > 0 {
@@ -494,6 +502,15 @@ impl<'a> Rig<'a> {
         rig.follow();
         rig.frame();
         rig.frame();
+        rig
+    }
+
+    /// The window of `unwrapped` with each line `LONG_COLUMNS` columns wide, wider than the input:
+    /// the input a code editor scrolls sideways. The setup frames run again.
+    fn long_lines(device: &'a wgpu::Device, queue: &'a wgpu::Queue, lines: usize) -> Self {
+        LINE_COLUMNS.store(LONG_COLUMNS, std::sync::atomic::Ordering::Relaxed);
+        let rig = Self::unwrapped(device, queue, lines);
+        LINE_COLUMNS.store(COLUMNS, std::sync::atomic::Ordering::Relaxed);
         rig
     }
 
@@ -1222,6 +1239,34 @@ fn editor_bench() {
     let mut rig = Rig::unwrapped(&device, &queue, lines);
     let m = rig.measure(100, arrow);
     report("editor_plain_arrow_down", &m);
+
+    // editor_hscroll and editor_arrow_right_edge: sideways scrolling of an input whose lines are
+    // wider than its box.
+    let mut rig = Rig::long_lines(&device, &queue, lines);
+    let m = rig.measure(100, |rig, i| {
+        let dx = if i % 20 < 10 { -40.0 } else { 40.0 };
+        rig.dispatch(InputEvent::Scroll {
+            delta: ScrollDelta::Pixels(dx, 0.0),
+            position: over,
+        });
+    });
+    report("editor_hscroll", &m);
+    let mut rig = Rig::long_lines(&device, &queue, lines);
+    for _ in 0..100 {
+        rig.dispatch(InputEvent::KeyPressed {
+            key: Key::ArrowRight,
+            shift: false,
+        });
+    }
+    rig.follow();
+    rig.frame();
+    let m = rig.measure(100, |rig, _| {
+        rig.dispatch(InputEvent::KeyPressed {
+            key: Key::ArrowRight,
+            shift: false,
+        });
+    });
+    report("editor_arrow_right_edge", &m);
 
     // editor_style_spans: the keystroke, blink and scroll scenarios again, with the input colored
     // by 2000 `style_spans` (sizes and weights in them) instead of `syntax_spans`.
