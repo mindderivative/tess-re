@@ -1,11 +1,13 @@
 //! The images of a text input's inline nodes are painted in their boxes: at the rectangle
 //! `field_inline_rects` gives (single line, wrapped, chunked and scrolled), cut to the input's
-//! box, and a partial redraw after an edit or a change of image is pixel for pixel a full one.
+//! box, and a partial redraw after an edit or a change of image is pixel for pixel a full one,
+//! with `style_spans` on the text too.
 //!
 //! GPU test; needs a wgpu adapter (CI runs it on lavapipe).
 
 use engine_core::{
-    INLINE_NODE_CHAR, InlineNode, NodeId, NodeKind, PaintProperties, TextFieldState, Tree,
+    FieldSpan, INLINE_NODE_CHAR, InlineNode, NodeId, NodeKind, PaintProperties, TextFieldState,
+    Tree,
 };
 use engine_render::{Damage, TextPlacement, TextRenderer, WindowRenderer};
 use peniko::Color;
@@ -224,47 +226,109 @@ impl Window {
     }
 }
 
-/// Edits next to a box, and changes of the box itself, redraw as a full redraw does.
+/// A color, and in turn a weight, an underline and a strikethrough, on each word, the box's
+/// character among them.
+fn styled(text: &str) -> Vec<FieldSpan> {
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for (i, word) in text.split([' ', '\n']).enumerate() {
+        if !word.is_empty() {
+            spans.push(FieldSpan {
+                range: at..at + word.len(),
+                color: Some(Color::from_rgba8(0xE0, 0x6C, 0x75, 0xFF)),
+                weight: (i % 3 == 0).then_some(700.0),
+                underline: i % 3 == 1,
+                strikethrough: i % 3 == 2,
+                ..FieldSpan::default()
+            });
+        }
+        at += word.len() + 1;
+    }
+    spans
+}
+
+fn restyle(state: &mut TextFieldState) {
+    let spans = styled(&state.content);
+    state.edit_hooks(|hooks| hooks.style_spans = spans);
+}
+
+/// Edits next to a box, and changes of the box itself, redraw as a full redraw does; an edit
+/// that keeps the rows damages only some of them.
 #[test]
 fn a_partial_redraw_of_an_input_with_images_is_a_full_one() {
+    partial_redraws(false);
+}
+
+#[test]
+fn a_partial_redraw_of_a_styled_input_with_images_is_a_full_one() {
+    partial_redraws(true);
+}
+
+fn partial_redraws(with_spans: bool) {
     let (device, queue) = pollster::block_on(support::device("inline image damage test"));
     let (mut tree, root) = scene();
-    let mut state = input("aa\nbb \u{FFFC} \ncc\ndd", true, 14.0, 12.0);
+    let mut state = input("aa\nbb \u{FFFC} \ncc\ndd\nee\nff", true, 14.0, 12.0);
     state.cursor = 3;
-    let field = add(&mut tree, root, state, Rect::new(2.0, 2.0, 98.0, 98.0));
+    if with_spans {
+        restyle(&mut state);
+    }
+    let at = Rect::new(2.0, 2.0, 98.0, 98.0);
+    let field = add(&mut tree, root, state, at);
     tree.set_focus_to(field);
     layout(&mut tree, root);
     let mut window = Window::new(&device, &queue);
     let mut reference = Window::new(&device, &queue);
     window.frame(&device, &queue, &tree, root, true);
 
+    // (name, whether it is an edit of the text that keeps the rows, then only some of them are
+    // to be damaged; the edit)
     type Edit = Box<dyn Fn(&mut TextFieldState)>;
-    let steps: Vec<(&str, Edit)> = vec![
+    let mut steps: Vec<(&str, bool, Edit)> = vec![
         (
             "type before the box",
+            true,
             Box::new(|s| {
                 s.splice(3..3, "x");
                 s.cursor = 4;
             }),
         ),
         (
-            "type on a line of its own",
+            "type after the box",
+            true,
             Box::new(|s| {
-                let end = s.content.len();
-                s.splice(end..end, "y");
-                s.cursor = end + 1;
+                let after = s.content.find(INLINE_NODE_CHAR).unwrap() + INLINE_NODE_CHAR.len_utf8();
+                s.splice(after..after, "y");
+                s.cursor = after + 1;
             }),
         ),
+    ];
+    if with_spans {
+        steps.push((
+            "recolor the ranges",
+            false,
+            Box::new(|s| {
+                s.edit_hooks(|hooks| {
+                    for span in &mut hooks.style_spans {
+                        span.color = Some(Color::from_rgba8(0x61, 0xAF, 0xEF, 0xFF));
+                    }
+                });
+            }),
+        ));
+    }
+    let changes_of_the_box: Vec<(&str, bool, Edit)> = vec![
         (
             "another image",
+            false,
             Box::new(|s| s.edit_hooks(|h| h.inline_nodes[0].image = image(BLUE))),
         ),
         (
             "a larger box",
+            false,
             Box::new(|s| s.edit_hooks(|h| h.inline_nodes[0].height = 24.0)),
         ),
         (
             "delete the node",
+            false,
             Box::new(|s| {
                 let at = s.content.find(INLINE_NODE_CHAR).unwrap();
                 s.splice(at..at + INLINE_NODE_CHAR.len_utf8(), "");
@@ -272,9 +336,14 @@ fn a_partial_redraw_of_an_input_with_images_is_a_full_one() {
             }),
         ),
     ];
-    for (name, change) in &steps {
+    steps.extend(changes_of_the_box);
+    for (name, keeps_rows, change) in &steps {
         if let NodeKind::TextField(state) = &mut tree.get_mut(field).unwrap().kind {
             change(state);
+            // The app gives its ranges anew after an edit of the text.
+            if with_spans && *keeps_rows {
+                restyle(state);
+            }
         }
         layout(&mut tree, root);
         let (damage, partial) = window.frame(&device, &queue, &tree, root, true);
@@ -284,5 +353,16 @@ fn a_partial_redraw_of_an_input_with_images_is_a_full_one() {
             differing, 0,
             "{name}: {differing} bytes differ between partial and full redraw ({damage:?})"
         );
+        if *keeps_rows {
+            let Damage::Rects(rects) = &damage else {
+                panic!("{name}: expected damage rects, got {damage:?}");
+            };
+            let damaged: f64 = rects.iter().map(Rect::area).sum();
+            assert!(
+                damaged < at.area() * 0.75,
+                "{name}: damaged {damaged} px of {}: {rects:?}",
+                at.area()
+            );
+        }
     }
 }

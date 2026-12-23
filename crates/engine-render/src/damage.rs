@@ -348,7 +348,8 @@ fn change_of(
 /// if the number of rows changed), and the rows of the old and the new caret, each with a margin
 /// of a row's height. Empty (the whole node is damaged, as before) for anything else: a change in
 /// more than the text (`rest`), a caret that was not painted or not painted in the state before,
-/// text that is not plain (`TextRenderer::field_rows_plain`), or rows that cannot be read.
+/// text that is not plain (`TextRenderer::field_rows_plain`: `style_spans` are plain unless one is
+/// underlined in a style that is not solid), or rows that cannot be read.
 ///
 /// A row is compared by the glyphs it paints (font, size, glyph, place, color) and its place, so
 /// what an edit moves is damaged and what it leaves is not; a scroll, a resize or any other
@@ -2752,7 +2753,13 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState, overlay: Optio
     font_settings.hash(h);
     // Perf (R1a): what a change of only the text must not change, for `rest` to show it.
     content.is_empty().hash(h);
-    (folded_ranges.is_empty() && state.style_spans().is_empty()).hash(h);
+    // (A range underlined in a style that is not solid is drawn from offsets over the whole
+    // text, and keeps the full paint: `TextRenderer::field_rows_plain`.)
+    (folded_ranges.is_empty()
+        && state.style_spans().iter().all(|span| {
+            !span.underline || span.underline_style == engine_core::UnderlineStyle::Solid
+        }))
+    .hash(h);
     let text = t.finish();
     match overlay {
         Some(overlay) => overlay.text = text | 1,
