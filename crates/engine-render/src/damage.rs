@@ -1490,7 +1490,15 @@ impl Pass<'_> {
             || old.is_none_or(|o| o.context != context)
             // A child with a z_index can reorder its siblings, and the order
             // is part of what each one is: all of them are looked at.
-            || (self.registered.contains(&id) && !self.plain(id, old));
+            || (self.registered.contains(&id) && !self.plain(id, old))
+            // An effect shader paints what is under it: a change below it is a change of its
+            // own pixels, so it is the full walk's (R2).
+            || (self.registered.contains(&id)
+                && self.tree.get(id).is_some_and(|n| {
+                    n.shader
+                        .as_ref()
+                        .is_some_and(|s| s.mode() == engine_core::ShaderMode::Effect)
+                }));
         if !again {
             if self.registered.contains(&id) {
                 return Ok(Some(self.pass_through(id)?));
