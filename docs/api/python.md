@@ -595,7 +595,7 @@ A handle to one node in a window's tree: properties, animation, events, structur
 | `line_height`, `text_align`, `font_style`, `letter_spacing`, `wrap`, `max_lines`, `overflow` | see the text guide | Text layout (`text` nodes; `line_height` and `letter_spacing` on `text_input` too, 0.6.11). |
 | `vertical_align` | `"start"`, `"center"`, `"end"` | Where the lines sit in the content box (`text`, `text_input`; 0.6.11). |
 | `multiline`, `selection`, `show_whitespace`, `syntax_spans`, `folded_ranges` | — | Text input editing and decoration. |
-| `inline_nodes` (text input) | list of `(offset, (rgba, pixel_width, pixel_height), width, height, alt)` | Images that stand on U+FFFC characters of the text. Stored, checked and moved with edits; not laid out or painted yet. See the Properties reference. |
+| `inline_nodes` (text input) | list of `(offset, (rgba, pixel_width, pixel_height), width, height, alt)` | Images that stand on U+FFFC characters of the text. Laid out as boxes in the text and moved with edits; not painted yet. See the Properties reference. |
 | `tab_width` (text, text input) | `int` | The columns a tab character fills to, 1 to 32, counted from its line's start; layout only, the text keeps the tab. Default 8 (TRE-9). |
 | `tab_navigates` (text input) | `bool` | Tab and Shift+Tab move focus out of a multiline input instead of typing a tab character (0.6.8). Off by default. |
 | `overwrite` (text input) | `bool` | Overwrite mode: a typed character replaces the one after the caret; Insert toggles it (0.6.7). |

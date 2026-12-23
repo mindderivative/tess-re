@@ -1,5 +1,5 @@
-"""`text_input`'s `inline_nodes`: the state, its checks and how edits move it. There is no layout
-yet: a character with an entry takes no width. All headless."""
+"""`text_input`'s `inline_nodes`: the state, its checks, how edits move it and the boxes the
+layout gives them (nothing is painted yet). All headless."""
 
 from typing import Any
 
@@ -102,11 +102,27 @@ def caret_at(field: Any, offset: int) -> tuple[float, float, float, float]:
     return field.caret_rect()
 
 
-def test_a_character_with_an_entry_takes_no_width() -> None:
+def test_an_entry_takes_its_width_and_the_caret_goes_round_it() -> None:
     _, bare = scene("nn")
     _, field = scene(f"n{OBJ}n", inline_nodes=[entry(1)])
-    for offset, same in [(1, 1), (4, 1), (5, 2)]:
-        assert caret_at(field, offset) == pytest.approx(caret_at(bare, same), abs=0.5)
+    x, y, w, h = caret_at(bare, 1)
+    assert caret_at(field, 1) == pytest.approx((x, y, w, h), abs=0.5)
+    assert caret_at(field, 4) == pytest.approx((x + 16.0, y, w, h), abs=0.5)
+    assert caret_at(field, 5)[0] == pytest.approx(caret_at(bare, 2)[0] + 16.0, abs=0.5)
+
+
+def test_offset_at_a_box_is_its_nearer_side() -> None:
+    _, field = scene(f"n{OBJ}n", inline_nodes=[entry(1)])
+    x, y, _, h = caret_at(field, 1)
+    assert field.offset_at(x + 3.0, y + h / 2) == 1
+    assert field.offset_at(x + 13.0, y + h / 2) == 4
+
+
+def test_a_tall_entry_makes_its_row_taller() -> None:
+    _, field = scene(f"n{OBJ}n")
+    short = field.line_rect(0)[1]
+    field.set(inline_nodes=[(1, IMAGE, 16.0, 60.0, "tall")])
+    assert field.line_rect(0)[1] >= 60.0 > short
 
 
 def test_a_secret_input_takes_none() -> None:

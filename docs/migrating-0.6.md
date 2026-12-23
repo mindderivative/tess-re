@@ -1218,5 +1218,5 @@ An obscured (password) field is the exception: it shows one bullet per character
 
 New: `inline_nodes=[(offset, (rgba, pixel_width, pixel_height), width, height, alt)]` on a `text_input` records an image for
 each U+FFFC character that has an entry. The engine checks the list, moves and drops entries with edits, and reads it back.
-It does not lay out or paint the images yet: a character with an entry takes no width. Nothing changes for a field with
+Each entry is laid out as a box among the text, but the images are not painted yet. Nothing changes for a field with
 no entries. See [Inline nodes](guide/text.md#inline-nodes).

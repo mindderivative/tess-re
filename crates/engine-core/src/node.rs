@@ -1789,8 +1789,8 @@ impl TextFieldState {
         self.editor = (!hooks.is_default()).then_some(hooks);
     }
 
-    /// New: the content as it is shaped: each inline node's character is a word joiner, so it
-    /// takes no width (an inline node has no layout yet). Same length and same offsets as
+    /// New: the content as it is shaped: each inline node's character is a word joiner, which has
+    /// no width of its own (the node's box is laid out beside it). Same length and same offsets as
     /// `content`, and borrowed when there is no inline node.
     pub fn shown_content(&self) -> std::borrow::Cow<'_, str> {
         let inline = self.inline_nodes();
