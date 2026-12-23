@@ -1233,7 +1233,18 @@ impl DamageTracker {
             .scroll_thumbs(id)
             .is_some_and(|thumbs| thumbs.iter().flatten().next().is_some())
         {
-            rects.extend(bar_rects(tree, id, record)?);
+            // What the strip covers is not damaged twice: a bar's box (the input's whole height)
+            // overlapping the strip would merge with it into the whole box.
+            for bar in bar_rects(tree, id, record)? {
+                let bar = if dy > 0.0 {
+                    Rect::new(bar.x0, bar.y0.max(strip.y1), bar.x1, bar.y1)
+                } else {
+                    Rect::new(bar.x0, bar.y0, bar.x1, bar.y1.min(strip.y0))
+                };
+                if bar.height() > 0.0 && bar.width() > 0.0 {
+                    rects.push(bar);
+                }
+            }
         }
         Some((
             Shift {
@@ -3869,9 +3880,13 @@ mod tests {
     #[test]
     fn a_change_of_the_scroll_offset_still_damages_the_whole_input() {
         let mut rig = Rig::with_bar(true);
-        // The thumb moves with the offset: that is content, not a fade.
+        // The thumb moves with the offset: that is content, not a fade (R1b: the copy of the
+        // box carries the old thumb, so the bar's box is redrawn with the strip, in rects that
+        // do not overlap).
         rig.state().scroll_offset.current = 40.0;
-        whole_input(&rig.frame());
+        let damage = rig.frame();
+        assert!(rig.tracker.take_shift().is_some(), "{damage:?}");
+        assert!(rects(&damage).len() >= 2, "{damage:?}");
         rig.paint();
         // A fade along with it is no excuse to damage less.
         rig.state().scroll_offset.current = 80.0;
