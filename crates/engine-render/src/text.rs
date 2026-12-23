@@ -518,6 +518,21 @@ impl<'a> Laid<'a> {
         }
     }
 
+    /// The chunk `offset` of the shaped text is in: where a chunk starts is in that chunk, the end
+    /// of the text is in the last.
+    fn chunk_at(self, offset: usize) -> ChunkRef<'a> {
+        match self {
+            Laid::One(_) => self.chunks().next().expect("a layout is a chunk"),
+            Laid::Stack(data) => {
+                let at = data
+                    .chunks
+                    .partition_point(|chunk| chunk.start <= offset)
+                    .saturating_sub(1);
+                data.chunks[at].view()
+            }
+        }
+    }
+
     /// The caret at byte `offset` of the shaped text, `width` wide, in the layout's coordinates.
     /// An offset where a chunk starts is in that chunk (the start of its first row); the end of
     /// the text is in the last.
@@ -562,6 +577,62 @@ impl<'a> Laid<'a> {
         } else {
             beside_box(chunk, chunk.start + local, affinity, caret)
         }
+    }
+}
+
+impl Laid<'_> {
+    /// R5d: the rectangles that highlight the bytes between `anchor` and `focus` of the shaped
+    /// text, each with the index of its row, in the layout's coordinates: what `parley` gives one
+    /// layout of the whole text, made from each chunk the range crosses (its own geometry of the
+    /// part of the range in it, its rows moved to where they are in the whole), so that a
+    /// selection in a long text shapes and walks nothing it does not show. `wanted(top, bottom)`
+    /// says whether a chunk with those rows is wanted at all: the rectangles of the others are
+    /// left out (a paint knows which are in its clip).
+    fn selection_rects(
+        self,
+        anchor: usize,
+        focus: usize,
+        wanted: impl Fn(f64, f64) -> bool,
+    ) -> Vec<(usize, Rect)> {
+        let (lo, hi) = (anchor.min(focus), anchor.max(focus));
+        let mut out = Vec::new();
+        if lo == hi {
+            return out;
+        }
+        let chunks: Vec<ChunkRef<'_>> = self.chunks().collect();
+        let first = chunks
+            .partition_point(|chunk| chunk.start <= lo)
+            .saturating_sub(1);
+        for (at, chunk) in chunks.iter().enumerate().skip(first) {
+            if chunk.start >= hi {
+                break;
+            }
+            let end = chunks.get(at + 1).map_or(usize::MAX, |next| next.start);
+            let top = chunk.y;
+            if !wanted(top, top + f64::from(chunk.layout.height())) {
+                continue;
+            }
+            let (from, to) = (lo.max(chunk.start) - chunk.start, hi.min(end) - chunk.start);
+            if from >= to {
+                continue;
+            }
+            let selection = Selection::new(
+                Cursor::from_byte_index(chunk.layout, from, Affinity::Downstream),
+                Cursor::from_byte_index(chunk.layout, to, Affinity::Downstream),
+            );
+            let offsets: Vec<f32> = chunk.rows().map(|row| row.offset).collect();
+            for (line, rect) in selection_rects(chunk.layout, &selection) {
+                // (The empty row a chunk ends with is the next chunk's first.)
+                let Some(&offset) = offsets.get(line) else {
+                    continue;
+                };
+                out.push((
+                    chunk.row0 + line,
+                    rect + peniko::kurbo::Vec2::new(0.0, f64::from(offset)),
+                ));
+            }
+        }
+        out
     }
 }
 
@@ -616,14 +687,6 @@ impl FieldLayout {
         &self.0.chunks[0].layout
     }
 
-    fn whole_arc(&self) -> Arc<parley::Layout<[u8; 4]>> {
-        debug_assert!(
-            self.is_whole(),
-            "a chunked layout where a whole one was asked for"
-        );
-        Arc::clone(&self.0.chunks[0].layout)
-    }
-
     fn width(&self) -> f32 {
         self.0.width
     }
@@ -650,6 +713,16 @@ enum Want {
     Whole,
     /// Whole, or, for a long plain text, a stack of chunks (`FieldLayout::shown`).
     Chunks,
+}
+
+/// The shape of layout a caller of `Laid` can ask for `state`: chunks, unless a composition or a
+/// fold needs `parley`'s own geometry over the whole text.
+fn chunks_want(state: &TextFieldState) -> Want {
+    if state.preedit.as_deref().is_none_or(str::is_empty) && state.folded_ranges.is_empty() {
+        Want::Chunks
+    } else {
+        Want::Whole
+    }
 }
 
 /// The least number of lines a text has to have to be shaped by chunks: a shorter text is one
@@ -1639,9 +1712,14 @@ fn shaped_access_lines(
     content: &str,
     shown: usize,
     at: &TextPlacement,
+    offsets: &[f32],
+    base: usize,
 ) -> Vec<engine_core::AccessLine> {
     let mut out = Vec::new();
-    for line in layout.lines().take(shown) {
+    for (index, line) in layout.lines().take(shown).enumerate() {
+        // R5d: a chunk's own layout puts a row a few pixels off where the whole has it, and its
+        // bytes are `base` into the text.
+        let down = f64::from(offsets.get(index).copied().unwrap_or(0.0));
         let range = line.text_range();
         let (start, end) = (range.start.min(content.len()), range.end.min(content.len()));
         if start >= end || !content.is_char_boundary(start) || !content.is_char_boundary(end) {
@@ -1708,14 +1786,17 @@ fn shaped_access_lines(
             })
             .collect();
         out.push(engine_core::AccessLine {
-            start,
-            end,
+            start: start + base,
+            end: end + base,
             x0: at.x,
-            y0: at.y + f64::from(metrics.block_min_coord),
+            y0: at.y + down + f64::from(metrics.block_min_coord),
             x1: at.x + f64::from(line_end),
-            y1: at.y + f64::from(metrics.block_max_coord),
+            y1: at.y + down + f64::from(metrics.block_max_coord),
             chars,
-            rtl: rtl_runs,
+            rtl: rtl_runs
+                .into_iter()
+                .map(|run| run.start + base..run.end + base)
+                .collect(),
         });
     }
     out
@@ -3200,6 +3281,7 @@ impl TextRenderer {
     ///
     /// The memo keeps the text of what it shaped, whether or not its input is still there, until
     /// newer layouts push it out (see `SharedFieldMemo`).
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     fn field_layout(
         &mut self,
@@ -3869,7 +3951,7 @@ impl TextRenderer {
     ) -> Vec<engine_core::AccessLine> {
         let (layout, _) = self.static_layout(node_id, state, *at);
         let shown = visible_lines(layout, &state.options);
-        shaped_access_lines(layout, &state.content, shown, at)
+        shaped_access_lines(layout, &state.content, shown, at, &[], 0)
     }
 
     /// 0.5.4 (#154): where the selection's moving end goes when moved `delta`
@@ -4161,12 +4243,9 @@ impl TextRenderer {
         // memo is asked only when the node's own is stale, and may serve what the geometry made.
         // (An ellipsis shapes the cut text again, in the per-node cache.)
         // R5b: a long plain text is held as chunks of lines (`FieldLayout`), so a keystroke shapes
-        // the lines it touches. A selection, a composition and folds are drawn by `parley`'s own
-        // geometry over one layout of the whole text.
-        let want = if preedit_range.is_none()
-            && state.folded_ranges.is_empty()
-            && anchor_for_layout.is_none_or(|anchor| anchor == cursor_for_layout)
-        {
+        // the lines it touches. R5d: so does a selection (`Laid::selection_rects`). A composition
+        // and folds are drawn by `parley`'s own geometry over one layout of the whole text.
+        let want = if preedit_range.is_none() && state.folded_ranges.is_empty() {
             Want::Chunks
         } else {
             Want::Whole
@@ -4257,14 +4336,12 @@ impl TextRenderer {
         if let Some(anchor) = anchor_for_layout
             && anchor != cursor_for_layout
             && !ellipsize
-            && let Some(whole) = layout.whole()
         {
-            let anchor_cursor = Cursor::from_byte_index(whole, anchor, Affinity::Downstream);
-            let focus_cursor =
-                Cursor::from_byte_index(whole, cursor_for_layout, Affinity::Downstream);
-            let selection = Selection::new(anchor_cursor, focus_cursor);
             scene.set_paint(colors.selection);
-            selected_rects = selection_rects(whole, &selection);
+            // R5d: only the chunks that show in the clip.
+            selected_rects = layout.selection_rects(anchor, cursor_for_layout, |top, bottom| {
+                span_in_rows(at.y + top, at.y + bottom, clip_y)
+            });
             for (_line, rect) in &selected_rects {
                 if !span_in_rows(at.y + rect.y0, at.y + rect.y1, clip_y) {
                     continue;
@@ -4506,45 +4583,19 @@ impl TextRenderer {
     /// 0.5.6 (#165): the layout a field paints, built without drawing, and a
     /// map from a byte offset in `state.content` to the same place in what is
     /// shaped (folded ranges collapsed, whitespace shown, a composition spliced
-    /// in at the cursor). Same chain as `draw_field` and `hit_test_position`.
-    fn field_geometry_layout(
-        &mut self,
-        state: &TextFieldState,
-        at: TextPlacement,
-        placeholder: bool,
-    ) -> FieldGeometry {
-        let (layout, map, caret_at, _) = self.field_geometry_full(state, at, placeholder);
-        (layout, map, caret_at)
-    }
-
-    /// `field_geometry_layout` for a caller that can read a `FieldLayout` as `Laid` (a caret,
-    /// the follow, the extent): a long plain text is then chunks of lines (`Want::Chunks`),
-    /// which an edit shapes only where it is. While composing and with folds it is the whole.
+    /// in at the cursor). Same chain as `draw_field` and `hit_test_position`. A long plain text
+    /// is chunks of lines (`Want::Chunks`, read as `Laid` by a caret, the follow, the extent, a
+    /// selection), which an edit shapes only where it is. While composing and with folds it is
+    /// the whole.
     fn field_geometry_chunks(
         &mut self,
         state: &TextFieldState,
         at: TextPlacement,
         placeholder: bool,
     ) -> FieldGeometry {
-        let want = if state.preedit.as_deref().is_none_or(str::is_empty)
-            && state.folded_ranges.is_empty()
-        {
-            Want::Chunks
-        } else {
-            Want::Whole
-        };
-        let (layout, map, caret_at, _) = self.field_geometry_for(state, at, placeholder, want);
+        let (layout, map, caret_at, _) =
+            self.field_geometry_for(state, at, placeholder, chunks_want(state));
         (layout, map, caret_at)
-    }
-
-    /// `field_geometry_layout` and the text that was shaped.
-    fn field_geometry_full(
-        &mut self,
-        state: &TextFieldState,
-        at: TextPlacement,
-        placeholder: bool,
-    ) -> FieldGeometryShown {
-        self.field_geometry_for(state, at, placeholder, Want::Whole)
     }
 
     fn field_geometry_for(
@@ -4669,13 +4720,14 @@ impl TextRenderer {
         if state.obscured {
             return None;
         }
-        let (layout, map, _, display) = self.field_geometry_full(state, at, false);
+        let (layout, map, _, display) =
+            self.field_geometry_for(state, at, false, chunks_want(state));
         if layout.len() > FIELD_ACCESS_LINE_CAP {
             return None;
         }
         let placed = aligned_field(at, state, layout.width(), layout.height());
         let key_id = layout.id();
-        let layout = layout.whole();
+        let layout = layout.shown();
         // The layout is shared and only replaced when its inputs change; the content is in the
         // key as well because two contents can show the same text (a tab and the spaces it shows).
         let key = (
@@ -4689,7 +4741,21 @@ impl TextRenderer {
             return Some(lines.clone());
         }
         self.access_builds += 1;
-        let shaped = shaped_access_lines(layout, &display, layout.len(), &placed);
+        // R5d: the lines of each chunk, from its own layout, moved to where they are in the whole.
+        let mut shaped = Vec::new();
+        let chunks: Vec<ChunkRef<'_>> = layout.chunks().collect();
+        for (n, chunk) in chunks.iter().enumerate() {
+            let end = chunks.get(n + 1).map_or(display.len(), |next| next.start);
+            let offsets: Vec<f32> = chunk.rows().map(|row| row.offset).collect();
+            shaped.extend(shaped_access_lines(
+                chunk.layout,
+                &display[chunk.start.min(display.len())..end.min(display.len())],
+                chunk.rows,
+                &placed,
+                &offsets,
+                chunk.start,
+            ));
+        }
         let mut lines = remap_access_lines(shaped, &display, &state.content, &*map);
         // An inline node's character is shaped with no width: it is as wide as its box, where
         // the box is.
@@ -4941,7 +5007,12 @@ impl TextRenderer {
     /// #288: the shaped rows of text input `state` laid out in `max_width`, with the text that was
     /// shaped (`display`: folds collapsed, whitespace or bullets shown) and the maps between byte
     /// offsets in `content` and in `display`. `None` while a composition is in progress.
-    fn field_rows_layout(&mut self, state: &TextFieldState, max_width: f32) -> Option<RowsLayout> {
+    fn field_rows_layout(
+        &mut self,
+        state: &TextFieldState,
+        max_width: f32,
+        want: Want,
+    ) -> Option<RowsLayout> {
         if state.preedit.as_deref().is_some_and(|p| !p.is_empty()) {
             return None;
         }
@@ -4987,7 +5058,13 @@ impl TextRenderer {
             )
             .map(offset)
         });
-        let layout = self.field_layout(
+        // R5d: a long plain text answers a vertical step from its chunks.
+        let want = if want == Want::Chunks {
+            chunks_want(state)
+        } else {
+            Want::Whole
+        };
+        let layout = self.field_layout_for(
             &display,
             &state.font_family,
             state.font_weight,
@@ -5001,9 +5078,10 @@ impl TextRenderer {
             &spans,
             &boxes,
             Brushes::Any(&brushes),
+            want,
         );
         Some(RowsLayout {
-            layout: layout.whole_arc(),
+            layout,
             display,
             folded,
             glyphs,
@@ -5091,9 +5169,26 @@ impl TextRenderer {
         viewport: (f32, f32),
         query: engine_core::RowQuery,
     ) -> Option<engine_core::RowAnswer> {
-        let rows = self.field_rows_layout(state, field_max_width(state, viewport.0))?;
-        let layout = &rows.layout;
-        if rows.display.is_empty() || layout.is_empty() {
+        // A step along a row is `parley`'s own, over the whole text.
+        let want = match query {
+            engine_core::RowQuery::Visual { .. } => Want::Whole,
+            _ => Want::Chunks,
+        };
+        self.field_rows_with(state, viewport, query, want)
+    }
+
+    /// `field_rows` from a layout of the shape `want` (a long plain text is chunks only if
+    /// `Want::Chunks`): the answer is the same either way.
+    fn field_rows_with(
+        &mut self,
+        state: &TextFieldState,
+        viewport: (f32, f32),
+        query: engine_core::RowQuery,
+        want: Want,
+    ) -> Option<engine_core::RowAnswer> {
+        let rows = self.field_rows_layout(state, field_max_width(state, viewport.0), want)?;
+        let shown = rows.layout.shown();
+        if rows.display.is_empty() || shown.is_empty() {
             return Some(engine_core::RowAnswer {
                 offset: 0,
                 goal_x: 0.0,
@@ -5103,8 +5198,8 @@ impl TextRenderer {
         }
         let d = rows.display_offset(state.cursor);
         let current = rows.row_of(d);
-        let last = layout.len() - 1;
-        let caret_x = f64_x(layout, d);
+        let last = shown.len() - 1;
+        let caret_x = rows.caret_x(d);
         match query {
             engine_core::RowQuery::Start => {
                 let range = rows.range(current);
@@ -5126,6 +5221,7 @@ impl TextRenderer {
                 word,
                 extend,
             } => {
+                let layout = shown.whole()?;
                 let focus = Cursor::from_byte_index(layout, d, caret_affinity(state));
                 let collapse = state.selection_anchor.filter(|_| !extend && !word);
                 let to = if let Some(anchor) = collapse {
@@ -5177,9 +5273,8 @@ impl TextRenderer {
             engine_core::RowQuery::Vertical { down, page, goal_x } => {
                 let x = goal_x.unwrap_or(caret_x);
                 let step = if page {
-                    let line = layout.get(current)?;
-                    let m = line.metrics();
-                    let height = (m.block_max_coord - m.block_min_coord).max(1.0);
+                    let line = shown.row(current)?;
+                    let height = (line.bottom() - line.top()).max(1.0);
                     ((viewport.1 / height).floor() as usize).max(1)
                 } else {
                     1
@@ -5199,10 +5294,9 @@ impl TextRenderer {
                         upstream: false,
                     });
                 }
-                let line = layout.get(target)?;
-                let metrics = line.metrics();
-                let y = (metrics.block_min_coord + metrics.block_max_coord) / 2.0;
-                let at = click_offset(layout, &rows.display, x, y);
+                let line = shown.row(target)?;
+                let y = (line.top() + line.bottom()) / 2.0;
+                let at = shown.click(&rows.display, x, y);
                 let range = rows.range(target);
                 let at = at.clamp(range.start, rows.ink_end(target));
                 Some(engine_core::RowAnswer {
@@ -5225,13 +5319,14 @@ impl TextRenderer {
         at: TextPlacement,
         point: Point,
     ) -> Option<(usize, usize, usize)> {
-        let rows = self.field_rows_layout(state, field_max_width(state, at.max_width))?;
+        let rows =
+            self.field_rows_layout(state, field_max_width(state, at.max_width), Want::Whole)?;
         if rows.display.is_empty() {
             return None;
         }
         let at = aligned_field(at, state, rows.layout.width(), rows.layout.height());
         let (x, y) = ((point.x - at.x) as f32, (point.y - at.y) as f32);
-        let (cluster, _) = parley::layout::Cluster::from_point(&rows.layout, x, y)?;
+        let (cluster, _) = parley::layout::Cluster::from_point(rows.layout.whole(), x, y)?;
         let character = grapheme_start(&rows.display, cluster.text_range().start);
         let row = rows.row_of(character);
         Some((
@@ -5312,7 +5407,7 @@ impl TextRenderer {
             color: peniko::Color::TRANSPARENT,
             box_height: None,
         };
-        let (layout, map, caret_at) = self.field_geometry_layout(state, at, true);
+        let (layout, map, caret_at) = self.field_geometry_chunks(state, at, true);
         let at_offset = if state.preedit.as_deref().is_some_and(|p| !p.is_empty()) {
             caret_at
         } else {
@@ -5322,24 +5417,20 @@ impl TextRenderer {
         // next begins (a row's own extent overlaps its neighbors' by a pixel, so the extent
         // would name the row above one that starts exactly at the edge): as the line blocks
         // `first_visible_line` is read from tile.
-        let layout = layout.whole();
-        let rows: Vec<_> = layout.lines().collect();
+        let layout = layout.shown();
+        let rows: Vec<_> = layout.rows().collect();
         let top = rows
             .iter()
             .enumerate()
             .find(|&(at, row)| {
-                let end = rows
-                    .get(at + 1)
-                    .map_or(row.metrics().block_max_coord, |next| {
-                        next.metrics().block_min_coord
-                    });
+                let end = rows.get(at + 1).map_or(row.bottom(), Row::top);
                 f64::from(end) > scroll.1
             })
             .or_else(|| rows.iter().enumerate().next_back())
             .map_or(0, |(_, row)| row.text_range().start);
         // The caret is in view when following it would not move the view (the test `follow_caret`
         // makes, so the two cannot disagree), give or take the pixel a row overlaps by.
-        let followed = follow_in(state, viewport, Laid::One(layout), at_offset, scroll);
+        let followed = follow_in(state, viewport, layout, at_offset, scroll);
         let in_view =
             (followed.0 - scroll.0).abs() <= ROW_SLOP && (followed.1 - scroll.1).abs() <= ROW_SLOP;
         (top, in_view)
@@ -5365,24 +5456,24 @@ impl TextRenderer {
             color: peniko::Color::TRANSPARENT,
             box_height: None,
         };
-        let (layout, map, caret_at) = self.field_geometry_layout(state, at, true);
+        let (layout, map, caret_at) = self.field_geometry_chunks(state, at, true);
         let at_offset = if state.preedit.as_deref().is_some_and(|p| !p.is_empty()) {
             caret_at
         } else {
             map(caret_at)
         };
-        let layout = layout.whole();
+        let layout = layout.shown();
         let row_top = layout
-            .lines()
-            .find(|line| line.text_range().end > top)
-            .or_else(|| layout.lines().last())
-            .map_or(0.0, |line| f64::from(line.metrics().block_min_coord));
+            .rows()
+            .find(|row| row.text_range().end > top)
+            .or_else(|| layout.rows().last())
+            .map_or(0.0, |row| f64::from(row.top()));
         let room = (f64::from(layout.height()) - f64::from(viewport.1)).max(0.0);
         let anchored = (0.0, row_top.clamp(0.0, room));
         let (horizontal, vertical) = if follow {
             // A caret within a pixel of the edge is in view: the caret of the row at the top
             // starts a pixel above the row's block, and must not pull the view up a row.
-            let followed = follow_in(state, viewport, Laid::One(layout), at_offset, anchored);
+            let followed = follow_in(state, viewport, layout, at_offset, anchored);
             let keep = |anchored: f64, followed: f64| {
                 if (followed - anchored).abs() <= ROW_SLOP {
                     anchored
@@ -5475,13 +5566,11 @@ impl TextRenderer {
         start: usize,
         end: usize,
     ) -> Vec<Rect> {
-        let (layout, map, _) = self.field_geometry_layout(state, at, true);
+        let (layout, map, _) = self.field_geometry_chunks(state, at, true);
         let at = aligned_field(at, state, layout.width(), layout.height());
-        let layout = layout.whole();
-        let at_offset =
-            |offset: usize| Cursor::from_byte_index(layout, map(offset), Affinity::Downstream);
-        let selection = Selection::new(at_offset(start), at_offset(end));
-        selection_rects(layout, &selection)
+        layout
+            .shown()
+            .selection_rects(map(start), map(end), |_, _| true)
             .into_iter()
             .map(|(_, bounds)| {
                 Rect::new(
@@ -6097,7 +6186,7 @@ const OBSCURED_GLYPH: char = engine_core::OBSCURED_GLYPH;
 /// offsets between the real content and what's shaped.
 /// #288: a text input's shaped rows and what maps their text back to the input's `content`.
 struct RowsLayout {
-    layout: Arc<parley::Layout<[u8; 4]>>,
+    layout: FieldLayout,
     display: String,
     folded: String,
     glyphs: Glyphs,
@@ -6130,14 +6219,25 @@ impl RowsLayout {
 
     /// The row a caret at shaped offset `d` is in: at a wrap it is the row that starts there.
     fn row_of(&self, d: usize) -> usize {
-        let count = self.layout.len();
-        (0..count)
-            .find(|&i| self.layout.get(i).is_some_and(|l| d < l.text_range().end))
-            .unwrap_or(count.saturating_sub(1))
+        let shown = self.layout.shown();
+        shown
+            .chunk_at(d)
+            .rows()
+            .find(|row| d < row.text_range().end)
+            .map_or_else(|| shown.len().saturating_sub(1), |row| row.index)
     }
 
     fn range(&self, row: usize) -> Range<usize> {
-        self.layout.get(row).map_or(0..0, |line| line.text_range())
+        self.layout
+            .shown()
+            .row(row)
+            .map_or(0..0, |row| row.text_range())
+    }
+
+    /// Where the caret at shaped offset `d` is, sideways (`f64_x`, in the chunk it is in).
+    fn caret_x(&self, d: usize) -> f32 {
+        let chunk = self.layout.shown().chunk_at(d);
+        f64_x(chunk.layout, d.saturating_sub(chunk.start))
     }
 
     /// Where a caret goes for End on `row`: after its last character, leaving out the line
@@ -9809,10 +9909,30 @@ mod tests {
         renderer.follow_caret(&state, (300.0, 200.0));
         renderer.hit_test_position(&state, at, Point::new(10.0, 10.0));
         assert_eq!(renderer.field_shapes, 1);
-        // What asks `parley` itself (the ranges, the rows) is given one layout of the whole text,
-        // once, which then serves them all and the callers above.
+        // R5d: the ranges and the rows are asked of the same chunks, so they shape nothing more.
         renderer.field_range_rects(&state, at, 10, 3000);
         renderer.field_rows(&state, (300.0, 200.0), engine_core::RowQuery::Start);
+        renderer.field_rows(
+            &state,
+            (300.0, 200.0),
+            engine_core::RowQuery::Vertical {
+                down: true,
+                page: false,
+                goal_x: None,
+            },
+        );
+        assert_eq!(renderer.field_shapes, 1);
+        // The visual steps and a double click ask `parley` itself, which is given one layout of
+        // the whole text, once, which then serves them all.
+        renderer.field_rows(
+            &state,
+            (300.0, 200.0),
+            engine_core::RowQuery::Visual {
+                right: true,
+                word: false,
+                extend: false,
+            },
+        );
         assert_eq!(renderer.field_shapes, 2);
         // Another input with the same text is its own line blocks but not another shape.
         let other = a_node();
@@ -11250,6 +11370,217 @@ mod tests {
                 f64::from(direct.full_width()) + f64::from(state.caret_width.max(0.0))
             }
         );
+    }
+
+    /// A multiline text of `lines` lines of different lengths (the long ones wrap), with empty
+    /// lines among them.
+    fn varied_text(lines: usize) -> String {
+        (0..lines)
+            .map(|i| match i % 7 {
+                3 => String::new(),
+                5 => format!("a long line number {i} of the sample ").repeat(6),
+                _ => format!("line number {i} of the sample text"),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// R5d: the rectangles a range of a long text highlights, made from the chunks it crosses, are
+    /// the ones `parley` gives one layout of the whole text: a range inside a line, over several,
+    /// from the start of a line to the start of the next, over everything, both ways round.
+    #[test]
+    fn the_rects_of_a_range_in_a_chunked_text_are_the_whole_layouts() {
+        let _guard = registry_lock();
+        for wraps in [false, true] {
+            let mut renderer = TextRenderer::new();
+            let content = varied_text(60);
+            let mut state = TextFieldState::new(&content, "Roboto", 400.0, 14.0);
+            state.multiline = true;
+            state.wrap = Some(wraps);
+            let at = field_at(300.0);
+            let direct = renderer.build_field_layout(
+                &content,
+                "Roboto",
+                400.0,
+                14.0,
+                (
+                    state.letter_spacing,
+                    state.line_height,
+                    &state.font_settings,
+                ),
+                field_max_width(&state, at.max_width),
+                &[],
+                &[],
+                &[],
+            );
+            let placed = aligned_field(at, &state, direct.width(), direct.height());
+            let starts: Vec<usize> = std::iter::once(0)
+                .chain(content.match_indices('\n').map(|(i, _)| i + 1))
+                .collect();
+            let mut ranges = vec![
+                (0, 5),
+                (7, 20),
+                (20, 7),
+                (7, content.len()),
+                (0, content.len()),
+                (3, 3),
+                (content.len() - 4, content.len()),
+                (starts[4], starts[5]),
+                (starts[3], starts[3] + 1),
+                (starts[5] + 40, starts[8] + 2),
+                (starts[9] - 1, starts[9] + 1),
+            ];
+            ranges.extend(starts.windows(2).take(12).map(|w| (w[0], w[1])));
+            for (start, end) in ranges {
+                let selection = Selection::new(
+                    Cursor::from_byte_index(&direct, start, Affinity::Downstream),
+                    Cursor::from_byte_index(&direct, end, Affinity::Downstream),
+                );
+                let want: Vec<Rect> = selection_rects(&direct, &selection)
+                    .into_iter()
+                    .map(|(_, b)| {
+                        Rect::new(
+                            b.x0 + placed.x,
+                            b.y0 + placed.y,
+                            b.x1 + placed.x,
+                            b.y1 + placed.y,
+                        )
+                    })
+                    .collect();
+                let got = renderer.field_range_rects(&state, at, start, end);
+                assert_eq!(
+                    got.len(),
+                    want.len(),
+                    "wrap {wraps}, {start}..{end}: {got:?} against {want:?}"
+                );
+                for (got, want) in got.iter().zip(&want) {
+                    assert!(
+                        near_rect(*got, *want),
+                        "wrap {wraps}, {start}..{end}: {got:?} against {want:?}"
+                    );
+                }
+            }
+            assert!(renderer.chunk_shapes > 0, "it was asked of chunks");
+            // A paint keeps the chunks that show in its clip, and each of those is as it is whole.
+            let chunked = renderer.field_geometry_chunks(&state, at, true).0;
+            let everything = chunked
+                .shown()
+                .selection_rects(0, content.len(), |_, _| true);
+            let (top, bottom) = (200.0, 400.0);
+            let clipped = chunked.shown().selection_rects(0, content.len(), |t, b| {
+                span_is_visible(t, b, Some((top, bottom)))
+            });
+            assert!(!clipped.is_empty() && clipped.len() < everything.len());
+            for found in &clipped {
+                assert!(
+                    everything
+                        .iter()
+                        .any(|all| all.0 == found.0 && all.1 == found.1)
+                );
+            }
+            for (line, rect) in &everything {
+                if span_is_visible(rect.y0, rect.y1, Some((top, bottom))) {
+                    assert!(
+                        clipped.iter().any(|c| c.0 == *line && c.1 == *rect),
+                        "row {line} shows in the clip"
+                    );
+                }
+            }
+        }
+    }
+
+    /// R5d: the accessibility lines of a long text, made chunk by chunk, are the ones its whole
+    /// layout gives.
+    #[test]
+    fn the_access_lines_of_a_chunked_text_are_the_whole_layouts() {
+        let _guard = registry_lock();
+        for wraps in [false, true] {
+            let mut renderer = TextRenderer::new();
+            let content = varied_text(50);
+            let mut state = TextFieldState::new(&content, "Roboto", 400.0, 14.0);
+            state.multiline = true;
+            state.wrap = Some(wraps);
+            let at = field_at(300.0);
+            let direct = renderer.build_field_layout(
+                &content,
+                "Roboto",
+                400.0,
+                14.0,
+                (
+                    state.letter_spacing,
+                    state.line_height,
+                    &state.font_settings,
+                ),
+                field_max_width(&state, at.max_width),
+                &[],
+                &[],
+                &[],
+            );
+            let placed = aligned_field(at, &state, direct.width(), direct.height());
+            let want = remap_access_lines(
+                shaped_access_lines(&direct, &content, direct.len(), &placed, &[], 0),
+                &content,
+                &content,
+                &|offset| offset,
+            );
+            let got = renderer
+                .field_access_lines(a_node(), &state, at)
+                .expect("lines");
+            assert!(renderer.chunk_shapes > 0, "it was asked of chunks");
+            assert_eq!(got.len(), want.len(), "wrap {wraps}: lines");
+            for (got, want) in got.iter().zip(&want) {
+                assert_eq!(
+                    (got.start, got.end, &got.chars, &got.rtl),
+                    (want.start, want.end, &want.chars, &want.rtl),
+                    "wrap {wraps}"
+                );
+                assert!(
+                    near_rect(
+                        Rect::new(got.x0, got.y0, got.x1, got.y1),
+                        Rect::new(want.x0, want.y0, want.x1, want.y1)
+                    ),
+                    "wrap {wraps}: {got:?} against {want:?}"
+                );
+            }
+        }
+    }
+
+    /// R5d: the answers to Home, End and a step up or down, asked of the chunks of a long text,
+    /// are those it gives asked of one layout of the whole text.
+    #[test]
+    fn the_row_answers_of_a_chunked_text_are_the_whole_layouts() {
+        let _guard = registry_lock();
+        for wraps in [false, true] {
+            let mut renderer = TextRenderer::new();
+            let content = varied_text(60);
+            let mut state = TextFieldState::new(&content, "Roboto", 400.0, 14.0);
+            state.multiline = true;
+            state.wrap = Some(wraps);
+            let viewport = (300.0, 120.0);
+            let starts: Vec<usize> = std::iter::once(0)
+                .chain(content.match_indices('\n').map(|(i, _)| i + 1))
+                .collect();
+            let mut cursors = vec![0, 1, 7, content.len() - 1, content.len()];
+            cursors.extend(starts.iter().step_by(5).copied());
+            cursors.extend(starts.iter().step_by(7).map(|s| s + 3));
+            let mut queries = vec![engine_core::RowQuery::Start, engine_core::RowQuery::End];
+            for down in [false, true] {
+                for page in [false, true] {
+                    for goal_x in [None, Some(40.0)] {
+                        queries.push(engine_core::RowQuery::Vertical { down, page, goal_x });
+                    }
+                }
+            }
+            for cursor in cursors {
+                state.cursor = cursor;
+                for query in &queries {
+                    let chunked = renderer.field_rows_with(&state, viewport, *query, Want::Chunks);
+                    let whole = renderer.field_rows_with(&state, viewport, *query, Want::Whole);
+                    assert_eq!(chunked, whole, "wrap {wraps}, cursor {cursor}, {query:?}");
+                }
+            }
+            assert!(renderer.chunk_shapes > 0, "it was asked of chunks");
+        }
     }
 
     /// The layout the memo gives a paint is the one the paint's own shaping (`shaped_layout`'s
