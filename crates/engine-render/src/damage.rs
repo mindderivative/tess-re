@@ -170,6 +170,12 @@ struct Change {
     /// damages (with margins), in place of the node's whole painted rect. Empty for every other
     /// change.
     overlay: Vec<Rect>,
+    /// R1c: when the node is a text input whose caret moved and whose view followed it (its text
+    /// painted the same rows, only the caret and the vertical scroll offset changed), the window
+    /// rects of the caret's two rows as they are after a copy that carries the old pixels by the
+    /// scroll (the old caret's row where the copy put it, and the new one). `None` for every
+    /// other change; only `plan_field_shift` reads it.
+    follow: Option<Vec<Rect>>,
 }
 
 /// What the walk knows about one node as of the last frame.
@@ -361,12 +367,86 @@ fn change_of(
             rects
         }
     });
+    let follow = before.and_then(|before| follow_rects(tree, id, before, now, text));
     Change {
         id,
         before: before.map(Record::snap),
         after: Some(now.snap()),
         overlay,
+        follow,
     }
+}
+
+/// R1c: the window rects that the caret's move from where it was drawn to where it is damages
+/// when the input's view followed it by a whole number of pixels (see `plan_field_shift`, which
+/// carries the box by that much): the old caret's row where the copy puts it and the new
+/// caret's row, each the box's whole width (a line fill under the caret, an overhanging glyph)
+/// and a margin of the tallest row above and below. `None` unless the text is the same rows as
+/// the last paint drew, the caret and the vertical scroll are all that changed (`still` is the
+/// same, so nothing else is), both carets were drawn and there is no selection or composition
+/// (`caret_eligible`), and the rows are plain (`TextRenderer::field_rows_plain`).
+fn follow_rects(
+    tree: &Tree,
+    id: NodeId,
+    before: &Record,
+    now: &Record,
+    text: &mut TextRenderer,
+) -> Option<Vec<Rect>> {
+    if now.still == 0
+        || before.still != now.still
+        || before.text == now.text
+        || before.bar != now.bar
+        || !(before.caret && now.caret)
+        || before.painted != now.painted
+        || before.z_index != now.z_index
+        || before.field_scroll.1 != now.field_scroll.1
+        || before.field_scroll.0 == now.field_scroll.0
+    {
+        return None;
+    }
+    let NodeKind::TextField(state) = &tree.get(id)?.kind else {
+        return None;
+    };
+    let size = tree.layout(id).size;
+    let content = crate::content_box(tree, id, f64::from(size.width), f64::from(size.height));
+    let at = crate::TextPlacement {
+        x: content.x - state.horizontal_scroll_offset.current,
+        y: content.y - state.scroll_offset.current,
+        max_width: content.w as f32,
+        color: Color::TRANSPARENT,
+        box_height: Some(content.h as f32),
+    };
+    let old_caret = text.caret_paint(id, before.base)?;
+    // The rows the last paint drew, placed as they are now: a view that followed the caret moved
+    // them all alike, so equal rows are the same text, and only the caret differs.
+    let old_rows = text.field_rows_painted(id, state, at)?;
+    let (new_rows, new_caret) = text.field_rows_now(state, at)?;
+    if old_rows != new_rows {
+        return None;
+    }
+    // Where the copy puts the old caret: the content moves against the offset.
+    let moved = before.field_scroll.0 - now.field_scroll.0;
+    let old_caret = (old_caret.y0 + moved, old_caret.y1 + moved);
+    let bands = [old_caret, (new_caret.y0, new_caret.y1)];
+    let margin = new_rows
+        .iter()
+        .map(|row| row.bottom - row.top)
+        .fold(0.0_f64, f64::max);
+    let width = f64::from(size.width);
+    Some(
+        bands
+            .into_iter()
+            .map(|(top, bottom)| {
+                round_out(
+                    now.composed
+                        .transform_rect_bbox(Rect::new(0.0, top - margin, width, bottom + margin))
+                        .inflate(MARGIN, MARGIN),
+                )
+                .intersect(now.painted)
+            })
+            .filter(|rect| rect.area() > 0.0)
+            .collect(),
+    )
 }
 
 /// Perf (R1a): the window rects that a change of only the text of a text input damages, in place
@@ -1056,6 +1136,7 @@ impl DamageTracker {
                     before: Some(snap),
                     after: Some(snap),
                     overlay: Vec::new(),
+                    follow: None,
                 });
             }
         }
@@ -1118,6 +1199,7 @@ impl DamageTracker {
                     before: Some(before.snap()),
                     after: None,
                     overlay: Vec::new(),
+                    follow: None,
                 });
             }
         }
@@ -1154,9 +1236,10 @@ impl DamageTracker {
 
     /// R1b: whether `changes` are a text input scrolled up or down by whole device pixels and
     /// nothing else (the text, the caret, the selection and everything the input is are as they
-    /// were, only `scroll_offset` moved): its box is then carried by a copy, and what is redrawn
-    /// is the strip the copy leaves uncovered (with a margin for what glyphs reach past a row)
-    /// and the scrollbar's box. The box must be plainly drawn, as for a scroll view
+    /// were, only `scroll_offset` moved; R1c: or the caret moved too, with the view following
+    /// it, and the rows are the same, `follow_rects`): its box is then carried by a copy, and
+    /// what is redrawn is the strip the copy leaves uncovered (with a margin for what glyphs
+    /// reach past a row), the scrollbar's pieces and, for a caret that moved, its two rows. The box must be plainly drawn, as for a scroll view
     /// (`blittable`: an opaque plain background, no border, no rounded corners, no blur, blend,
     /// mask or shader here or above), whole-pixel and not clipped by an ancestor, with no outline
     /// and no children, and nothing else may paint within it (a copy would carry such pixels).
@@ -1169,10 +1252,12 @@ impl DamageTracker {
             return None;
         };
         let id = change.id;
+        // R1c: a caret that moved with the view (`follow_rects`) is damaged as its two rows, so
+        // its text hash and blink phase differ; without that, neither may.
+        let follow = change.follow.as_deref();
         if after.still == 0
             || before.still != after.still
-            || before.text != after.text
-            || before.overlay != after.overlay
+            || (follow.is_none() && (before.text != after.text || before.overlay != after.overlay))
             || before.bar != after.bar
             || before.painted != after.painted
             || before.composed != after.composed
@@ -1241,7 +1326,7 @@ impl DamageTracker {
         // `dy`, and the new one is not drawn): so its end caps and the two thumbs, not the whole
         // box, which would reach from one end of the input to the other. A horizontal bar is a
         // row, whole, where it is now and where the copy carried it.
-        let mut others: Vec<Rect> = Vec::new();
+        let mut others: Vec<Rect> = follow.map(<[Rect]>::to_vec).unwrap_or_default();
         let mut rows: Vec<Rect> = Vec::new();
         if let Some(thumbs) = tree.scroll_thumbs(id)
             && thumbs.iter().flatten().next().is_some()
@@ -1918,6 +2003,7 @@ impl Pass<'_> {
             before: Some(record.snap()),
             after: None,
             overlay: Vec::new(),
+            follow: None,
         });
         self.removed.push(id);
         for &child in &record.children {

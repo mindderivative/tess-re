@@ -17,6 +17,10 @@
 //!   frame and weighs on the means;
 //! - `editor_scroll_only`: 100 wheel steps and nothing else (the frames a scroll's copy and strip
 //!   make), likewise `editor_style_spans_scroll_only` for the input colored by `style_spans`;
+//! - `editor_arrow_down`: 100 presses of ArrowDown from the middle of the wrapped input, so the
+//!   caret walks down and, once it reaches the bottom, the view follows it by a row a press;
+//!   `editor_plain_arrow_down` is the same in the input not wrapped and
+//!   `editor_style_spans_arrow_down` in the one colored by `style_spans`;
 //! - `editor_bar_fade`: the scrollbar auto-hides (`scrollbar_show` `auto_hide`, hide delay 600
 //!   ms, fade 300 ms): one wheel step shows it, 15 frames settle the scroll, then 60 frames with
 //!   no input while it waits and fades out. Prints `frames`, `fade_frames` (frames that damaged
@@ -66,6 +70,8 @@
 //! - `glyphs_emitted_per_frame`: glyphs `draw_field` put in the scene (the rows its clip culls are
 //!   not counted: a field that culls drops this);
 //! - `rows_emitted_per_frame`: rows (shaped lines) `draw_field` put in the scene, likewise;
+//! - `damage_rects_per_frame`: the mean number of damage rects of a frame (a full damage counts as
+//!   one, none as zero), and `full_damage_frames` the frames that were full damage;
 //! - `runs_emitted_per_frame`: glyph runs `draw_field` put in the scene, likewise (a row that is in
 //!   the clip only by a scrollbar's piece keeps only the runs by it);
 //! - `allocs_prepare_per_frame`, `allocs_draw_per_frame`: the part of `allocs_paint_per_frame`
@@ -356,6 +362,10 @@ struct Rig<'a> {
     split: [Duration; 4],
     /// The allocations `prepare` and `draw` (build and submit) made over all the frames so far.
     phase_allocs: [Allocs; 2],
+    /// The damage rects the frames so far had (a full damage counts as one) and how many of them
+    /// were full damage.
+    damage_rects: u64,
+    full_frames: u32,
     /// What layout is asked for: the window's size, which `editor_resize` changes.
     available: (f32, f32),
 }
@@ -366,6 +376,9 @@ struct Measured {
     frames: u32,
     counters: TextCounters,
     damage: f64,
+    /// The damage rects of the frames (a full damage is one) and the frames that were full damage.
+    damage_rects: u64,
+    full_frames: u32,
     /// The input and the follow step, then the frame.
     event_allocs: Allocs,
     frame_allocs: Allocs,
@@ -652,6 +665,8 @@ impl<'a> Rig<'a> {
             frames: 0,
             split: [Duration::ZERO; 4],
             phase_allocs: [Allocs::default(); 2],
+            damage_rects: 0,
+            full_frames: 0,
             available: (f32::from(WIDTH), f32::from(HEIGHT)),
         };
         // Layout, the follow step (the caret into view, the bar's extent) and two frames: the
@@ -737,6 +752,12 @@ impl<'a> Rig<'a> {
         let prepared = started.elapsed();
         self.phase_allocs[0] += Allocs::since(before_prepare);
         let (mut drawn, mut polled) = (Duration::ZERO, Duration::ZERO);
+        self.damage_rects += match &damage {
+            Damage::None => 0,
+            Damage::Full => 1,
+            Damage::Rects(rects) => rects.len() as u64,
+        };
+        self.full_frames += u32::from(matches!(damage, Damage::Full));
         let fraction = match &damage {
             Damage::None => 0.0,
             Damage::Full => 1.0,
@@ -886,6 +907,7 @@ impl<'a> Rig<'a> {
         let mut splits = Vec::new();
         let phases = self.renderer.text().phase_ns();
         let phase_allocs = self.phase_allocs;
+        let (rects_before, full_before) = (self.damage_rects, self.full_frames);
         for i in 0..steps {
             let (started, before_event) = (Instant::now(), allocated());
             step(self, i);
@@ -933,6 +955,8 @@ impl<'a> Rig<'a> {
                 selection_rect_tests: after.selection_rect_tests - before.selection_rect_tests,
             },
             damage,
+            damage_rects: self.damage_rects - rects_before,
+            full_frames: self.full_frames - full_before,
         }
     }
 }
@@ -1007,6 +1031,11 @@ fn report(scenario: &str, m: &Measured) {
         "damage_area_fraction_per_frame",
         format!("{:.5}", m.damage / frames),
     );
+    line(
+        "damage_rects_per_frame",
+        format!("{:.2}", m.damage_rects as f64 / frames),
+    );
+    line("full_damage_frames", m.full_frames.to_string());
     let (e, f) = (m.event_allocs, m.frame_allocs);
     line("allocs_per_frame", format!("{:.1}", per(e.calls + f.calls)));
     line(
@@ -1180,6 +1209,20 @@ fn editor_bench() {
     });
     report("editor_scroll_only", &m);
 
+    // editor_arrow_down: ArrowDown alone, so the caret's frames are not blurred by scroll steps.
+    let arrow = |rig: &mut Rig<'_>, _: usize| {
+        rig.dispatch(InputEvent::KeyPressed {
+            key: Key::ArrowDown,
+            shift: false,
+        });
+    };
+    let mut rig = Rig::new(&device, &queue, lines);
+    let m = rig.measure(100, arrow);
+    report("editor_arrow_down", &m);
+    let mut rig = Rig::unwrapped(&device, &queue, lines);
+    let m = rig.measure(100, arrow);
+    report("editor_plain_arrow_down", &m);
+
     // editor_style_spans: the keystroke, blink and scroll scenarios again, with the input colored
     // by 2000 `style_spans` (sizes and weights in them) instead of `syntax_spans`.
     let mut rig = Rig::with_style_spans(&device, &queue, lines);
@@ -1219,6 +1262,9 @@ fn editor_bench() {
         });
     });
     report("editor_style_spans_scroll_only", &m);
+    let mut rig = Rig::with_style_spans(&device, &queue, lines);
+    let m = rig.measure(100, arrow);
+    report("editor_style_spans_arrow_down", &m);
 
     // editor_line_blink: the caret of a one-line input flips, nothing else.
     let mut rig = Rig::single_line(&device, &queue);

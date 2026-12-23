@@ -537,11 +537,38 @@ fn a_scroll_of_an_input_with_styled_ranges_redraws_the_strip_it_uncovers() {
 }
 
 #[test]
+fn a_caret_that_the_view_follows_redraws_the_strip_and_its_two_rows() {
+    run_follow(false, false);
+}
+
+#[test]
+fn a_caret_that_the_view_follows_in_a_wrapped_input_redraws_the_strip_and_its_two_rows() {
+    run_follow(true, false);
+}
+
+#[test]
+fn a_caret_that_the_view_follows_in_an_input_with_styled_ranges_redraws_the_strip_and_its_two_rows()
+{
+    run_follow(false, true);
+}
+
+#[test]
 fn a_scroll_of_an_input_with_a_selection_redraws_the_strip_it_uncovers() {
     run_scroll(true, true, true);
 }
 
+/// R1c: the caret moves a few lines with each scroll, as when the view follows it (ArrowDown at
+/// the bottom of the box): the copy carries the old caret and the damage holds its row where the
+/// copy put it and the new caret's row.
+fn run_follow(wrapped: bool, styled_ranges: bool) {
+    run_scroll_with(wrapped, styled_ranges, false, true);
+}
+
 fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
+    run_scroll_with(wrapped, styled_ranges, selection, false);
+}
+
+fn run_scroll_with(wrapped: bool, styled_ranges: bool, selection: bool, caret_follows: bool) {
     STYLED.set(styled_ranges);
     LONG.set(true);
     let Some((device, queue)) = gpu() else {
@@ -591,20 +618,43 @@ fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
     let mut reference = Window::new(&device, &queue);
 
     // (the offset the input is scrolled to, whether the move is small enough to be a copy)
-    let moves: [(f64, bool); 9] = [
-        (34.0, true),
-        (134.0, true),
-        (74.0, true),
-        (91.0, true),
-        (291.0, true),
-        (290.0, true),
-        (700.0, false),
-        (500.0, true),
-        (0.0, false),
-    ];
+    let moves: [(f64, bool); 9] = if caret_follows {
+        // The view follows a caret by a row or two at a time; with the caret's two rows to
+        // redraw next to the strip, a bigger move would be most of this small window.
+        [
+            (34.0, true),
+            (68.0, true),
+            (51.0, true),
+            (85.0, true),
+            (119.0, true),
+            (102.0, true),
+            (700.0, false),
+            (720.0, true),
+            (0.0, false),
+        ]
+    } else {
+        [
+            (34.0, true),
+            (134.0, true),
+            (74.0, true),
+            (91.0, true),
+            (291.0, true),
+            (290.0, true),
+            (700.0, false),
+            (500.0, true),
+            (0.0, false),
+        ]
+    };
     let mut copied = 0;
-    for (to, small) in moves {
-        edit(&mut tree, field, |s| s.scroll_offset.set_now(to));
+    for (step, (to, small)) in moves.into_iter().enumerate() {
+        edit(&mut tree, field, |s| {
+            s.scroll_offset.set_now(to);
+            if caret_follows {
+                // A few rows below the top of the view, a different line each step.
+                let row = if wrapped { 50.0 } else { 18.0 };
+                s.cursor = line_start(wrapped, (to / row) as usize + 4 + step % 3) + 5;
+            }
+        });
         layout(&mut tree, root);
         let before = window.renderer.text().counters();
         let damage = window.frame(&device, &queue, &tree, root, true);
