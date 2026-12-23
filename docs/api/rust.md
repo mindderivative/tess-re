@@ -3812,6 +3812,13 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `full_walks` | `u64` | Walks of the whole tree (the first frame, a changed layout epoch, any bail). |
 | `incremental_walks` | `u64` | Walks that finished by visiting only the changed nodes and what leads to them. |
 | `nodes_fingerprinted` | `u64` | Nodes whose pixels were hashed (`record_hasher`), in full walks and in incremental ones, a bailed incremental walk's work included. |
+| `field_shifts` | `u64` | R1e: frames a text input's scroll was carried by a copy of its box (`plan_field_shift`). |
+| `declined_axis` | `u64` | R1e: scrolls of a text input that were not carried by a copy, by why: both offsets moved (`declined_axis`), the text or the caret changed in a way… |
+| `declined_rows` | `u64` | R1e: see `declined_axis`. |
+| `declined_whole` | `u64` | R1e: see `declined_axis`. |
+| `declined_kept` | `u64` | R1e: see `declined_axis`. |
+| `shift_over_rects` | `u64` | R1e: shifts whose pieces were more than `MAX_RECTS` rects (joined by `merge`, which unions pieces that touch). |
+| `field_shift_full` | `u64` | R1e: shifts whose damage came out as a full frame after all (too many pieces joined, or over half the window). |
 
 ### DamageTracker { #damagetracker }
 

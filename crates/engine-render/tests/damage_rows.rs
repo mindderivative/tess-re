@@ -577,6 +577,16 @@ fn a_caret_that_the_view_follows_sideways_redraws_the_column_and_its_two_rows() 
 }
 
 #[test]
+fn a_scroll_with_the_bar_fading_redraws_the_strip_and_the_bar() {
+    run_fading(false);
+}
+
+#[test]
+fn a_sideways_scroll_with_the_bar_fading_redraws_the_column_and_the_bar() {
+    run_fading(true);
+}
+
+#[test]
 fn a_scroll_of_an_input_with_a_selection_redraws_the_strip_it_uncovers() {
     run_scroll(true, true, true);
 }
@@ -585,17 +595,22 @@ fn a_scroll_of_an_input_with_a_selection_redraws_the_strip_it_uncovers() {
 /// the bottom of the box): the copy carries the old caret and the damage holds its row where the
 /// copy put it and the new caret's row.
 fn run_follow(wrapped: bool, styled_ranges: bool) {
-    run_scroll_with(wrapped, styled_ranges, false, true, false);
+    run_scroll_with(wrapped, styled_ranges, false, true, false, false);
+}
+
+/// R1e: the scrollbar's fade changes with each scroll step too: the bar is redrawn whole.
+fn run_fading(sideways: bool) {
+    run_scroll_with(false, false, false, false, sideways, true);
 }
 
 /// R1d: the input is scrolled sideways, its lines wider than the box (not wrapped): a column strip
 /// is redrawn at one side, and the bars as for a vertical scroll, across and along.
 fn run_sideways(styled_ranges: bool, caret_follows: bool) {
-    run_scroll_with(false, styled_ranges, false, caret_follows, true);
+    run_scroll_with(false, styled_ranges, false, caret_follows, true, false);
 }
 
 fn run_scroll(wrapped: bool, styled_ranges: bool, selection: bool) {
-    run_scroll_with(wrapped, styled_ranges, selection, false, false);
+    run_scroll_with(wrapped, styled_ranges, selection, false, false, false);
 }
 
 fn run_scroll_with(
@@ -604,6 +619,7 @@ fn run_scroll_with(
     selection: bool,
     caret_follows: bool,
     sideways: bool,
+    fading: bool,
 ) {
     WIDE.set(sideways);
     STYLED.set(styled_ranges);
@@ -718,6 +734,10 @@ fn run_scroll_with(
             } else {
                 s.scroll_offset.set_now(to);
             }
+            if fading {
+                // How shown the bar is, from step to step (it is ticked by the app, not here).
+                s.bar.shown.set_now(if step % 2 == 0 { 0.4 } else { 1.0 });
+            }
             if caret_follows {
                 // A few rows below the top of the view, a different line each step.
                 let row = if wrapped { 50.0 } else { 18.0 };
@@ -732,6 +752,7 @@ fn run_scroll_with(
         });
         layout(&mut tree, root);
         let before = window.renderer.text().counters();
+        let stats_before = window.renderer.damage_stats();
         let damage = window.frame(&device, &queue, &tree, root, true);
         let after = window.renderer.text().counters();
         let partial_rows = after.rows_emitted - before.rows_emitted;
@@ -795,6 +816,21 @@ fn run_scroll_with(
             "scroll to {to}: the partial redraw put {partial_runs} runs and {partial_glyphs} glyphs \
              in the scene, the full one {full_runs} and {full_glyphs} ({damage:?})"
         );
+        // The pieces of a scroll with a fading bar, or with a caret that moved sideways, are
+        // within the four rects the damage keeps apart (more would be joined, by their touching).
+        if fading || (sideways && caret_follows) {
+            let stats = window.renderer.damage_stats();
+            assert_eq!(
+                stats.shift_over_rects - stats_before.shift_over_rects,
+                0,
+                "scroll to {to}: more than four rects ({damage:?})"
+            );
+            assert_eq!(
+                stats.field_shifts - stats_before.field_shifts,
+                1,
+                "scroll to {to}: not carried by a copy ({stats:?})"
+            );
+        }
         copied += 1;
     }
     assert_eq!(copied, 7);

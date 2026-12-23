@@ -703,6 +703,34 @@ pub struct DamageStats {
     /// Nodes whose pixels were hashed (`record_hasher`), in full walks and in incremental
     /// ones, a bailed incremental walk's work included.
     pub nodes_fingerprinted: u64,
+    /// R1e: frames a text input's scroll was carried by a copy of its box (`plan_field_shift`).
+    pub field_shifts: u64,
+    /// R1e: scrolls of a text input that were not carried by a copy, by why: both offsets moved
+    /// (`declined_axis`), the text or the caret changed in a way `follow_rects` does not take
+    /// (`declined_rows`), a move that is not a whole number of pixels (`declined_whole`), and a
+    /// move that keeps under a quarter of the box (`declined_kept`).
+    pub declined_axis: u64,
+    /// R1e: see `declined_axis`.
+    pub declined_rows: u64,
+    /// R1e: see `declined_axis`.
+    pub declined_whole: u64,
+    /// R1e: see `declined_axis`.
+    pub declined_kept: u64,
+    /// R1e: shifts whose pieces were more than `MAX_RECTS` rects (joined by `merge`, which unions
+    /// pieces that touch).
+    pub shift_over_rects: u64,
+    /// R1e: shifts whose damage came out as a full frame after all (too many pieces joined, or
+    /// over half the window).
+    pub field_shift_full: u64,
+}
+
+/// Why `plan_field_shift` turned a scroll of a text input down (see `DamageStats`).
+#[derive(Clone, Copy)]
+enum Decline {
+    Axis,
+    Rows,
+    Whole,
+    Kept,
 }
 
 impl DamageStats {
@@ -759,6 +787,9 @@ pub struct DamageTracker {
     scroll_blit_min_nodes: usize,
     shift: Option<Shift>,
     stats: DamageStats,
+    /// R1e: how often `plan_field_shift` (which only reads the tracker) turned a scroll down, by
+    /// `Decline`; read into `DamageStats` by `stats()`.
+    declined: [std::sync::atomic::AtomicU64; 4],
     /// 0.6.18: the rects the last frame drew a row drag's ghost and line in (physical pixels).
     shown: Vec<Rect>,
 }
@@ -839,6 +870,7 @@ impl DamageTracker {
             scroll_blit_min_nodes: SCROLL_BLIT_MIN_NODES,
             shift: None,
             stats: DamageStats::default(),
+            declined: Default::default(),
             shown: Vec::new(),
         }
     }
@@ -892,7 +924,19 @@ impl DamageTracker {
 
     /// What the tracker has done since it was made (`DamageStats`), for benchmarks.
     pub fn stats(&self) -> DamageStats {
-        self.stats
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut stats = self.stats;
+        stats.declined_axis = self.declined[0].load(Relaxed);
+        stats.declined_rows = self.declined[1].load(Relaxed);
+        stats.declined_whole = self.declined[2].load(Relaxed);
+        stats.declined_kept = self.declined[3].load(Relaxed);
+        stats
+    }
+
+    /// R1e: counts that a scroll of a text input was turned down, and says so (`None`).
+    fn decline<T>(&self, why: Decline) -> Option<T> {
+        self.declined[why as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        None
     }
 
     /// How many nodes the last `damage` call walked.
@@ -1221,15 +1265,18 @@ impl DamageTracker {
                 })
         {
             let damage = if disjoint {
+                self.stats.shift_over_rects += u64::from(rects.len() > MAX_RECTS);
                 keep_apart(rects, window)
             } else {
                 merge(rects, window)
             };
             // Nothing to save when most of the window is redrawn anyway.
             if matches!(damage, Damage::Rects(_)) {
+                self.stats.field_shifts += u64::from(disjoint);
                 self.shift = Some(shift);
                 return damage;
             }
+            self.stats.field_shift_full += u64::from(disjoint);
         }
         merge(plain_rects(&changes), window)
     }
@@ -1257,22 +1304,30 @@ impl DamageTracker {
         // R1c: a caret that moved with the view (`follow_rects`) is damaged as its two rows, so
         // its text hash and blink phase differ; without that, neither may.
         let follow = change.follow.as_deref();
-        if after.still == 0
-            || before.still != after.still
-            || (follow.is_none() && (before.text != after.text || before.overlay != after.overlay))
-            || before.bar != after.bar
+        let moved_down = before.field_scroll.0 != after.field_scroll.0;
+        let moved_across = before.field_scroll.1 != after.field_scroll.1;
+        // Not a scroll of a text input: nothing to count. From here on a refusal is counted.
+        if after.still == 0 || before.still != after.still || !(moved_down || moved_across) {
+            return None;
+        }
+        if moved_down && moved_across {
+            return self.decline(Decline::Axis);
+        }
+        if follow.is_none() && before.text != after.text {
+            return self.decline(Decline::Rows);
+        }
+        // R1e: the scrollbar's fade (`bar`) may change along with the scroll: the lanes are
+        // redrawn whole below.
+        if (follow.is_none() && before.overlay != after.overlay)
             || before.painted != after.painted
             || before.composed != after.composed
             || before.z_index != after.z_index
             || before.parent != after.parent
-            // Exactly one of the two offsets moved.
-            || (before.field_scroll.0 == after.field_scroll.0)
-                == (before.field_scroll.1 == after.field_scroll.1)
         {
             return None;
         }
         // R1d: the offset that moved is the horizontal one.
-        let horizontal = before.field_scroll.1 != after.field_scroll.1;
+        let horizontal = moved_across;
         let record = self.records.get(id)?;
         let node = tree.get(id)?;
         if !matches!(&node.kind, NodeKind::TextField(state) if state.multiline)
@@ -1309,13 +1364,13 @@ impl DamageTracker {
             (0.0, (before.field_scroll.0 - after.field_scroll.0) * d)
         };
         if !dx.is_finite() || !dy.is_finite() || !whole(dx) || !whole(dy) {
-            return None;
+            return self.decline(Decline::Whole);
         }
         let (dx, dy) = (dx.round(), dy.round());
         let moved = peniko::kurbo::Vec2::new(dx, dy);
         let kept = view.intersect(view + moved);
         if kept.height() <= 0.0 || kept.area() < view.area() * 0.25 {
-            return None;
+            return self.decline(Decline::Kept);
         }
         // Nothing but the input and what it is drawn over may paint within its box.
         let above: HashSet<NodeId> = tree.ancestors(id).skip(1).collect();
@@ -1336,67 +1391,53 @@ impl DamageTracker {
             Rect::new(view.x0, view.y1 + dy - MARGIN, view.x1, view.y1)
         }
         .intersect(view);
-        // R1b: what else the copy leaves wrong in the scrollbars. A vertical bar is a track the
-        // same all along but at its ends, and a thumb (the copy carries the old thumb, moved by
-        // `dy`, and the new one is not drawn): so its end caps and the two thumbs, not the whole
-        // box, which would reach from one end of the input to the other. A horizontal bar is a
-        // row, whole, where it is now and where the copy carried it.
-        let mut others: Vec<Rect> = follow.map(<[Rect]>::to_vec).unwrap_or_default();
+        // What else the copy leaves wrong in the scrollbars (R1b, R1e). Each bar is a lane: its
+        // track, thumb and arrows, one rect (a bar that fades along with the scroll, or whose
+        // thumb moved, is wrong anywhere in it). The lane along the move is damaged once, as far
+        // as the copy carried it; the lane across it is damaged where it is and where the copy
+        // carried it. One rect each keeps a scroll within `MAX_RECTS`: the strip, a lane along,
+        // a lane across and the caret's rows (which are cut beside the lanes: a full-width row
+        // meeting a full-height lane would be joined with it into the whole box).
+        let mut others: Vec<Rect> = Vec::new();
         let mut rows: Vec<Rect> = Vec::new();
+        let mut lanes: Vec<Rect> = Vec::new();
         if let Some(thumbs) = tree.scroll_thumbs(id)
             && thumbs.iter().flatten().next().is_some()
         {
             let before_offsets = (before.field_scroll.1, before.field_scroll.0);
             let was = tree.scroll_thumbs_at(id, before_offsets)?;
             let to_window = |rect: Rect| record.composed.transform_rect_bbox(rect);
+            let along = if horizontal {
+                engine_core::ScrollAxis::Horizontal
+            } else {
+                engine_core::ScrollAxis::Vertical
+            };
             for (now_thumb, was_thumb) in thumbs.iter().zip(&was) {
-                let (now_thumb, was_thumb) = match (now_thumb, was_thumb) {
-                    (Some(now_thumb), Some(was_thumb)) => (now_thumb, was_thumb),
+                let now_thumb = match (now_thumb, was_thumb) {
+                    (Some(now_thumb), Some(_)) => now_thumb,
                     (None, None) => continue,
                     // A bar that came or went is not a scroll alone.
                     _ => return None,
                 };
-                let track = to_window(now_thumb.track_rect);
-                let along = if horizontal {
-                    engine_core::ScrollAxis::Horizontal
-                } else {
-                    engine_core::ScrollAxis::Vertical
-                };
+                let mut lane = to_window(now_thumb.track_rect).union(to_window(now_thumb.thumb));
+                for arrow in now_thumb.arrows.iter().flatten() {
+                    lane = lane.union(to_window(arrow.rect));
+                }
+                let lane = lane.inflate(MARGIN, MARGIN);
                 if now_thumb.axis == along {
-                    // R1d: the bar along the move, transposed for a horizontal one.
-                    if horizontal {
-                        let cap = track.height() + 2.0 * MARGIN;
-                        let (y0, y1) = (track.y0 - MARGIN, track.y1 + MARGIN);
-                        others.push(Rect::new(track.x0 - MARGIN, y0, track.x0 + cap, y1));
-                        others.push(Rect::new(track.x1 - cap, y0, track.x1 + MARGIN, y1));
-                    } else {
-                        let cap = track.width() + 2.0 * MARGIN;
-                        let (x0, x1) = (track.x0 - MARGIN, track.x1 + MARGIN);
-                        others.push(Rect::new(x0, track.y0 - MARGIN, x1, track.y0 + cap));
-                        others.push(Rect::new(x0, track.y1 - cap, x1, track.y1 + MARGIN));
-                    }
-                    let thumb = to_window(now_thumb.thumb)
-                        .union(to_window(was_thumb.thumb) + moved)
-                        .inflate(MARGIN, MARGIN);
-                    others.push(thumb);
-                    // The arrow buttons at its ends, where they are and where the copy put them.
-                    for arrow in now_thumb.arrows.iter().flatten() {
-                        let button = to_window(arrow.rect).inflate(MARGIN, MARGIN);
-                        others.push(button);
-                        others.push(button + moved);
+                    let lane = lane.union(lane + moved).intersect(view);
+                    if lane.width() > 0.0 && lane.height() > 0.0 {
+                        lanes.push(lane);
+                        others.push(lane);
                     }
                 } else {
-                    let mut row = track.union(to_window(now_thumb.thumb));
-                    for arrow in now_thumb.arrows.iter().flatten() {
-                        row = row.union(to_window(arrow.rect));
-                    }
-                    let row = row.inflate(MARGIN, MARGIN);
-                    rows.push(row);
-                    rows.push(row + moved);
+                    rows.push(lane);
+                    rows.push(lane + moved);
                 }
             }
         }
-        // A row joins the strip when they meet (the strip is as wide as the box).
+        // A lane across the move joins the strip when they meet (the strip is as long as the box
+        // is across it, as is the lane).
         for row in rows {
             let row = row.intersect(view);
             if row.width() <= 0.0 || row.height() <= 0.0 {
@@ -1405,8 +1446,16 @@ impl DamageTracker {
             if row.overlaps(strip) {
                 strip = strip.union(row);
             } else {
+                lanes.push(row);
                 others.push(row);
             }
+        }
+        // The caret's rows, beside the lanes.
+        for band in follow.unwrap_or_default() {
+            let band = lanes
+                .iter()
+                .fold(*band, |band, lane| trim_beside(band, *lane));
+            others.push(band);
         }
         // What the strip covers is not damaged twice.
         let mut kept: Vec<Rect> = others
@@ -3565,6 +3614,28 @@ fn round_out(rect: Rect) -> Rect {
     )
 }
 
+/// R1e: `rect` without the part a `lane` covers across it, when the lane runs the whole way
+/// along `rect` from one of its ends (a full-height scrollbar lane at the side of a full-width
+/// row of the caret, or the other way round): the rest is then still one rect, and does not
+/// meet the lane, which `merge_overlapping` would join to it into their whole bounding box. A
+/// lane that does not cross `rect` that way is left alone.
+fn trim_beside(mut rect: Rect, lane: Rect) -> Rect {
+    if lane.y0 <= rect.y0 && lane.y1 >= rect.y1 {
+        if lane.x0 <= rect.x0 {
+            rect.x0 = rect.x0.max(lane.x1);
+        } else if lane.x1 >= rect.x1 {
+            rect.x1 = rect.x1.min(lane.x0);
+        }
+    } else if lane.x0 <= rect.x0 && lane.x1 >= rect.x1 {
+        if lane.y0 <= rect.y0 {
+            rect.y0 = rect.y0.max(lane.y1);
+        } else if lane.y1 >= rect.y1 {
+            rect.y1 = rect.y1.min(lane.y0);
+        }
+    }
+    rect
+}
+
 /// `rects` as the damage when they are known not to overlap in area (R1b: a strip and a bar
 /// that meet along an edge): `merge` would take two rects that touch for one and damage their
 /// whole bounding box, an L-shape's included.
@@ -4095,10 +4166,11 @@ mod tests {
         assert!(rig.tracker.take_shift().is_some(), "{damage:?}");
         assert!(rects(&damage).len() >= 2, "{damage:?}");
         rig.paint();
-        // A fade along with it is no excuse to damage less.
+        // R1e: a fade along with it is damaged in the bar's lane, whole, next to the strip.
         rig.state().scroll_offset.current = 80.0;
         rig.fade(0.5, 1.0);
-        whole_input(&rig.frame());
+        let damage = rig.frame();
+        assert!(rig.tracker.take_shift().is_some(), "{damage:?}");
     }
 
     #[test]
