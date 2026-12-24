@@ -606,6 +606,13 @@ are drawn at their current values; they are not advanced. A size or scale
 that isn't greater than 0 raises `ValueError`; no GPU, or a size the GPU
 can't render, raises `RuntimeError`.
 
+`snapshot` and `snapshot_pages` can be called from a listener, a timer or any
+other callback, including one that `advance` or `simulate` is running; a
+picture at another size lays the window out at its own size again before it
+returns. Only while a snapshot of this window is being taken (in a virtual
+list's `materialize` or a listener the snapshot fires) does another one raise
+`RuntimeError`.
+
 `tess_re.write_png(path, rgba, width, height)` saves the pixels as a PNG, and
 `tess_re.png_bytes(rgba, width, height)` returns the file's bytes, both with the
 standard library alone:

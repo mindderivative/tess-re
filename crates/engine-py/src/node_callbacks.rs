@@ -160,7 +160,13 @@ pub(crate) fn sync_virtual_lists(tree: &SharedTree, handlers: &HandlerMap, py: P
             match row {
                 Ok(row) => {
                     let id = row.borrow().id;
-                    if tree.borrow_mut().virtual_list_adopt(list, idx, id) {
+                    // `materialize` may have laid the window out itself (it took a
+                    // snapshot), which built this row: a second one would stay in the list.
+                    let built_meanwhile = matches!(
+                        tree.borrow().get(list).map(|n| &n.kind),
+                        Some(NodeKind::VirtualList(state)) if state.materialized.contains_key(&idx)
+                    );
+                    if !built_meanwhile && tree.borrow_mut().virtual_list_adopt(list, idx, id) {
                         changed = true;
                     }
                 }
