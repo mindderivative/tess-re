@@ -12915,7 +12915,13 @@ mod tests {
 
         let middle = at("value_150 ");
         let end = base.len();
-        let mut cases: Vec<(&str, String, Vec<(Range<usize>, Color)>, Vec<TextSpan>)> = Vec::new();
+        type Case = (
+            &'static str,
+            String,
+            Vec<(Range<usize>, Color)>,
+            Vec<TextSpan>,
+        );
+        let mut cases: Vec<Case> = Vec::new();
         let edit = |text: &str, from: usize, to: usize, with: &str| {
             format!("{}{}{}", &text[..from], with, &text[to..])
         };
