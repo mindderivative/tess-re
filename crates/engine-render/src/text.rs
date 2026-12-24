@@ -234,9 +234,9 @@ struct FieldLayoutData {
     /// What the chunks were cut from, kept so that the next build of a text a little changed can
     /// reuse the chunks whose inputs are the same (`chunk_layouts`). `None` for one whole layout.
     inputs: Option<Arc<ChunkInputs>>,
-    /// The last `row_sigs` of this layout, with the top of the text input it was placed at
-    /// (as bits): the same rows asked again at the same place are the same `Vec`.
-    rows_kept: Mutex<Option<(u64, Arc<Vec<RowSig>>)>>,
+    /// The rows of this layout as `row_sigs` gives them, before the text input's place is added
+    /// (`RowSigs`): taken once, whatever the place the input is asked at.
+    rows_kept: OnceLock<Arc<Vec<RelRow>>>,
 }
 
 /// The colors and styled ranges as `chunk_layouts` cut them by chunk, kept with the layout.
@@ -713,7 +713,7 @@ impl FieldLayout {
             height,
             rows,
             inputs: None,
-            rows_kept: Mutex::new(None),
+            rows_kept: OnceLock::new(),
         }))
     }
 
@@ -727,29 +727,23 @@ impl FieldLayout {
         Laid::Stack(&self.0)
     }
 
-    /// `row_sigs` of this layout, kept: the next ask at the same place (a text input whose
-    /// layout did not change, or the last frame's layout read again as the painted rows) is the
-    /// same rows, with no work. Only without inline nodes, whose images are part of the hash.
-    fn row_sigs_kept(&self, state: &TextFieldState, at: TextPlacement) -> Arc<Vec<RowSig>> {
-        if !state.inline_nodes().is_empty() {
-            return Arc::new(row_sigs(self.shown(), state, at));
-        }
-        let top = aligned_field(at, state, self.width(), self.height())
-            .y
-            .to_bits();
-        let mut kept = self
-            .0
-            .rows_kept
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some((kept_top, rows)) = &*kept
-            && *kept_top == top
-        {
-            return Arc::clone(rows);
-        }
-        let rows = Arc::new(row_sigs(self.shown(), state, at));
-        *kept = Some((top, Arc::clone(&rows)));
-        rows
+    /// The rows of this layout for the damage tracker (`RowSigs`), placed by `at`. The rows
+    /// themselves are taken once per layout (a text input whose layout did not change, or the
+    /// last frame's layout read again as the painted rows, has them already), and the place is
+    /// added when a row is read, so a layout asked at another place (a scroll) builds nothing.
+    /// With inline nodes, whose images are part of the hash, they are taken each time.
+    fn row_sigs_kept(&self, state: &TextFieldState, at: TextPlacement) -> RowSigs {
+        let dy = aligned_field(at, state, self.width(), self.height()).y;
+        let rows = if state.inline_nodes().is_empty() {
+            Arc::clone(
+                self.0
+                    .rows_kept
+                    .get_or_init(|| Arc::new(row_rels(self.shown(), state))),
+            )
+        } else {
+            Arc::new(row_rels(self.shown(), state))
+        };
+        RowSigs { rows, dy }
     }
 
     /// What the chunks' inputs take, for the memo's budget.
@@ -1902,11 +1896,78 @@ pub(crate) struct RowSig {
     pub hash: u64,
 }
 
-/// `layout`'s rows as `RowSig`s, placed by `at` as `draw_field` places them. A glyph's place is
-/// relative to the layout, so a row that only moved down the text through an edit above it, with
-/// every row between unchanged, has the same signature only when it is at the same height too.
-fn row_sigs(layout: Laid<'_>, state: &TextFieldState, at: TextPlacement) -> Vec<RowSig> {
-    let at = aligned_field(at, state, layout.width(), layout.height());
+/// A text input's rows as the damage tracker reads them: where each is below the top of the
+/// input's text (`RelRow`s, shared by the layout) and how far down the text is placed (`dy`),
+/// added as a row is read. A row's top is `dy` plus its own, as `draw_field` places it.
+#[derive(Clone)]
+pub(crate) struct RowSigs {
+    rows: Arc<Vec<RelRow>>,
+    dy: f64,
+}
+
+impl RowSigs {
+    fn sig(&self, row: &RelRow) -> RowSig {
+        RowSig {
+            top: self.dy + f64::from(row.top),
+            bottom: self.dy + f64::from(row.bottom),
+            hash: row.hash,
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    pub(crate) fn get(&self, index: usize) -> Option<RowSig> {
+        self.rows.get(index).map(|row| self.sig(row))
+    }
+
+    /// Row `index`, which must be one of `len`.
+    pub(crate) fn row(&self, index: usize) -> RowSig {
+        self.sig(&self.rows[index])
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = RowSig> + '_ {
+        self.rows.iter().map(|row| self.sig(row))
+    }
+
+    /// For a test that has rows made by hand.
+    #[cfg(test)]
+    pub(crate) fn from_sigs(sigs: Vec<RowSig>) -> Self {
+        Self {
+            rows: Arc::new(
+                sigs.iter()
+                    .map(|sig| RelRow {
+                        top: sig.top as f32,
+                        bottom: sig.bottom as f32,
+                        hash: sig.hash,
+                    })
+                    .collect(),
+            ),
+            dy: 0.0,
+        }
+    }
+}
+
+impl PartialEq for RowSigs {
+    /// The same rows, row by row, as the sigs they give. The same rows at the same place are
+    /// equal without a look.
+    fn eq(&self, other: &Self) -> bool {
+        (Arc::ptr_eq(&self.rows, &other.rows) && self.dy.to_bits() == other.dy.to_bits())
+            || (self.len() == other.len() && self.iter().zip(other.iter()).all(|(a, b)| a == b))
+    }
+}
+
+/// `layout`'s rows, each with the hash of what it paints and where it is in the layout: what
+/// `RowSigs` is made of. A glyph's place is relative to the layout, so a row that only moved down
+/// the text through an edit above it, with every row between unchanged, has the same signature
+/// only when it is at the same height too.
+fn row_rels(layout: Laid<'_>, state: &TextFieldState) -> Vec<RelRow> {
     let mut out = Vec::with_capacity(layout.len());
     // The inline boxes of the rows above, so each box's node is known.
     let mut boxes_above = 0;
@@ -1923,11 +1984,6 @@ fn row_sigs(layout: Laid<'_>, state: &TextFieldState, at: TextPlacement) -> Vec<
                 computed = local_sigs(chunk.layout);
                 &computed
             }
-        };
-        let place = |row: &RelRow| RowSig {
-            top: at.y + f64::from(row.top),
-            bottom: at.y + f64::from(row.bottom),
-            hash: row.hash,
         };
         if let (true, Some(kept)) = (keep, chunk.sigs) {
             let (y, rows) = (chunk.y.to_bits(), chunk.rows);
@@ -1948,7 +2004,7 @@ fn row_sigs(layout: Laid<'_>, state: &TextFieldState, at: TextPlacement) -> Vec<
                     .collect(),
             });
             if placed.y == y && placed.rows == rows {
-                out.extend(placed.sigs.iter().map(place));
+                out.extend_from_slice(&placed.sigs);
                 continue;
             }
         }
@@ -1966,14 +2022,29 @@ fn row_sigs(layout: Laid<'_>, state: &TextFieldState, at: TextPlacement) -> Vec<
                     }
                 }
             }
-            out.push(RowSig {
-                top: at.y + f64::from(row.top()),
-                bottom: at.y + f64::from(row.bottom()),
+            out.push(RelRow {
+                top: row.top(),
+                bottom: row.bottom(),
                 hash,
             });
         }
     }
     out
+}
+
+/// `layout`'s rows as `RowSig`s, placed by `at` as `draw_field` places them (what `RowSigs` gives,
+/// as a list, for the tests).
+#[cfg(test)]
+fn row_sigs(layout: Laid<'_>, state: &TextFieldState, at: TextPlacement) -> Vec<RowSig> {
+    let at = aligned_field(at, state, layout.width(), layout.height());
+    row_rels(layout, state)
+        .iter()
+        .map(|row| RowSig {
+            top: at.y + f64::from(row.top),
+            bottom: at.y + f64::from(row.bottom),
+            hash: row.hash,
+        })
+        .collect()
 }
 
 fn mix_sig(hash: &mut u64, value: u64) {
@@ -2183,6 +2254,7 @@ pub const PHASE_COUNT_NAMES: [&str; PHASE_COUNT_SLOTS] = ["chunk_matches", "part
 /// A reading of the allocation probe and the clock (`TextRenderer::mark`).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Mark {
+    calls: u64,
     bytes: u64,
     at: Option<std::time::Instant>,
 }
@@ -2565,7 +2637,8 @@ pub struct TextRenderer {
     /// A benchmark's reading of the bytes the calling thread has allocated so far
     /// (`set_alloc_probe`), and what the damage phases took: `field_rows_now`'s layout, the row
     /// hashes, and the whole of `follow_rects` (which holds the other two).
-    alloc_probe: std::cell::Cell<Option<fn() -> u64>>,
+    alloc_probe: std::cell::Cell<Option<fn() -> (u64, u64)>>,
+    phase_allocs: [std::cell::Cell<u64>; PHASE_SLOTS],
     phase_bytes: [std::cell::Cell<u64>; PHASE_SLOTS],
     phase_nanos: [std::cell::Cell<u64>; PHASE_SLOTS],
     phase_counts: [std::cell::Cell<u64>; PHASE_COUNT_SLOTS],
@@ -2703,6 +2776,7 @@ impl TextRenderer {
             incremental_chunks: true,
             row_sig_ns: std::cell::Cell::new(0),
             alloc_probe: std::cell::Cell::new(None),
+            phase_allocs: Default::default(),
             phase_bytes: Default::default(),
             phase_nanos: Default::default(),
             phase_counts: Default::default(),
@@ -2791,11 +2865,16 @@ impl TextRenderer {
         (self.row_sig_ns.get(), self.chunk_ns.get())
     }
 
-    /// Gives the renderer a reading of the bytes the calling thread has allocated so far, so that
-    /// `phase_bytes` can say what the damage phases allocated. For the bench; with none set the
-    /// phases count nothing.
-    pub fn set_alloc_probe(&self, probe: fn() -> u64) {
+    /// Gives the renderer a reading of the calling thread's allocations (calls, bytes) so far, for `phase_allocs` and `phase_bytes`.
+    /// For the bench; with none set the phases count nothing.
+    pub fn set_alloc_probe(&self, probe: fn() -> (u64, u64)) {
         self.alloc_probe.set(Some(probe));
+    }
+
+    /// Allocations made so far in the phases named by `PHASE_NAMES`, counted as `phase_bytes` counts bytes (see `set_alloc_probe`).
+    /// Never compared.
+    pub fn phase_allocs(&self) -> [u64; PHASE_SLOTS] {
+        std::array::from_fn(|i| self.phase_allocs[i].get())
     }
 
     /// Bytes allocated so far in the phases named by `PHASE_NAMES` (see `set_alloc_probe`); the
@@ -2821,10 +2900,14 @@ impl TextRenderer {
     /// The probe's reading and the clock now (both empty with no probe set: nothing is read).
     pub(crate) fn mark(&self) -> Mark {
         match self.alloc_probe.get() {
-            Some(probe) => Mark {
-                bytes: probe(),
-                at: Some(std::time::Instant::now()),
-            },
+            Some(probe) => {
+                let (calls, bytes) = probe();
+                Mark {
+                    calls,
+                    bytes,
+                    at: Some(std::time::Instant::now()),
+                }
+            }
             None => Mark::default(),
         }
     }
@@ -2835,8 +2918,11 @@ impl TextRenderer {
         let (Some(started), Some(probe)) = (since.at, self.alloc_probe.get()) else {
             return;
         };
+        let (calls_now, bytes_now) = probe();
+        let calls = &self.phase_allocs[at];
+        calls.set(calls.get() + calls_now.saturating_sub(since.calls));
         let bytes = &self.phase_bytes[at];
-        bytes.set(bytes.get() + probe().saturating_sub(since.bytes));
+        bytes.set(bytes.get() + bytes_now.saturating_sub(since.bytes));
         let nanos = &self.phase_nanos[at];
         nanos.set(nanos.get() + started.elapsed().as_nanos() as u64);
     }
@@ -3170,6 +3256,7 @@ impl TextRenderer {
             row_sig_ns: _,
             chunk_ns: _,
             alloc_probe: _,
+            phase_allocs: _,
             phase_bytes: _,
             phase_nanos: _,
             phase_counts: _,
@@ -4124,7 +4211,7 @@ impl TextRenderer {
                 brush_ends: if ordered { brush_ends } else { Vec::new() },
                 ordered,
             })),
-            rows_kept: Mutex::new(None),
+            rows_kept: OnceLock::new(),
         }))
     }
 
@@ -5606,7 +5693,7 @@ impl TextRenderer {
         &mut self,
         state: &TextFieldState,
         at: TextPlacement,
-    ) -> Option<(Arc<Vec<RowSig>>, Rect)> {
+    ) -> Option<(RowSigs, Rect)> {
         if !Self::field_rows_plain(state) {
             return None;
         }
@@ -5664,7 +5751,7 @@ impl TextRenderer {
         id: NodeId,
         state: &TextFieldState,
         at: TextPlacement,
-    ) -> Option<Arc<Vec<RowSig>>> {
+    ) -> Option<RowSigs> {
         let entry = self.field_pins.get(&id)?;
         let started = std::time::Instant::now();
         let probed = self.mark();
@@ -11951,7 +12038,7 @@ mod tests {
         assert_eq!(plain.phase_bytes(), [0; PHASE_SLOTS], "no bytes read");
         assert!(plain.phase_counts()[1] > 0, "the counts are kept");
         let mut probed = TextRenderer::new();
-        probed.set_alloc_probe(|| 0);
+        probed.set_alloc_probe(|| (0, 0));
         shape(&mut probed);
         let nanos = probed.phase_nanos();
         assert!(nanos[3] > 0 && nanos[12] > 0, "timed: {nanos:?}");
@@ -13298,10 +13385,25 @@ mod tests {
                     "{n}: rows at {y}"
                 );
                 let kept = held.row_sigs_kept(&state, at(y));
-                assert!(*kept == wanted, "{n}: the kept rows at {y}");
                 assert!(
-                    Arc::ptr_eq(&kept, &held.row_sigs_kept(&state, at(y))),
-                    "{n}: asked again at {y}"
+                    kept.iter().collect::<Vec<_>>() == wanted,
+                    "{n}: the kept rows at {y}"
+                );
+                // Asked again, at this place or another, the rows are the layout's own, not
+                // taken again.
+                for other in [y, y + 30.0] {
+                    assert!(
+                        Arc::ptr_eq(&kept.rows, &held.row_sigs_kept(&state, at(other)).rows),
+                        "{n}: asked again at {other}"
+                    );
+                }
+                assert!(
+                    held.row_sigs_kept(&state, at(y)) == kept,
+                    "{n}: equal at the same place"
+                );
+                assert!(
+                    kept.len() < 2 || held.row_sigs_kept(&state, at(y + 30.0)) != kept,
+                    "{n}: not equal at another"
                 );
             }
         }
