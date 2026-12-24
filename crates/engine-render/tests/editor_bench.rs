@@ -392,6 +392,8 @@ struct Measured {
     /// The damage rects of the frames (a full damage is one) and the frames that were full damage.
     damage_rects: u64,
     full_frames: u32,
+    /// The damage tracker's counts before and after the frames (`DamageStats`).
+    stats: (DamageStats, DamageStats),
     /// The input and the follow step, then the frame.
     event_allocs: Allocs,
     frame_allocs: Allocs,
@@ -938,6 +940,7 @@ impl<'a> Rig<'a> {
         let phases = self.renderer.text().phase_ns();
         let phase_allocs = self.phase_allocs;
         let (rects_before, full_before) = (self.damage_rects, self.full_frames);
+        let stats_before = self.renderer.damage_stats();
         for i in 0..steps {
             let (started, before_event) = (Instant::now(), allocated());
             step(self, i);
@@ -987,6 +990,7 @@ impl<'a> Rig<'a> {
             damage,
             damage_rects: self.damage_rects - rects_before,
             full_frames: self.full_frames - full_before,
+            stats: (stats_before, self.renderer.damage_stats()),
         }
     }
 }
@@ -1066,6 +1070,31 @@ fn report(scenario: &str, m: &Measured) {
         format!("{:.2}", m.damage_rects as f64 / frames),
     );
     line("full_damage_frames", m.full_frames.to_string());
+    // R1e: what became of the scrolls of a text input (printed where there were any).
+    let (was, now) = m.stats;
+    let shifts = [
+        ("field_shifts", now.field_shifts - was.field_shifts),
+        ("shift_declined_axis", now.declined_axis - was.declined_axis),
+        ("shift_declined_rows", now.declined_rows - was.declined_rows),
+        (
+            "shift_declined_whole",
+            now.declined_whole - was.declined_whole,
+        ),
+        ("shift_declined_kept", now.declined_kept - was.declined_kept),
+        (
+            "shift_over_rects",
+            now.shift_over_rects - was.shift_over_rects,
+        ),
+        (
+            "field_shift_full",
+            now.field_shift_full - was.field_shift_full,
+        ),
+    ];
+    if shifts.iter().any(|(_, n)| *n > 0) {
+        for (name, n) in shifts {
+            line(name, n.to_string());
+        }
+    }
     let (e, f) = (m.event_allocs, m.frame_allocs);
     line("allocs_per_frame", format!("{:.1}", per(e.calls + f.calls)));
     line(
