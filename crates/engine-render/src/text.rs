@@ -231,6 +231,18 @@ struct FieldLayoutData {
     full_width: f32,
     height: f32,
     rows: usize,
+    /// What the chunks were cut from, kept so that the next build of a text a little changed can
+    /// reuse the chunks whose inputs are the same (`chunk_layouts`). `None` for one whole layout.
+    inputs: Option<Arc<ChunkInputs>>,
+}
+
+/// The colors and styled ranges as `chunk_layouts` cut them by chunk, kept with the layout.
+struct ChunkInputs {
+    /// Each color piece with the chunk it is in, in chunk order.
+    relative: Vec<ChunkBrush>,
+    /// Each styled range's ends, clamped (`ChunkSpans::clamped`), and the `(chunk, index)` pairs.
+    clamped: Vec<(usize, usize)>,
+    span_refs: Vec<(usize, usize)>,
 }
 
 /// One chunk of a `FieldLayout`: the layout of `start..` of the text up to the next chunk's start,
@@ -658,6 +670,7 @@ impl FieldLayout {
             full_width,
             height,
             rows,
+            inputs: None,
         }))
     }
 
@@ -669,6 +682,15 @@ impl FieldLayout {
 
     fn shown(&self) -> Laid<'_> {
         Laid::Stack(&self.0)
+    }
+
+    /// What the chunks' inputs take, for the memo's budget.
+    fn inputs_bytes(&self) -> usize {
+        self.0.inputs.as_ref().map_or(0, |inputs| {
+            std::mem::size_of_val(&inputs.relative[..])
+                + std::mem::size_of_val(&inputs.clamped[..])
+                + std::mem::size_of_val(&inputs.span_refs[..])
+        })
     }
 
     /// Whether this is one layout of the whole text.
@@ -865,6 +887,110 @@ impl ChunkEntry {
             && self.boxes == key.boxes
             && self.text == key.content
     }
+}
+
+/// The last build of a text this one is an edit of: what `chunk_layouts` takes chunks from, once
+/// it has checked that a chunk's every input is the same.
+struct Previous {
+    entry: Arc<FieldLayoutEntry>,
+    inputs: Arc<ChunkInputs>,
+    /// This text's length less that one's: how far the lines after the edit moved.
+    delta: isize,
+}
+
+/// Where a chunk starting at `start` was before the edit moved it by `delta`.
+fn shifted_start(start: usize, delta: isize) -> usize {
+    start.wrapping_add_signed(delta.wrapping_neg())
+}
+
+impl Previous {
+    /// The chunk of that build that is `text` with these colors and styled ranges, starting at
+    /// one of `candidates`: its layout and row hashes. Everything a chunk's layout is made of
+    /// is compared here (text, colors, styled ranges; the fonts and boxes were checked for the
+    /// whole in `previous_build`), so what comes back is what shaping would, bit for bit.
+    fn reuse(
+        &self,
+        candidates: &[usize],
+        text: &str,
+        brushes: &[ChunkBrush],
+        spans: &ChunkSpans<'_>,
+    ) -> Option<(Arc<parley::Layout<[u8; 4]>>, Arc<OnceLock<Vec<u64>>>)> {
+        let chunks = &self.entry.layout.0.chunks;
+        for &candidate in candidates {
+            let Ok(at) = chunks.binary_search_by_key(&candidate, |chunk| chunk.start) else {
+                continue;
+            };
+            let end = chunks
+                .get(at + 1)
+                .map_or(self.entry.content.len(), |next| next.start);
+            if self.entry.content.get(candidate..end) != Some(text) {
+                continue;
+            }
+            let inputs = &*self.inputs;
+            let from = inputs.relative.partition_point(|(k, _, _)| *k < at);
+            let to = inputs.relative.partition_point(|(k, _, _)| *k <= at);
+            let old = &inputs.relative[from..to];
+            if old.len() != brushes.len()
+                || !old
+                    .iter()
+                    .zip(brushes)
+                    .all(|((_, range, color), (_, other, other_color))| {
+                        range == other && brush_of(*color) == brush_of(*other_color)
+                    })
+            {
+                continue;
+            }
+            let from = inputs.span_refs.partition_point(|(k, _)| *k < at);
+            let to = inputs.span_refs.partition_point(|(k, _)| *k <= at);
+            let old_spans = ChunkSpans {
+                all: &self.entry.spans,
+                clamped: &inputs.clamped,
+                refs: &inputs.span_refs[from..to],
+                start: candidate,
+                end,
+            };
+            if old_spans.refs.len() != spans.refs.len()
+                || !old_spans.relative().zip(spans.relative()).all(
+                    |((old, old_start, old_end), (new, start, end))| {
+                        old_start == start && old_end == end && same_style(old, new)
+                    },
+                )
+            {
+                continue;
+            }
+            let chunk = &chunks[at];
+            return Some((Arc::clone(&chunk.layout), Arc::clone(&chunk.sigs)));
+        }
+        None
+    }
+}
+
+/// How many bytes `a` and `b` start with in common.
+fn common_prefix(a: &[u8], b: &[u8]) -> usize {
+    let limit = a.len().min(b.len());
+    let mut at = 0;
+    while at + 4096 <= limit && a[at..at + 4096] == b[at..at + 4096] {
+        at += 4096;
+    }
+    while at < limit && a[at] == b[at] {
+        at += 1;
+    }
+    at
+}
+
+/// How many bytes `a` and `b` end with in common, at most `limit`.
+fn common_suffix(a: &[u8], b: &[u8], limit: usize) -> usize {
+    let limit = limit.min(a.len()).min(b.len());
+    let (a, b) = (&a[a.len() - limit..], &b[b.len() - limit..]);
+    let mut at = 0;
+    while at + 4096 <= limit && a[limit - at - 4096..limit - at] == b[limit - at - 4096..limit - at]
+    {
+        at += 4096;
+    }
+    while at < limit && a[limit - at - 1] == b[limit - at - 1] {
+        at += 1;
+    }
+    at
 }
 
 /// The styled ranges (`TextSpan`s of a text) that touch one chunk: which of them, by index, and
@@ -2190,6 +2316,11 @@ pub struct TextRenderer {
     chunk_epoch: u64,
     /// How many chunks were really shaped (the memo missed), for tests.
     chunk_shapes: u64,
+    /// How many chunks `chunk_layouts` took from the last build of a text a little changed,
+    /// checked input by input (no hash, no memo lookup), and whether it tries (tests turn it off
+    /// to compare with the full path).
+    chunk_reuses: u64,
+    incremental_chunks: bool,
     /// Wall time spent in the damage tracker's row hashes (`row_sigs`) and in `chunk_layouts`,
     /// in nanoseconds, for the bench's timing split (`phase_ns`).
     row_sig_ns: std::cell::Cell<u64>,
@@ -2329,6 +2460,8 @@ impl TextRenderer {
             chunk_count: 0,
             chunk_epoch: 0,
             chunk_shapes: 0,
+            chunk_reuses: 0,
+            incremental_chunks: true,
             row_sig_ns: std::cell::Cell::new(0),
             alloc_probe: std::cell::Cell::new(None),
             phase_bytes: Default::default(),
@@ -2767,6 +2900,8 @@ impl TextRenderer {
             chunk_count: _,
             chunk_epoch: _,
             chunk_shapes: _,
+            chunk_reuses: _,
+            incremental_chunks: _,
             row_sig_ns: _,
             chunk_ns: _,
             alloc_probe: _,
@@ -3411,6 +3546,7 @@ impl TextRenderer {
         spans: &[TextSpan],
         boxes: &[FieldBox],
         brushes: &[(Range<usize>, Color)],
+        previous: Option<&Previous>,
     ) -> FieldLayout {
         self.chunk_epoch += 1;
         let epoch = self.chunk_epoch;
@@ -3528,16 +3664,33 @@ impl TextRenderer {
                 boxes: &chunk_boxes,
                 ..key
             };
-            let hash = chunk_hash(&key, mine, &mine_spans);
-            let found = self.chunk_memo.get_mut(&hash).and_then(|bucket| {
-                bucket
-                    .iter_mut()
-                    .find(|e| e.matches(&key, mine, &mine_spans))
-                    .map(|e| {
-                        e.used = epoch;
-                        (Arc::clone(&e.layout), Arc::clone(&e.sigs))
-                    })
+            // A chunk of the last build of this text, with every input the same (checked, not
+            // assumed: its text, colors and styled ranges), is the same layout: no hash, no memo.
+            let reused = previous.and_then(|previous| {
+                previous.reuse(
+                    &[start, shifted_start(start, previous.delta)],
+                    text,
+                    mine,
+                    &mine_spans,
+                )
             });
+            let hash;
+            let found = if let Some(reused) = reused {
+                hash = 0;
+                self.chunk_reuses += 1;
+                Some(reused)
+            } else {
+                hash = chunk_hash(&key, mine, &mine_spans);
+                self.chunk_memo.get_mut(&hash).and_then(|bucket| {
+                    bucket
+                        .iter_mut()
+                        .find(|e| e.matches(&key, mine, &mine_spans))
+                        .map(|e| {
+                            e.used = epoch;
+                            (Arc::clone(&e.layout), Arc::clone(&e.sigs))
+                        })
+                })
+            };
             let (layout, sigs) = match found {
                 Some(found) => found,
                 None => {
@@ -3639,7 +3792,69 @@ impl TextRenderer {
             full_width,
             height: y as f32,
             rows: row0,
+            inputs: Some(Arc::new(ChunkInputs {
+                relative,
+                clamped,
+                span_refs,
+            })),
         }))
+    }
+
+    /// The memoized chunked layout of the text nearest this one under the same shaping inputs, if
+    /// most of the two texts is the same (its start and end), for `chunk_layouts` to take the
+    /// chunks it can from. A choice only: every chunk taken is checked (`Previous::reuse`).
+    fn previous_build(
+        &self,
+        content: &str,
+        font_family: &str,
+        (font_weight, font_size, letter_spacing, line_height): (f32, f32, f32, Option<f32>),
+        font_settings: &FontSettings,
+        max_width: f32,
+        boxes: &[FieldBox],
+    ) -> Option<Previous> {
+        if !boxes.is_empty() {
+            return None;
+        }
+        let candidates: Vec<Arc<FieldLayoutEntry>> = self
+            .field_memo
+            .lock()
+            .iter()
+            .filter(|e| {
+                e.generation == self.font_generation
+                    && e.fonts == self.font_tag
+                    && e.boxes.is_empty()
+                    && e.max_width == max_width
+                    && e.font_size == font_size
+                    && e.font_weight == font_weight
+                    && e.letter_spacing == letter_spacing
+                    && e.line_height == line_height
+                    && e.font_settings == *font_settings
+                    && e.font_family == font_family
+                    && !e.layout.is_whole()
+                    && e.layout.0.inputs.is_some()
+            })
+            .cloned()
+            .collect();
+        let new = content.as_bytes();
+        let (best, score) = candidates
+            .into_iter()
+            .map(|entry| {
+                let old = entry.content.as_bytes();
+                let prefix = common_prefix(old, new);
+                let score = prefix + common_suffix(old, new, new.len() - prefix);
+                (entry, score)
+            })
+            .max_by_key(|(_, score)| *score)?;
+        if score * 2 < new.len() {
+            return None;
+        }
+        let inputs = Arc::clone(best.layout.0.inputs.as_ref()?);
+        let delta = new.len() as isize - best.content.len() as isize;
+        Some(Previous {
+            entry: best,
+            inputs,
+            delta,
+        })
     }
 
     /// `field_layout`, as the entry (key and layout) so that a painting node can keep it, for a
@@ -3706,6 +3921,18 @@ impl TextRenderer {
                 let builds = self.field_builds;
                 let started = std::time::Instant::now();
                 let probed = self.probe();
+                let previous = if self.incremental_chunks {
+                    self.previous_build(
+                        content,
+                        font_family,
+                        (font_weight, font_size, letter_spacing, line_height),
+                        font_settings,
+                        max_width,
+                        boxes,
+                    )
+                } else {
+                    None
+                };
                 let layout = self.chunk_layouts(
                     content,
                     font_family,
@@ -3716,6 +3943,7 @@ impl TextRenderer {
                     spans,
                     boxes,
                     &colors,
+                    previous.as_ref(),
                 );
                 self.add_phase_bytes(3, probed);
                 // One input shaped, however many chunks it took (`chunk_shapes` counts those).
@@ -3741,7 +3969,8 @@ impl TextRenderer {
             generation: key.generation,
             fonts: key.fonts,
             bytes: field_memo_bytes(content.len(), spans.len(), colors.len())
-                + std::mem::size_of_val(boxes),
+                + std::mem::size_of_val(boxes)
+                + layout.inputs_bytes(),
             content: content.to_string(),
             font_family: font_family.to_string(),
             font_weight,
@@ -14082,5 +14311,212 @@ mod bidi_caret_tests {
             assert_eq!(static_walk(&mut tree, Key::ArrowRight, false), places);
         }
         let _ = id;
+    }
+
+    /// Incremental chunks: a text built from the last build of one it is an edit of is, chunk
+    /// for chunk and bit for bit, what the full path gives, for an edit at the start, in the
+    /// middle and at the end, over several lines, with styled ranges changed and with colors
+    /// changed; and the lines an edit leaves alone are taken, not hashed.
+    #[test]
+    fn an_incremental_build_is_the_full_build() {
+        let _guard = registry_lock();
+        let font_settings = FontSettings::default();
+        let settings = (0.0_f32, None, &font_settings);
+        let base: String = (0..300)
+            .map(|n| format!("let value_{n} = compute({n}, \"text {n}\");\n"))
+            .collect();
+        let at = |needle: &str| base.find(needle).expect("the line is there");
+        let shifted = |ranges: &[(Range<usize>, Color)], from: usize, by: isize| {
+            ranges
+                .iter()
+                .map(|(range, color)| {
+                    let move_by = |o: usize| {
+                        if o >= from {
+                            o.wrapping_add_signed(by)
+                        } else {
+                            o
+                        }
+                    };
+                    (move_by(range.start)..move_by(range.end), *color)
+                })
+                .collect::<Vec<_>>()
+        };
+        let red = Color::from_rgba8(200, 0, 0, 255);
+        let blue = Color::from_rgba8(0, 0, 200, 255);
+        let span = |start: usize, end: usize, color: Color| TextSpan {
+            start,
+            end,
+            color: Some(color),
+            ..TextSpan::default()
+        };
+        let colors: Vec<(Range<usize>, Color)> = (0..300)
+            .step_by(7)
+            .map(|n| {
+                let start = at(&format!("value_{n} "));
+                (start..start + 5, red)
+            })
+            .collect();
+        let spans: Vec<TextSpan> = (0..300)
+            .step_by(11)
+            .map(|n| {
+                let start = at(&format!("compute({n},"));
+                span(start, start + 7, blue)
+            })
+            .collect();
+
+        let middle = at("value_150 ");
+        let end = base.len();
+        let mut cases: Vec<(&str, String, Vec<(Range<usize>, Color)>, Vec<TextSpan>)> = Vec::new();
+        let edit = |text: &str, from: usize, to: usize, with: &str| {
+            format!("{}{}{}", &text[..from], with, &text[to..])
+        };
+        let moved_spans = |from: usize, by: isize| -> Vec<TextSpan> {
+            spans
+                .iter()
+                .map(|s| {
+                    let move_by = |o: usize| {
+                        if o >= from {
+                            o.wrapping_add_signed(by)
+                        } else {
+                            o
+                        }
+                    };
+                    span(move_by(s.start), move_by(s.end), blue)
+                })
+                .collect()
+        };
+        cases.push((
+            "start",
+            edit(&base, 0, 0, "x"),
+            shifted(&colors, 0, 1),
+            moved_spans(0, 1),
+        ));
+        cases.push((
+            "middle",
+            edit(&base, middle, middle, "x"),
+            shifted(&colors, middle, 1),
+            moved_spans(middle, 1),
+        ));
+        cases.push((
+            "end",
+            edit(&base, end, end, "tail"),
+            colors.clone(),
+            spans.clone(),
+        ));
+        cases.push((
+            "a line feed in the middle",
+            edit(&base, middle, middle, "\n"),
+            shifted(&colors, middle, 1),
+            moved_spans(middle, 1),
+        ));
+        let (low, high) = (at("value_100 "), at("value_200 "));
+        cases.push((
+            "lines deleted",
+            edit(&base, low, high, ""),
+            shifted(
+                &colors
+                    .iter()
+                    .filter(|(r, _)| r.end <= low || r.start >= high)
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                high,
+                -((high - low) as isize),
+            ),
+            Vec::new(),
+        ));
+        cases.push((
+            "two edits",
+            edit(&edit(&base, middle, middle, "yy"), 0, 0, "z"),
+            Vec::new(),
+            Vec::new(),
+        ));
+        let mut recolored = colors.clone();
+        recolored[10].1 = blue;
+        cases.push(("a color", base.clone(), recolored, spans.clone()));
+        let mut restyled = spans.clone();
+        restyled[10].color = Some(red);
+        cases.push(("a span", base.clone(), colors.clone(), restyled));
+        let mut longer = spans.clone();
+        longer[10].end += 2;
+        cases.push(("a span's end", base.clone(), colors.clone(), longer));
+
+        for (name, text, text_colors, text_spans) in cases {
+            let mut results = Vec::new();
+            for incremental in [true, false] {
+                let mut renderer = TextRenderer::new();
+                renderer.incremental_chunks = incremental;
+                let build = |renderer: &mut TextRenderer,
+                             content: &str,
+                             colors: &[(Range<usize>, Color)],
+                             spans: &[TextSpan]| {
+                    renderer.field_layout_for(
+                        content,
+                        "Roboto",
+                        400.0,
+                        14.0,
+                        settings,
+                        400.0,
+                        spans,
+                        &[],
+                        Brushes::Exactly(colors),
+                        Want::Chunks,
+                    )
+                };
+                let first = build(&mut renderer, &base, &colors, &spans);
+                assert!(!first.is_whole(), "{name}: chunks");
+                let reuses = renderer.chunk_reuses;
+                let second = build(&mut renderer, &text, &text_colors, &text_spans);
+                results.push((second, renderer.chunk_reuses - reuses));
+            }
+            let (got, reused) = &results[0];
+            let (wanted, never) = &results[1];
+            assert_eq!(*never, 0, "{name}: the full path takes none");
+            let shape = |layout: &FieldLayout| {
+                layout
+                    .0
+                    .chunks
+                    .iter()
+                    .map(|c| (c.start, c.y.to_bits(), c.row0, c.rows, c.layout.len()))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(shape(got), shape(wanted), "{name}: chunks");
+            assert_eq!(
+                got.0.width.to_bits(),
+                wanted.0.width.to_bits(),
+                "{name}: width"
+            );
+            assert_eq!(
+                got.0.full_width.to_bits(),
+                wanted.0.full_width.to_bits(),
+                "{name}: full width"
+            );
+            assert_eq!(
+                got.0.height.to_bits(),
+                wanted.0.height.to_bits(),
+                "{name}: height"
+            );
+            assert_eq!(got.0.rows, wanted.0.rows, "{name}: rows");
+            assert_eq!(
+                glyph_trace(got.shown()),
+                glyph_trace(wanted.shown()),
+                "{name}: glyphs and colors"
+            );
+            let rows_of = |layout: &FieldLayout| {
+                layout
+                    .0
+                    .chunks
+                    .iter()
+                    .map(|c| c.layout.lines().count())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(rows_of(got), rows_of(wanted), "{name}: rows of each chunk");
+            assert!(*reused > 0, "{name}: the lines left alone are taken");
+            if name == "middle" || name == "end" {
+                assert!(
+                    *reused >= 250,
+                    "{name}: only the edited line is not taken ({reused})"
+                );
+            }
+        }
     }
 }
