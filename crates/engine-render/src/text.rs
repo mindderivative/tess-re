@@ -1051,7 +1051,7 @@ impl Previous {
         let lead = old
             .iter()
             .zip(brushes)
-            .take_while(|(old, new)| same(*old, *new) && new.0.end < self.prefix)
+            .take_while(|(old, new)| same(old, new) && new.0.end < self.prefix)
             .count();
         let mut runs = BrushRuns {
             lead,
