@@ -85,6 +85,10 @@
 //!   the clip only by a scrollbar's piece keeps only the runs by it);
 //! - `allocs_prepare_per_frame`, `allocs_draw_per_frame`: the part of `allocs_paint_per_frame`
 //!   made by `prepare` (the damage walk) and by `draw` (the scene, the copy, the submit);
+//! - `alloc_bytes_event_dispatch_per_frame`, `..._follow_caret_...`, `..._content_extent_...`,
+//!   `..._caret_rect_...`, `..._follow_set_...`: the bytes of the event step's own parts (the
+//!   tree's dispatch of the input; `follow_caret`, `field_content_extent`, `field_caret_rect` and
+//!   what is done with their answers);
 //! - `alloc_bytes_event_per_frame`, `alloc_bytes_paint_per_frame`, `alloc_bytes_prepare_per_frame`,
 //!   `alloc_bytes_draw_per_frame`: the bytes of the same parts as the `allocs_*` counts (the
 //!   paint's other bytes are its layout and poll);
@@ -212,6 +216,17 @@ impl std::ops::AddAssign for Allocs {
         self.bytes += other.bytes;
     }
 }
+
+/// The parts of the event step `Rig::event_parts` tells apart: the tree's `dispatch` of the input,
+/// the follow step's `follow_caret`, `field_content_extent` and `field_caret_rect`, and what it
+/// does with their answers (the tree's scroll and extent).
+const EVENT_PARTS: [&str; 5] = [
+    "dispatch",
+    "follow_caret",
+    "content_extent",
+    "caret_rect",
+    "follow_set",
+];
 
 const WIDTH: u16 = 1100;
 const HEIGHT: u16 = 700;
@@ -378,6 +393,8 @@ struct Rig<'a> {
     split: [Duration; 4],
     /// The allocations `prepare` and `draw` (build and submit) made over all the frames so far.
     phase_allocs: [Allocs; 2],
+    /// The allocations of the parts of the event step over all the steps so far, by `EVENT_PARTS`.
+    event_parts: [Allocs; 5],
     /// The damage rects the frames so far had (a full damage counts as one) and how many of them
     /// were full damage.
     damage_rects: u64,
@@ -412,6 +429,8 @@ struct Measured {
     /// Bytes the phases of `PHASE_NAMES` allocated (`TextRenderer::phase_bytes`): the damage
     /// phases, and the parts of shaping a text as chunks.
     phase_bytes: [u64; engine_render::PHASE_SLOTS],
+    /// The allocations of the event step's parts (`EVENT_PARTS`).
+    event_parts: [Allocs; 5],
 }
 
 impl<'a> Rig<'a> {
@@ -695,6 +714,7 @@ impl<'a> Rig<'a> {
             frames: 0,
             split: [Duration::ZERO; 4],
             phase_allocs: [Allocs::default(); 2],
+            event_parts: [Allocs::default(); 5],
             damage_rects: 0,
             full_frames: 0,
             available: (f32::from(WIDTH), f32::from(HEIGHT)),
@@ -746,11 +766,18 @@ impl<'a> Rig<'a> {
                 unreachable!()
             };
             let text = self.renderer.text();
+            let before = allocated();
             let scroll = text.follow_caret(state, viewport);
+            self.event_parts[1] += Allocs::since(before);
+            let before = allocated();
             let extent = text.field_content_extent(state, viewport);
+            self.event_parts[2] += Allocs::since(before);
+            let before = allocated();
             text.field_caret_rect(state, at);
+            self.event_parts[3] += Allocs::since(before);
             (scroll, extent)
         };
+        let before = allocated();
         if let Some((horizontal, vertical, stamp)) = scroll {
             self.tree
                 .set_text_field_scroll(id, horizontal, vertical, stamp);
@@ -758,6 +785,7 @@ impl<'a> Rig<'a> {
         if let Some((extent, stamp)) = extent {
             self.tree.set_text_field_extent(id, extent, stamp);
         }
+        self.event_parts[4] += Allocs::since(before);
     }
 
     /// One frame as the app runs it, returning the damaged part of the window.
@@ -887,7 +915,9 @@ impl<'a> Rig<'a> {
 
     fn dispatch(&mut self, event: InputEvent) {
         let now = self.now();
+        let before = allocated();
         self.tree.dispatch(self.root, event, now);
+        self.event_parts[0] += Allocs::since(before);
     }
 
     /// How shown the input's scrollbar is now (1 shown, 0 faded out) and where it is going.
@@ -947,6 +977,7 @@ impl<'a> Rig<'a> {
         let phases = self.renderer.text().phase_ns();
         let bytes_before = self.renderer.text().phase_bytes();
         let phase_allocs = self.phase_allocs;
+        let parts_before = self.event_parts;
         let (rects_before, full_before) = (self.damage_rects, self.full_frames);
         let stats_before = self.renderer.damage_stats();
         for i in 0..steps {
@@ -980,6 +1011,10 @@ impl<'a> Rig<'a> {
             splits,
             phase_ns: (after_phases.0 - phases.0, after_phases.1 - phases.1),
             phase_bytes: std::array::from_fn(|i| bytes_after[i] - bytes_before[i]),
+            event_parts: std::array::from_fn(|i| Allocs {
+                calls: self.event_parts[i].calls - parts_before[i].calls,
+                bytes: self.event_parts[i].bytes - parts_before[i].bytes,
+            }),
             frames: u32::try_from(steps).unwrap(),
             counters: TextCounters {
                 paint_shapes: after.paint_shapes - before.paint_shapes,
@@ -1140,6 +1175,14 @@ fn report(scenario: &str, m: &Measured) {
         "allocs_draw_per_frame",
         format!("{:.1}", per(m.draw_allocs.calls)),
     );
+    // Where the event step's bytes went (what the parts do not take is the rig's own and the
+    // follow step's loop over the tree).
+    for (name, part) in EVENT_PARTS.iter().zip(m.event_parts) {
+        line(
+            &format!("alloc_bytes_event_{name}_per_frame"),
+            format!("{:.1}", per(part.bytes)),
+        );
+    }
     // The bytes of each phase (the frame's others are its layout and poll: paint less prepare and
     // draw).
     for (name, bytes) in [
