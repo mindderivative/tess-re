@@ -214,6 +214,8 @@ pub(crate) struct WindowHandles {
     /// New: when the oldest input event since the last drawn frame reached the engine (a frame
     /// takes it, so it reports the input that led to it); `None` if there was none.
     pub(crate) input_at: Cell<Option<std::time::Instant>>,
+    /// Whether a snapshot of this window is running, so its callbacks can't start another.
+    pub(crate) snapshotting: Cell<bool>,
     /// 0.5.0 M3: how many pixels along each edge resize an undecorated
     /// window; 0 for none.
     pub(crate) resize_border: Rc<Cell<f64>>,
@@ -456,6 +458,7 @@ impl PyWindow {
                 drag_out: Rc::default(),
                 frame_stats: Default::default(),
                 input_at: Cell::new(None),
+                snapshotting: Cell::new(false),
                 resize_border: Rc::new(Cell::new(0.0)),
                 last_drag_press: Rc::new(Cell::new(None)),
                 system_menu: Rc::new(Cell::new(false)),

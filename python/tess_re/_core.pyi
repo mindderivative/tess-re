@@ -1486,7 +1486,10 @@ class Window:
         `frame.time`. Animations are drawn at their current values. Save it
         with `tess_re.write_png`. Raises `ValueError` for a size or scale that
         isn't greater than 0, and `RuntimeError` with no GPU or for a size
-        the GPU can't render.
+        the GPU can't render. It can be called from a listener, a timer or any
+        other callback; only from inside a snapshot of this window (a virtual
+        list's `materialize` or a listener it fires) does it raise `RuntimeError`,
+        as does `snapshot_pages`.
 
         (new) With `node`, that node alone is drawn, as if it were the whole window: at its own
         size however tall, with what its ancestors clip or scroll left out, so a document taller
