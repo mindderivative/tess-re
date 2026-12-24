@@ -234,6 +234,9 @@ struct FieldLayoutData {
     /// What the chunks were cut from, kept so that the next build of a text a little changed can
     /// reuse the chunks whose inputs are the same (`chunk_layouts`). `None` for one whole layout.
     inputs: Option<Arc<ChunkInputs>>,
+    /// The last `row_sigs` of this layout, with the top of the text input it was placed at
+    /// (as bits): the same rows asked again at the same place are the same `Vec`.
+    rows_kept: Mutex<Option<(u64, Arc<Vec<RowSig>>)>>,
 }
 
 /// The colors and styled ranges as `chunk_layouts` cut them by chunk, kept with the layout.
@@ -255,6 +258,33 @@ struct ChunkInputs {
     ordered: bool,
 }
 
+/// What `row_sigs` keeps of a chunk's layout, shared by every text the layout is a chunk of.
+#[derive(Default)]
+struct ChunkSigs {
+    /// What `row_sigs` hashed of each row of the layout: see `local_sigs`.
+    local: OnceLock<Vec<u64>>,
+    /// The rows as `row_sigs` gives them (everything but the text input's own place), for the
+    /// chunk at one place: the first one it was asked at. A chunk an edit did not move, in a text
+    /// an edit did not make taller or shorter above it, is there again and needs no work.
+    placed: OnceLock<PlacedRows>,
+}
+
+/// A chunk's rows for the `RowSig`s of a text input, taken for a chunk `y` (as bits) below the
+/// top of its text, of which `rows` rows are shown.
+struct PlacedRows {
+    y: u64,
+    rows: usize,
+    sigs: Vec<RelRow>,
+}
+
+/// A `RowSig` before the text input's place is added to its top and bottom.
+#[derive(Clone, Copy)]
+struct RelRow {
+    top: f32,
+    bottom: f32,
+    hash: u64,
+}
+
 /// One chunk of a `FieldLayout`: the layout of `start..` of the text up to the next chunk's start,
 /// of which the first `rows` rows are shown (a chunk ended by a line feed has an empty row after
 /// it, which is the next chunk's first), `y` below the top of the whole.
@@ -266,9 +296,8 @@ struct Chunk {
     rows: usize,
     /// How far down the next chunk starts (`chunk_layouts` sums it from the rows shown).
     height: f64,
-    /// What `row_sigs` hashed of each row of the layout, kept with it (shared by every text this
-    /// layout is a chunk of): see `local_sigs`.
-    sigs: Arc<OnceLock<Vec<u64>>>,
+    /// What `row_sigs` kept of the layout (shared by every text this layout is a chunk of).
+    sigs: Arc<ChunkSigs>,
 }
 
 impl Chunk {
@@ -279,7 +308,7 @@ impl Chunk {
             y: self.y,
             row0: self.row0,
             rows: self.rows,
-            sigs: Some(self.sigs.as_ref()),
+            sigs: Some(&self.sigs),
         }
     }
 }
@@ -292,7 +321,7 @@ struct ChunkRef<'a> {
     y: f64,
     row0: usize,
     rows: usize,
-    sigs: Option<&'a OnceLock<Vec<u64>>>,
+    sigs: Option<&'a ChunkSigs>,
 }
 
 impl<'a> ChunkRef<'a> {
@@ -684,6 +713,7 @@ impl FieldLayout {
             height,
             rows,
             inputs: None,
+            rows_kept: Mutex::new(None),
         }))
     }
 
@@ -695,6 +725,31 @@ impl FieldLayout {
 
     fn shown(&self) -> Laid<'_> {
         Laid::Stack(&self.0)
+    }
+
+    /// `row_sigs` of this layout, kept: the next ask at the same place (a text input whose
+    /// layout did not change, or the last frame's layout read again as the painted rows) is the
+    /// same rows, with no work. Only without inline nodes, whose images are part of the hash.
+    fn row_sigs_kept(&self, state: &TextFieldState, at: TextPlacement) -> Arc<Vec<RowSig>> {
+        if !state.inline_nodes().is_empty() {
+            return Arc::new(row_sigs(self.shown(), state, at));
+        }
+        let top = aligned_field(at, state, self.width(), self.height())
+            .y
+            .to_bits();
+        let mut kept = self
+            .0
+            .rows_kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some((kept_top, rows)) = &*kept
+            && *kept_top == top
+        {
+            return Arc::clone(rows);
+        }
+        let rows = Arc::new(row_sigs(self.shown(), state, at));
+        *kept = Some((top, Arc::clone(&rows)));
+        rows
     }
 
     /// What the chunks' inputs take, for the memo's budget.
@@ -864,7 +919,7 @@ struct ChunkEntry {
     /// The boxes of the chunk, at offsets relative to its start.
     boxes: Vec<FieldBox>,
     layout: Arc<parley::Layout<[u8; 4]>>,
-    sigs: Arc<OnceLock<Vec<u64>>>,
+    sigs: Arc<ChunkSigs>,
     /// The `chunk_epoch` of the last build of chunks that used it.
     used: u64,
 }
@@ -922,7 +977,7 @@ struct Previous {
 /// chunk starts, whether it was the last chunk, and its index there.
 struct Reused {
     layout: Arc<parley::Layout<[u8; 4]>>,
-    sigs: Arc<OnceLock<Vec<u64>>>,
+    sigs: Arc<ChunkSigs>,
     height: f64,
     last: bool,
     at: usize,
@@ -1855,17 +1910,48 @@ fn row_sigs(layout: Laid<'_>, state: &TextFieldState, at: TextPlacement) -> Vec<
     let mut out = Vec::with_capacity(layout.len());
     // The inline boxes of the rows above, so each box's node is known.
     let mut boxes_above = 0;
+    // Which image is in an inline box comes from the node: with none, a chunk's rows are all
+    // the layout's, and are kept for the next text it is a chunk of.
+    let keep = state.inline_nodes().is_empty();
     for chunk in layout.chunks() {
         // What each row of the chunk's own layout paints, taken once per layout (the chunks of a
         // text most of which an edit did not touch are the same layouts as before it).
         let computed;
         let local: &[u64] = match chunk.sigs {
-            Some(kept) => kept.get_or_init(|| local_sigs(chunk.layout)),
+            Some(kept) => kept.local.get_or_init(|| local_sigs(chunk.layout)),
             None => {
                 computed = local_sigs(chunk.layout);
                 &computed
             }
         };
+        let place = |row: &RelRow| RowSig {
+            top: at.y + f64::from(row.top),
+            bottom: at.y + f64::from(row.bottom),
+            hash: row.hash,
+        };
+        if let (true, Some(kept)) = (keep, chunk.sigs) {
+            let (y, rows) = (chunk.y.to_bits(), chunk.rows);
+            let placed = kept.placed.get_or_init(|| PlacedRows {
+                y,
+                rows,
+                sigs: chunk
+                    .rows()
+                    .map(|row| {
+                        let mut hash = local[row.index - chunk.row0];
+                        mix_sig(&mut hash, u64::from(row.offset.to_bits()));
+                        RelRow {
+                            top: row.top(),
+                            bottom: row.bottom(),
+                            hash,
+                        }
+                    })
+                    .collect(),
+            });
+            if placed.y == y && placed.rows == rows {
+                out.extend(placed.sigs.iter().map(place));
+                continue;
+            }
+        }
         for row in chunk.rows() {
             let mut hash = local[row.index - chunk.row0];
             mix_sig(&mut hash, u64::from(row.offset.to_bits()));
@@ -3933,7 +4019,7 @@ impl TextRenderer {
                         .iter()
                         .map(|(_, range, color)| (range.clone(), *color))
                         .collect();
-                    let sigs = Arc::<OnceLock<Vec<u64>>>::default();
+                    let sigs = Arc::<ChunkSigs>::default();
                     let relative_spans: Vec<TextSpan> = mine_spans
                         .relative()
                         .map(|(span, start, end)| TextSpan {
@@ -4038,6 +4124,7 @@ impl TextRenderer {
                 brush_ends: if ordered { brush_ends } else { Vec::new() },
                 ordered,
             })),
+            rows_kept: Mutex::new(None),
         }))
     }
 
@@ -5519,7 +5606,7 @@ impl TextRenderer {
         &mut self,
         state: &TextFieldState,
         at: TextPlacement,
-    ) -> Option<(Vec<RowSig>, Rect)> {
+    ) -> Option<(Arc<Vec<RowSig>>, Rect)> {
         if !Self::field_rows_plain(state) {
             return None;
         }
@@ -5562,7 +5649,7 @@ impl TextRenderer {
         self.add_phase(0, probed);
         let started = std::time::Instant::now();
         let probed = self.mark();
-        let rows = row_sigs(entry.layout.shown(), state, at);
+        let rows = entry.layout.row_sigs_kept(state, at);
         self.add_phase(1, probed);
         self.row_sig_ns
             .set(self.row_sig_ns.get() + started.elapsed().as_nanos() as u64);
@@ -5577,11 +5664,11 @@ impl TextRenderer {
         id: NodeId,
         state: &TextFieldState,
         at: TextPlacement,
-    ) -> Option<Vec<RowSig>> {
+    ) -> Option<Arc<Vec<RowSig>>> {
         let entry = self.field_pins.get(&id)?;
         let started = std::time::Instant::now();
         let probed = self.mark();
-        let rows = row_sigs(entry.layout.shown(), state, at);
+        let rows = entry.layout.row_sigs_kept(state, at);
         self.add_phase(1, probed);
         self.row_sig_ns
             .set(self.row_sig_ns.get() + started.elapsed().as_nanos() as u64);
@@ -13143,6 +13230,81 @@ mod tests {
         let (narrow, wide) = (sigs(10.0), sigs(12.0));
         assert_eq!(narrow[0], wide[0]);
         assert_ne!(narrow[1], wide[1]);
+    }
+
+    /// The row hashes of a layout kept (by chunk, for each place a chunk is at, and for the whole
+    /// at a place of the input) are the rows computed fresh: for the edited text of a renderer
+    /// that has hashed the text before it (a character, a line feed that moves every row below),
+    /// and the same layout asked at another place.
+    #[test]
+    fn kept_row_hashes_are_the_rows_computed_fresh() {
+        let _guard = registry_lock();
+        let font_settings = FontSettings::default();
+        let settings = (0.0_f32, None, &font_settings);
+        let base: String = (0..300)
+            .map(|n| format!("let value_{n} = compute({n});\n"))
+            .collect();
+        let middle = base.find("value_150 ").expect("the line is there");
+        let tall = format!("{}\n{}", &base[..middle], &base[middle..]);
+        let texts = [
+            base.clone(),
+            format!("{}x{}", &base[..middle], &base[middle..]),
+            tall,
+            format!("y{base}"),
+        ];
+        let at = |y: f64| TextPlacement {
+            x: 0.0,
+            y,
+            max_width: 400.0,
+            color: Color::TRANSPARENT,
+            box_height: Some(200.0),
+        };
+        let layout = |renderer: &mut TextRenderer, content: &str| {
+            renderer.field_layout_for(
+                content,
+                "Roboto",
+                400.0,
+                14.0,
+                settings,
+                400.0,
+                &[],
+                &[],
+                Brushes::Exactly(&[]),
+                Want::Chunks,
+            )
+        };
+        let mut warm = TextRenderer::new();
+        for (n, text) in texts.iter().enumerate() {
+            let mut state = TextFieldState::new(text, "Roboto", 400.0, 14.0);
+            state.multiline = true;
+            let held = layout(&mut warm, text);
+            assert!(!held.is_whole(), "{n}: chunks");
+            // The same text shaped again with nothing kept (the memos set aside, then put back for
+            // the next text: the hashes carry the renderer's own font ids, so another renderer
+            // would not do).
+            let memo = std::mem::take(&mut *warm.field_memo.lock());
+            let chunk_memo = std::mem::take(&mut warm.chunk_memo);
+            let chunk_count = std::mem::take(&mut warm.chunk_count);
+            warm.incremental_chunks = false;
+            let fresh = layout(&mut warm, text);
+            warm.incremental_chunks = true;
+            *warm.field_memo.lock() = memo;
+            warm.chunk_memo = chunk_memo;
+            warm.chunk_count = chunk_count;
+            for y in [0.0, 12.5, 0.0] {
+                let wanted = row_sigs(fresh.shown(), &state, at(y));
+                assert!(
+                    row_sigs(held.shown(), &state, at(y)) == wanted,
+                    "{n}: rows at {y}"
+                );
+                let kept = held.row_sigs_kept(&state, at(y));
+                assert!(*kept == wanted, "{n}: the kept rows at {y}");
+                assert!(
+                    Arc::ptr_eq(&kept, &held.row_sigs_kept(&state, at(y))),
+                    "{n}: asked again at {y}"
+                );
+            }
+        }
     }
 
     /// Incremental chunks: a text built from the last build of one it is an edit of is, chunk
