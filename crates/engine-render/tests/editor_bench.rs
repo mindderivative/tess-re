@@ -124,7 +124,9 @@
 //! per frame, `row_sig_ms` (the damage tracker's row hashes) and `chunk_ms` (shaping a long text
 //! as chunks). They are wall time on a shared machine with a software GPU, so they are
 //! for a human to read next to the counters, not for a trend. The `BENCH ` lines do not include
-//! them.
+//! them. `event_<part>_us_mean` and `phase_<name>_us_mean` (microseconds per frame, the mean over
+//! the frames) split the event step (`dispatch`, which holds the edit, `follow_caret`,
+//! `content_extent`, `caret_rect`, `follow_set`) and the text renderer's phases (`PHASE_NAMES`).
 //!
 //! `BENCH_LINES` (default 400) scales the text down for a quick run.
 //!
@@ -395,6 +397,8 @@ struct Rig<'a> {
     phase_allocs: [Allocs; 2],
     /// The allocations of the parts of the event step over all the steps so far, by `EVENT_PARTS`.
     event_parts: [Allocs; 5],
+    /// The nanoseconds of the same parts.
+    event_ns: [u64; 5],
     /// The damage rects the frames so far had (a full damage counts as one) and how many of them
     /// were full damage.
     damage_rects: u64,
@@ -431,6 +435,11 @@ struct Measured {
     phase_bytes: [u64; engine_render::PHASE_SLOTS],
     /// The allocations of the event step's parts (`EVENT_PARTS`).
     event_parts: [Allocs; 5],
+    /// The nanoseconds of the event step's parts, those of the text renderer's phases
+    /// (`PHASE_NAMES`) and its counts (`PHASE_COUNT_NAMES`).
+    event_ns: [u64; 5],
+    phase_ns_by: [u64; engine_render::PHASE_SLOTS],
+    phase_counts: [u64; engine_render::PHASE_COUNT_SLOTS],
 }
 
 impl<'a> Rig<'a> {
@@ -715,6 +724,7 @@ impl<'a> Rig<'a> {
             split: [Duration::ZERO; 4],
             phase_allocs: [Allocs::default(); 2],
             event_parts: [Allocs::default(); 5],
+            event_ns: [0; 5],
             damage_rects: 0,
             full_frames: 0,
             available: (f32::from(WIDTH), f32::from(HEIGHT)),
@@ -766,18 +776,21 @@ impl<'a> Rig<'a> {
                 unreachable!()
             };
             let text = self.renderer.text();
-            let before = allocated();
+            let (before, started) = (allocated(), Instant::now());
             let scroll = text.follow_caret(state, viewport);
             self.event_parts[1] += Allocs::since(before);
-            let before = allocated();
+            self.event_ns[1] += started.elapsed().as_nanos() as u64;
+            let (before, started) = (allocated(), Instant::now());
             let extent = text.field_content_extent(state, viewport);
             self.event_parts[2] += Allocs::since(before);
-            let before = allocated();
+            self.event_ns[2] += started.elapsed().as_nanos() as u64;
+            let (before, started) = (allocated(), Instant::now());
             text.field_caret_rect(state, at);
             self.event_parts[3] += Allocs::since(before);
+            self.event_ns[3] += started.elapsed().as_nanos() as u64;
             (scroll, extent)
         };
-        let before = allocated();
+        let (before, started) = (allocated(), Instant::now());
         if let Some((horizontal, vertical, stamp)) = scroll {
             self.tree
                 .set_text_field_scroll(id, horizontal, vertical, stamp);
@@ -786,6 +799,7 @@ impl<'a> Rig<'a> {
             self.tree.set_text_field_extent(id, extent, stamp);
         }
         self.event_parts[4] += Allocs::since(before);
+        self.event_ns[4] += started.elapsed().as_nanos() as u64;
     }
 
     /// One frame as the app runs it, returning the damaged part of the window.
@@ -915,9 +929,10 @@ impl<'a> Rig<'a> {
 
     fn dispatch(&mut self, event: InputEvent) {
         let now = self.now();
-        let before = allocated();
+        let (before, started) = (allocated(), Instant::now());
         self.tree.dispatch(self.root, event, now);
         self.event_parts[0] += Allocs::since(before);
+        self.event_ns[0] += started.elapsed().as_nanos() as u64;
     }
 
     /// How shown the input's scrollbar is now (1 shown, 0 faded out) and where it is going.
@@ -978,6 +993,9 @@ impl<'a> Rig<'a> {
         let bytes_before = self.renderer.text().phase_bytes();
         let phase_allocs = self.phase_allocs;
         let parts_before = self.event_parts;
+        let ns_before = self.event_ns;
+        let by_before = self.renderer.text().phase_nanos();
+        let counts_before = self.renderer.text().phase_counts();
         let (rects_before, full_before) = (self.damage_rects, self.full_frames);
         let stats_before = self.renderer.damage_stats();
         for i in 0..steps {
@@ -994,6 +1012,8 @@ impl<'a> Rig<'a> {
         }
         let after_phases = self.renderer.text().phase_ns();
         let bytes_after = self.renderer.text().phase_bytes();
+        let by_after = self.renderer.text().phase_nanos();
+        let counts_after = self.renderer.text().phase_counts();
         let after = self.renderer.text().counters();
         Measured {
             event_allocs,
@@ -1011,6 +1031,9 @@ impl<'a> Rig<'a> {
             splits,
             phase_ns: (after_phases.0 - phases.0, after_phases.1 - phases.1),
             phase_bytes: std::array::from_fn(|i| bytes_after[i] - bytes_before[i]),
+            event_ns: std::array::from_fn(|i| self.event_ns[i] - ns_before[i]),
+            phase_ns_by: std::array::from_fn(|i| by_after[i] - by_before[i]),
+            phase_counts: std::array::from_fn(|i| counts_after[i] - counts_before[i]),
             event_parts: std::array::from_fn(|i| Allocs {
                 calls: self.event_parts[i].calls - parts_before[i].calls,
                 bytes: self.event_parts[i].bytes - parts_before[i].bytes,
@@ -1201,6 +1224,11 @@ fn report(scenario: &str, m: &Measured) {
             );
         }
     }
+    for (name, count) in engine_render::PHASE_COUNT_NAMES.iter().zip(m.phase_counts) {
+        if count > 0 {
+            line(&format!("{name}_per_frame"), format!("{:.1}", per(count)));
+        }
+    }
     report_times(scenario, m);
 }
 
@@ -1239,6 +1267,25 @@ fn report_times(scenario: &str, m: &Measured) {
         "BENCH_TIME {scenario} chunk_ms {:.3}",
         per_frame(m.phase_ns.1)
     );
+    // The event step's parts and the text renderer's phases: microseconds per frame, the mean over
+    // the frames (a total over the frames divided by their number, not a median). The clock reads
+    // of the probe cost a little in the per-chunk phases (`chunk_hash`, `chunk_match`). The edit
+    // itself is inside `dispatch`.
+    let micros = |ns: u64| ns as f64 / 1e3 / f64::from(m.frames.max(1));
+    for (name, ns) in EVENT_PARTS.iter().zip(m.event_ns) {
+        println!(
+            "BENCH_TIME {scenario} event_{name}_us_mean {:.1}",
+            micros(ns)
+        );
+    }
+    if m.phase_ns_by.iter().any(|ns| *ns > 0) {
+        for (name, ns) in engine_render::PHASE_NAMES.iter().zip(m.phase_ns_by) {
+            println!(
+                "BENCH_TIME {scenario} phase_{name}_us_mean {:.1}",
+                micros(ns)
+            );
+        }
+    }
 }
 
 fn lines() -> usize {

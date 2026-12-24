@@ -366,9 +366,9 @@ fn change_of(
         }
     });
     let follow = before.and_then(|before| {
-        let probed = text.probe();
+        let probed = text.mark();
         let rects = follow_rects(tree, id, before, now, text);
-        text.add_phase_bytes(2, probed);
+        text.add_phase(2, probed);
         rects
     });
     Change {
