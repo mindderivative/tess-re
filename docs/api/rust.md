@@ -4203,10 +4203,10 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn monospace_cell_size(&mut self, font_family: &str, font_size: f32) -> (f32, f32)` | Returns the width and height of one monospace cell at the given font and size. |
 | `fn move_focus_lines(&mut self, node_id: NodeId, state: &TextState, at: TextPlacement, anchor: usize, focus: usize, delta: isize) -> usize` | Where the selection's moving end goes when moved `delta` lines (negative up) in a static text node, keeping the horizontal place it was at: the new… |
 | `fn new() -> Self` | Creates a text renderer with the bundled fonts loaded. |
-| `fn phase_allocs(&self) -> [u64; 14]` | Allocations made so far in the phases named by `PHASE_NAMES`, counted as `phase_bytes` counts bytes (see `set_alloc_probe`). |
-| `fn phase_bytes(&self) -> [u64; 14]` | Bytes allocated so far in the phases named by `PHASE_NAMES` (see `set_alloc_probe`); the first three are the damage phases (the layout… |
-| `fn phase_counts(&self) -> [u64; 2]` | How many times the work of `PHASE_COUNT_NAMES` was done so far: counts, always kept. |
-| `fn phase_nanos(&self) -> [u64; 14]` | Nanoseconds spent so far in the phases of `PHASE_NAMES` (read only where `set_alloc_probe` was called: with none set no clock is read and these stay… |
+| `fn phase_allocs(&self) -> [u64; 16]` | Allocations made so far in the phases named by `PHASE_NAMES`, counted as `phase_bytes` counts bytes (see `set_alloc_probe`). |
+| `fn phase_bytes(&self) -> [u64; 16]` | Bytes allocated so far in the phases named by `PHASE_NAMES` (see `set_alloc_probe`); the first three are the damage phases (the layout… |
+| `fn phase_counts(&self) -> [u64; 5]` | How many times the work of `PHASE_COUNT_NAMES` was done so far: counts, always kept. |
+| `fn phase_nanos(&self) -> [u64; 16]` | Nanoseconds spent so far in the phases of `PHASE_NAMES` (read only where `set_alloc_probe` was called: with none set no clock is read and these stay… |
 | `fn phase_ns(&self) -> (u64, u64)` | Nanoseconds spent so far in the damage tracker's row hashes and in shaping a long text as chunks. |
 | `fn rows(&mut self, subject: RowSubject<'_>, viewport: (f32, f32), query: RowQuery) -> Option<RowAnswer>` | Answers a `engine_core::RowQuery` about `subject` (a text input, or static text whose selection is moved by keys), the way the window installs it… |
 | `fn set_alloc_probe(&self, probe: fn() -> (u64, u64))` | Gives the renderer a reading of the calling thread's allocations (calls, bytes) so far, for `phase_allocs` and `phase_bytes`. |
@@ -4337,9 +4337,9 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `MAX_NODE_SNAPSHOT_BYTES` | `u64` | The most bytes of pixels `snapshot_node` will return (1 GiB): a node this tall is an error rather than an allocation that takes the machine down. |
 | `MAX_RECTS` | `usize` | The most damage rects kept before the closest pairs are merged. |
 | `MONOSPACE_FONT_FAMILY` | `&str` | The family name of the bundled monospace font. |
-| `PHASE_COUNT_NAMES` | `[&str; 2]` | The names of the counts of `TextRenderer::phase_counts`: the chunk memo's entries compared (`ChunkEntry::matches`), and the `partition_point`… |
+| `PHASE_COUNT_NAMES` | `[&str; 5]` | The names of the counts of `TextRenderer::phase_counts`: the chunk memo's entries compared (`ChunkEntry::matches`), and the `partition_point`… |
 | `PHASE_COUNT_SLOTS` | `usize` | How many counts `TextRenderer::phase_counts` keeps. |
-| `PHASE_NAMES` | `[&str; 14]` | The names of the phases `TextRenderer::phase_bytes` counts, in its order (nested ones are inside the ones before them). |
+| `PHASE_NAMES` | `[&str; 16]` | The names of the phases `TextRenderer::phase_bytes` counts, in its order (nested ones are inside the ones before them). |
 | `PHASE_SLOTS` | `usize` | How many phases `TextRenderer::phase_bytes` tells apart. |
 | `PROFILE_SLOWEST` | `usize` | How many of the slowest nodes a profile keeps. |
 | `RESIZE_HOLD` | `Duration` | How long after the last resize a window keeps its resize pacing: long enough that a sweep with brief pauses is one resize, short enough that an… |

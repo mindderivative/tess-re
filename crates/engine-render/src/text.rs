@@ -732,9 +732,23 @@ impl FieldLayout {
     /// last frame's layout read again as the painted rows, has them already), and the place is
     /// added when a row is read, so a layout asked at another place (a scroll) builds nothing.
     /// With inline nodes, whose images are part of the hash, they are taken each time.
+    #[cfg(test)]
     fn row_sigs_kept(&self, state: &TextFieldState, at: TextPlacement) -> RowSigs {
-        let dy = aligned_field(at, state, self.width(), self.height()).y;
-        let rows = if state.inline_nodes().is_empty() {
+        RowSigs {
+            rows: self.rows_kept(state),
+            dy: self.row_top(state, at),
+        }
+    }
+
+    /// How far down the text input the layout's rows are: the top of `at` as `aligned_field`
+    /// places it.
+    fn row_top(&self, state: &TextFieldState, at: TextPlacement) -> f64 {
+        aligned_field(at, state, self.width(), self.height()).y
+    }
+
+    /// The layout's rows before the place is added (`RowSigs`), taken once.
+    fn rows_kept(&self, state: &TextFieldState) -> Arc<Vec<RelRow>> {
+        if state.inline_nodes().is_empty() {
             Arc::clone(
                 self.0
                     .rows_kept
@@ -742,8 +756,7 @@ impl FieldLayout {
             )
         } else {
             Arc::new(row_rels(self.shown(), state))
-        };
-        RowSigs { rows, dy }
+        }
     }
 
     /// What the chunks' inputs take, for the memo's budget.
@@ -1968,6 +1981,7 @@ impl PartialEq for RowSigs {
 /// the text through an edit above it, with every row between unchanged, has the same signature
 /// only when it is at the same height too.
 fn row_rels(layout: Laid<'_>, state: &TextFieldState) -> Vec<RelRow> {
+    count_row_build(0);
     let mut out = Vec::with_capacity(layout.len());
     // The inline boxes of the rows above, so each box's node is known.
     let mut boxes_above = 0;
@@ -1987,21 +2001,24 @@ fn row_rels(layout: Laid<'_>, state: &TextFieldState) -> Vec<RelRow> {
         };
         if let (true, Some(kept)) = (keep, chunk.sigs) {
             let (y, rows) = (chunk.y.to_bits(), chunk.rows);
-            let placed = kept.placed.get_or_init(|| PlacedRows {
-                y,
-                rows,
-                sigs: chunk
-                    .rows()
-                    .map(|row| {
-                        let mut hash = local[row.index - chunk.row0];
-                        mix_sig(&mut hash, u64::from(row.offset.to_bits()));
-                        RelRow {
-                            top: row.top(),
-                            bottom: row.bottom(),
-                            hash,
-                        }
-                    })
-                    .collect(),
+            let placed = kept.placed.get_or_init(|| {
+                count_row_build(1);
+                PlacedRows {
+                    y,
+                    rows,
+                    sigs: chunk
+                        .rows()
+                        .map(|row| {
+                            let mut hash = local[row.index - chunk.row0];
+                            mix_sig(&mut hash, u64::from(row.offset.to_bits()));
+                            RelRow {
+                                top: row.top(),
+                                bottom: row.bottom(),
+                                hash,
+                            }
+                        })
+                        .collect(),
+                }
             });
             if placed.y == y && placed.rows == rows {
                 out.extend_from_slice(&placed.sigs);
@@ -2056,6 +2073,7 @@ fn mix_sig(hash: &mut u64, value: u64) {
 /// A hash of every glyph (font, size, glyph, place in the layout, color) of each row of `layout`,
 /// before the row is placed in a text: `row_sigs` mixes in how far down the row is moved.
 fn local_sigs(layout: &parley::Layout<[u8; 4]>) -> Vec<u64> {
+    count_row_build(2);
     let styles = layout.styles();
     layout
         .lines()
@@ -2222,7 +2240,7 @@ fn shaped_access_lines(
 pub const FIELD_ACCESS_LINE_CAP: usize = 5000;
 
 /// How many phases `TextRenderer::phase_bytes` tells apart.
-pub const PHASE_SLOTS: usize = 14;
+pub const PHASE_SLOTS: usize = 16;
 
 /// The names of the phases `TextRenderer::phase_bytes` counts, in its order (nested ones are
 /// inside the ones before them).
@@ -2241,15 +2259,34 @@ pub const PHASE_NAMES: [&str; PHASE_SLOTS] = [
     "geometry_inputs",
     "chunk_hash",
     "chunk_match",
+    "hashes_place",
+    "hashes_rows",
 ];
 
 /// How many counts `TextRenderer::phase_counts` keeps.
-pub const PHASE_COUNT_SLOTS: usize = 2;
+pub const PHASE_COUNT_SLOTS: usize = 5;
 
 /// The names of the counts of `TextRenderer::phase_counts`: the chunk memo's entries compared
 /// (`ChunkEntry::matches`), and the `partition_point` searches that cut the colors and the styled
 /// ranges by chunk.
-pub const PHASE_COUNT_NAMES: [&str; PHASE_COUNT_SLOTS] = ["chunk_matches", "partition_points"];
+pub const PHASE_COUNT_NAMES: [&str; PHASE_COUNT_SLOTS] = [
+    "chunk_matches",
+    "partition_points",
+    "row_rels_built",
+    "row_placed_built",
+    "row_local_built",
+];
+
+thread_local! {
+    /// How many times, on this thread, a layout's rows were taken (`row_rels`), a chunk's rows
+    /// for a place were taken, and a layout's row hashes were taken (`local_sigs`): the last
+    /// three of `PHASE_COUNT_NAMES`, for the bench.
+    static ROW_BUILDS: [std::cell::Cell<u64>; 3] = const { [const { std::cell::Cell::new(0) }; 3] };
+}
+
+fn count_row_build(which: usize) {
+    ROW_BUILDS.with(|builds| builds[which].set(builds[which].get() + 1));
+}
 
 /// What `TextRenderer::set_alloc_probe` is given: the calling thread's allocations so far, (calls, bytes).
 type AllocProbe = fn() -> (u64, u64);
@@ -2897,7 +2934,10 @@ impl TextRenderer {
 
     /// How many times the work of `PHASE_COUNT_NAMES` was done so far: counts, always kept.
     pub fn phase_counts(&self) -> [u64; PHASE_COUNT_SLOTS] {
-        std::array::from_fn(|i| self.phase_counts[i].get())
+        std::array::from_fn(|i| match i {
+            0 | 1 => self.phase_counts[i].get(),
+            _ => ROW_BUILDS.with(|builds| builds[i - 2].get()),
+        })
     }
 
     /// The probe's reading and the clock now (both empty with no probe set: nothing is read).
@@ -5739,11 +5779,28 @@ impl TextRenderer {
         self.add_phase(0, probed);
         let started = std::time::Instant::now();
         let probed = self.mark();
-        let rows = entry.layout.row_sigs_kept(state, at);
+        let rows = self.kept_rows(&entry.layout, state, at);
         self.add_phase(1, probed);
         self.row_sig_ns
             .set(self.row_sig_ns.get() + started.elapsed().as_nanos() as u64);
         Some((rows, self.field_caret_rect(state, at)))
+    }
+
+    /// The layout's `RowSigs`, with the two parts of it (where the input's text is placed, and the
+    /// rows) told apart in the phases.
+    fn kept_rows(
+        &self,
+        layout: &FieldLayout,
+        state: &TextFieldState,
+        at: TextPlacement,
+    ) -> RowSigs {
+        let probed = self.mark();
+        let dy = layout.row_top(state, at);
+        self.add_phase(14, probed);
+        let probed = self.mark();
+        let rows = layout.rows_kept(state);
+        self.add_phase(15, probed);
+        RowSigs { rows, dy }
     }
 
     /// Perf (R1a): the rows `id`'s last paint put on the screen, from the layout that paint kept
@@ -5758,7 +5815,7 @@ impl TextRenderer {
         let entry = self.field_pins.get(&id)?;
         let started = std::time::Instant::now();
         let probed = self.mark();
-        let rows = entry.layout.row_sigs_kept(state, at);
+        let rows = self.kept_rows(&entry.layout, state, at);
         self.add_phase(1, probed);
         self.row_sig_ns
             .set(self.row_sig_ns.get() + started.elapsed().as_nanos() as u64);
