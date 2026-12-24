@@ -336,6 +336,7 @@ mod tests {
     static NONE: FontSettings = FontSettings {
         features: Vec::new(),
         variations: Vec::new(),
+        tabs: None,
     };
 
     fn key<'a>(content: &'a str, spans: &'a [TextSpan]) -> MeasureKey<'a> {
@@ -396,10 +397,12 @@ mod tests {
         let tnum = FontSettings {
             features: vec![(*b"tnum", 1)],
             variations: Vec::new(),
+            tabs: None,
         };
         let wght = FontSettings {
             features: Vec::new(),
             variations: vec![(*b"wght", 650.0)],
+            tabs: None,
         };
         let settings_spans = [TextSpan {
             start: 0,
