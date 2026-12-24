@@ -860,3 +860,168 @@ fn run_scroll_with(
     }
     assert_eq!(copied, 7);
 }
+
+#[test]
+fn extending_a_selection_redraws_the_rows_whose_highlight_changed() {
+    run_select(false, false);
+}
+
+#[test]
+fn extending_a_selection_in_a_wrapped_input_redraws_the_rows_whose_highlight_changed() {
+    run_select(true, false);
+}
+
+#[test]
+fn extending_a_selection_in_an_input_with_styled_ranges_redraws_the_rows_whose_highlight_changed() {
+    run_select(false, true);
+}
+
+/// Select-extend: the selection grows, shrinks, flips over its anchor and ends, with the text
+/// as it was, then grows by a line with each scroll of the view that follows its end. A partial
+/// frame is compared with a fresh full render; for the steps with no scroll, every pixel that
+/// differs between the last full render and this one is inside the damage rects, and the rects
+/// are well under the box.
+fn run_select(wrapped: bool, styled_ranges: bool) {
+    STYLED.set(styled_ranges);
+    let Some((device, queue)) = gpu() else {
+        return;
+    };
+    let mut tree = Tree::new();
+    let root = tree.insert(
+        NodeKind::Container,
+        Style {
+            size: Size {
+                width: length(f32::from(W)),
+                height: length(f32::from(H)),
+            },
+            ..Default::default()
+        },
+        PaintProperties::new(Color::from_rgba8(0x22, 0x22, 0x28, 0xFF), 0.0, 1.0),
+    );
+    let base = if wrapped { 1 } else { 10 };
+    let row = if wrapped { 50.0 } else { 18.0 };
+    let mut state = TextFieldState::new(content(wrapped), "Roboto", 400.0, 14.0);
+    state.multiline = true;
+    state.wrap = Some(wrapped);
+    state.text_tint = engine_core::Animated::new(Color::from_rgba8(0xEE, 0xEE, 0xEE, 0xFF));
+    state.cursor = line_start(wrapped, base) + 5;
+    retype(&mut state);
+    let field = tree.insert(
+        NodeKind::TextField(Box::new(state)),
+        support::placed(20.0, 20.0, 200.0, 360.0),
+        PaintProperties::new(Color::from_rgba8(0x30, 0x30, 0x38, 0xFF), 0.0, 1.0),
+    );
+    tree.add_child(root, field);
+    tree.set_focus_to(field);
+    layout(&mut tree, root);
+
+    let mut window = Window::new(&device, &queue);
+    assert_eq!(
+        window.frame(&device, &queue, &tree, root, true),
+        Damage::Full
+    );
+    // What is on the screen: a pixel that differs from it in the right picture must be damaged.
+    let mut last = window.pixels(&device, &queue);
+    let mut reference = Window::new(&device, &queue);
+
+    let anchor = line_start(wrapped, base) + 5;
+    // (name, anchor, cursor line and column, scroll, whether the damage is held to be narrow)
+    type Step = (&'static str, Option<usize>, usize, usize, f64, bool);
+    let steps: Vec<Step> = vec![
+        ("one line", Some(anchor), base + 1, 5, 0.0, true),
+        ("two lines", Some(anchor), base + 2, 5, 0.0, true),
+        ("four lines", Some(anchor), base + 4, 9, 0.0, true),
+        ("shrunk to three", Some(anchor), base + 3, 5, 0.0, true),
+        (
+            "flipped over the anchor",
+            Some(anchor),
+            base - 1,
+            2,
+            0.0,
+            true,
+        ),
+        ("a few columns", Some(anchor), base - 1, 7, 0.0, true),
+        ("ended", None, base - 1, 7, 0.0, true),
+        ("started again", Some(anchor), base + 1, 5, 0.0, true),
+        ("followed once", Some(anchor), base + 2, 5, row, true),
+        ("followed twice", Some(anchor), base + 3, 5, 2.0 * row, true),
+        ("followed back", Some(anchor), base + 2, 5, row, true),
+    ];
+    for (name, from, line, column, scroll, narrow) in steps {
+        edit(&mut tree, field, |s| {
+            s.selection_anchor = from;
+            s.cursor = line_start(wrapped, line) + column;
+            s.scroll_offset.set_now(scroll);
+        });
+        layout(&mut tree, root);
+        let damage = window.frame(&device, &queue, &tree, root, true);
+        let partial = window.pixels(&device, &queue);
+        reference.frame(&device, &queue, &tree, root, false);
+        let full = reference.pixels(&device, &queue);
+        // A scroll's copy differs from a redraw by one level in a pixel or two (as in
+        // `scroll_blit.rs`); anything more is wrong.
+        let differing: Vec<usize> = (0..partial.len())
+            .filter(|&i| partial[i].abs_diff(full[i]) > 1)
+            .collect();
+        assert!(
+            differing.is_empty(),
+            "{name}: {} bytes differ between partial and full redraw ({damage:?}); first at \
+             pixel {:?}",
+            differing.len(),
+            differing
+                .first()
+                .map(|i| ((i / 4) % usize::from(W), (i / 4) / usize::from(W)))
+        );
+        if narrow {
+            let Damage::Rects(rects) = &damage else {
+                panic!("{name}: expected damage rects, got {damage:?}");
+            };
+            let area: f64 = rects.iter().map(Rect::area).sum();
+            assert!(
+                area < BOX.area() * 0.75,
+                "{name}: damaged {area} px of {}: {rects:?}",
+                BOX.area()
+            );
+            if scroll == 0.0 {
+                // The pixels that differ from the screen's by more than the one level a redraw may are in
+                // the damage.
+                for i in (0..full.len()).step_by(4) {
+                    if (0..4).all(|c| full[i + c].abs_diff(last[i + c]) <= 1) {
+                        continue;
+                    }
+                    let (x, y) = (
+                        ((i / 4) % usize::from(W)) as f64 + 0.5,
+                        ((i / 4) / usize::from(W)) as f64 + 0.5,
+                    );
+                    // (Outside the box is the focus ring's, which is not what this checks.)
+                    if !((BOX.x0..BOX.x1).contains(&x) && (BOX.y0..BOX.y1).contains(&y)) {
+                        continue;
+                    }
+                    assert!(
+                        rects
+                            .iter()
+                            .any(|r| r.x0 <= x && x < r.x1 && r.y0 <= y && y < r.y1),
+                        "{name}: pixel ({x}, {y}) changed and is outside {rects:?}"
+                    );
+                }
+            }
+        }
+        last = partial;
+    }
+
+    // Selecting everything is a change of every row: a full repaint is right, and the same.
+    edit(&mut tree, field, |s| {
+        s.selection_anchor = Some(0);
+        s.cursor = s.content.len();
+        s.scroll_offset.set_now(0.0);
+    });
+    layout(&mut tree, root);
+    window.frame(&device, &queue, &tree, root, true);
+    let partial = window.pixels(&device, &queue);
+    reference.frame(&device, &queue, &tree, root, false);
+    let full = reference.pixels(&device, &queue);
+    assert!(
+        partial.iter().zip(&full).all(|(a, b)| a.abs_diff(*b) <= 1),
+        "select all: the partial frame differs from the full one"
+    );
+}
