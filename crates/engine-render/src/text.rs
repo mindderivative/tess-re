@@ -11451,7 +11451,7 @@ mod tests {
         shape(&mut plain);
         assert_eq!(plain.phase_nanos(), [0; PHASE_SLOTS], "no clock read");
         assert_eq!(plain.phase_bytes(), [0; PHASE_SLOTS], "no bytes read");
-        assert!(plain.phase_counts()[0] > 0, "the counts are kept");
+        assert!(plain.phase_counts()[1] > 0, "the counts are kept");
         let mut probed = TextRenderer::new();
         probed.set_alloc_probe(|| 0);
         shape(&mut probed);
