@@ -7,7 +7,9 @@ password fields the driver types a sentinel into, to show Orca never speaks it. 
 reads them to tell which stage of key -> focus -> speech broke): `STARTED`, `SIZE <w> <h>`, `WINDOW_FOCUS true|false` (the OS gave
 or took the window's focus), `FOCUS <name>` (a node gained keyboard focus), `KEY <key>` (a key reached the tree), `CLICK <name>`.
 Then Notes (a text input holding `hello world`: the caret and selection steps; F5 selects `hello`) and Announce (a button whose
-click raises `Window.announce("Saved all")`). Runs until it is killed or 300 s pass.
+click raises `Window.announce("Saved all")`) and Hebrew (a right-to-left text input holding `שלום עולם`). Notes and Hebrew also print, for
+the selection steps (R6): `CARET <name> <selection_start> <selection_end>` (UTF-8 byte offsets) after every caret move, and on focus
+`RECT <name> <start> <end> <x> <y> <w> <h>` (those bytes' rectangle in window coordinates, for the pointer). Runs until it is killed or 300 s pass.
 
 The root has no role or label of its own: the engine makes it a top-level window (AT-SPI `frame`) named after the window title,
 which is what lets Orca treat the window as the active one and follow the focus inside it.
@@ -114,10 +116,32 @@ def say_saved(_event=None):
 
 announce.on("click", say_saved)
 
+# Right-to-left (R6): last in the Tab order, so the earlier steps are unchanged.
+hebrew = add(w.create("text_input", text="שלום עולם", direction="rtl", width=240, height=36, flex_shrink=0, label="Hebrew",
+                      focusable=True))
+
+
+def watch_text(node, name, words):
+    """Logs `node`'s CARET lines, and its FOCUS line followed by the RECT lines of `words` (one handler per event: `on` replaces)."""
+    def caret(_event=None):
+        log("CARET", name, node.get("selection_start"), node.get("selection_end"))
+
+    def focused(_event=None):
+        log("FOCUS", name)
+        x, y = node.get("layout_x"), node.get("layout_y")
+        for start, end in words:
+            for left, top, width, height in node.text_rects(start, end):
+                log("RECT", name, start, end, round(x + left), round(y + top), round(width), round(height))
+
+    node.on("caret_move", caret)
+    node.on("focus", focused)
+
 save.on("click", lambda e: log("CLICK Save"))
 secret.on("input", lambda e: log("SECRET_INPUT", e.length))  # a secret_input hides its keys from key handlers: only the length
-for _node in [save, subscribe, name_input, *items, fruit, apple, secret, masked, notes, announce]:
+for _node in [save, subscribe, name_input, *items, fruit, apple, secret, masked, announce]:
     _node.on("focus", lambda e, n=_node: log("FOCUS", n.get("label")))
+watch_text(notes, "Notes", [(0, 5), (6, 11)])  # "hello", "world"
+watch_text(hebrew, "Hebrew", [])
 
 threading.Thread(target=lambda: (time.sleep(300), os._exit(0)), daemon=True).start()
 app.add_window(w)
