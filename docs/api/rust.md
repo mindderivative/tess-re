@@ -1868,6 +1868,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `bar` | `Box<ScrollbarState>` | The input's own scrollbar, the same state as a scroll view's. |
 | `content_extent` | `(f64, f64)` | How big the shaped text is, `(width, height)` in pixels, which the bar's thumb is sized from: measured by the window's text renderer, as only it has… |
 | `extent_stamp` | `u64` | What `content_extent` was last measured from, so a field that did not change is not shaped again. |
+| `style_stamp` | `u64` | A number that is new each time the `style_spans` change (`edit_hooks`, an edit that moves them), so what was made from them is known to be stale. |
 
 | Method | Description |
 | --- | --- |

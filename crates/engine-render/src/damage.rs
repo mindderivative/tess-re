@@ -3286,6 +3286,8 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState, overlay: Optio
         bar: _,
         content_extent,
         extent_stamp: _,
+        // Which `style_spans` a cache was made from; the spans themselves are hashed.
+        style_stamp: _,
         // A secret input's password is never hashed: `SecretField` has no `Hash`, and what is
         // painted (the bullets, hashed here as `content`) depends on the character count only.
         secret: _,
