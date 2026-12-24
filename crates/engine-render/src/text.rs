@@ -13279,8 +13279,18 @@ mod tests {
             state.multiline = true;
             let held = layout(&mut warm, text);
             assert!(!held.is_whole(), "{n}: chunks");
-            let mut cold = TextRenderer::new();
-            let fresh = layout(&mut cold, text);
+            // The same text shaped again with nothing kept (the memos set aside, then put back for
+            // the next text: the hashes carry the renderer's own font ids, so another renderer
+            // would not do).
+            let memo = std::mem::take(&mut *warm.field_memo.lock());
+            let chunk_memo = std::mem::take(&mut warm.chunk_memo);
+            let chunk_count = std::mem::take(&mut warm.chunk_count);
+            warm.incremental_chunks = false;
+            let fresh = layout(&mut warm, text);
+            warm.incremental_chunks = true;
+            *warm.field_memo.lock() = memo;
+            warm.chunk_memo = chunk_memo;
+            warm.chunk_count = chunk_count;
             for y in [0.0, 12.5, 0.0] {
                 let wanted = row_sigs(fresh.shown(), &state, at(y));
                 assert!(
