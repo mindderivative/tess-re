@@ -256,7 +256,13 @@ A password field (`obscured`, `secret_input`) is unchanged: no value, no length,
 than 5000 shaped rows is read by its value alone, and its description says so (your own `description`
 comes first). The runs are made when a screen reader asks for the window's tree, and again only when the
 text, its layout or its place changes, so a window nobody reads pays nothing. Typing and editing from the
-reader (`InsertText`, `SetTextContents`) are not offered. Checked over a private AT-SPI bus; not yet with Orca.
+reader (`InsertText`, `SetTextContents`) are not offered.
+
+Checked over a private AT-SPI bus, and with Orca on a headless KWin (the manual `kwin-orca` CI lane): Orca says a field's
+name and text when it gets focus, and the character the caret passes over on Home and Right. A selection the application
+makes itself reaches the bus, but Orca does not announce it (it cannot tell why the selection changed). Not tried with
+Orca: selecting with the keyboard or the pointer, input method composition, a right-to-left field, and listening on a real
+desktop.
 
 Each entry of a text input's `inline_nodes` is an `image` child of the input, after the run its character is in,
 named by its `alt` (give one: without it the image has no name). Its bounds are where it is painted, cut to the
