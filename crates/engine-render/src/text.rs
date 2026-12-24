@@ -3291,6 +3291,7 @@ impl TextRenderer {
             layout_cache,
             shapes,
             field_memo: _,
+            span_cache: _,
             font_tag: _,
             field_pins: _,
             field_layout_cap: _,
