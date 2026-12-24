@@ -95,7 +95,7 @@ TEXT_STEPS = [
 # The third field says whether a miss in Orca's speech fails the run. Home, Right and Right are asserted since run 3659 (Orca spoke h,
 # e, l, and the plain-field control echoed all ten typed characters, so the lane hears Orca). F5's speech is print-only: the app selects
 # `hello` from code, the events reach Orca (run 5291), and Orca logs "Ignoring event because reason for change is unknown" and says only
-# the key name (it speaks a selection it can tie to a selection key; `kwin-input key` takes one key, so no Shift+Right here). What tre
+# the key name (it speaks a selection it can tie to a selection key or the pointer: SELECT_STEPS below). What tre
 # sends for F5 is asserted from the standalone listener instead (BUS_EVENTS).
 BUS_EVENTS = {"F5": ["object:text-selection-changed detail1=0 ", "object:text-caret-moved detail1=5 "]}
 BUS_SOURCE = "/entry/Notes"
@@ -111,20 +111,20 @@ def missing_events(expected: list[str], lines: list[str], source: str = BUS_SOUR
 # selection tre must report (UTF-8 bytes, None for a focus step), caret offset the bus must carry (characters), speech groups).
 # Hebrew holds `שלום עולם` (2 bytes a letter): Home is its right edge, Left goes forward.
 SELECT_STEPS = [
-    ("Tab to Hebrew", "Hebrew", ["key", "Tab"], None, None, [["Hebrew"]]),
-    ("Hebrew Home", "Hebrew", ["key", "Home"], (0, 0), 0, [["=ש", "שלום"]]),
-    ("Hebrew Left", "Hebrew", ["key", "Left"], (2, 2), 1, [["=ל", "=ש"]]),
-    ("Hebrew Left again", "Hebrew", ["key", "Left"], (4, 4), 2, [["=ו", "=ל"]]),
-    ("Hebrew Shift+Left", "Hebrew", ["key", "shift+Left"], (4, 6), 3, [["selected"]]),
-    ("Hebrew Shift+Left again", "Hebrew", ["key", "shift+Left"], (4, 8), 4, [["selected"]]),
+    ("Tab to Hebrew", "Hebrew", ["key", "Tab"], None, None, [["Hebrew"], ["שלום עולם"]]),
+    ("Hebrew Home", "Hebrew", ["key", "Home"], (0, 0), 0, [["=ש"]]),
+    ("Hebrew Left", "Hebrew", ["key", "Left"], (2, 2), 1, [["=ל"]]),
+    ("Hebrew Left again", "Hebrew", ["key", "Left"], (4, 4), 2, [["=ו"]]),
+    ("Hebrew Shift+Left", "Hebrew", ["key", "shift+Left"], (4, 6), 3, [["=ו"], ["=selected"]]),
+    ("Hebrew Shift+Left again", "Hebrew", ["key", "shift+Left"], (4, 8), 4, [["=ם"], ["=selected"]]),
     ("Shift+Tab to Announce", None, ["key", "shift+Tab"], None, None, [["Announce"]]),
     ("Shift+Tab to Notes", "Notes", ["key", "shift+Tab"], None, None, [["Notes"]]),
-    ("Notes Home", "Notes", ["key", "Home"], (0, 0), 0, [["=h", "hello"]]),
-    ("Notes Shift+Right", "Notes", ["key", "shift+Right"], (0, 1), 1, [["selected"]]),
-    ("Notes Shift+Right again", "Notes", ["key", "shift+Right"], (0, 2), 2, [["selected"]]),
-    ("Notes Home again", "Notes", ["key", "Home"], (0, 0), 0, [["=h", "hello", "unselected"]]),
-    ("pointer drag over world", "Notes", None, (6, 11), 11, [["world"], ["selected"]]),
-    ("pointer double-click on hello", "Notes", None, (0, 5), 5, [["hello"], ["selected"]]),
+    ("Notes Home", "Notes", ["key", "Home"], (0, 0), 0, [["unselected"], ["=h"]]),
+    ("Notes Shift+Right", "Notes", ["key", "shift+Right"], (0, 1), 1, [["=h"], ["=selected"]]),
+    ("Notes Shift+Right again", "Notes", ["key", "shift+Right"], (0, 2), 2, [["=e"], ["=selected"]]),
+    ("Notes Home again", "Notes", ["key", "Home"], (0, 0), 0, [["unselected"], ["=h"]]),
+    ("pointer drag over world", "Notes", None, (6, 11), 11, [["=w"], ["=selected"]]),
+    ("pointer double-click on hello", "Notes", None, (0, 5), 5, [["=hello"], ["=selected"]]),
 ]
 
 
@@ -145,8 +145,9 @@ def pointer_action(name: str, lines: list[str], origin: tuple[int, int]) -> list
 
 
 def selection_cases(events_log: str, origin: tuple[int, int] | None) -> int:
-    """R6: tre must get each key and pointer gesture (its CARET line) and put the change on the bus. What Orca says about it is
-    printed with the step's Orca debug lines, not asserted. Returns the failures."""
+    """R6: tre must get each key and pointer gesture (its CARET line), put the change on the bus, and Orca must speak it: the
+    character passed, the text selected and `selected` or `unselected` (first seen in run 5351). A drag is spoken in the pieces the
+    pointer added, so only its first letter is asserted. Returns the failures."""
     failed = 0
     for name, field, action, selection, caret, groups in SELECT_STEPS:
         if action is None:
@@ -177,8 +178,10 @@ def selection_cases(events_log: str, origin: tuple[int, int] | None) -> int:
             say("FAIL" if lost else "PASS", f"{name}: AT-SPI events from {field}, missing {lost}" + (f"; seen: {sent}" if lost else ""))
             failed += (0 if done else 1) + (1 if lost else 0)
         missing = missing_groups(groups, new)
-        say("INFO", f"{name} (print-only): Orca spoke {new}" + (f", expected one of {[' / '.join(g) for g in missing]}" if missing else ""))
-        say("INFO", f"  Orca debug after {name}: " + " | ".join(orca_debug_since(dbg)))
+        say("FAIL" if missing else "PASS", f"{name}: Orca spoke {new}" + (f", missing {[' / '.join(g) for g in missing]}" if missing else ""))
+        if missing:
+            failed += 1
+            say("INFO", f"  Orca debug after {name}: " + " | ".join(orca_debug_since(dbg)))
     return failed
 
 

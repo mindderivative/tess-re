@@ -1,8 +1,9 @@
 # Text inputs and the screen reader: the design (TRE-7)
 
 **Status: built (TRE-7 PR b), with the Orca transcripts (PR c) in the manual `kwin-orca.yml` lane. Orca speaks the caret
-steps; it does not announce a selection made by code, so for that step the lane asserts the AT-SPI events. Not covered:
-input method composition and a listening pass on a real desktop.** No public API changes: no new property, event or Python name. A screen reader
+steps, a selection made with the keyboard or the pointer, and the caret and selection of a right-to-left field; it does
+not announce a selection made by code, so for that step the lane asserts the AT-SPI events. Not covered: input method
+composition (the CI image has no input method) and a listening pass on a real desktop.** No public API changes: no new property, event or Python name. A screen reader
 gets more from a `text_input` than it does today. Source: the TRE-7 verification of 2026-12-22 (a real Orca on
 a headless KWin, the `kwin-orca.yml` lane).
 

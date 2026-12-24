@@ -94,7 +94,7 @@ secret = add(w.create("secret_input", width=240, height=36, flex_shrink=0, label
 masked = add(w.create("text_input", width=240, height=36, flex_shrink=0, label="Masked", obscured=True, focusable=True))
 
 # After the password fields, so the earlier Tab order is unchanged: a text input to move the caret in and select from, and a button
-# that announces. F5 selects the first word from code (no modifier key is needed for it: the driver's `kwin-input key` takes one key).
+# that announces. F5 selects the first word from code.
 notes = add(w.create("text_input", text="hello world", width=240, height=36, flex_shrink=0, label="Notes", focusable=True))
 announce = add(w.create("box", width=120, height=36, flex_shrink=0, fill=(0x67, 0x50, 0xA4, 0xFF), role="button",
                         label="Announce", focusable=True))
