@@ -992,6 +992,10 @@ fn run_select(wrapped: bool, styled_ranges: bool) {
                         ((i / 4) % usize::from(W)) as f64 + 0.5,
                         ((i / 4) / usize::from(W)) as f64 + 0.5,
                     );
+                    // (Outside the box is the focus ring's, which is not what this checks.)
+                    if !(BOX.x0 <= x && x < BOX.x1 && BOX.y0 <= y && y < BOX.y1) {
+                        continue;
+                    }
                     assert!(
                         rects
                             .iter()
