@@ -252,6 +252,9 @@ def test_a_text_reads_its_scheme_color_and_animates_from_it():
     assert text.get("fill") == DARK_TEXT
     window.set(scheme="light")
     assert text.get("fill") == LIGHT_TEXT
+    # Pin the window's clock before animating. Unpinned, `animate` stamps its start with the real
+    # clock and the first `advance` pins a later instant, so `advance(0)` would move the color.
+    window.advance(0)
     text.animate("fill", RED, 100)
     window.advance(0)
     assert text.get("fill") == LIGHT_TEXT, "an animation starts from what is on screen"

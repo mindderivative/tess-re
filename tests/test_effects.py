@@ -49,6 +49,7 @@ def test_blur_is_settable_readable_and_animatable():
     node = box(window, fill=RED)
     node.set(blur=2.5)
     assert node.get("blur") == 2.5
+    window.advance(0)  # pin the clock: real time until the first advance would count
     node.animate("blur", 10, 1000)
     window.advance(500)
     assert node.get("blur") == pytest.approx(6.25, abs=0.01)
