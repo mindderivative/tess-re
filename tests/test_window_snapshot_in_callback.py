@@ -9,6 +9,8 @@ RED = (255, 0, 0, 255)
 
 def boxed_window():
     window = Window(width=80, height=50)
+    # The box starts in the corner and is half the window wide.
+    window.root.set(padding=0)
     box = window.create("box", width="50%", height=20, fill=RED)
     window.root.add_child(box)
     return window, box
