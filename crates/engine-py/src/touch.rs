@@ -274,9 +274,16 @@ fn distance_to_box(at: Point, (x0, y0, x1, y1): (f64, f64, f64, f64)) -> f64 {
     dx.hypot(dy)
 }
 
-/// The point of the box (x0, y0, x1, y1) nearest `at`.
+/// How far inside the right and bottom edges [`nearest_in_box`] stays.
+const EDGE_INSET: f64 = 0.01;
+
+/// The point of the box (x0, y0, x1, y1) nearest `at` that a hit test finds in
+/// it: a box holds its left and top edges, not its right and bottom ones.
 fn nearest_in_box(at: Point, (x0, y0, x1, y1): (f64, f64, f64, f64)) -> Point {
-    Point::new(at.x.clamp(x0, x1), at.y.clamp(y0, y1))
+    Point::new(
+        at.x.clamp(x0, (x1 - EDGE_INSET).max(x0)),
+        at.y.clamp(y0, (y1 - EDGE_INSET).max(y0)),
+    )
 }
 
 /// A node's layout box in window coordinates (untransformed).

@@ -149,6 +149,16 @@ def test_with_a_touch_target_slop_a_touch_near_a_button_presses_it():
     assert clicks == ["button"]
 
 
+@pytest.mark.parametrize("x, y", [(148, 120), (120, 148), (146, 146)])
+def test_a_touch_slop_press_works_from_the_right_and_from_below(x, y):
+    # A box does not hold its right and bottom edges: the press goes just inside.
+    window, button, clicks = small_target_scene()
+    window.set(touch_target_slop=12)
+    touch(window, "start", x, y)
+    touch(window, "end", x, y)
+    assert clicks == ["button"]
+
+
 def test_a_touch_on_a_button_is_not_pulled_to_a_nearer_one():
     window, button, clicks = small_target_scene()
     window.set(touch_target_slop=200)
