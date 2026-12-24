@@ -406,6 +406,9 @@ struct Measured {
     /// over all of them.
     splits: Vec<[Duration; 4]>,
     phase_ns: (u64, u64),
+    /// Bytes the damage phases allocated (`TextRenderer::phase_bytes`): the layout the row
+    /// hashes are read from, the hashes, and the whole of `follow_rects` (the other two included).
+    phase_bytes: (u64, u64, u64),
 }
 
 impl<'a> Rig<'a> {
@@ -937,7 +940,9 @@ impl<'a> Rig<'a> {
         let (mut event_allocs, mut frame_allocs) = (Allocs::default(), Allocs::default());
         let (mut event_times, mut frame_times) = (Vec::new(), Vec::new());
         let mut splits = Vec::new();
+        self.renderer.text().set_alloc_probe(|| allocated().1);
         let phases = self.renderer.text().phase_ns();
+        let bytes_before = self.renderer.text().phase_bytes();
         let phase_allocs = self.phase_allocs;
         let (rects_before, full_before) = (self.damage_rects, self.full_frames);
         let stats_before = self.renderer.damage_stats();
@@ -954,6 +959,7 @@ impl<'a> Rig<'a> {
             splits.push(self.split);
         }
         let after_phases = self.renderer.text().phase_ns();
+        let bytes_after = self.renderer.text().phase_bytes();
         let after = self.renderer.text().counters();
         Measured {
             event_allocs,
@@ -970,6 +976,11 @@ impl<'a> Rig<'a> {
             frame_times,
             splits,
             phase_ns: (after_phases.0 - phases.0, after_phases.1 - phases.1),
+            phase_bytes: (
+                bytes_after.0 - bytes_before.0,
+                bytes_after.1 - bytes_before.1,
+                bytes_after.2 - bytes_before.2,
+            ),
             frames: u32::try_from(steps).unwrap(),
             counters: TextCounters {
                 paint_shapes: after.paint_shapes - before.paint_shapes,
@@ -1095,6 +1106,25 @@ fn report(scenario: &str, m: &Measured) {
             line(name, n.to_string());
         }
     }
+    // What the Full frames of the shifts were made of, per such shift (`DamageStats`).
+    let fulls = now.field_shift_full - was.field_shift_full;
+    if fulls > 0 {
+        let each = fulls as f64;
+        line(
+            "field_shift_full_area_fraction",
+            format!(
+                "{:.4}",
+                (now.field_shift_full_area - was.field_shift_full_area) as f64 / 1e6 / each
+            ),
+        );
+        line(
+            "field_shift_full_rects",
+            format!(
+                "{:.2}",
+                (now.field_shift_full_rects - was.field_shift_full_rects) as f64 / each
+            ),
+        );
+    }
     let (e, f) = (m.event_allocs, m.frame_allocs);
     line("allocs_per_frame", format!("{:.1}", per(e.calls + f.calls)));
     line(
@@ -1111,6 +1141,16 @@ fn report(scenario: &str, m: &Measured) {
         "allocs_draw_per_frame",
         format!("{:.1}", per(m.draw_allocs.calls)),
     );
+    let (layout, hashes, follow) = m.phase_bytes;
+    if layout + hashes + follow > 0 {
+        for (name, bytes) in [
+            ("alloc_bytes_layout_per_frame", layout),
+            ("alloc_bytes_hashes_per_frame", hashes),
+            ("alloc_bytes_follow_per_frame", follow),
+        ] {
+            line(name, format!("{:.1}", per(bytes)));
+        }
+    }
     report_times(scenario, m);
 }
 

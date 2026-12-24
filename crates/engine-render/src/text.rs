@@ -2176,6 +2176,11 @@ pub struct TextRenderer {
     /// in nanoseconds, for the bench's timing split (`phase_ns`).
     row_sig_ns: std::cell::Cell<u64>,
     chunk_ns: std::cell::Cell<u64>,
+    /// A benchmark's reading of the bytes the calling thread has allocated so far
+    /// (`set_alloc_probe`), and what the damage phases took: `field_rows_now`'s layout, the row
+    /// hashes, and the whole of `follow_rects` (which holds the other two).
+    alloc_probe: std::cell::Cell<Option<fn() -> u64>>,
+    phase_bytes: [std::cell::Cell<u64>; 3],
     /// How many layouts `field_layout` really shaped (its memo missed).
     field_shapes: u64,
     /// How many times `field_layout` was answered from its memo.
@@ -2307,6 +2312,8 @@ impl TextRenderer {
             chunk_epoch: 0,
             chunk_shapes: 0,
             row_sig_ns: std::cell::Cell::new(0),
+            alloc_probe: std::cell::Cell::new(None),
+            phase_bytes: Default::default(),
             chunk_ns: std::cell::Cell::new(0),
             field_shapes: 0,
             field_memo_hits: 0,
@@ -2390,6 +2397,32 @@ impl TextRenderer {
     /// chunks. Wall time, for the bench's `BENCH_TIME` split, never compared.
     pub fn phase_ns(&self) -> (u64, u64) {
         (self.row_sig_ns.get(), self.chunk_ns.get())
+    }
+
+    /// Gives the renderer a reading of the bytes the calling thread has allocated so far, so that
+    /// `phase_bytes` can say what the damage phases allocated. For the bench; with none set the
+    /// phases count nothing.
+    pub fn set_alloc_probe(&self, probe: fn() -> u64) {
+        self.alloc_probe.set(Some(probe));
+    }
+
+    /// Bytes allocated so far in the damage phases (see `set_alloc_probe`): the layout
+    /// `field_rows_now` fetches, the row hashes, and the whole of `follow_rects` (which includes
+    /// the rows and hashes of its own). Never compared.
+    pub fn phase_bytes(&self) -> (u64, u64, u64) {
+        let [rows, hashes, follow] = &self.phase_bytes;
+        (rows.get(), hashes.get(), follow.get())
+    }
+
+    /// The probe's reading now (0 with none set).
+    pub(crate) fn probe(&self) -> u64 {
+        self.alloc_probe.get().map_or(0, |probe| probe())
+    }
+
+    /// Adds what was allocated since `since` (a `probe` reading) to phase `at`.
+    pub(crate) fn add_phase_bytes(&self, at: usize, since: u64) {
+        let cell = &self.phase_bytes[at];
+        cell.set(cell.get() + self.probe().saturating_sub(since));
     }
 
     /// The text work done so far, as plain counts (see [`TextCounters`]). Read-only; for
@@ -2718,6 +2751,8 @@ impl TextRenderer {
             chunk_shapes: _,
             row_sig_ns: _,
             chunk_ns: _,
+            alloc_probe: _,
+            phase_bytes: _,
             field_shapes: _,
             field_memo_hits: _,
             field_builds: _,
@@ -4971,6 +5006,7 @@ impl TextRenderer {
         // layout.
         let spans = field_text_spans(state, true, || |offset: usize, _: bool| offset);
         let boxes = field_boxes(state, None, max_width, |offset| offset);
+        let probed = self.probe();
         let entry = self.field_entry_for(
             &state.content,
             &state.font_family,
@@ -4987,8 +5023,11 @@ impl TextRenderer {
             Brushes::Exactly(&colors),
             Want::Chunks,
         );
+        self.add_phase_bytes(0, probed);
         let started = std::time::Instant::now();
+        let probed = self.probe();
         let rows = row_sigs(entry.layout.shown(), state, at);
+        self.add_phase_bytes(1, probed);
         self.row_sig_ns
             .set(self.row_sig_ns.get() + started.elapsed().as_nanos() as u64);
         Some((rows, self.field_caret_rect(state, at)))
@@ -5005,7 +5044,9 @@ impl TextRenderer {
     ) -> Option<Vec<RowSig>> {
         let entry = self.field_pins.get(&id)?;
         let started = std::time::Instant::now();
+        let probed = self.probe();
         let rows = row_sigs(entry.layout.shown(), state, at);
+        self.add_phase_bytes(1, probed);
         self.row_sig_ns
             .set(self.row_sig_ns.get() + started.elapsed().as_nanos() as u64);
         Some(rows)

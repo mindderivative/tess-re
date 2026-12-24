@@ -31,9 +31,10 @@ use taffy::prelude::{AvailableSpace, Size, Style, length};
 mod support;
 
 const W: u16 = 240;
-/// Taller than the box needs: a scroll with a caret move damages the strip, the scrollbar's lanes and the
-/// caret's two rows, which are over half of a window that is the box and little more (`FULL_FRACTION`).
-const H: u16 = 600;
+/// Little taller than the box (360), as the bench's input is of its window: a scroll with a caret
+/// move must stay under half of the window (`FULL_FRACTION`) with the strip, the scrollbar's
+/// lanes and the caret's two rows.
+const H: u16 = 400;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// The input's box, from `support::placed(20, 20, 200, 360)`.
 const BOX: Rect = Rect::new(20.0, 20.0, 220.0, 380.0);
