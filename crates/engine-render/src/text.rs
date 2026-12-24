@@ -898,6 +898,9 @@ struct Previous {
     delta: isize,
 }
 
+/// A chunk's layout and the row hashes kept with it.
+type ChunkShape = (Arc<parley::Layout<[u8; 4]>>, Arc<OnceLock<Vec<u64>>>);
+
 /// Where a chunk starting at `start` was before the edit moved it by `delta`.
 fn shifted_start(start: usize, delta: isize) -> usize {
     start.wrapping_add_signed(delta.wrapping_neg())
@@ -914,7 +917,7 @@ impl Previous {
         text: &str,
         brushes: &[ChunkBrush],
         spans: &ChunkSpans<'_>,
-    ) -> Option<(Arc<parley::Layout<[u8; 4]>>, Arc<OnceLock<Vec<u64>>>)> {
+    ) -> Option<ChunkShape> {
         let chunks = &self.entry.layout.0.chunks;
         for &candidate in candidates {
             let Ok(at) = chunks.binary_search_by_key(&candidate, |chunk| chunk.start) else {
