@@ -203,6 +203,9 @@ thread_local! {
     static LONG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Whether this test's lines are wider than its box (the sideways scroll tests).
     static WIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether this test's input is wider than its box without its text being (the vertical
+    /// scroll tests with a scrollbar across the move too: the bench's unwrapped input).
+    static ACROSS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Whether this test's input is colored by `style_spans` (the app's own, moved by the app
     /// after an edit) rather than `syntax_spans`.
     static STYLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -554,6 +557,15 @@ fn a_caret_that_the_view_follows_redraws_the_strip_and_its_two_rows() {
 }
 
 #[test]
+fn a_caret_that_the_view_follows_with_a_scrollbar_across_redraws_the_strip_and_its_two_rows() {
+    // The vertical bar then stops short of the corner by the horizontal one: the caret's rows,
+    // cut to the lane beside them, must not be joined with it into the whole box (the bench's
+    // `editor_plain_arrow_down` was a full frame at 0.9086 of its window, two pieces).
+    ACROSS.set(true);
+    run_follow(false, false);
+}
+
+#[test]
 fn a_caret_that_the_view_follows_in_a_wrapped_input_redraws_the_strip_and_its_two_rows() {
     run_follow(true, false);
 }
@@ -627,6 +639,7 @@ fn run_scroll_with(
     WIDE.set(sideways);
     STYLED.set(styled_ranges);
     LONG.set(true);
+    let across = ACROSS.replace(false);
     let Some((device, queue)) = gpu() else {
         return;
     };
@@ -664,7 +677,11 @@ fn run_scroll_with(
     tree.set_focus_to(field);
     layout(&mut tree, root);
     // How tall the text is, which the scrollbar's thumb is sized from (a window measures it).
-    tree.set_text_field_extent(field, (if sideways { 3000.0 } else { 180.0 }, 7000.0), 1);
+    tree.set_text_field_extent(
+        field,
+        (if sideways || across { 3000.0 } else { 180.0 }, 7000.0),
+        1,
+    );
 
     let mut window = Window::new(&device, &queue);
     assert_eq!(
@@ -826,7 +843,7 @@ fn run_scroll_with(
         );
         // The pieces of a scroll with a fading bar, or with a caret that moved sideways, are
         // within the four rects the damage keeps apart (more would be joined, by their touching).
-        if fading || (sideways && caret_follows) {
+        if fading || ((sideways || across) && caret_follows) {
             let stats = window.renderer.damage_stats();
             assert_eq!(
                 stats.shift_over_rects - stats_before.shift_over_rects,
