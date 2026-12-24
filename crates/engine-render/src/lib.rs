@@ -71,7 +71,8 @@ pub use snapshot::{
 };
 pub use text::{
     FIELD_ACCESS_LINE_CAP, FieldColors, FontSpec, InlineImagePaint, MONOSPACE_FONT_FAMILY,
-    SharedFieldMemo, TerminalCounters, TextCounters, TextPlacement, TextRenderer,
+    PHASE_NAMES, PHASE_SLOTS, SharedFieldMemo, TerminalCounters, TextCounters, TextPlacement,
+    TextRenderer,
 };
 pub use window_renderer::WindowRenderer;
 
