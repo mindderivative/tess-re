@@ -9657,6 +9657,107 @@ mod tests {
         assert!(renderer.measure("a\tb", &font, None).0 > tabbed.0);
     }
 
+    /// R12: `tab_stops` shows each tab as one no-break space with a `letter_spacing` of its own.
+    /// This checks that `parley` then starts the text after it exactly on the asked position.
+    #[test]
+    fn letter_spacing_on_a_no_break_space_places_the_next_character_exactly() {
+        const NBSP: char = '\u{A0}';
+        let mut renderer = TextRenderer::new();
+        // Where each no-break space ends, from the start edge of the one line, with the
+        // letter spacing `node` everywhere and `own[i]` on the i-th space.
+        let mut ends = |content: &str, node: f32, own: &[f32], bold: Range<usize>, rtl: bool| {
+            let mut builder =
+                renderer
+                    .layout_cx
+                    .ranged_builder(&mut renderer.font_cx, content, 1.0, true);
+            let fallback = fonts::fallback_families();
+            builder.push_default(StyleProperty::FontFamily(family_stack("Roboto", &fallback)));
+            builder.push_default(StyleProperty::FontSize(16.0));
+            builder.push_default(StyleProperty::LetterSpacing(node));
+            if !bold.is_empty() {
+                builder.push(StyleProperty::FontWeight(FontWeight::new(700.0)), bold);
+            }
+            let tabs: Vec<usize> = content.match_indices(NBSP).map(|(at, _)| at).collect();
+            for (&at, &spacing) in tabs.iter().zip(own) {
+                builder.push(
+                    StyleProperty::LetterSpacing(spacing),
+                    at..at + NBSP.len_utf8(),
+                );
+            }
+            let mut layout: parley::Layout<[u8; 4]> = builder.build(content);
+            layout.break_all_lines(None);
+            layout.align(Alignment::Start, AlignmentOptions::default());
+            assert_eq!(layout.len(), 1);
+            let metrics = *layout.get(0).unwrap().metrics();
+            let x = |byte: usize| {
+                let cursor = Cursor::from_byte_index(&layout, byte, Affinity::Downstream);
+                cursor.geometry(&layout, 0.0).x0 as f32
+            };
+            tabs.iter()
+                .map(|&at| {
+                    let (before, after) = (x(at), x(at + NBSP.len_utf8()));
+                    let start = if rtl {
+                        metrics.offset + metrics.advance
+                    } else {
+                        metrics.offset
+                    };
+                    ((before - start).abs(), (after - start).abs())
+                })
+                .collect::<Vec<_>>()
+        };
+        let cases: &[(&str, f32, Range<usize>, bool, &[f32])] = &[
+            (
+                "Name\u{A0}Qty\u{A0}Price",
+                0.0,
+                0..0,
+                false,
+                &[160.0, 220.5],
+            ),
+            (
+                "AV\u{A0}To\u{A0}fi\u{A0}x",
+                0.0,
+                0..0,
+                false,
+                &[40.25, 90.0, 130.75],
+            ),
+            ("a\u{A0}\u{A0}b", 0.0, 0..0, false, &[50.0, 100.0]),
+            ("Bold text\u{A0}x", 0.0, 0..4, false, &[120.0]),
+            ("spaced\u{A0}out\u{A0}x", 2.0, 0..0, false, &[100.0, 180.0]),
+            // Closer than the space itself is wide: a negative spacing.
+            ("ab\u{A0}c", 0.0, 0..0, false, &[19.0]),
+            (
+                "\u{5E9}\u{5DC}\u{5D5}\u{5DD}\u{A0}\u{5D0}\u{5D1}\u{A0}\u{5D2}",
+                0.0,
+                0..0,
+                true,
+                &[80.0, 150.0],
+            ),
+        ];
+        for (content, node, bold, rtl, stops) in cases {
+            let mut own = vec![*node; stops.len()];
+            for i in 0..stops.len() {
+                // The tabs before this one are already on their stops.
+                let (before, after) = ends(content, *node, &own, bold.clone(), *rtl)[i];
+                let advance = after - before;
+                own[i] += stops[i] - before - advance;
+                let placed = ends(content, *node, &own, bold.clone(), *rtl)[i].1;
+                assert!(
+                    (placed - stops[i]).abs() < 0.05,
+                    "{content:?} stop {i}: asked {}, placed {placed} (space {advance}, spacing {})",
+                    stops[i],
+                    own[i]
+                );
+            }
+            let all = ends(content, *node, &own, bold.clone(), *rtl);
+            for (i, stop) in stops.iter().enumerate() {
+                assert!(
+                    (all[i].1 - stop).abs() < 0.05,
+                    "{content:?} all stops: {all:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn static_text_queries_answer_in_content_bytes() {
         let mut renderer = TextRenderer::new();
