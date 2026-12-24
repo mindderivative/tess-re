@@ -68,7 +68,7 @@ pub use dock::{DockLayout, DockSide, DockZone};
 pub use easing::{Easing, PRESETS as EASINGS};
 pub use edit::{EditError, EditRefused, Splice, apply_to, map_offset, normalize};
 pub use font_settings::{
-    FontSettings, FontTag, check_feature_value, check_tag, check_variation_value,
+    FontSettings, FontTag, TabStops, check_feature_value, check_tag, check_variation_value,
     normalize_features, normalize_variations, parse_features, parse_variations,
 };
 pub use gesture::{
@@ -85,12 +85,13 @@ pub use layout_anim::{LayoutAnim, LayoutProp};
 pub use node::{
     Anchored, Blend, CalcLen, CalcSize, CaretShape, CellColor, ContentFit, CornerRadii, Cursor,
     DEFAULT_TAB_WIDTH, EditorHooks, FieldOverflow, FieldRanges, FieldSpan, FieldText, FitContent,
-    INLINE_NODE_CHAR, ImageSampling, ImageState, InlineNode, InputMode, ItemExtent, MAX_TAB_WIDTH,
-    Mask, Node, NodeId, NodeKind, NodeTransform, PaintProperties, ResolvedPalette,
-    SCROLLBAR_GRAB_SLOP, SCROLLBAR_MARGIN, SCROLLBAR_MIN_LENGTH, SCROLLBAR_THICKNESS, ScrollAnchor,
-    ScrollViewState, Shadow, Shadows, SnapAlign, TerminalCell, TerminalCells, TerminalPalette,
-    TerminalState, TextAlign, TextFieldState, TextOptions, TextSpan, TextState, UnderlineStyle,
-    UnfocusedCursor, VerticalAlign, VirtualListState, WindowRegion,
+    INLINE_NODE_CHAR, ImageSampling, ImageState, InlineNode, InputMode, ItemExtent, MAX_TAB_STOP,
+    MAX_TAB_STOPS, MAX_TAB_WIDTH, Mask, Node, NodeId, NodeKind, NodeTransform, PaintProperties,
+    ResolvedPalette, SCROLLBAR_GRAB_SLOP, SCROLLBAR_MARGIN, SCROLLBAR_MIN_LENGTH,
+    SCROLLBAR_THICKNESS, ScrollAnchor, ScrollViewState, Shadow, Shadows, SnapAlign, TerminalCell,
+    TerminalCells, TerminalPalette, TerminalState, TextAlign, TextFieldState, TextOptions,
+    TextSpan, TextState, UnderlineStyle, UnfocusedCursor, VerticalAlign, VirtualListState,
+    WindowRegion,
 };
 pub use outline::{OUTLINE_ROLE, Outline, OutlineStyle, Outlines};
 pub use overlay::{

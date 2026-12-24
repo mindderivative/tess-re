@@ -19,6 +19,18 @@ pub struct FontSettings {
     pub features: Vec<(FontTag, u16)>,
     /// Axis tag and value, sorted by tag, unique, every value finite.
     pub variations: Vec<(FontTag, f32)>,
+    /// A node's `tab_stops`, `None` for a list that is empty (tabs count `tab_width` columns). It
+    /// is not a font setting; it is here because every layout key already holds these. Only a
+    /// node's own settings set it, never a span's.
+    pub tabs: Option<TabStops>,
+}
+
+/// Explicit tab stops: `stops` in logical pixels from the start of the line, strictly ascending,
+/// and past the last one the node's `tab_width`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabStops {
+    pub stops: Vec<f32>,
+    pub width: u32,
 }
 
 impl FontSettings {
@@ -45,6 +57,13 @@ impl Eq for FontSettings {}
 impl Hash for FontSettings {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.features.hash(state);
+        if let Some(tabs) = &self.tabs {
+            tabs.width.hash(state);
+            // Every stop is finite and above zero, so equal stops have equal bits.
+            for stop in &tabs.stops {
+                stop.to_bits().hash(state);
+            }
+        }
         self.variations.len().hash(state);
         for (tag, value) in &self.variations {
             tag.hash(state);

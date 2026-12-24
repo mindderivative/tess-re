@@ -15,8 +15,8 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use engine_core::{
-    FontSettings, NodeId, NodeKind, ResolvedPalette, TerminalCell, TerminalState, TextAlign,
-    TextFieldState, TextOptions, TextSpan, TextState, Tree, UnderlineStyle,
+    FontSettings, NodeId, NodeKind, ResolvedPalette, TabStops, TerminalCell, TerminalState,
+    TextAlign, TextFieldState, TextOptions, TextSpan, TextState, Tree, UnderlineStyle,
 };
 use parley::fontique::{Collection, CollectionOptions};
 use parley::{
@@ -1638,13 +1638,170 @@ fn usable_range(content: &str, range: &Range<usize>) -> Option<Range<usize>> {
     (start < end).then_some(start..end)
 }
 
-/// Shapes `content` with every style pushed, before line breaking.
+/// The no-break space a tab is shaped as.
+const NO_BREAK_SPACE: char = '\u{A0}';
+
+/// With `tab_stops`, a tab in the shown text is one of these until it is shaped, so that it is told
+/// from a no-break space of the text: as long in UTF-8 as what it is shaped as (the space, or with
+/// `show_whitespace` the arrow), so no offset moves. A text's own such character is shown as
+/// another of the same length (`Columns::show`).
+const TAB_MARK: char = '\u{89}';
+const ARROW_MARK: char = '\u{FDD0}';
+
+fn has_tab_marks(content: &str) -> bool {
+    content.contains([TAB_MARK, ARROW_MARK])
+}
+
+/// `content` as it is shaped, and where its tabs are (byte offsets, the same in both).
+fn unmark_tabs(content: &str) -> (String, Vec<usize>) {
+    let mut at = Vec::new();
+    let shown = content
+        .char_indices()
+        .map(|(offset, c)| match c {
+            TAB_MARK => {
+                at.push(offset);
+                NO_BREAK_SPACE
+            }
+            ARROW_MARK => {
+                at.push(offset);
+                whitespace_glyph('\t')
+            }
+            c => c,
+        })
+        .collect();
+    (shown, at)
+}
+
+/// Where a tab starting at `x` ends: the first stop at least half a space further on, and past the
+/// last stop the next multiple of `width` spaces from the line's start that is.
+fn next_tab_stop(x: f32, space: f32, tabs: &TabStops) -> f32 {
+    let least = x + 0.5 * space;
+    if let Some(&stop) = tabs.stops.iter().find(|&&stop| stop >= least) {
+        return stop;
+    }
+    let step = tabs.width as f32 * space;
+    if step > 0.0 {
+        (least / step).ceil() * step
+    } else {
+        x + space.max(0.0)
+    }
+}
+
+/// The `letter_spacing` of each tab of `tabs_at`, from `natural`: the text shaped with the node's
+/// spacing on the tabs and not broken into lines, so that a line is a logical one. Positions add up
+/// in the order of the text, from the start of the line (the right in a right-to-left one, where a
+/// line of one direction is drawn in that order).
+fn tab_spacing(
+    natural: &parley::Layout<[u8; 4]>,
+    tabs_at: &[usize],
+    tabs: &TabStops,
+    space: f32,
+    letter_spacing: f32,
+    boxes: &[FieldBox],
+) -> Vec<(usize, f32)> {
+    let mut spacing = Vec::with_capacity(tabs_at.len());
+    for i in 0..natural.len() {
+        let Some(line) = natural.get(i) else {
+            continue;
+        };
+        // (offset, whether it is text, advance): an inline box comes before its character.
+        let mut pieces: Vec<(usize, bool, f32)> = Vec::new();
+        for run in line.runs() {
+            pieces.extend(
+                run.clusters()
+                    .map(|cluster| (cluster.text_range().start, true, cluster.advance())),
+            );
+        }
+        let range = line.text_range();
+        pieces.extend(
+            boxes
+                .iter()
+                .filter(|b| range.contains(&b.at))
+                .map(|b| (b.at, false, b.width)),
+        );
+        pieces.sort_by_key(|&(at, text, _)| (at, text));
+        let mut x = 0.0;
+        for (at, text, advance) in pieces {
+            if text && tabs_at.binary_search(&at).is_ok() {
+                let stop = next_tab_stop(x, space, tabs);
+                spacing.push((at, stop - x - advance + letter_spacing));
+                x = stop;
+            } else {
+                x += advance;
+            }
+        }
+    }
+    spacing
+}
+
+/// Pushes each tab's spacing over its one character, over the node's and the spans'.
+fn push_tab_spacing(
+    builder: &mut parley::RangedBuilder<'_, [u8; 4]>,
+    content: &str,
+    spacing: &[(usize, f32)],
+) {
+    for &(at, width) in spacing {
+        if let Some(c) = content.get(at..).and_then(|rest| rest.chars().next()) {
+            builder.push(StyleProperty::LetterSpacing(width), at..at + c.len_utf8());
+        }
+    }
+}
+
+/// The advance of one space in `font`, its `letter_spacing` included.
+fn space_advance(
+    font_cx: &mut FontContext,
+    layout_cx: &mut LayoutContext<[u8; 4]>,
+    font: &FontSpec<'_>,
+) -> f32 {
+    let options = TextOptions {
+        spans: Vec::new(),
+        ..font.options.clone()
+    };
+    let font = FontSpec {
+        options: &options,
+        ..*font
+    };
+    let mut space = shape_runs(font_cx, layout_cx, "\u{A0}", &font, &[], &[]);
+    space.break_all_lines(None);
+    space.full_width()
+}
+
+/// Shapes `content` with every style pushed, before line breaking. With `tab_stops` it is shaped
+/// twice: once to find where each tab starts, then with the spacing that takes it to its stop.
 fn shape_text(
     font_cx: &mut FontContext,
     layout_cx: &mut LayoutContext<[u8; 4]>,
     content: &str,
     font: &FontSpec<'_>,
     spans: &[(Range<usize>, Color)],
+) -> parley::Layout<[u8; 4]> {
+    let tabs = font.options.font_settings.tabs.as_ref();
+    let Some(tabs) = tabs.filter(|_| has_tab_marks(content)) else {
+        return shape_runs(font_cx, layout_cx, content, font, spans, &[]);
+    };
+    let (content, tabs_at) = unmark_tabs(content);
+    let space = space_advance(font_cx, layout_cx, font);
+    let mut natural = shape_runs(font_cx, layout_cx, &content, font, spans, &[]);
+    natural.break_all_lines(None);
+    let spacing = tab_spacing(
+        &natural,
+        &tabs_at,
+        tabs,
+        space,
+        font.options.letter_spacing,
+        &[],
+    );
+    shape_runs(font_cx, layout_cx, &content, font, spans, &spacing)
+}
+
+/// `shape_text`'s one pass.
+fn shape_runs(
+    font_cx: &mut FontContext,
+    layout_cx: &mut LayoutContext<[u8; 4]>,
+    content: &str,
+    font: &FontSpec<'_>,
+    spans: &[(Range<usize>, Color)],
+    tabs: &[(usize, f32)],
 ) -> parley::Layout<[u8; 4]> {
     let mut builder = layout_cx.ranged_builder(font_cx, content, 1.0, true);
     let fallback = fonts::fallback_families();
@@ -1683,6 +1840,7 @@ fn shape_text(
     }
     // 0.5.4 (#112): a text node's own spans, over the node's style.
     push_span_styles(&mut builder, content, &font.options.spans, &fallback);
+    push_tab_spacing(&mut builder, content, tabs);
     builder.build(content)
 }
 
@@ -3091,7 +3249,7 @@ impl TextRenderer {
     ) -> (f32, f32) {
         // TRE-9: a tab is measured as the spaces it is shown as.
         if content.contains('\t') {
-            let glyphs = Glyphs::tabs(font.options.tab_width);
+            let glyphs = Glyphs::tabs(font.options);
             let shown = substitute(content, glyphs);
             let mut options = font.options.clone();
             remap_options(&mut options, content, glyphs);
@@ -3167,7 +3325,7 @@ impl TextRenderer {
         // TRE-9: `measure` expands first, so the memo is keyed on what is shaped; a caller that
         // comes here direct (the tests' oracle) gets the same answer.
         if content.contains('\t') {
-            let glyphs = Glyphs::tabs(font.options.tab_width);
+            let glyphs = Glyphs::tabs(font.options);
             let shown = substitute(content, glyphs);
             let mut options = font.options.clone();
             remap_options(&mut options, content, glyphs);
@@ -3807,6 +3965,48 @@ impl TextRenderer {
     ) -> parley::Layout<[u8; 4]> {
         self.field_builds += 1;
         self.shaped_bytes += content.len() as u64;
+        let settings = (letter_spacing, line_height, font_settings);
+        let tabs = font_settings
+            .tabs
+            .as_ref()
+            .filter(|_| has_tab_marks(content));
+        let mut layout = if let Some(tabs) = tabs {
+            let (content, tabs_at) = unmark_tabs(content);
+            let font = (font_family, font_weight, font_size);
+            let mut space = self.field_runs("\u{A0}", font, settings, &[], &[], &[], &[]);
+            space.break_all_lines(None);
+            let mut natural = self.field_runs(&content, font, settings, spans, boxes, &[], &[]);
+            natural.break_all_lines(None);
+            let spacing = tab_spacing(
+                &natural,
+                &tabs_at,
+                tabs,
+                space.full_width(),
+                letter_spacing,
+                boxes,
+            );
+            self.field_runs(&content, font, settings, spans, boxes, brushes, &spacing)
+        } else {
+            let font = (font_family, font_weight, font_size);
+            self.field_runs(content, font, settings, spans, boxes, brushes, &[])
+        };
+        layout.break_all_lines(Some(max_width));
+        layout.align(Alignment::Start, AlignmentOptions::default());
+        layout
+    }
+
+    /// `build_field_layout`'s one shaping pass, not yet broken into lines.
+    #[allow(clippy::too_many_arguments)]
+    fn field_runs(
+        &mut self,
+        content: &str,
+        (font_family, font_weight, font_size): (&str, f32, f32),
+        (letter_spacing, line_height, font_settings): (f32, Option<f32>, &FontSettings),
+        spans: &[TextSpan],
+        boxes: &[FieldBox],
+        brushes: &[(Range<usize>, Color)],
+        tabs: &[(usize, f32)],
+    ) -> parley::Layout<[u8; 4]> {
         if self.system_fonts {
             self.script_fallbacks.vet(&mut self.font_cx, content);
         }
@@ -3844,10 +4044,8 @@ impl TextRenderer {
                 builder.push_inline_box(b.inline_box(font_size));
             }
         }
-        let mut layout = builder.build(content);
-        layout.break_all_lines(Some(max_width));
-        layout.align(Alignment::Start, AlignmentOptions::default());
-        layout
+        push_tab_spacing(&mut builder, content, tabs);
+        builder.build(content)
     }
 
     /// `build_field_layout` through a small memo: the layout the arguments make, shared, built
@@ -7368,6 +7566,8 @@ struct Glyphs {
     /// New (TRE-9): the tab width in columns while the text has a tab to expand, else 0. Unlike the
     /// two substitutions above, a tab becomes several characters, so the text it makes is longer.
     tab: u32,
+    /// `tab_stops` are set: a tab is one mark that shaping spaces, not columns of cells.
+    stops: bool,
 }
 
 impl Glyphs {
@@ -7377,21 +7577,31 @@ impl Glyphs {
             obscured: state.obscured,
             // The scan is a `memchr`, and the text may only have the tab inside a fold: the width
             // is then used for nothing, which is harmless.
-            tab: if !state.obscured && state.content.contains('\t') {
+            tab: if !state.obscured
+                && (state.content.contains('\t')
+                    || (state.font_settings.tabs.is_some() && has_tab_marks(&state.content)))
+            {
                 state.tab_width.clamp(1, engine_core::MAX_TAB_WIDTH)
             } else {
                 0
             },
+            stops: state.font_settings.tabs.is_some(),
         }
     }
 
-    /// Static text: only tabs expand, to `width` columns.
-    fn tabs(width: u32) -> Self {
+    /// Static text: only tabs expand, to `width` columns or to the node's stops.
+    fn tabs(options: &TextOptions) -> Self {
         Self {
             whitespace: false,
             obscured: false,
-            tab: width.clamp(1, engine_core::MAX_TAB_WIDTH),
+            tab: options.tab_width.clamp(1, engine_core::MAX_TAB_WIDTH),
+            stops: options.font_settings.tabs.is_some(),
         }
+    }
+
+    /// Whether static text `content` has anything to show as something else.
+    fn expands(content: &str, options: &TextOptions) -> bool {
+        content.contains('\t') || (options.font_settings.tabs.is_some() && has_tab_marks(content))
     }
 
     fn active(self) -> bool {
@@ -7434,12 +7644,12 @@ enum Shown {
     Tab {
         cells: usize,
         arrow: bool,
+        /// One mark for `tab_stops` to space, not cells.
+        mark: bool,
     },
 }
 
 impl Shown {
-    const NO_BREAK_SPACE: char = '\u{A0}';
-
     /// How many characters it is in the shaped text.
     fn chars(self) -> usize {
         match self {
@@ -7452,13 +7662,13 @@ impl Shown {
     fn len(self) -> usize {
         match self {
             Shown::One(c) => c.len_utf8(),
-            Shown::Tab { cells, arrow } => {
+            Shown::Tab { cells, arrow, .. } => {
                 let first = if arrow {
                     whitespace_glyph('\t').len_utf8()
                 } else {
-                    Self::NO_BREAK_SPACE.len_utf8()
+                    NO_BREAK_SPACE.len_utf8()
                 };
-                first + (cells - 1) * Self::NO_BREAK_SPACE.len_utf8()
+                first + (cells - 1) * NO_BREAK_SPACE.len_utf8()
             }
         }
     }
@@ -7466,13 +7676,14 @@ impl Shown {
     fn push_to(self, out: &mut String) {
         match self {
             Shown::One(c) => out.push(c),
-            Shown::Tab { cells, arrow } => {
-                out.push(if arrow {
-                    whitespace_glyph('\t')
-                } else {
-                    Self::NO_BREAK_SPACE
+            Shown::Tab { cells, arrow, mark } => {
+                out.push(match (mark, arrow) {
+                    (false, false) => NO_BREAK_SPACE,
+                    (false, true) => whitespace_glyph('\t'),
+                    (true, false) => TAB_MARK,
+                    (true, true) => ARROW_MARK,
                 });
-                out.extend(std::iter::repeat_n(Self::NO_BREAK_SPACE, cells - 1));
+                out.extend(std::iter::repeat_n(NO_BREAK_SPACE, cells - 1));
             }
         }
     }
@@ -7495,11 +7706,16 @@ impl Columns {
     fn show(&mut self, c: char) -> Shown {
         if c == '\t' && self.glyphs.tab > 0 {
             let width = self.glyphs.tab as usize;
-            let cells = width - self.column % width;
+            let cells = if self.glyphs.stops {
+                1
+            } else {
+                width - self.column % width
+            };
             self.column += cells;
             return Shown::Tab {
                 cells,
                 arrow: self.glyphs.whitespace,
+                mark: self.glyphs.stops,
             };
         }
         if c == '\n' {
@@ -7507,7 +7723,11 @@ impl Columns {
         } else {
             self.column += unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
         }
-        Shown::One(self.glyphs.glyph(c))
+        Shown::One(match self.glyphs.glyph(c) {
+            TAB_MARK if self.glyphs.stops => '\u{88}',
+            ARROW_MARK if self.glyphs.stops => '\u{FDD1}',
+            shown => shown,
+        })
     }
 }
 
@@ -7516,10 +7736,10 @@ impl Columns {
 /// selection moved to match; every query on static text runs on it and maps its answer back
 /// with the `Glyphs` it returns.
 fn tabbed(state: &TextState) -> Option<(TextState, Glyphs)> {
-    if !state.content.contains('\t') {
+    if !Glyphs::expands(&state.content, &state.options) {
         return None;
     }
-    let glyphs = Glyphs::tabs(state.options.tab_width);
+    let glyphs = Glyphs::tabs(&state.options);
     let mut shown = state.clone();
     shown.content = substitute(&state.content, glyphs);
     remap_options(&mut shown.options, &state.content, glyphs);
@@ -8836,6 +9056,7 @@ mod tests {
         whitespace: true,
         obscured: false,
         tab: 0,
+        stops: false,
     };
     use crate::FrameRenderer;
     use engine_core::{NodeKind, PaintProperties, Tree};
@@ -9444,6 +9665,7 @@ mod tests {
             whitespace: true,
             obscured: true,
             tab: 0,
+            stops: false,
         };
         assert_eq!(substitute("pé s", obscured), "\u{2022}".repeat(4));
         // 'é' is two bytes; its bullet is three -- offsets still map.
@@ -9468,6 +9690,7 @@ mod tests {
             whitespace,
             obscured: false,
             tab: width,
+            stops: false,
         }
     }
 
@@ -9612,7 +9835,7 @@ mod tests {
     #[test]
     fn remapping_options_agrees_with_the_offset_walk_at_every_byte() {
         let content = "a\tb\u{e9}\t\u{4e2d}\n\tz";
-        let glyphs = Glyphs::tabs(4);
+        let glyphs = tabs(4, false);
         for offset in 0..=content.len() + 2 {
             let mut options = TextOptions {
                 selection: Some((offset, offset)),
@@ -9759,6 +9982,52 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_goes_to_the_first_stop_half_a_space_on_and_past_the_last_to_the_width() {
+        let tabs = TabStops {
+            stops: vec![40.0, 100.0],
+            width: 4,
+        };
+        assert_eq!(next_tab_stop(0.0, 8.0, &tabs), 40.0);
+        assert_eq!(next_tab_stop(36.0, 8.0, &tabs), 40.0);
+        assert_eq!(next_tab_stop(36.5, 8.0, &tabs), 100.0);
+        // Past the last stop: multiples of 4 spaces of 8.
+        assert_eq!(next_tab_stop(100.0, 8.0, &tabs), 128.0);
+        assert_eq!(next_tab_stop(127.0, 8.0, &tabs), 160.0);
+        // A letter spacing that leaves no width: nothing to count in.
+        assert_eq!(next_tab_stop(120.0, -1.0, &tabs), 120.0);
+    }
+
+    #[test]
+    fn static_text_puts_what_follows_a_tab_on_its_stop() {
+        let mut renderer = TextRenderer::new();
+        let mut tree = Tree::new();
+        let mut state = tabbed_state("a\tb\t\u{A0}c", 4);
+        state.options.font_settings.tabs = Some(TabStops {
+            stops: vec![60.0, 130.5],
+            width: 4,
+        });
+        let id = tree.insert(
+            NodeKind::Text(state),
+            Style::default(),
+            PaintProperties::new(Color::from_rgba8(0, 0, 0, 0), 0.0, 1.0),
+        );
+        let NodeKind::Text(state) = &tree.get(id).unwrap().kind else {
+            panic!("expected Text");
+        };
+        let at = TextPlacement {
+            max_width: 400.0,
+            ..placement()
+        };
+        let lines = renderer.access_lines(id, state, at);
+        assert_eq!(lines.len(), 1);
+        let line = &lines[0];
+        assert_eq!(line.chars.len(), 6, "one entry per content character");
+        let from_start = |i: usize| line.chars[i].0 - line.chars[0].0;
+        assert!((from_start(2) - 60.0).abs() < 0.5, "{:?}", line.chars);
+        assert!((from_start(4) - 130.5).abs() < 0.5, "{:?}", line.chars);
+    }
+
+    #[test]
     fn static_text_queries_answer_in_content_bytes() {
         let mut renderer = TextRenderer::new();
         let mut tree = Tree::new();
@@ -9850,16 +10119,19 @@ mod tests {
             whitespace: true,
             obscured: false,
             tab: 0,
+            stops: false,
         };
         let obscured = Glyphs {
             whitespace: false,
             obscured: true,
             tab: 0,
+            stops: false,
         };
         let none = Glyphs {
             whitespace: false,
             obscured: false,
             tab: 0,
+            stops: false,
         };
         let fold_sets: [Vec<Range<usize>>; 5] = [
             vec![],
@@ -9935,6 +10207,7 @@ mod tests {
             whitespace: false,
             obscured: false,
             tab: 0,
+            stops: false,
         };
         for content in ["", "abc", "a b\u{e9}\tc\n\u{22EF}x"] {
             let map = DisplayMap::new(content.len(), &[], "x", Cow::Borrowed(content), none);
@@ -9958,6 +10231,7 @@ mod tests {
             whitespace: true,
             obscured: false,
             tab: 0,
+            stops: false,
         };
         assert!(!DisplayMap::new(6, &[], "x", Cow::Borrowed("a b"), whitespace).is_identity());
     }

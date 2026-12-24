@@ -850,6 +850,10 @@ impl ScrollViewState {
 pub const DEFAULT_TAB_WIDTH: u32 = 8;
 /// New (TRE-9): the widest `tab_width` a text input takes.
 pub const MAX_TAB_WIDTH: u32 = 32;
+/// The most `tab_stops` a node takes.
+pub const MAX_TAB_STOPS: usize = 256;
+/// The farthest a tab stop can be, in logical pixels.
+pub const MAX_TAB_STOP: f64 = 100_000.0;
 pub const SCROLLBAR_THICKNESS: f64 = 4.0;
 pub const SCROLLBAR_MARGIN: f64 = 2.0;
 pub const SCROLLBAR_MIN_LENGTH: f64 = 32.0;
