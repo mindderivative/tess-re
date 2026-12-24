@@ -2251,6 +2251,9 @@ pub const PHASE_COUNT_SLOTS: usize = 2;
 /// ranges by chunk.
 pub const PHASE_COUNT_NAMES: [&str; PHASE_COUNT_SLOTS] = ["chunk_matches", "partition_points"];
 
+/// What `TextRenderer::set_alloc_probe` is given: the calling thread's allocations so far, (calls, bytes).
+type AllocProbe = fn() -> (u64, u64);
+
 /// A reading of the allocation probe and the clock (`TextRenderer::mark`).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Mark {
@@ -2637,7 +2640,7 @@ pub struct TextRenderer {
     /// A benchmark's reading of the bytes the calling thread has allocated so far
     /// (`set_alloc_probe`), and what the damage phases took: `field_rows_now`'s layout, the row
     /// hashes, and the whole of `follow_rects` (which holds the other two).
-    alloc_probe: std::cell::Cell<Option<fn() -> (u64, u64)>>,
+    alloc_probe: std::cell::Cell<Option<AllocProbe>>,
     phase_allocs: [std::cell::Cell<u64>; PHASE_SLOTS],
     phase_bytes: [std::cell::Cell<u64>; PHASE_SLOTS],
     phase_nanos: [std::cell::Cell<u64>; PHASE_SLOTS],
