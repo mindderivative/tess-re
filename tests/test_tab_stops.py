@@ -182,7 +182,7 @@ def test_past_the_last_stop_tab_width_counts_again():
     step = after(window, node, 1)            # four columns, which is four spaces
     node.set(text="a\tb\tc", tab_stops=[50])
     assert second % step == pytest.approx(0, abs=0.5) or second % step == pytest.approx(step, abs=0.5)
-    node.set(tab_width=8)
+    node.set(tab_width=32)                   # one step of 32 spaces is past what 4 reached
     assert after(window, node, 4) > second, "tab_width set after tab_stops still rules the rest"
 
 
@@ -232,7 +232,7 @@ def test_a_wrapped_tab_moves_whole_and_keeps_counting_from_the_logical_line():
     text = "wwwwwwww wwwwwwww\tx"
     window, node = field(text, tab_stops=[200], wrap="word")
     (wide,) = node.text_rects(17, 18)
-    node.set(width=210)
+    node.set(width=150)                      # the second word no longer fits beside the first
     window.advance(16)
     (narrow,) = node.text_rects(17, 18)
     assert narrow[1] > wide[1], "the word and its tab moved to the next row"
