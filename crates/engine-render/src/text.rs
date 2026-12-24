@@ -11326,7 +11326,7 @@ mod tests {
     fn the_geometry_of_a_field_lends_the_text_it_shows_when_nothing_changes_it() {
         let _guard = registry_lock();
         let mut renderer = TextRenderer::new();
-        let text = "alpha beta\n\tgamma delta\nepsilon";
+        let text = "alpha beta\n  gamma delta\nepsilon";
         let at = TextPlacement {
             x: 0.0,
             y: 0.0,
@@ -11341,10 +11341,11 @@ mod tests {
             state
         };
         type Change = fn(&mut TextFieldState);
-        let cases: [(&str, Change); 5] = [
+        let cases: [(&str, Change); 6] = [
             ("plain", |_| {}),
             ("folded", |s| s.folded_ranges = vec![6..10]),
             ("whitespace shown", |s| s.show_whitespace = true),
+            ("tab", |s| s.content.set("alpha\tbeta gamma".to_string())),
             ("composing", |s| s.preedit = Some("xyz".to_string())),
             ("placeholder", |s| {
                 s.content.set(String::new());
@@ -11361,7 +11362,7 @@ mod tests {
             let expected_display = match name {
                 "folded" => elide_folded_ranges(&content, &state.folded_ranges, marker_of(&state))
                     .into_owned(),
-                "whitespace shown" => substitute(&content, glyphs),
+                "whitespace shown" | "tab" => substitute(&content, glyphs),
                 "composing" => {
                     let mut combined = content.clone();
                     combined.insert_str(state.cursor, "xyz");
