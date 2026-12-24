@@ -1807,7 +1807,7 @@ fn shaped_access_lines(
 pub const FIELD_ACCESS_LINE_CAP: usize = 5000;
 
 /// How many phases `TextRenderer::phase_bytes` tells apart.
-pub const PHASE_SLOTS: usize = 10;
+pub const PHASE_SLOTS: usize = 14;
 
 /// The names of the phases `TextRenderer::phase_bytes` counts, in its order (nested ones are
 /// inside the ones before them).
@@ -1822,7 +1822,26 @@ pub const PHASE_NAMES: [&str; PHASE_SLOTS] = [
     "chunk_loop",
     "chunk_shaping",
     "entry_build",
+    "brushes_closure",
+    "geometry_inputs",
+    "chunk_hash",
+    "chunk_match",
 ];
+
+/// How many counts `TextRenderer::phase_counts` keeps.
+pub const PHASE_COUNT_SLOTS: usize = 2;
+
+/// The names of the counts of `TextRenderer::phase_counts`: the chunk memo's entries compared
+/// (`ChunkEntry::matches`), and the `partition_point` searches that cut the colors and the styled
+/// ranges by chunk.
+pub const PHASE_COUNT_NAMES: [&str; PHASE_COUNT_SLOTS] = ["chunk_matches", "partition_points"];
+
+/// A reading of the allocation probe and the clock (`TextRenderer::mark`).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Mark {
+    bytes: u64,
+    at: Option<std::time::Instant>,
+}
 
 /// Lines made over the shaped text (`display`) as lines over the text the user edits (`content`):
 /// `to_display` maps a byte offset of `content` to one of `display`. A character of `content`
@@ -2199,6 +2218,8 @@ pub struct TextRenderer {
     /// hashes, and the whole of `follow_rects` (which holds the other two).
     alloc_probe: std::cell::Cell<Option<fn() -> u64>>,
     phase_bytes: [std::cell::Cell<u64>; PHASE_SLOTS],
+    phase_nanos: [std::cell::Cell<u64>; PHASE_SLOTS],
+    phase_counts: [std::cell::Cell<u64>; PHASE_COUNT_SLOTS],
     /// How many layouts `field_layout` really shaped (its memo missed).
     field_shapes: u64,
     /// How many times `field_layout` was answered from its memo.
@@ -2332,6 +2353,8 @@ impl TextRenderer {
             row_sig_ns: std::cell::Cell::new(0),
             alloc_probe: std::cell::Cell::new(None),
             phase_bytes: Default::default(),
+            phase_nanos: Default::default(),
+            phase_counts: Default::default(),
             chunk_ns: std::cell::Cell::new(0),
             field_shapes: 0,
             field_memo_hits: 0,
@@ -2432,15 +2455,39 @@ impl TextRenderer {
         std::array::from_fn(|i| self.phase_bytes[i].get())
     }
 
-    /// The probe's reading now (0 with none set).
-    pub(crate) fn probe(&self) -> u64 {
-        self.alloc_probe.get().map_or(0, |probe| probe())
+    /// Nanoseconds spent so far in the phases of `PHASE_NAMES` (read only where
+    /// `set_alloc_probe` was called: with none set no clock is read and these stay 0). Wall
+    /// time, never compared.
+    pub fn phase_nanos(&self) -> [u64; PHASE_SLOTS] {
+        std::array::from_fn(|i| self.phase_nanos[i].get())
     }
 
-    /// Adds what was allocated since `since` (a `probe` reading) to phase `at`.
-    pub(crate) fn add_phase_bytes(&self, at: usize, since: u64) {
-        let cell = &self.phase_bytes[at];
-        cell.set(cell.get() + self.probe().saturating_sub(since));
+    /// How many times the work of `PHASE_COUNT_NAMES` was done so far: counts, always kept.
+    pub fn phase_counts(&self) -> [u64; PHASE_COUNT_SLOTS] {
+        std::array::from_fn(|i| self.phase_counts[i].get())
+    }
+
+    /// The probe's reading and the clock now (both empty with no probe set: nothing is read).
+    pub(crate) fn mark(&self) -> Mark {
+        match self.alloc_probe.get() {
+            Some(probe) => Mark {
+                bytes: probe(),
+                at: Some(std::time::Instant::now()),
+            },
+            None => Mark::default(),
+        }
+    }
+
+    /// Adds what was allocated and the time spent since `since` (a `mark`) to phase `at`; nothing
+    /// if `since` was taken with no probe set.
+    pub(crate) fn add_phase(&self, at: usize, since: Mark) {
+        let (Some(started), Some(probe)) = (since.at, self.alloc_probe.get()) else {
+            return;
+        };
+        let bytes = &self.phase_bytes[at];
+        bytes.set(bytes.get() + probe().saturating_sub(since.bytes));
+        let nanos = &self.phase_nanos[at];
+        nanos.set(nanos.get() + started.elapsed().as_nanos() as u64);
     }
 
     /// The text work done so far, as plain counts (see [`TextCounters`]). Read-only; for
@@ -2771,6 +2818,8 @@ impl TextRenderer {
             chunk_ns: _,
             alloc_probe: _,
             phase_bytes: _,
+            phase_nanos: _,
+            phase_counts: _,
             field_shapes: _,
             field_memo_hits: _,
             field_builds: _,
@@ -3424,12 +3473,14 @@ impl TextRenderer {
         );
         // The colors, cut at the chunks they cross and moved to be relative to them, in the order
         // they were given within each.
-        let probed = self.probe();
+        let probed = self.mark();
         let mut relative: Vec<ChunkBrush> = Vec::with_capacity(brushes.len());
         for (range, color) in brushes {
             let Some(range) = usable_range(content, range) else {
                 continue;
             };
+            let counted = &self.phase_counts[1];
+            counted.set(counted.get() + 1);
             let mut k = starts.partition_point(|&start| start <= range.start) - 1;
             while k < starts.len() && starts[k] < range.end {
                 let start = starts[k];
@@ -3442,13 +3493,13 @@ impl TextRenderer {
                 k += 1;
             }
         }
-        self.add_phase_bytes(4, probed);
+        self.add_phase(4, probed);
         // Spans come in text order, so this is sorted already, and sorting copies the list.
-        let probed = self.probe();
+        let probed = self.mark();
         if !relative.is_sorted_by_key(|(k, _, _)| *k) {
             relative.sort_by_key(|(k, _, _)| *k);
         }
-        self.add_phase_bytes(5, probed);
+        self.add_phase(5, probed);
         // The styled ranges the same way: clamped as `push_span_styles` clamps them, and listed
         // under each chunk they touch.
         let clamp = |mut offset: usize| {
@@ -3458,7 +3509,7 @@ impl TextRenderer {
             }
             offset
         };
-        let probed = self.probe();
+        let probed = self.mark();
         let mut clamped = Vec::with_capacity(spans.len());
         let mut span_refs: Vec<(usize, usize)> = Vec::new();
         for (at, span) in spans.iter().enumerate() {
@@ -3467,6 +3518,8 @@ impl TextRenderer {
             if from >= to {
                 continue;
             }
+            let counted = &self.phase_counts[1];
+            counted.set(counted.get() + 1);
             let mut k = starts.partition_point(|&start| start <= from) - 1;
             while k < starts.len() && starts[k] < to {
                 span_refs.push((k, at));
@@ -3476,8 +3529,8 @@ impl TextRenderer {
         if !span_refs.is_sorted_by_key(|(k, _)| *k) {
             span_refs.sort_by_key(|(k, _)| *k);
         }
-        self.add_phase_bytes(6, probed);
-        let probed_loop = self.probe();
+        self.add_phase(6, probed);
+        let probed_loop = self.mark();
         let mut next_span = 0;
         let mut chunks = Vec::with_capacity(starts.len());
         let (mut y, mut row0, mut width, mut full_width) = (0.0f64, 0usize, 0.0f32, 0.0f32);
@@ -3528,20 +3581,28 @@ impl TextRenderer {
                 boxes: &chunk_boxes,
                 ..key
             };
+            let probed_hash = self.mark();
             let hash = chunk_hash(&key, mine, &mine_spans);
+            self.add_phase(12, probed_hash);
+            let probed_match = self.mark();
+            let compared = &self.phase_counts[0];
             let found = self.chunk_memo.get_mut(&hash).and_then(|bucket| {
                 bucket
                     .iter_mut()
-                    .find(|e| e.matches(&key, mine, &mine_spans))
+                    .find(|e| {
+                        compared.set(compared.get() + 1);
+                        e.matches(&key, mine, &mine_spans)
+                    })
                     .map(|e| {
                         e.used = epoch;
                         (Arc::clone(&e.layout), Arc::clone(&e.sigs))
                     })
             });
+            self.add_phase(13, probed_match);
             let (layout, sigs) = match found {
                 Some(found) => found,
                 None => {
-                    let probed = self.probe();
+                    let probed = self.mark();
                     self.chunk_shapes += 1;
                     let colors: Vec<(Range<usize>, Color)> = mine
                         .iter()
@@ -3586,7 +3647,7 @@ impl TextRenderer {
                         used: epoch,
                     });
                     self.chunk_count += 1;
-                    self.add_phase_bytes(8, probed);
+                    self.add_phase(8, probed);
                     (layout, sigs)
                 }
             };
@@ -3622,7 +3683,7 @@ impl TextRenderer {
             y += height;
             row0 += rows;
         }
-        self.add_phase_bytes(7, probed_loop);
+        self.add_phase(7, probed_loop);
         if self.chunk_count > FIELD_CHUNK_MEMO {
             // The chunks of the last few builds stay (a text and the one it is edited to); an
             // older one has no text that asks for it.
@@ -3695,17 +3756,19 @@ impl TextRenderer {
         self.field_shapes += 1;
         // Shaped, and its entry made (the copies of the key), with no lock held: the lock is the
         // one every window and shaper takes each frame.
+        let probed = self.mark();
         let colors = match brushes {
             Brushes::Any(colors) => colors(),
             Brushes::Exactly(colors) => colors.to_vec(),
         };
+        self.add_phase(10, probed);
         let settings = (letter_spacing, line_height, font_settings);
         let layout =
             if want == Want::Chunks && chunkable_spans(spans) && chunkable_lines(content).is_some()
             {
                 let builds = self.field_builds;
                 let started = std::time::Instant::now();
-                let probed = self.probe();
+                let probed = self.mark();
                 let layout = self.chunk_layouts(
                     content,
                     font_family,
@@ -3717,7 +3780,7 @@ impl TextRenderer {
                     boxes,
                     &colors,
                 );
-                self.add_phase_bytes(3, probed);
+                self.add_phase(3, probed);
                 // One input shaped, however many chunks it took (`chunk_shapes` counts those).
                 self.field_builds = builds + 1;
                 self.chunk_ns
@@ -3736,7 +3799,7 @@ impl TextRenderer {
                     &colors,
                 ))
             };
-        let probed = self.probe();
+        let probed = self.mark();
         let entry = Arc::new(FieldLayoutEntry {
             generation: key.generation,
             fonts: key.fonts,
@@ -3755,7 +3818,7 @@ impl TextRenderer {
             brushes: colors,
             layout,
         });
-        self.add_phase_bytes(9, probed);
+        self.add_phase(9, probed);
         let mut memo = self.field_memo.lock();
         // Another renderer may have shaped the same meanwhile: one entry, the one already there.
         if let Some(at) = memo
@@ -4684,6 +4747,7 @@ impl TextRenderer {
         placeholder: bool,
         want: Want,
     ) -> FieldGeometryShown<'s> {
+        let probed_inputs = self.mark();
         let preedit = state.preedit.as_deref().filter(|p| !p.is_empty());
         let marker = marker_of(state);
         let glyphs = Glyphs::of(state);
@@ -4770,6 +4834,7 @@ impl TextRenderer {
         } else {
             field_boxes(state, preedit, max_width, &map)
         };
+        self.add_phase(11, probed_inputs);
         let layout = self.field_layout_for(
             &display,
             &state.font_family,
@@ -5066,7 +5131,7 @@ impl TextRenderer {
         // layout.
         let spans = field_text_spans(state, true, || |offset: usize, _: bool| offset);
         let boxes = field_boxes(state, None, max_width, |offset| offset);
-        let probed = self.probe();
+        let probed = self.mark();
         let entry = self.field_entry_for(
             &state.content,
             &state.font_family,
@@ -5083,11 +5148,11 @@ impl TextRenderer {
             Brushes::Exactly(&colors),
             Want::Chunks,
         );
-        self.add_phase_bytes(0, probed);
+        self.add_phase(0, probed);
         let started = std::time::Instant::now();
-        let probed = self.probe();
+        let probed = self.mark();
         let rows = row_sigs(entry.layout.shown(), state, at);
-        self.add_phase_bytes(1, probed);
+        self.add_phase(1, probed);
         self.row_sig_ns
             .set(self.row_sig_ns.get() + started.elapsed().as_nanos() as u64);
         Some((rows, self.field_caret_rect(state, at)))
@@ -5104,9 +5169,9 @@ impl TextRenderer {
     ) -> Option<Vec<RowSig>> {
         let entry = self.field_pins.get(&id)?;
         let started = std::time::Instant::now();
-        let probed = self.probe();
+        let probed = self.mark();
         let rows = row_sigs(entry.layout.shown(), state, at);
-        self.add_phase_bytes(1, probed);
+        self.add_phase(1, probed);
         self.row_sig_ns
             .set(self.row_sig_ns.get() + started.elapsed().as_nanos() as u64);
         Some(rows)
@@ -11353,6 +11418,45 @@ mod tests {
             Want::Chunks,
         );
         assert!(held.is_whole(), "a dotted underline is one layout");
+    }
+
+    /// Production reads no clock and counts no bytes: with no alloc probe set the phases stay at
+    /// zero however much is shaped, while the counts (plain integers) are kept; with a probe set
+    /// the phases take time.
+    #[test]
+    fn the_phases_read_no_clock_unless_an_alloc_probe_is_set() {
+        let _guard = registry_lock();
+        let font_settings = FontSettings::default();
+        let text: String = (0..60)
+            .map(|i| format!("line number {i} of the sample text"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let colors = [(2..6, Color::from_rgba8(0xE0, 0x6C, 0x75, 0xFF))];
+        let shape = |renderer: &mut TextRenderer| {
+            let held = renderer.field_layout_for(
+                &text,
+                "Roboto",
+                400.0,
+                14.0,
+                (0.0, None, &font_settings),
+                400.0,
+                &[],
+                &[],
+                Brushes::Exactly(&colors),
+                Want::Chunks,
+            );
+            assert!(!held.is_whole());
+        };
+        let mut plain = TextRenderer::new();
+        shape(&mut plain);
+        assert_eq!(plain.phase_nanos(), [0; PHASE_SLOTS], "no clock read");
+        assert_eq!(plain.phase_bytes(), [0; PHASE_SLOTS], "no bytes read");
+        assert!(plain.phase_counts()[0] > 0, "the counts are kept");
+        let mut probed = TextRenderer::new();
+        probed.set_alloc_probe(|| 0);
+        shape(&mut probed);
+        let nanos = probed.phase_nanos();
+        assert!(nanos[3] > 0 && nanos[12] > 0, "timed: {nanos:?}");
     }
 
     /// A text shaped as chunks comes out the same however its colors are listed: in text order
