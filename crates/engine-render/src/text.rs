@@ -742,10 +742,10 @@ impl FieldLayout {
             .rows_kept
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if let Some((kept_top, rows)) = &*kept {
-            if *kept_top == top {
-                return Arc::clone(rows);
-            }
+        if let Some((kept_top, rows)) = &*kept
+            && *kept_top == top
+        {
+            return Arc::clone(rows);
         }
         let rows = Arc::new(row_sigs(self.shown(), state, at));
         *kept = Some((top, Arc::clone(&rows)));
