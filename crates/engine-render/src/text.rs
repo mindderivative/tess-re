@@ -1643,8 +1643,9 @@ const NO_BREAK_SPACE: char = '\u{A0}';
 
 /// With `tab_stops`, a tab in the shown text is one of these until it is shaped, so that it is told
 /// from a no-break space of the text: as long in UTF-8 as what it is shaped as (the space, or with
-/// `show_whitespace` the arrow), so no offset moves. A text's own such character is shown as
-/// another of the same length (`Columns::show`).
+/// `show_whitespace` the arrow), so no offset moves. A text's own such character (a control and a
+/// noncharacter) beside a tab is shown as another of the same length (`Columns::show`); in a text
+/// with no tab it is spaced as one.
 const TAB_MARK: char = '\u{89}';
 const ARROW_MARK: char = '\u{FDD0}';
 
@@ -7577,10 +7578,7 @@ impl Glyphs {
             obscured: state.obscured,
             // The scan is a `memchr`, and the text may only have the tab inside a fold: the width
             // is then used for nothing, which is harmless.
-            tab: if !state.obscured
-                && (state.content.contains('\t')
-                    || (state.font_settings.tabs.is_some() && has_tab_marks(&state.content)))
-            {
+            tab: if !state.obscured && state.content.contains('\t') {
                 state.tab_width.clamp(1, engine_core::MAX_TAB_WIDTH)
             } else {
                 0
@@ -7597,11 +7595,6 @@ impl Glyphs {
             tab: options.tab_width.clamp(1, engine_core::MAX_TAB_WIDTH),
             stops: options.font_settings.tabs.is_some(),
         }
-    }
-
-    /// Whether static text `content` has anything to show as something else.
-    fn expands(content: &str, options: &TextOptions) -> bool {
-        content.contains('\t') || (options.font_settings.tabs.is_some() && has_tab_marks(content))
     }
 
     fn active(self) -> bool {
@@ -7736,7 +7729,8 @@ impl Columns {
 /// selection moved to match; every query on static text runs on it and maps its answer back
 /// with the `Glyphs` it returns.
 fn tabbed(state: &TextState) -> Option<(TextState, Glyphs)> {
-    if !Glyphs::expands(&state.content, &state.options) {
+    // Only a tab: the queries run again on the expanded copy, which holds the marks.
+    if !state.content.contains('\t') {
         return None;
     }
     let glyphs = Glyphs::tabs(&state.options);

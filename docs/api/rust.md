@@ -431,7 +431,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- | --- |
 | `features` | `Vec<(FontTag, u16)>` | Feature tag and value (`0` off, `1` on, more for alternates), sorted by tag, unique. |
 | `variations` | `Vec<(FontTag, f32)>` | Axis tag and value, sorted by tag, unique, every value finite. |
-| `tabs` | `Option<TabStops>` | A node's `tab_stops`, `None` for a list that is empty (tabs count `tab_width` columns). It is not a font setting; it is here because every layout key already holds these. Only a node's own settings set it, never a span's. |
+| `tabs` | `Option<TabStops>` | A node's `tab_stops`, `None` for a list that is empty (tabs count `tab_width` columns). |
 
 | Method | Description |
 | --- | --- |
@@ -1668,6 +1668,17 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `shaped_fields_calls` | `u64` | Calls of `Tree::shaped_fields`. |
 | `shaped_fields_nodes_visited` | `u64` | Text inputs `Tree::shaped_fields` looked at (those of the tree, per call: not every node). |
 
+### TabStops { #tabstops }
+
+*struct.* Explicit tab stops: `stops` in logical pixels from the start of the line, strictly ascending, and past the last one the node's `tab_width`.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `stops` | `Vec<f32>` |  |
+| `width` | `u32` |  |
+
 ### TabletButtons { #tabletbuttons }
 
 *struct.* The buttons held on a tool: a bit set of the tip and the two barrel buttons.
@@ -1706,17 +1717,6 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- |
 | `fn is_down(&self, tool: TabletTool) -> bool` | Whether `tool` is touching. |
 | `fn route(&mut self, tool: TabletTool, phase: TabletPhase, buttons: TabletButtons, hit: impl FnOnce() -> Option<NodeId>, exists: impl Fn(NodeId) -> bool) -> TabletRoute` | Decides where an event of `tool` in `phase` goes. |
-
-### TabStops { #tabstops }
-
-*struct.* Explicit tab stops: `stops` in logical pixels from the start of the line, strictly ascending, and past the last one the node's `tab_width`.
-
-**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html)
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `stops` | `Vec<f32>` |  |
-| `width` | `u32` |  |
 
 ### TerminalCell { #terminalcell }
 
@@ -3782,6 +3782,8 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | `KEY_SCROLL_LINE` | `f64` | How far an arrow key scrolls a scroll view, in pixels. |
 | `LONG_TEXT_NOTE` | `&str` | What a reader is told about a text input too long to be read by character (US English, like every string the engine makes; an app that translates… |
 | `MAX_SCROLL_MILLIS` | `f64` | The most a time property takes: an hour, in milliseconds. |
+| `MAX_TAB_STOP` | `f64` | The farthest a tab stop can be, in logical pixels. |
+| `MAX_TAB_STOPS` | `usize` | The most `tab_stops` a node takes. |
 | `MAX_TAB_WIDTH` | `u32` | New (TRE-9): the widest `tab_width` a text input takes. |
 | `OBSCURED_GLYPH` | `char` | The character an obscured (password) text input paints for every character of its content. |
 | `OUTLINE_ROLE` | `SchemeRole` | The role an outline with no color of its own takes from its window's scheme: the focus ring of the UX specification (`Focus Ring`, "Color: role… |
