@@ -535,23 +535,23 @@ fn row_rects(
 /// more or fewer rows, since everything below moved), and each caret's row, all with a margin of
 /// the tallest row on each side, for what a glyph reaches past its row.
 fn row_bands(
-    old: &[crate::text::RowSig],
-    new: &[crate::text::RowSig],
+    old: &crate::text::RowSigs,
+    new: &crate::text::RowSigs,
     old_caret: (f64, f64),
     new_caret: (f64, f64),
     height: f64,
 ) -> Vec<(f64, f64)> {
     let margin = old
         .iter()
-        .chain(new)
+        .chain(new.iter())
         .map(|row| row.bottom - row.top)
         .fold(0.0_f64, f64::max);
     let common = old.len().min(new.len());
-    let first = (0..common).find(|&i| old[i] != new[i]);
+    let first = (0..common).find(|&i| old.row(i) != new.row(i));
     let mut bands = Vec::new();
     if old.len() != new.len() {
         let from = match first {
-            Some(i) => old[i].top.min(new[i].top),
+            Some(i) => old.row(i).top.min(new.row(i).top),
             None => old
                 .get(common)
                 .or(new.get(common))
@@ -561,11 +561,11 @@ fn row_bands(
     } else if let Some(first) = first {
         let last = (0..common)
             .rev()
-            .find(|&i| old[i] != new[i])
+            .find(|&i| old.row(i) != new.row(i))
             .unwrap_or(first);
         bands.push((
-            old[first].top.min(new[first].top),
-            old[last].bottom.max(new[last].bottom),
+            old.row(first).top.min(new.row(first).top),
+            old.row(last).bottom.max(new.row(last).bottom),
         ));
     }
     bands.push(old_caret);
@@ -3789,17 +3789,19 @@ mod tests {
     /// Perf (R1a): which bands a change of rows damages.
     #[test]
     fn row_bands_cover_the_changed_rows_and_both_carets() {
-        use crate::text::RowSig;
-        let rows = |hashes: &[u64]| -> Vec<RowSig> {
-            hashes
-                .iter()
-                .enumerate()
-                .map(|(i, &hash)| RowSig {
-                    top: 10.0 * i as f64,
-                    bottom: 10.0 * (i + 1) as f64,
-                    hash,
-                })
-                .collect()
+        use crate::text::{RowSig, RowSigs};
+        let rows = |hashes: &[u64]| -> RowSigs {
+            RowSigs::from_sigs(
+                hashes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &hash)| RowSig {
+                        top: 10.0 * i as f64,
+                        bottom: 10.0 * (i + 1) as f64,
+                        hash,
+                    })
+                    .collect(),
+            )
         };
         let old = rows(&[1, 2, 3, 4, 5, 6, 7, 8]);
         // One row differs: its band, the carets', each with a row's height of margin.

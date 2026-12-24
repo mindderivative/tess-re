@@ -433,6 +433,8 @@ struct Measured {
     /// Bytes the phases of `PHASE_NAMES` allocated (`TextRenderer::phase_bytes`): the damage
     /// phases, and the parts of shaping a text as chunks.
     phase_bytes: [u64; engine_render::PHASE_SLOTS],
+    /// How many allocations they made (`TextRenderer::phase_allocs`).
+    phase_allocs: [u64; engine_render::PHASE_SLOTS],
     /// The allocations of the event step's parts (`EVENT_PARTS`).
     event_parts: [Allocs; 5],
     /// The nanoseconds of the event step's parts, those of the text renderer's phases
@@ -988,9 +990,10 @@ impl<'a> Rig<'a> {
         let (mut event_allocs, mut frame_allocs) = (Allocs::default(), Allocs::default());
         let (mut event_times, mut frame_times) = (Vec::new(), Vec::new());
         let mut splits = Vec::new();
-        self.renderer.text().set_alloc_probe(|| allocated().1);
+        self.renderer.text().set_alloc_probe(allocated);
         let phases = self.renderer.text().phase_ns();
         let bytes_before = self.renderer.text().phase_bytes();
+        let calls_before = self.renderer.text().phase_allocs();
         let phase_allocs = self.phase_allocs;
         let parts_before = self.event_parts;
         let ns_before = self.event_ns;
@@ -1012,6 +1015,7 @@ impl<'a> Rig<'a> {
         }
         let after_phases = self.renderer.text().phase_ns();
         let bytes_after = self.renderer.text().phase_bytes();
+        let calls_after = self.renderer.text().phase_allocs();
         let by_after = self.renderer.text().phase_nanos();
         let counts_after = self.renderer.text().phase_counts();
         let after = self.renderer.text().counters();
@@ -1031,6 +1035,7 @@ impl<'a> Rig<'a> {
             splits,
             phase_ns: (after_phases.0 - phases.0, after_phases.1 - phases.1),
             phase_bytes: std::array::from_fn(|i| bytes_after[i] - bytes_before[i]),
+            phase_allocs: std::array::from_fn(|i| calls_after[i] - calls_before[i]),
             event_ns: std::array::from_fn(|i| self.event_ns[i] - ns_before[i]),
             phase_ns_by: std::array::from_fn(|i| by_after[i] - by_before[i]),
             phase_counts: std::array::from_fn(|i| counts_after[i] - counts_before[i]),
@@ -1221,6 +1226,14 @@ fn report(scenario: &str, m: &Measured) {
             line(
                 &format!("alloc_bytes_{name}_per_frame"),
                 format!("{:.1}", per(bytes)),
+            );
+        }
+    }
+    if m.phase_allocs.iter().any(|calls| *calls > 0) {
+        for (name, calls) in engine_render::PHASE_NAMES.iter().zip(m.phase_allocs) {
+            line(
+                &format!("alloc_calls_{name}_per_frame"),
+                format!("{:.1}", per(calls)),
             );
         }
     }
