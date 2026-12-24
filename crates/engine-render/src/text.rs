@@ -4999,7 +4999,18 @@ impl TextRenderer {
             return None;
         }
         let length = state.content.len();
-        let colors = display_syntax_spans(state, |offset| offset.min(length));
+        // The colors as the paint passes them: the offsets clamped to the text. Borrowed as they
+        // are when every span lies within it (the clamp changes none), as `draw_field` does:
+        // a long text has a span a word, and a copy of them all each call was megabytes.
+        let colors: Cow<'_, [(Range<usize>, Color)]> = if state
+            .syntax_spans
+            .iter()
+            .all(|(range, _)| range.start <= length && range.end <= length)
+        {
+            Cow::Borrowed(state.syntax_spans.as_slice())
+        } else {
+            Cow::Owned(display_syntax_spans(state, |offset| offset.min(length)))
+        };
         let max_width = field_max_width(state, at.max_width);
         // The ranges and the boxes as the paint passes them (no folds, no composition, nothing
         // shown in place of the text: the display offsets are the offsets), so that it finds this
@@ -11288,6 +11299,54 @@ mod tests {
             Want::Chunks,
         );
         assert!(held.is_whole(), "a dotted underline is one layout");
+    }
+
+    /// The rows and the caret's rectangle `field_rows_now` gives do not depend on how it holds
+    /// the syntax spans: borrowed as they are when every one lies within the text, or clamped
+    /// to it (a copy) when one does not. A span past the end is the same coloring as one that
+    /// ends at the end, and an empty span at the end colors nothing.
+    #[test]
+    fn rows_now_are_the_same_for_syntax_spans_inside_or_past_the_end_of_the_text() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let text: String = (0..30)
+            .map(|i| format!("line number {i} of the sample text"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let end = text.len();
+        let red = Color::from_rgba8(0xE0, 0x6C, 0x75, 0xFF);
+        let green = Color::from_rgba8(0x98, 0xC3, 0x79, 0xFF);
+        let at = TextPlacement {
+            x: 0.0,
+            y: 0.0,
+            max_width: 300.0,
+            color: Color::TRANSPARENT,
+            box_height: Some(200.0),
+        };
+        let mut rows_of = |spans: Vec<(Range<usize>, Color)>| {
+            let mut state = TextFieldState::new(&text, "Roboto", 400.0, 14.0);
+            state.multiline = true;
+            state.cursor = 40;
+            state.syntax_spans = spans;
+            renderer
+                .field_rows_now(&state, at)
+                .expect("a plain input has rows")
+        };
+        let inside = vec![(0..4, red), (10..20, green), (end - 8..end, red)];
+        let base = rows_of(inside.clone());
+        assert!(!base.0.is_empty());
+        // Borrowed or copied, the same coloring: an empty span past the end clamps to nothing.
+        let mut with_empty = inside.clone();
+        with_empty.push((end + 5..end + 9, green));
+        assert!(base == rows_of(with_empty), "an empty span past the end");
+        // A span that ends past the end is the span that ends at it.
+        let mut past = inside.clone();
+        past[2] = (end - 8..end + 30, red);
+        assert!(base == rows_of(past), "a span ending past the end");
+        // And colors that do differ do show in the rows.
+        let mut other = inside.clone();
+        other[1].1 = red;
+        assert!(base != rows_of(other), "a different color");
     }
 
     /// The row hashes the damage tracker compares, taken from the chunks' kept hashes, show the
