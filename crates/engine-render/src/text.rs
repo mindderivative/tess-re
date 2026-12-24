@@ -243,6 +243,16 @@ struct ChunkInputs {
     /// Each styled range's ends, clamped (`ChunkSpans::clamped`), and the `(chunk, index)` pairs.
     clamped: Vec<(usize, usize)>,
     span_refs: Vec<(usize, usize)>,
+    /// Where each chunk's colors start in `relative`, and its styled ranges in `span_refs` (one
+    /// more than the chunks: the end): what lets a later build read a chunk's inputs without a
+    /// search.
+    brush_at: Vec<u32>,
+    span_at: Vec<u32>,
+    /// With `ordered`, how many of `relative`'s pieces the colors given up to and including each
+    /// (in the order they were given) made: the cut of a run of colors is a run of pieces.
+    /// `ordered` is false when the pieces had to be sorted by chunk, which loses that order.
+    brush_ends: Vec<u32>,
+    ordered: bool,
 }
 
 /// One chunk of a `FieldLayout`: the layout of `start..` of the text up to the next chunk's start,
@@ -254,6 +264,8 @@ struct Chunk {
     y: f64,
     row0: usize,
     rows: usize,
+    /// How far down the next chunk starts (`chunk_layouts` sums it from the rows shown).
+    height: f64,
     /// What `row_sigs` hashed of each row of the layout, kept with it (shared by every text this
     /// layout is a chunk of): see `local_sigs`.
     sigs: Arc<OnceLock<Vec<u64>>>,
@@ -664,6 +676,7 @@ impl FieldLayout {
                 y: 0.0,
                 row0: 0,
                 rows,
+                height: 0.0,
                 sigs: Arc::default(),
             }],
             width,
@@ -690,6 +703,9 @@ impl FieldLayout {
             std::mem::size_of_val(&inputs.relative[..])
                 + std::mem::size_of_val(&inputs.clamped[..])
                 + std::mem::size_of_val(&inputs.span_refs[..])
+                + std::mem::size_of_val(&inputs.brush_at[..])
+                + std::mem::size_of_val(&inputs.span_at[..])
+                + std::mem::size_of_val(&inputs.brush_ends[..])
         })
     }
 
@@ -896,10 +912,31 @@ struct Previous {
     inputs: Arc<ChunkInputs>,
     /// This text's length less that one's: how far the lines after the edit moved.
     delta: isize,
+    /// How many bytes the two texts start with in common, and (not overlapping that, in either)
+    /// end with in common.
+    prefix: usize,
+    suffix: usize,
 }
 
-/// A chunk's layout and the row hashes kept with it.
-type ChunkShape = (Arc<parley::Layout<[u8; 4]>>, Arc<OnceLock<Vec<u64>>>);
+/// A chunk of the last build, taken whole: its layout and row hashes, how far down the next
+/// chunk starts, whether it was the last chunk, and its index there.
+struct Reused {
+    layout: Arc<parley::Layout<[u8; 4]>>,
+    sigs: Arc<OnceLock<Vec<u64>>>,
+    height: f64,
+    last: bool,
+    at: usize,
+}
+
+/// The colors a build takes from the last one, as runs: `lead` colors at the start of the list
+/// and `trail` at its end, whose pieces are the last build's, the chunks after the edit
+/// renumbered by `moved`. Neither run is more than a color the edit did not touch.
+#[derive(Default)]
+struct BrushRuns {
+    lead: usize,
+    trail: usize,
+    moved: isize,
+}
 
 /// Where a chunk starting at `start` was before the edit moved it by `delta`.
 fn shifted_start(start: usize, delta: isize) -> usize {
@@ -908,21 +945,34 @@ fn shifted_start(start: usize, delta: isize) -> usize {
 
 impl Previous {
     /// The chunk of that build that is `text` with these colors and styled ranges, starting at
-    /// one of `candidates`: its layout and row hashes. Everything a chunk's layout is made of
-    /// is compared here (text, colors, styled ranges; the fonts and boxes were checked for the
-    /// whole in `previous_build`), so what comes back is what shaping would, bit for bit.
+    /// one of `candidates` (`hint` first: the chunk after the one taken last): its layout and
+    /// row hashes. Everything a chunk's layout is made of is compared here (text, colors, styled
+    /// ranges; the fonts and boxes were checked for the whole in `previous_build`), so what
+    /// comes back is what shaping would, bit for bit.
     fn reuse(
         &self,
+        hint: Option<usize>,
         candidates: &[usize],
         text: &str,
         brushes: &[ChunkBrush],
         spans: &ChunkSpans<'_>,
-    ) -> Option<ChunkShape> {
+    ) -> Option<Reused> {
         let chunks = &self.entry.layout.0.chunks;
-        for &candidate in candidates {
-            let Ok(at) = chunks.binary_search_by_key(&candidate, |chunk| chunk.start) else {
-                continue;
-            };
+        let hinted = hint.filter(|&at| {
+            chunks
+                .get(at)
+                .is_some_and(|chunk| candidates.contains(&chunk.start))
+        });
+        let found = |candidate: usize| {
+            chunks
+                .binary_search_by_key(&candidate, |chunk| chunk.start)
+                .ok()
+        };
+        for at in hinted
+            .into_iter()
+            .chain(candidates.iter().filter_map(|&c| found(c)))
+        {
+            let candidate = chunks[at].start;
             let end = chunks
                 .get(at + 1)
                 .map_or(self.entry.content.len(), |next| next.start);
@@ -930,9 +980,8 @@ impl Previous {
                 continue;
             }
             let inputs = &*self.inputs;
-            let from = inputs.relative.partition_point(|(k, _, _)| *k < at);
-            let to = inputs.relative.partition_point(|(k, _, _)| *k <= at);
-            let old = &inputs.relative[from..to];
+            let old =
+                &inputs.relative[inputs.brush_at[at] as usize..inputs.brush_at[at + 1] as usize];
             if old.len() != brushes.len()
                 || !old
                     .iter()
@@ -943,12 +992,11 @@ impl Previous {
             {
                 continue;
             }
-            let from = inputs.span_refs.partition_point(|(k, _)| *k < at);
-            let to = inputs.span_refs.partition_point(|(k, _)| *k <= at);
             let old_spans = ChunkSpans {
                 all: &self.entry.spans,
                 clamped: &inputs.clamped,
-                refs: &inputs.span_refs[from..to],
+                refs: &inputs.span_refs
+                    [inputs.span_at[at] as usize..inputs.span_at[at + 1] as usize],
                 start: candidate,
                 end,
             };
@@ -962,9 +1010,90 @@ impl Previous {
                 continue;
             }
             let chunk = &chunks[at];
-            return Some((Arc::clone(&chunk.layout), Arc::clone(&chunk.sigs)));
+            return Some(Reused {
+                layout: Arc::clone(&chunk.layout),
+                sigs: Arc::clone(&chunk.sigs),
+                height: chunk.height,
+                last: at + 1 == chunks.len(),
+                at,
+            });
         }
         None
+    }
+
+    /// How many pieces the first `n` colors of the last build made.
+    fn pieces_before(&self, n: usize) -> usize {
+        if n == 0 {
+            0
+        } else {
+            self.inputs.brush_ends[n - 1] as usize
+        }
+    }
+
+    /// Which colors of this build are the last build's, untouched by the edit, so that their
+    /// pieces need no cutting: `starts` are this text's chunk starts and `brushes` its colors.
+    ///
+    /// A color at the front is one the last build had at the same place with the same brush, ending
+    /// before the shared start of the texts: its text, and every line start it crosses, are the
+    /// same in both, so its pieces are the same. A color at the back is the same after the edit moved it,
+    /// starting at or after the first chunk start inside the shared end, so every chunk it
+    /// crosses starts there: its pieces are the same, in chunks renumbered by `moved`. That the
+    /// line starts from there on are the old ones, moved, is compared here, not assumed.
+    fn brush_runs(&self, brushes: &[(Range<usize>, Color)], starts: &[usize]) -> BrushRuns {
+        let old = &self.entry.brushes;
+        if !self.inputs.ordered || old.len() != self.inputs.brush_ends.len() {
+            return BrushRuns::default();
+        }
+        let same = |(old_range, old_color): &(Range<usize>, Color),
+                    (range, color): &(Range<usize>, Color)| {
+            old_range == range && brush_of(*old_color) == brush_of(*color)
+        };
+        let lead = old
+            .iter()
+            .zip(brushes)
+            .take_while(|(old, new)| same(*old, *new) && new.0.end < self.prefix)
+            .count();
+        let mut runs = BrushRuns {
+            lead,
+            ..BrushRuns::default()
+        };
+        let new_len = self.entry.content.len().wrapping_add_signed(self.delta);
+        let shared_from = new_len - self.suffix;
+        let first = starts.partition_point(|&start| start <= shared_from);
+        let Some(&aligned) = starts.get(first) else {
+            return runs;
+        };
+        let chunks = &self.entry.layout.0.chunks;
+        let Ok(old_first) =
+            chunks.binary_search_by_key(&shifted_start(aligned, self.delta), |c| c.start)
+        else {
+            return runs;
+        };
+        if starts.len() - first != chunks.len() - old_first
+            || !starts[first..]
+                .iter()
+                .zip(&chunks[old_first..])
+                .all(|(&new, old)| shifted_start(new, self.delta) == old.start)
+        {
+            return runs;
+        }
+        let old_len = self.entry.content.len();
+        let limit = old.len().min(brushes.len()) - lead;
+        runs.trail = old
+            .iter()
+            .rev()
+            .zip(brushes.iter().rev())
+            .take(limit)
+            .take_while(|((old_range, old_color), (range, color))| {
+                range.start >= aligned
+                    && old_range.end <= old_len
+                    && old_range.start.wrapping_add_signed(self.delta) == range.start
+                    && old_range.end.wrapping_add_signed(self.delta) == range.end
+                    && brush_of(*old_color) == brush_of(*color)
+            })
+            .count();
+        runs.moved = first as isize - old_first as isize;
+        runs
     }
 }
 
@@ -3613,29 +3742,56 @@ impl TextRenderer {
         // The colors, cut at the chunks they cross and moved to be relative to them, in the order
         // they were given within each.
         let probed = self.mark();
+        // The colors at the front and back of the list that the last build had the same (see
+        // `Previous::brush_runs`) are not cut again: their pieces are its pieces.
+        let runs = previous.map_or_else(BrushRuns::default, |p| p.brush_runs(brushes, &starts));
         let mut relative: Vec<ChunkBrush> = Vec::with_capacity(brushes.len());
-        for (range, color) in brushes {
-            let Some(range) = usable_range(content, range) else {
-                continue;
-            };
-            let counted = &self.phase_counts[1];
-            counted.set(counted.get() + 1);
-            let mut k = starts.partition_point(|&start| start <= range.start) - 1;
-            while k < starts.len() && starts[k] < range.end {
-                let start = starts[k];
-                let end = starts.get(k + 1).copied().unwrap_or(content.len());
-                relative.push((
-                    k,
-                    range.start.max(start) - start..range.end.min(end) - start,
-                    *color,
-                ));
-                k += 1;
+        let mut brush_ends: Vec<u32> = Vec::with_capacity(brushes.len());
+        if let (Some(previous), true) = (previous, runs.lead > 0) {
+            relative
+                .extend_from_slice(&previous.inputs.relative[..previous.pieces_before(runs.lead)]);
+            brush_ends.extend_from_slice(&previous.inputs.brush_ends[..runs.lead]);
+        }
+        for (range, color) in &brushes[runs.lead..brushes.len() - runs.trail] {
+            if let Some(range) = usable_range(content, range) {
+                let counted = &self.phase_counts[1];
+                counted.set(counted.get() + 1);
+                let mut k = starts.partition_point(|&start| start <= range.start) - 1;
+                while k < starts.len() && starts[k] < range.end {
+                    let start = starts[k];
+                    let end = starts.get(k + 1).copied().unwrap_or(content.len());
+                    relative.push((
+                        k,
+                        range.start.max(start) - start..range.end.min(end) - start,
+                        *color,
+                    ));
+                    k += 1;
+                }
             }
+            brush_ends.push(relative.len() as u32);
+        }
+        if let (Some(previous), true) = (previous, runs.trail > 0) {
+            let first = previous.inputs.brush_ends.len() - runs.trail;
+            let from = previous.pieces_before(first);
+            let to = relative.len();
+            relative.extend(
+                previous.inputs.relative[from..]
+                    .iter()
+                    .map(|(k, range, color)| {
+                        (k.wrapping_add_signed(runs.moved), range.clone(), *color)
+                    }),
+            );
+            brush_ends.extend(
+                previous.inputs.brush_ends[first..]
+                    .iter()
+                    .map(|&end| end - from as u32 + to as u32),
+            );
         }
         self.add_phase(4, probed);
         // Spans come in text order, so this is sorted already, and sorting copies the list.
         let probed = self.mark();
-        if !relative.is_sorted_by_key(|(k, _, _)| *k) {
+        let ordered = relative.is_sorted_by_key(|(k, _, _)| *k);
+        if !ordered {
             relative.sort_by_key(|(k, _, _)| *k);
         }
         self.add_phase(5, probed);
@@ -3674,6 +3830,9 @@ impl TextRenderer {
         let mut chunks = Vec::with_capacity(starts.len());
         let (mut y, mut row0, mut width, mut full_width) = (0.0f64, 0usize, 0.0f32, 0.0f32);
         let mut next_brush = 0;
+        let mut brush_at: Vec<u32> = Vec::with_capacity(starts.len() + 1);
+        let mut span_at: Vec<u32> = Vec::with_capacity(starts.len() + 1);
+        let mut hint = None;
         for (k, &start) in starts.iter().enumerate() {
             let end = starts.get(k + 1).copied().unwrap_or(content.len());
             let text = &content[start..end];
@@ -3683,6 +3842,8 @@ impl TextRenderer {
             }
             let mine = &relative[from..next_brush];
             let first_span = next_span;
+            brush_at.push(from as u32);
+            span_at.push(first_span as u32);
             while next_span < span_refs.len() && span_refs[next_span].0 == k {
                 next_span += 1;
             }
@@ -3724,17 +3885,24 @@ impl TextRenderer {
             // assumed: its text, colors and styled ranges), is the same layout: no hash, no memo.
             let reused = previous.and_then(|previous| {
                 previous.reuse(
+                    hint,
                     &[start, shifted_start(start, previous.delta)],
                     text,
                     mine,
                     &mine_spans,
                 )
             });
+            hint = reused.as_ref().map(|reused| reused.at + 1);
+            let last = k + 1 == starts.len();
+            let mut known_height = None;
             let hash;
             let found = if let Some(reused) = reused {
                 hash = 0;
                 self.chunk_reuses += 1;
-                Some(reused)
+                if reused.last == last {
+                    known_height = Some(reused.height);
+                }
+                Some((reused.layout, reused.sigs))
             } else {
                 let probed_hash = self.mark();
                 hash = chunk_hash(&key, mine, &mine_spans);
@@ -3808,7 +3976,6 @@ impl TextRenderer {
                     (layout, sigs)
                 }
             };
-            let last = k + 1 == starts.len();
             let rows = if text.ends_with('\n') && !last {
                 layout.len().saturating_sub(1)
             } else {
@@ -3817,7 +3984,9 @@ impl TextRenderer {
             // Where the next chunk starts: below the line heights of the rows shown, not the
             // layout's height (after a final line feed `parley` counts the empty row it puts
             // there, which is the next chunk's first). The last chunk's is `parley`'s own.
-            let height: f64 = if last {
+            let height: f64 = if let Some(height) = known_height {
+                height
+            } else if last {
                 f64::from(layout.height())
             } else {
                 layout
@@ -3835,11 +4004,14 @@ impl TextRenderer {
                 y,
                 row0,
                 rows,
+                height,
                 sigs,
             });
             y += height;
             row0 += rows;
         }
+        brush_at.push(relative.len() as u32);
+        span_at.push(span_refs.len() as u32);
         self.add_phase(7, probed_loop);
         if self.chunk_count > FIELD_CHUNK_MEMO {
             // The chunks of the last few builds stay (a text and the one it is edited to); an
@@ -3861,6 +4033,10 @@ impl TextRenderer {
                 relative,
                 clamped,
                 span_refs,
+                brush_at,
+                span_at,
+                brush_ends: if ordered { brush_ends } else { Vec::new() },
+                ordered,
             })),
         }))
     }
@@ -3901,16 +4077,16 @@ impl TextRenderer {
             .cloned()
             .collect();
         let new = content.as_bytes();
-        let (best, score) = candidates
+        let (best, (prefix, suffix)) = candidates
             .into_iter()
             .map(|entry| {
                 let old = entry.content.as_bytes();
                 let prefix = common_prefix(old, new);
-                let score = prefix + common_suffix(old, new, new.len() - prefix);
-                (entry, score)
+                let suffix = common_suffix(old, new, old.len().min(new.len()) - prefix);
+                (entry, (prefix, suffix))
             })
-            .max_by_key(|(_, score)| *score)?;
-        if score * 2 < new.len() {
+            .max_by_key(|(_, (prefix, suffix))| prefix + suffix)?;
+        if (prefix + suffix) * 2 < new.len() {
             return None;
         }
         let inputs = Arc::clone(best.layout.0.inputs.as_ref()?);
@@ -3919,6 +4095,8 @@ impl TextRenderer {
             entry: best,
             inputs,
             delta,
+            prefix,
+            suffix,
         })
     }
 
@@ -13090,6 +13268,30 @@ mod tests {
             Vec::new(),
             Vec::new(),
         ));
+        // An edit inside a colored range: the range grows with it.
+        let inside = at("value_150 ") + 2;
+        let grown: Vec<(Range<usize>, Color)> = colors
+            .iter()
+            .map(|(range, color)| {
+                let start = if range.start >= inside {
+                    range.start + 1
+                } else {
+                    range.start
+                };
+                let end = if range.end > inside {
+                    range.end + 1
+                } else {
+                    range.end
+                };
+                (start..end, *color)
+            })
+            .collect();
+        cases.push((
+            "inside a color",
+            edit(&base, inside, inside, "x"),
+            grown,
+            moved_spans(inside, 1),
+        ));
         let mut recolored = colors.clone();
         recolored[10].1 = blue;
         cases.push(("a color", base.clone(), recolored, spans.clone()));
@@ -13124,12 +13326,67 @@ mod tests {
                 };
                 let first = build(&mut renderer, &base, &colors, &spans);
                 assert!(!first.is_whole(), "{name}: chunks");
-                let reuses = renderer.chunk_reuses;
+                let (reuses, cuts) = (renderer.chunk_reuses, renderer.phase_counts()[1]);
                 let second = build(&mut renderer, &text, &text_colors, &text_spans);
-                results.push((second, renderer.chunk_reuses - reuses));
+                results.push((
+                    second,
+                    renderer.chunk_reuses - reuses,
+                    renderer.phase_counts()[1] - cuts,
+                ));
             }
-            let (got, reused) = &results[0];
-            let (wanted, never) = &results[1];
+            let (got, reused, cut) = &results[0];
+            let (wanted, never, full_cut) = &results[1];
+            let (got_inputs, wanted_inputs) = (
+                got.0.inputs.as_ref().expect("chunked"),
+                wanted.0.inputs.as_ref().expect("chunked"),
+            );
+            let pieces = |inputs: &ChunkInputs| {
+                inputs
+                    .relative
+                    .iter()
+                    .map(|(k, range, color)| (*k, range.clone(), brush_of(*color)))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                pieces(got_inputs),
+                pieces(wanted_inputs),
+                "{name}: color pieces"
+            );
+            assert_eq!(
+                got_inputs.brush_at, wanted_inputs.brush_at,
+                "{name}: colors by chunk"
+            );
+            assert_eq!(
+                got_inputs.span_at, wanted_inputs.span_at,
+                "{name}: spans by chunk"
+            );
+            assert_eq!(
+                got_inputs.brush_ends, wanted_inputs.brush_ends,
+                "{name}: pieces by color"
+            );
+            assert_eq!(
+                got_inputs.clamped, wanted_inputs.clamped,
+                "{name}: clamped spans"
+            );
+            assert_eq!(
+                got_inputs.span_refs, wanted_inputs.span_refs,
+                "{name}: span refs"
+            );
+            let heights = |layout: &FieldLayout| {
+                layout
+                    .0
+                    .chunks
+                    .iter()
+                    .map(|c| c.height.to_bits())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(heights(got), heights(wanted), "{name}: heights");
+            if name == "middle" || name == "end" || name == "start" {
+                assert!(
+                    cut * 2 < *full_cut,
+                    "{name}: colors cut again: {cut} of {full_cut}"
+                );
+            }
             assert_eq!(*never, 0, "{name}: the full path takes none");
             let shape = |layout: &FieldLayout| {
                 layout
