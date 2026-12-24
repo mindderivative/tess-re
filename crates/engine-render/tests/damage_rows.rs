@@ -926,7 +926,8 @@ fn run_select(wrapped: bool, styled_ranges: bool) {
 
     let anchor = line_start(wrapped, base) + 5;
     // (name, anchor, cursor line and column, scroll, whether the damage is held to be narrow)
-    let steps: Vec<(&str, Option<usize>, usize, usize, f64, bool)> = vec![
+    type Step = (&'static str, Option<usize>, usize, usize, f64, bool);
+    let steps: Vec<Step> = vec![
         ("one line", Some(anchor), base + 1, 5, 0.0, true),
         ("two lines", Some(anchor), base + 2, 5, 0.0, true),
         ("four lines", Some(anchor), base + 4, 9, 0.0, true),
@@ -993,7 +994,7 @@ fn run_select(wrapped: bool, styled_ranges: bool) {
                         ((i / 4) / usize::from(W)) as f64 + 0.5,
                     );
                     // (Outside the box is the focus ring's, which is not what this checks.)
-                    if !(BOX.x0 <= x && x < BOX.x1 && BOX.y0 <= y && y < BOX.y1) {
+                    if !((BOX.x0..BOX.x1).contains(&x) && (BOX.y0..BOX.y1).contains(&y)) {
                         continue;
                     }
                     assert!(
