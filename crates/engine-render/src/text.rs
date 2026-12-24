@@ -15053,6 +15053,40 @@ mod bidi_caret_tests {
     }
 
     #[test]
+    #[ignore = "open fault, older than this test: Left stops at the end of the first wrapped row"]
+    fn bidi_lines_arrows_cross_a_wrapped_line_in_a_right_to_left_paragraph() {
+        let _guard = registry_lock();
+        // Twenty words of four letters and a space: more than one row of the 400 wide field.
+        let content = "\u{5E9}\u{5DC}\u{5D5}\u{5DD} ".repeat(20);
+        let mut rig = Rig::multiline(&content);
+        let NodeKind::TextField(state) = &mut rig.tree.get_mut(rig.field).unwrap().kind else {
+            unreachable!()
+        };
+        state.wrap = Some(true);
+        assert!(rig.caret_at(content.len() - 9).y0 > rig.caret_at(0).y0 + 5.0);
+        rig.place(None, 0);
+        // Left is the way the paragraph reads, to the end; Right is the way back.
+        for (key, end) in [(Key::ArrowLeft, content.len()), (Key::ArrowRight, 0)] {
+            let mut seen = vec![rig.state().cursor];
+            loop {
+                let before = (rig.state().cursor, rig.state().caret_upstream);
+                rig.press(key, false, false);
+                if (rig.state().cursor, rig.state().caret_upstream) == before {
+                    break;
+                }
+                seen.push(rig.state().cursor);
+                assert!(seen.len() < 150, "the caret loops: {seen:?}");
+            }
+            assert_eq!(seen.last(), Some(&end), "{seen:?}");
+            assert!(
+                seen.windows(2)
+                    .all(|w| if end == 0 { w[1] <= w[0] } else { w[1] >= w[0] }),
+                "{seen:?}"
+            );
+        }
+    }
+
+    #[test]
     fn bidi_caret_right_walks_the_screen_left_to_right_through_a_hebrew_run() {
         let _guard = registry_lock();
         let mut rig = Rig::new(MIXED);
