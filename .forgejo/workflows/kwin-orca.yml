@@ -89,6 +89,15 @@ jobs:
             echo "missing libraries of $so:"; ldd "$so" | grep "not found" || true
             exit 1
           fi
+      - name: "TEMPORARY probe: what can drive input here"
+        shell: bash {0}
+        run: |
+          which kwin-input wtype ydotool fcitx5 ibus-daemon maliit-keyboard orca
+          file -L "$(command -v kwin-input)"
+          strings -n 4 "$(command -v kwin-input)" | head -250
+          kwin-input --help 2>&1 | head -40
+          pacman -Qq | grep -iE 'fcitx|ibus|maliit|orca|libei|xkb|input|wayland|gtk|^python' | tr '\n' ' '
+          echo; ls /usr/local/bin /usr/local/src /opt 2>&1
       - name: Start KWin and Orca, run the tre window, assert what Orca speaks (logs are printed whatever happens)
         shell: bash {0}
         run: |
