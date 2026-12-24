@@ -85,6 +85,9 @@
 //!   the clip only by a scrollbar's piece keeps only the runs by it);
 //! - `allocs_prepare_per_frame`, `allocs_draw_per_frame`: the part of `allocs_paint_per_frame`
 //!   made by `prepare` (the damage walk) and by `draw` (the scene, the copy, the submit);
+//! - `alloc_bytes_event_per_frame`, `alloc_bytes_paint_per_frame`, `alloc_bytes_prepare_per_frame`,
+//!   `alloc_bytes_draw_per_frame`: the bytes of the same parts as the `allocs_*` counts (the
+//!   paint's other bytes are its layout and poll);
 //! - `display_span_maps_per_frame`: syntax-span offsets mapped to display offsets per paint;
 //! - `shaped_bytes_per_frame`: bytes of text given to the shaper per frame;
 //! - `damage_area_fraction_per_frame`: the mean over the frames of the damaged part of the
@@ -1141,6 +1144,16 @@ fn report(scenario: &str, m: &Measured) {
         "allocs_draw_per_frame",
         format!("{:.1}", per(m.draw_allocs.calls)),
     );
+    // The bytes of each phase (the frame's others are its layout and poll: paint less prepare and
+    // draw).
+    for (name, bytes) in [
+        ("alloc_bytes_event_per_frame", e.bytes),
+        ("alloc_bytes_paint_per_frame", f.bytes),
+        ("alloc_bytes_prepare_per_frame", m.prepare_allocs.bytes),
+        ("alloc_bytes_draw_per_frame", m.draw_allocs.bytes),
+    ] {
+        line(name, format!("{:.1}", per(bytes)));
+    }
     let (layout, hashes, follow) = m.phase_bytes;
     if layout + hashes + follow > 0 {
         for (name, bytes) in [
