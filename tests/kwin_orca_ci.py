@@ -92,10 +92,18 @@ TEXT_STEPS = [
     (["key", "Tab"], [["Announce"], ["button"]], True),
     (["key", "Return"], [["Saved all"]], True),
 ]
-# The third field says whether a miss fails the run. Home, Right and Right are asserted since run 3659 (Orca spoke h, e, l, and the plain-field
-# control echoed all ten typed characters, so the lane hears Orca). F5 stays print-only: the app selects `hello` from its key handler and run
-# 3659 saw no object:text-selection-changed (and no caret event) on the bus for it, only Orca's key echo of F5, so that is an engine finding
-# to chase, not an Orca one.
+# The third field says whether a miss in Orca's speech fails the run. Home, Right and Right are asserted since run 3659 (Orca spoke h,
+# e, l, and the plain-field control echoed all ten typed characters, so the lane hears Orca). F5's speech is print-only: the app selects
+# `hello` from code, the events reach Orca (run 5291), and Orca logs "Ignoring event because reason for change is unknown" and says only
+# the key name (it speaks a selection it can tie to a selection key; `kwin-input key` takes one key, so no Shift+Right here). What tre
+# sends for F5 is asserted from the standalone listener instead (BUS_EVENTS).
+BUS_EVENTS = {"F5": ["object:text-selection-changed detail1=0 ", "object:text-caret-moved detail1=5 "]}
+BUS_SOURCE = "/entry/Notes"
+
+
+def missing_events(expected: list[str], lines: list[str]) -> list[str]:
+    """The events of `expected` that no line of the listener's log from `Notes` holds."""
+    return [event for event in expected if not any(event in line and line.endswith(BUS_SOURCE) for line in lines)]
 
 
 def missing_groups(groups: list, utterances: list[str]) -> list:
@@ -416,12 +424,13 @@ def text_control() -> bool:
     return False
 
 
-def text_cases() -> int:
+def text_cases(events_log: str) -> int:
     """Orca for a text input's caret and selection and for `Window.announce` (TRE-7): the keys move the caret in `Notes`, F5
-    selects its first word, Return on `Announce` raises a live announcement; the Tab and Return steps need theirs, the caret and selection steps are print-only. Returns the failures."""
+    selects its first word, Return on `Announce` raises a live announcement; every step but F5 needs its speech, and F5 needs its events on the AT-SPI bus. Returns the failures."""
     failed = 0
     for n, (action, groups, asserted) in enumerate(TEXT_STEPS):
         mark, before, dbg = len(spoken()), app_lines(), orca_debug_mark()
+        seen = len(read_file(events_log).splitlines())
         run(["kwin-input", *action], 15)
         end = time.monotonic() + 8
         missing = groups
@@ -440,6 +449,11 @@ def text_cases() -> int:
             say("INFO", f"  Orca debug after {want}: " + " | ".join(orca_debug_since(dbg)))
         else:
             say("PASS", f"{want}: {new}")
+        if action[-1] in BUS_EVENTS:
+            sent = read_file(events_log).splitlines()[seen:]
+            lost = missing_events(BUS_EVENTS[action[-1]], sent)
+            failed += 1 if lost else 0
+            say("FAIL" if lost else "PASS", f"{want}: AT-SPI events from Notes, missing {lost}" + (f"; seen: {sent}" if lost else ""))
         if n == 0:
             text_control()
     return failed
@@ -549,7 +563,7 @@ def attempt(env: dict) -> int:
             say("INFO", "AT-SPI events so far:")
             say(read_file(events_log))
     failed += secret_cases()
-    failed += text_cases()
+    failed += text_cases(events_log)
     say("----", "everything spoken")
     say("\n".join(spoken()))
     say("----", "app output at the end")
