@@ -431,6 +431,7 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- | --- |
 | `features` | `Vec<(FontTag, u16)>` | Feature tag and value (`0` off, `1` on, more for alternates), sorted by tag, unique. |
 | `variations` | `Vec<(FontTag, f32)>` | Axis tag and value, sorted by tag, unique, every value finite. |
+| `tabs` | `Option<TabStops>` | A node's `tab_stops`, `None` for a list that is empty (tabs count `tab_width` columns). It is not a font setting; it is here because every layout key already holds these. Only a node's own settings set it, never a span's. |
 
 | Method | Description |
 | --- | --- |
@@ -1705,6 +1706,17 @@ The node tree, animation, layout, input dispatch, focus, layers and docking. Pur
 | --- | --- |
 | `fn is_down(&self, tool: TabletTool) -> bool` | Whether `tool` is touching. |
 | `fn route(&mut self, tool: TabletTool, phase: TabletPhase, buttons: TabletButtons, hit: impl FnOnce() -> Option<NodeId>, exists: impl Fn(NodeId) -> bool) -> TabletRoute` | Decides where an event of `tool` in `phase` goes. |
+
+### TabStops { #tabstops }
+
+*struct.* Explicit tab stops: `stops` in logical pixels from the start of the line, strictly ascending, and past the last one the node's `tab_width`.
+
+**Implements:** [`Clone`](https://doc.rust-lang.org/std/clone/trait.Clone.html), [`Debug`](https://doc.rust-lang.org/std/fmt/trait.Debug.html), [`PartialEq`](https://doc.rust-lang.org/std/cmp/trait.PartialEq.html)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `stops` | `Vec<f32>` |  |
+| `width` | `u32` |  |
 
 ### TerminalCell { #terminalcell }
 

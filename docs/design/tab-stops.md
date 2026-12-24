@@ -1,6 +1,6 @@
 # Tab stops: the design (TRE-9)
 
-**Status: `tab_width` decided and built for `text_input` and `text`; `tab_stops` (the last section) is proposed, not built.** Text tab stops for `text` and `text_input`: a tab character
+**Status: `tab_width` and `tab_stops` (the last section) are built for `text_input` and `text`.** Text tab stops for `text` and `text_input`: a tab character
 (`"\t"`) advances to the next tab stop instead of being one ordinary-width character. Source: the
 researcher's gap list (P3, size L, marked unverified); the editing mechanics here are generic (a
 standalone code editor is planned), with no assumption about any file format.
@@ -125,9 +125,9 @@ list in place of a multiple, so the display map and the property plumbing are sh
    lockfile; `engine-render` takes it as a direct dependency. This replaces the earlier "one column per
    grapheme" limit; the other limits stand (stops are exact only in a monospace family).
 
-## `tab_stops`: explicit stop positions (proposed)
+## `tab_stops`: explicit stop positions
 
-**Status: proposed (gap R12, first part), not built.** A list of positions a tab advances to, for tables and rulers.
+**Status: approved and built (gap R12, first part).** A list of positions a tab advances to, for tables and rulers.
 Hyphenation and vertical writing are separate items.
 
 ### API
@@ -217,7 +217,8 @@ input method is composing, tabs show unexpanded, as today.
 
 ### Plumbing
 
-`engine-core`: the list on both text states (default empty). `engine-render`: stop choice as a pure function
+`engine-core`: the list, with `tab_width`, in each node's `FontSettings` (`tabs`), so that every layout key holds it.
+`engine-render`: stop choice as a pure function
 (positions, grid, `x`, space advance) and the per-tab spacing. `engine-py`: parse, validate, get; `_core.pyi`
 (the `set`/`get` docstrings and, if `get` overloads list it, `list[float]`); `docs/reference/properties.md`, the
 guide's "Tab stops" part with a doctest, the generated API pages, LOG.
@@ -234,9 +235,10 @@ guide's "Tab stops" part with a doctest, the generated API pages, LOG.
 * Every refused value above, each leaving the old list; 256 accepted, 257 refused.
 * `content`, copy and undo keep `"\t"`; the AT-SPI text is unchanged.
 
-### Questions for review
+### Decisions (the Orchestrator, 2026-12-24)
 
-1. Pixels only (proposed), or also `em`?
-2. After the last stop, `tab_width` (proposed), or repeat the last gap?
-3. Left stops only here; `right`, `center` and `decimal` alignment would later take `(position, kind)` items in the
-   same list. Is that acceptable as the growth path?
+1. **Pixels only** (logical pixels), no `em` for now. An `em` form can be added later without breaking the list of
+   numbers. (`tab_width` itself counts columns, not pixels.)
+2. After the last stop **`tab_width` resumes**; the last gap is not repeated.
+3. `(position, kind)` items are the accepted later path for right, center and decimal stops. The setter takes numbers
+   only and refuses such an item with an error that names that form.
