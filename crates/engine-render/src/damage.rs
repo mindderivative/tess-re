@@ -152,10 +152,9 @@ struct Snap {
     content: u64,
     parent: Option<NodeId>,
     scroll: Option<ScrollInfo>,
-    /// R1b: a text input's `Record::still`, `text`, `bar`, caret `overlay` and scroll offsets.
+    /// R1b: a text input's `Record::still`, `text`, caret `overlay` and scroll offsets.
     still: u64,
     text: u64,
-    bar: u64,
     overlay: u64,
     field_scroll: (f64, f64),
 }
@@ -257,7 +256,6 @@ impl Record {
             scroll: self.scroll,
             still: self.still,
             text: self.text,
-            bar: self.bar,
             overlay: self.overlay,
             field_scroll: self.field_scroll,
         }
