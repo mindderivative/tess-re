@@ -4640,17 +4640,15 @@ impl TextRenderer {
         (layout, map, caret_at)
     }
 
-    fn field_geometry_for(
+    fn field_geometry_for<'s>(
         &mut self,
-        state: &TextFieldState,
+        state: &'s TextFieldState,
         at: TextPlacement,
         placeholder: bool,
         want: Want,
-    ) -> FieldGeometryShown {
+    ) -> FieldGeometryShown<'s> {
         let preedit = state.preedit.as_deref().filter(|p| !p.is_empty());
         let marker = marker_of(state);
-        let folded_content =
-            elide_folded_ranges(&state.shown_content(), &state.folded_ranges, marker).into_owned();
         let glyphs = Glyphs::of(state);
         // 0.6.17: `placeholder` is `false` for the line metrics, which are those of the text, not of
         // the hint shown in its place.
@@ -4658,14 +4656,16 @@ impl TextRenderer {
             && state.content.is_empty()
             && preedit.is_none()
             && !state.placeholder.is_empty();
-        let (display, map): (String, Box<dyn Fn(usize) -> usize>) = if showing_placeholder {
-            (state.placeholder.clone(), Box::new(|_| 0))
+        // The text shown is the state's own, borrowed, unless something changes it (a fold, a
+        // whitespace marker, a composition): a long text was copied twice on every call.
+        let (display, map): (Cow<'s, str>, Box<dyn Fn(usize) -> usize>) = if showing_placeholder {
+            (Cow::Borrowed(state.placeholder.as_str()), Box::new(|_| 0))
         } else if let Some(preedit) = preedit {
             let mut combined = state.shown_content().into_owned();
             combined.insert_str(state.cursor, preedit);
             let (cursor, len) = (state.cursor, preedit.len());
             (
-                combined,
+                Cow::Owned(combined),
                 Box::new(move |offset| {
                     if offset > cursor {
                         offset + len
@@ -4675,17 +4675,29 @@ impl TextRenderer {
                 }),
             )
         } else {
+            let shown = state.shown_content();
+            let folded: Cow<'s, str> = if state.folded_ranges.is_empty() {
+                shown
+            } else {
+                Cow::Owned(elide_folded_ranges(&shown, &state.folded_ranges, marker).into_owned())
+            };
+            // With no folds and no substitution the map is the identity and reads no text.
+            let identity = state.folded_ranges.is_empty() && !glyphs.active();
             let display_map = DisplayMap::new(
                 state.content.len(),
                 &state.folded_ranges,
                 marker,
-                Cow::Owned(folded_content.clone()),
+                if identity {
+                    Cow::Borrowed("")
+                } else {
+                    Cow::Owned(folded.to_string())
+                },
                 glyphs,
             );
             let display = if glyphs.active() {
-                substitute(&folded_content, glyphs)
+                Cow::Owned(substitute(&folded, glyphs))
             } else {
-                folded_content
+                folded
             };
             (display, Box::new(move |offset| display_map.map(offset)))
         };
@@ -6436,7 +6448,12 @@ fn f64_x(layout: &parley::Layout<[u8; 4]>, d: usize) -> f32 {
 /// 0.5.6 (#165): a field's shaped layout, the map from a byte offset in its
 /// content to one in what is shaped, and where the caret is (in content bytes).
 /// `FieldGeometry` and the text that was shaped.
-type FieldGeometryShown = (FieldLayout, Box<dyn Fn(usize) -> usize>, usize, String);
+type FieldGeometryShown<'s> = (
+    FieldLayout,
+    Box<dyn Fn(usize) -> usize>,
+    usize,
+    Cow<'s, str>,
+);
 
 type FieldGeometry = (FieldLayout, Box<dyn Fn(usize) -> usize>, usize);
 
@@ -11299,6 +11316,91 @@ mod tests {
             Want::Chunks,
         );
         assert!(held.is_whole(), "a dotted underline is one layout");
+    }
+
+    /// `field_geometry_for` lends the text it shows when nothing changes it (no fold, no
+    /// substitution, no composition), and gives the same text and the same offset map as the
+    /// copying code did in every other state: the folded text, the text with its whitespace
+    /// shown, the placeholder, and the text with a composition spliced in.
+    #[test]
+    fn the_geometry_of_a_field_lends_the_text_it_shows_when_nothing_changes_it() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let text = "alpha beta\n  gamma delta\nepsilon";
+        let at = TextPlacement {
+            x: 0.0,
+            y: 0.0,
+            max_width: 300.0,
+            color: Color::TRANSPARENT,
+            box_height: Some(200.0),
+        };
+        let new_state = || {
+            let mut state = TextFieldState::new(text, "Roboto", 400.0, 14.0);
+            state.multiline = true;
+            state.cursor = 8;
+            state
+        };
+        type Change = fn(&mut TextFieldState);
+        let cases: [(&str, Change); 6] = [
+            ("plain", |_| {}),
+            ("folded", |s| {
+                s.folded_ranges = std::iter::once(6..10).collect()
+            }),
+            ("whitespace shown", |s| s.show_whitespace = true),
+            ("tab", |s| s.content.set("alpha\tbeta gamma".to_string())),
+            ("composing", |s| s.preedit = Some("xyz".to_string())),
+            ("placeholder", |s| {
+                s.content.set(String::new());
+                s.cursor = 0;
+                s.placeholder = "type here".to_string();
+            }),
+        ];
+        for (name, change) in cases {
+            let mut state = new_state();
+            change(&mut state);
+            let (_, map, _, display) = renderer.field_geometry_for(&state, at, true, Want::Whole);
+            let glyphs = Glyphs::of(&state);
+            let content = state.content.to_string();
+            let expected_display = match name {
+                "folded" => elide_folded_ranges(&content, &state.folded_ranges, marker_of(&state))
+                    .into_owned(),
+                "whitespace shown" | "tab" => substitute(&content, glyphs),
+                "composing" => {
+                    let mut combined = content.clone();
+                    combined.insert_str(state.cursor, "xyz");
+                    combined
+                }
+                "placeholder" => "type here".to_string(),
+                _ => content.clone(),
+            };
+            assert_eq!(&*display, expected_display, "{name}: the text shown");
+            assert_eq!(
+                matches!(display, Cow::Borrowed(_)),
+                matches!(name, "plain" | "placeholder"),
+                "{name}: lent only when nothing changes it"
+            );
+            // The offsets: through the fold or the substitution as `DisplayMap` makes them, past
+            // the cursor by the composition's length, to the start for a placeholder.
+            let reference = DisplayMap::new(
+                content.len(),
+                &state.folded_ranges,
+                marker_of(&state),
+                Cow::Owned(
+                    elide_folded_ranges(&content, &state.folded_ranges, marker_of(&state))
+                        .into_owned(),
+                ),
+                glyphs,
+            );
+            for offset in 0..=content.len() {
+                let want = match name {
+                    "composing" if offset > state.cursor => offset + 3,
+                    "composing" => offset,
+                    "placeholder" => 0,
+                    _ => reference.map(offset),
+                };
+                assert_eq!(map(offset), want, "{name}: offset {offset}");
+            }
+        }
     }
 
     /// The rows and the caret's rectangle `field_rows_now` gives do not depend on how it holds
