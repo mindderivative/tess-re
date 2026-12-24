@@ -3819,6 +3819,8 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `declined_kept` | `u64` | R1e: see `declined_axis`. |
 | `shift_over_rects` | `u64` | R1e: shifts whose pieces were more than `MAX_RECTS` rects (joined by `merge`, which unions pieces that touch). |
 | `field_shift_full` | `u64` | R1e: shifts whose damage came out as a full frame after all (too many pieces joined, or over half the window). |
+| `field_shift_full_area` | `u64` | R1e: the area the pieces of the shifts counted in `field_shift_full` covered (within the window), in millionths of the window's area, summed over… |
+| `field_shift_full_rects` | `u64` | R1e: how many pieces those shifts had, summed. |
 
 ### DamageTracker { #damagetracker }
 
@@ -4201,8 +4203,10 @@ Scene building and GPU rendering with `vello_gpu` and `wgpu`: the paint walk, da
 | `fn monospace_cell_size(&mut self, font_family: &str, font_size: f32) -> (f32, f32)` | Returns the width and height of one monospace cell at the given font and size. |
 | `fn move_focus_lines(&mut self, node_id: NodeId, state: &TextState, at: TextPlacement, anchor: usize, focus: usize, delta: isize) -> usize` | Where the selection's moving end goes when moved `delta` lines (negative up) in a static text node, keeping the horizontal place it was at: the new… |
 | `fn new() -> Self` | Creates a text renderer with the bundled fonts loaded. |
+| `fn phase_bytes(&self) -> (u64, u64, u64)` | Bytes allocated so far in the damage phases (see `set_alloc_probe`): the layout `field_rows_now` fetches, the row hashes, and the whole of… |
 | `fn phase_ns(&self) -> (u64, u64)` | Nanoseconds spent so far in the damage tracker's row hashes and in shaping a long text as chunks. |
 | `fn rows(&mut self, subject: RowSubject<'_>, viewport: (f32, f32), query: RowQuery) -> Option<RowAnswer>` | Answers a `engine_core::RowQuery` about `subject` (a text input, or static text whose selection is moved by keys), the way the window installs it… |
+| `fn set_alloc_probe(&self, probe: fn() -> u64)` | Gives the renderer a reading of the bytes the calling thread has allocated so far, so that `phase_bytes` can say what the damage phases allocated. |
 | `fn set_glyph_cache(&mut self, on: bool)` | Draws glyphs from a cache of rendered glyph images (the renderer's glyph atlas) instead of drawing every glyph's outline every frame. |
 | `fn share_field_memo(&mut self, memo: &SharedFieldMemo)` | Makes this renderer keep its field layouts (see `field_layout`) in `memo`, which other renderers may share: a layout one made (for a click, a caret… |
 | `fn sync_registered_fonts(&mut self) -> bool` | Registers any fonts added to the process-global registry (`fonts::register_font`) since this renderer last synced. |

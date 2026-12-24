@@ -365,7 +365,12 @@ fn change_of(
             rects
         }
     });
-    let follow = before.and_then(|before| follow_rects(tree, id, before, now, text));
+    let follow = before.and_then(|before| {
+        let probed = text.probe();
+        let rects = follow_rects(tree, id, before, now, text);
+        text.add_phase_bytes(2, probed);
+        rects
+    });
     Change {
         id,
         before: before.map(Record::snap),
@@ -720,6 +725,11 @@ pub struct DamageStats {
     /// R1e: shifts whose damage came out as a full frame after all (too many pieces joined, or
     /// over half the window).
     pub field_shift_full: u64,
+    /// R1e: the area the pieces of the shifts counted in `field_shift_full` covered (within the
+    /// window), in millionths of the window's area, summed over those shifts.
+    pub field_shift_full_area: u64,
+    /// R1e: how many pieces those shifts had, summed.
+    pub field_shift_full_rects: u64,
 }
 
 /// Why `plan_field_shift` turned a scroll of a text input down (see `DamageStats`).
@@ -1251,6 +1261,7 @@ impl DamageTracker {
     /// The damage for `changes`: a scroll shift and the little it leaves, if
     /// the changes are one, else every changed node's old and new rect.
     fn resolve(&mut self, tree: &Tree, changes: Vec<Change>, window: Rect, blit: bool) -> Damage {
+        let mut pieces = None;
         if self.scroll_blit
             && blit
             && !self.special
@@ -1264,6 +1275,13 @@ impl DamageTracker {
         {
             let damage = if disjoint {
                 self.stats.shift_over_rects += u64::from(rects.len() > MAX_RECTS);
+                let covered: f64 = rects
+                    .iter()
+                    .map(|r| r.intersect(window))
+                    .filter(|r| !r.is_zero_area())
+                    .map(|r| r.area())
+                    .sum();
+                pieces = Some((rects.len() as u64, covered / window.area().max(1.0)));
                 keep_apart(rects, window)
             } else {
                 merge(rects, window)
@@ -1275,6 +1293,10 @@ impl DamageTracker {
                 return damage;
             }
             self.stats.field_shift_full += u64::from(disjoint);
+            if let Some((count, fraction)) = pieces {
+                self.stats.field_shift_full_rects += count;
+                self.stats.field_shift_full_area += (fraction * 1e6).round() as u64;
+            }
         }
         merge(plain_rects(&changes), window)
     }
@@ -1398,7 +1420,8 @@ impl DamageTracker {
         // meeting a full-height lane would be joined with it into the whole box).
         let mut others: Vec<Rect> = Vec::new();
         let mut rows: Vec<Rect> = Vec::new();
-        let mut lanes: Vec<Rect> = Vec::new();
+        let mut along_lanes: Vec<Rect> = Vec::new();
+        let mut across_lanes: Vec<Rect> = Vec::new();
         if let Some(thumbs) = tree.scroll_thumbs(id)
             && thumbs.iter().flatten().next().is_some()
         {
@@ -1423,10 +1446,17 @@ impl DamageTracker {
                 }
                 let lane = lane.inflate(MARGIN, MARGIN);
                 if now_thumb.axis == along {
-                    let lane = lane.union(lane + moved).intersect(view);
+                    // The whole length of the box: a lane that stops short (at the corner by
+                    // the other bar) would not run the whole way beside the caret's rows, which
+                    // are cut to it, and they would be joined with it into the whole box.
+                    let lane = if horizontal {
+                        Rect::new(view.x0, lane.y0, view.x1, lane.y1)
+                    } else {
+                        Rect::new(lane.x0, view.y0, lane.x1, view.y1)
+                    }
+                    .intersect(view);
                     if lane.width() > 0.0 && lane.height() > 0.0 {
-                        lanes.push(lane);
-                        others.push(lane);
+                        along_lanes.push(lane);
                     }
                 } else {
                     rows.push(lane);
@@ -1444,10 +1474,21 @@ impl DamageTracker {
             if row.overlaps(strip) {
                 strip = strip.union(row);
             } else {
-                lanes.push(row);
-                others.push(row);
+                across_lanes.push(row);
             }
         }
+        // A lane along the move does not run into one across it (they would be joined into the
+        // whole box): it is cut where the one across begins.
+        let along_lanes: Vec<Rect> = along_lanes
+            .into_iter()
+            .map(|lane| {
+                across_lanes
+                    .iter()
+                    .fold(lane, |lane, across| trim_beside(lane, *across))
+            })
+            .collect();
+        let lanes: Vec<Rect> = along_lanes.into_iter().chain(across_lanes).collect();
+        others.extend(lanes.iter().copied());
         // The caret's rows, beside the lanes.
         for band in follow.unwrap_or_default() {
             // Cut to the box first: a row reaches past it by its margin, and a lane that spans
