@@ -732,9 +732,23 @@ impl FieldLayout {
     /// last frame's layout read again as the painted rows, has them already), and the place is
     /// added when a row is read, so a layout asked at another place (a scroll) builds nothing.
     /// With inline nodes, whose images are part of the hash, they are taken each time.
+    #[cfg(test)]
     fn row_sigs_kept(&self, state: &TextFieldState, at: TextPlacement) -> RowSigs {
-        let dy = aligned_field(at, state, self.width(), self.height()).y;
-        let rows = if state.inline_nodes().is_empty() {
+        RowSigs {
+            rows: self.rows_kept(state),
+            dy: self.row_top(state, at),
+        }
+    }
+
+    /// How far down the text input the layout's rows are: the top of `at` as `aligned_field`
+    /// places it.
+    fn row_top(&self, state: &TextFieldState, at: TextPlacement) -> f64 {
+        aligned_field(at, state, self.width(), self.height()).y
+    }
+
+    /// The layout's rows before the place is added (`RowSigs`), taken once.
+    fn rows_kept(&self, state: &TextFieldState) -> Arc<Vec<RelRow>> {
+        if state.inline_nodes().is_empty() {
             Arc::clone(
                 self.0
                     .rows_kept
@@ -742,8 +756,7 @@ impl FieldLayout {
             )
         } else {
             Arc::new(row_rels(self.shown(), state))
-        };
-        RowSigs { rows, dy }
+        }
     }
 
     /// What the chunks' inputs take, for the memo's budget.
@@ -2222,7 +2235,7 @@ fn shaped_access_lines(
 pub const FIELD_ACCESS_LINE_CAP: usize = 5000;
 
 /// How many phases `TextRenderer::phase_bytes` tells apart.
-pub const PHASE_SLOTS: usize = 14;
+pub const PHASE_SLOTS: usize = 16;
 
 /// The names of the phases `TextRenderer::phase_bytes` counts, in its order (nested ones are
 /// inside the ones before them).
@@ -2241,6 +2254,8 @@ pub const PHASE_NAMES: [&str; PHASE_SLOTS] = [
     "geometry_inputs",
     "chunk_hash",
     "chunk_match",
+    "hashes_place",
+    "hashes_rows",
 ];
 
 /// How many counts `TextRenderer::phase_counts` keeps.
@@ -5739,11 +5754,28 @@ impl TextRenderer {
         self.add_phase(0, probed);
         let started = std::time::Instant::now();
         let probed = self.mark();
-        let rows = entry.layout.row_sigs_kept(state, at);
+        let rows = self.kept_rows(&entry.layout, state, at);
         self.add_phase(1, probed);
         self.row_sig_ns
             .set(self.row_sig_ns.get() + started.elapsed().as_nanos() as u64);
         Some((rows, self.field_caret_rect(state, at)))
+    }
+
+    /// The layout's `RowSigs`, with the two parts of it (where the input's text is placed, and the
+    /// rows) told apart in the phases.
+    fn kept_rows(
+        &self,
+        layout: &FieldLayout,
+        state: &TextFieldState,
+        at: TextPlacement,
+    ) -> RowSigs {
+        let probed = self.mark();
+        let dy = layout.row_top(state, at);
+        self.add_phase(14, probed);
+        let probed = self.mark();
+        let rows = layout.rows_kept(state);
+        self.add_phase(15, probed);
+        RowSigs { rows, dy }
     }
 
     /// Perf (R1a): the rows `id`'s last paint put on the screen, from the layout that paint kept
@@ -5758,7 +5790,7 @@ impl TextRenderer {
         let entry = self.field_pins.get(&id)?;
         let started = std::time::Instant::now();
         let probed = self.mark();
-        let rows = entry.layout.row_sigs_kept(state, at);
+        let rows = self.kept_rows(&entry.layout, state, at);
         self.add_phase(1, probed);
         self.row_sig_ns
             .set(self.row_sig_ns.get() + started.elapsed().as_nanos() as u64);
