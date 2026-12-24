@@ -1806,6 +1806,24 @@ fn shaped_access_lines(
 /// one is exposed by its value alone.
 pub const FIELD_ACCESS_LINE_CAP: usize = 5000;
 
+/// How many phases `TextRenderer::phase_bytes` tells apart.
+pub const PHASE_SLOTS: usize = 10;
+
+/// The names of the phases `TextRenderer::phase_bytes` counts, in its order (nested ones are
+/// inside the ones before them).
+pub const PHASE_NAMES: [&str; PHASE_SLOTS] = [
+    "layout",
+    "hashes",
+    "follow",
+    "chunk_layouts",
+    "chunk_brushes",
+    "chunk_brush_sort",
+    "chunk_spans",
+    "chunk_loop",
+    "chunk_shaping",
+    "entry_build",
+];
+
 /// Lines made over the shaped text (`display`) as lines over the text the user edits (`content`):
 /// `to_display` maps a byte offset of `content` to one of `display`. A character of `content`
 /// is on the line its display offset is on; it takes the left edge of the first character it
@@ -2180,7 +2198,7 @@ pub struct TextRenderer {
     /// (`set_alloc_probe`), and what the damage phases took: `field_rows_now`'s layout, the row
     /// hashes, and the whole of `follow_rects` (which holds the other two).
     alloc_probe: std::cell::Cell<Option<fn() -> u64>>,
-    phase_bytes: [std::cell::Cell<u64>; 3],
+    phase_bytes: [std::cell::Cell<u64>; PHASE_SLOTS],
     /// How many layouts `field_layout` really shaped (its memo missed).
     field_shapes: u64,
     /// How many times `field_layout` was answered from its memo.
@@ -2406,12 +2424,12 @@ impl TextRenderer {
         self.alloc_probe.set(Some(probe));
     }
 
-    /// Bytes allocated so far in the damage phases (see `set_alloc_probe`): the layout
-    /// `field_rows_now` fetches, the row hashes, and the whole of `follow_rects` (which includes
-    /// the rows and hashes of its own). Never compared.
-    pub fn phase_bytes(&self) -> (u64, u64, u64) {
-        let [rows, hashes, follow] = &self.phase_bytes;
-        (rows.get(), hashes.get(), follow.get())
+    /// Bytes allocated so far in the phases named by `PHASE_NAMES` (see `set_alloc_probe`); the
+    /// first three are the damage phases (the layout `field_rows_now` fetches, the row hashes, the
+    /// whole of `follow_rects`, which includes the other two), the rest the parts of shaping a
+    /// text as chunks. Never compared.
+    pub fn phase_bytes(&self) -> [u64; PHASE_SLOTS] {
+        std::array::from_fn(|i| self.phase_bytes[i].get())
     }
 
     /// The probe's reading now (0 with none set).
@@ -3406,7 +3424,8 @@ impl TextRenderer {
         );
         // The colors, cut at the chunks they cross and moved to be relative to them, in the order
         // they were given within each.
-        let mut relative: Vec<ChunkBrush> = Vec::new();
+        let probed = self.probe();
+        let mut relative: Vec<ChunkBrush> = Vec::with_capacity(brushes.len());
         for (range, color) in brushes {
             let Some(range) = usable_range(content, range) else {
                 continue;
@@ -3423,7 +3442,13 @@ impl TextRenderer {
                 k += 1;
             }
         }
-        relative.sort_by_key(|(k, _, _)| *k);
+        self.add_phase_bytes(4, probed);
+        // Spans come in text order, so this is sorted already, and sorting copies the list.
+        let probed = self.probe();
+        if !relative.is_sorted_by_key(|(k, _, _)| *k) {
+            relative.sort_by_key(|(k, _, _)| *k);
+        }
+        self.add_phase_bytes(5, probed);
         // The styled ranges the same way: clamped as `push_span_styles` clamps them, and listed
         // under each chunk they touch.
         let clamp = |mut offset: usize| {
@@ -3433,6 +3458,7 @@ impl TextRenderer {
             }
             offset
         };
+        let probed = self.probe();
         let mut clamped = Vec::with_capacity(spans.len());
         let mut span_refs: Vec<(usize, usize)> = Vec::new();
         for (at, span) in spans.iter().enumerate() {
@@ -3447,7 +3473,11 @@ impl TextRenderer {
                 k += 1;
             }
         }
-        span_refs.sort_by_key(|(k, _)| *k);
+        if !span_refs.is_sorted_by_key(|(k, _)| *k) {
+            span_refs.sort_by_key(|(k, _)| *k);
+        }
+        self.add_phase_bytes(6, probed);
+        let probed_loop = self.probe();
         let mut next_span = 0;
         let mut chunks = Vec::with_capacity(starts.len());
         let (mut y, mut row0, mut width, mut full_width) = (0.0f64, 0usize, 0.0f32, 0.0f32);
@@ -3511,6 +3541,7 @@ impl TextRenderer {
             let (layout, sigs) = match found {
                 Some(found) => found,
                 None => {
+                    let probed = self.probe();
                     self.chunk_shapes += 1;
                     let colors: Vec<(Range<usize>, Color)> = mine
                         .iter()
@@ -3555,6 +3586,7 @@ impl TextRenderer {
                         used: epoch,
                     });
                     self.chunk_count += 1;
+                    self.add_phase_bytes(8, probed);
                     (layout, sigs)
                 }
             };
@@ -3590,6 +3622,7 @@ impl TextRenderer {
             y += height;
             row0 += rows;
         }
+        self.add_phase_bytes(7, probed_loop);
         if self.chunk_count > FIELD_CHUNK_MEMO {
             // The chunks of the last few builds stay (a text and the one it is edited to); an
             // older one has no text that asks for it.
@@ -3672,6 +3705,7 @@ impl TextRenderer {
             {
                 let builds = self.field_builds;
                 let started = std::time::Instant::now();
+                let probed = self.probe();
                 let layout = self.chunk_layouts(
                     content,
                     font_family,
@@ -3683,6 +3717,7 @@ impl TextRenderer {
                     boxes,
                     &colors,
                 );
+                self.add_phase_bytes(3, probed);
                 // One input shaped, however many chunks it took (`chunk_shapes` counts those).
                 self.field_builds = builds + 1;
                 self.chunk_ns
@@ -3701,6 +3736,7 @@ impl TextRenderer {
                     &colors,
                 ))
             };
+        let probed = self.probe();
         let entry = Arc::new(FieldLayoutEntry {
             generation: key.generation,
             fonts: key.fonts,
@@ -3719,6 +3755,7 @@ impl TextRenderer {
             brushes: colors,
             layout,
         });
+        self.add_phase_bytes(9, probed);
         let mut memo = self.field_memo.lock();
         // Another renderer may have shaped the same meanwhile: one entry, the one already there.
         if let Some(at) = memo
@@ -11316,6 +11353,65 @@ mod tests {
             Want::Chunks,
         );
         assert!(held.is_whole(), "a dotted underline is one layout");
+    }
+
+    /// A text shaped as chunks comes out the same however its colors are listed: in text order
+    /// (the sort is skipped), or out of it (the sort runs), including a color across lines.
+    #[test]
+    fn chunks_are_shaped_alike_for_colors_listed_in_text_order_or_out_of_it() {
+        let _guard = registry_lock();
+        let mut renderer = TextRenderer::new();
+        let font_settings = FontSettings::default();
+        let text: String = (0..60)
+            .map(|i| format!("line number {i} of the sample text"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let red = Color::from_rgba8(0xE0, 0x6C, 0x75, 0xFF);
+        let green = Color::from_rgba8(0x98, 0xC3, 0x79, 0xFF);
+        let blue = Color::from_rgba8(0x61, 0xAF, 0xEF, 0xFF);
+        let line = |n: usize| {
+            text.match_indices('\n')
+                .nth(n - 1)
+                .map_or(0, |(at, _)| at + 1)
+        };
+        let ordered = vec![
+            (2..6, red),
+            (line(3) + 2..line(3) + 9, green),
+            // Across two lines.
+            (line(10) + 20..line(12) + 4, blue),
+            (line(40)..line(40) + 4, red),
+        ];
+        let mut shuffled = ordered.clone();
+        shuffled.swap(0, 3);
+        shuffled.swap(1, 2);
+        let state = TextFieldState::new("", "Roboto", 400.0, 14.0);
+        let at = TextPlacement {
+            x: 0.0,
+            y: 0.0,
+            max_width: 400.0,
+            color: Color::TRANSPARENT,
+            box_height: None,
+        };
+        let mut rows_of = |brushes: &[(Range<usize>, Color)]| {
+            let held = renderer.field_layout_for(
+                &text,
+                "Roboto",
+                400.0,
+                14.0,
+                (0.0, None, &font_settings),
+                400.0,
+                &[],
+                &[],
+                Brushes::Exactly(brushes),
+                Want::Chunks,
+            );
+            assert!(!held.is_whole());
+            row_sigs(held.shown(), &state, at)
+        };
+        let sorted = rows_of(&ordered);
+        assert!(sorted == rows_of(&shuffled), "the same rows");
+        let plain = rows_of(&[]);
+        assert!(sorted != plain, "the colors do show");
     }
 
     /// `field_geometry_for` lends the text it shows when nothing changes it (no fold, no

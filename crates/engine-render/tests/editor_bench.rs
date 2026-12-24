@@ -426,9 +426,9 @@ struct Measured {
     /// over all of them.
     splits: Vec<[Duration; 4]>,
     phase_ns: (u64, u64),
-    /// Bytes the damage phases allocated (`TextRenderer::phase_bytes`): the layout the row
-    /// hashes are read from, the hashes, and the whole of `follow_rects` (the other two included).
-    phase_bytes: (u64, u64, u64),
+    /// Bytes the phases of `PHASE_NAMES` allocated (`TextRenderer::phase_bytes`): the damage
+    /// phases, and the parts of shaping a text as chunks.
+    phase_bytes: [u64; engine_render::PHASE_SLOTS],
     /// The allocations of the event step's parts (`EVENT_PARTS`).
     event_parts: [Allocs; 5],
 }
@@ -1010,15 +1010,11 @@ impl<'a> Rig<'a> {
             frame_times,
             splits,
             phase_ns: (after_phases.0 - phases.0, after_phases.1 - phases.1),
+            phase_bytes: std::array::from_fn(|i| bytes_after[i] - bytes_before[i]),
             event_parts: std::array::from_fn(|i| Allocs {
                 calls: self.event_parts[i].calls - parts_before[i].calls,
                 bytes: self.event_parts[i].bytes - parts_before[i].bytes,
             }),
-            phase_bytes: (
-                bytes_after.0 - bytes_before.0,
-                bytes_after.1 - bytes_before.1,
-                bytes_after.2 - bytes_before.2,
-            ),
             frames: u32::try_from(steps).unwrap(),
             counters: TextCounters {
                 paint_shapes: after.paint_shapes - before.paint_shapes,
@@ -1197,14 +1193,12 @@ fn report(scenario: &str, m: &Measured) {
     ] {
         line(name, format!("{:.1}", per(bytes)));
     }
-    let (layout, hashes, follow) = m.phase_bytes;
-    if layout + hashes + follow > 0 {
-        for (name, bytes) in [
-            ("alloc_bytes_layout_per_frame", layout),
-            ("alloc_bytes_hashes_per_frame", hashes),
-            ("alloc_bytes_follow_per_frame", follow),
-        ] {
-            line(name, format!("{:.1}", per(bytes)));
+    if m.phase_bytes.iter().any(|bytes| *bytes > 0) {
+        for (name, bytes) in engine_render::PHASE_NAMES.iter().zip(m.phase_bytes) {
+            line(
+                &format!("alloc_bytes_{name}_per_frame"),
+                format!("{:.1}", per(bytes)),
+            );
         }
     }
     report_times(scenario, m);
