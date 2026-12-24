@@ -2645,6 +2645,9 @@ pub struct TextRenderer {
     /// frame paints the layout a keystroke's geometry just made. Shared with other renderers on
     /// request (`share_field_memo`).
     field_memo: SharedFieldMemo,
+    /// The `style_spans` of the inputs lately shaped, as the spans over the shaped text
+    /// (`SpanCache`).
+    span_cache: SpanCache,
     /// A tag of this renderer's collection (its bundled faces and whether it reads system fonts),
     /// part of every memo entry's key: renderers with another font set never share a layout.
     font_tag: u64,
@@ -2805,6 +2808,7 @@ impl TextRenderer {
             layout_cache: HashMap::new(),
             shapes: 0,
             field_memo: SharedFieldMemo::new(),
+            span_cache: SpanCache::default(),
             font_tag,
             field_pins: HashMap::new(),
             field_layout_cap: FIELD_LAYOUT_MEMO_BYTES,
@@ -3287,6 +3291,7 @@ impl TextRenderer {
             layout_cache,
             shapes,
             field_memo: _,
+            span_cache: _,
             font_tag: _,
             field_pins: _,
             field_layout_cap: _,
@@ -4521,16 +4526,22 @@ impl TextRenderer {
         } else {
             folded_content.clone()
         };
-        let spans = field_text_spans(state, true, || {
-            let map = DisplayMap::new(
-                state.content.len(),
-                &state.folded_ranges,
-                marker,
-                Cow::Borrowed(&*folded_content),
-                glyphs,
-            );
-            move |offset, _| map.map(offset)
-        });
+        let spans = self.span_cache.get(
+            state,
+            state.folded_ranges.is_empty() && !glyphs.active(),
+            || {
+                field_text_spans(state, true, || {
+                    let map = DisplayMap::new(
+                        state.content.len(),
+                        &state.folded_ranges,
+                        marker,
+                        Cow::Borrowed(&*folded_content),
+                        glyphs,
+                    );
+                    move |offset, _| map.map(offset)
+                })
+            },
+        );
         // Display offsets of the syntax colors, if there are any, for a layout that has to be
         // built: the ones `draw_field` paints it with, so painting takes this layout.
         let brushes = || {
@@ -4975,20 +4986,29 @@ impl TextRenderer {
         // the line cut with an ellipsis, which is shaped again from the cut text, where these
         // offsets would not hold.
         let field_spans = if showing_placeholder || ellipsize {
-            Vec::new()
+            Arc::new(Vec::new())
         } else {
-            field_text_spans(state, preedit_range.is_none(), || {
-                |offset: usize, starts: bool| match &preedit_range {
-                    // The folds are not applied while composing; the composition is spliced in at
-                    // the cursor, so what is after it moves by its length -- and a range that
-                    // starts at the cursor starts after the composition, not with it.
-                    Some(range) if offset > state.cursor || (starts && offset == state.cursor) => {
-                        offset + (range.end - range.start)
-                    }
-                    Some(_) => offset,
-                    None => to_display(offset),
-                }
-            })
+            self.span_cache.get(
+                state,
+                preedit_range.is_none() && state.folded_ranges.is_empty() && !glyphs.active(),
+                || {
+                    field_text_spans(state, preedit_range.is_none(), || {
+                        |offset: usize, starts: bool| match &preedit_range {
+                            // The folds are not applied while composing; the composition is
+                            // spliced in at the cursor, so what is after it moves by its length
+                            // -- and a range that starts at the cursor starts after the
+                            // composition, not with it.
+                            Some(range)
+                                if offset > state.cursor || (starts && offset == state.cursor) =>
+                            {
+                                offset + (range.end - range.start)
+                            }
+                            Some(_) => offset,
+                            None => to_display(offset),
+                        }
+                    })
+                },
+            )
         };
         let ellipsis_options = TextOptions {
             wrap: false,
@@ -5431,19 +5451,27 @@ impl TextRenderer {
             (display, Box::new(move |offset| display_map.map(offset)))
         };
         let spans = if showing_placeholder {
-            Vec::new()
+            Arc::new(Vec::new())
         } else {
-            field_text_spans(state, preedit.is_none(), || {
-                |offset: usize, starts: bool| match preedit {
-                    // What is after the composition moves by its length, and a range that starts
-                    // at the cursor starts after it.
-                    Some(p) if offset > state.cursor || (starts && offset == state.cursor) => {
-                        offset + p.len()
-                    }
-                    Some(_) => offset,
-                    None => map(offset),
-                }
-            })
+            self.span_cache.get(
+                state,
+                preedit.is_none() && state.folded_ranges.is_empty() && !glyphs.active(),
+                || {
+                    field_text_spans(state, preedit.is_none(), || {
+                        |offset: usize, starts: bool| match preedit {
+                            // What is after the composition moves by its length, and a range that
+                            // starts at the cursor starts after it.
+                            Some(p)
+                                if offset > state.cursor || (starts && offset == state.cursor) =>
+                            {
+                                offset + p.len()
+                            }
+                            Some(_) => offset,
+                            None => map(offset),
+                        }
+                    })
+                },
+            )
         };
         // The colors the painting of this input would give the layout it builds.
         let brushes = || -> Vec<(Range<usize>, Color)> {
@@ -5757,7 +5785,9 @@ impl TextRenderer {
         // The ranges and the boxes as the paint passes them (no folds, no composition, nothing
         // shown in place of the text: the display offsets are the offsets), so that it finds this
         // layout.
-        let spans = field_text_spans(state, true, || |offset: usize, _: bool| offset);
+        let spans = self.span_cache.get(state, true, || {
+            field_text_spans(state, true, || |offset: usize, _: bool| offset)
+        });
         let boxes = field_boxes(state, None, max_width, |offset| offset);
         let probed = self.mark();
         let entry = self.field_entry_for(
@@ -5843,16 +5873,22 @@ impl TextRenderer {
         } else {
             folded.clone()
         };
-        let spans = field_text_spans(state, true, || {
-            let map = DisplayMap::new(
-                state.content.len(),
-                &state.folded_ranges,
-                marker,
-                Cow::Borrowed(folded.as_str()),
-                glyphs,
-            );
-            move |offset, _| map.map(offset)
-        });
+        let spans = self.span_cache.get(
+            state,
+            state.folded_ranges.is_empty() && !glyphs.active(),
+            || {
+                field_text_spans(state, true, || {
+                    let map = DisplayMap::new(
+                        state.content.len(),
+                        &state.folded_ranges,
+                        marker,
+                        Cow::Borrowed(folded.as_str()),
+                        glyphs,
+                    );
+                    move |offset, _| map.map(offset)
+                })
+            },
+        );
         let brushes = || {
             if state.syntax_spans.is_empty() {
                 return Vec::new();
@@ -7794,6 +7830,55 @@ impl<'a> DisplayMap<'a> {
             sums
         });
         sums[folded.min(self.folded.len())]
+    }
+}
+
+/// The shaped spans (`field_text_spans`) of the inputs lately shaped, most recent first, so that the
+/// many asks of one keystroke (the geometry of the caret, the extent, the rows, the layout and its
+/// memo key) share one `Vec<TextSpan>` rather than each building and cloning every range's family
+/// and settings. Only for the plain case: no fold, no substitution and no composition (the offsets
+/// are the content's own), the text is ASCII (a range is skipped only when it runs past the end,
+/// which the length in the key settles) and the input's `style_stamp` is set (it is new with every
+/// change of the `style_spans`).
+#[derive(Default)]
+struct SpanCache(Mutex<Vec<KeptSpans>>);
+
+/// An input's `style_stamp` and content length, and the spans they were shaped to.
+type KeptSpans = (u64, usize, Arc<Vec<TextSpan>>);
+
+impl SpanCache {
+    const KEPT: usize = 4;
+
+    /// The spans `build` makes for `state`, from the last time if `identity` (the map from content
+    /// offsets to shaped ones is the identity) and the spans are what they were.
+    fn get(
+        &self,
+        state: &TextFieldState,
+        identity: bool,
+        build: impl FnOnce() -> Vec<TextSpan>,
+    ) -> Arc<Vec<TextSpan>> {
+        if !identity
+            || state.style_stamp == 0
+            || state.style_spans().is_empty()
+            || !state.content.is_ascii()
+        {
+            return Arc::new(build());
+        }
+        let (stamp, length) = (state.style_stamp, state.content.len());
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = kept
+            .iter()
+            .position(|entry| entry.0 == stamp && entry.1 == length)
+        {
+            let entry = kept.remove(at);
+            let spans = Arc::clone(&entry.2);
+            kept.insert(0, entry);
+            return spans;
+        }
+        let spans = Arc::new(build());
+        kept.insert(0, (stamp, length, Arc::clone(&spans)));
+        kept.truncate(Self::KEPT);
+        spans
     }
 }
 
@@ -15213,5 +15298,107 @@ mod bidi_caret_tests {
             assert_eq!(static_walk(&mut tree, Key::ArrowRight, false), places);
         }
         let _ = id;
+    }
+}
+
+#[cfg(test)]
+mod span_cache_tests {
+    use super::*;
+
+    fn styled(content: &str) -> TextFieldState {
+        let mut state = TextFieldState::new(content, "Roboto", 400.0, 14.0);
+        state.edit_hooks(|hooks| {
+            hooks.style_spans = vec![
+                engine_core::FieldSpan {
+                    range: 0..4,
+                    weight: Some(700.0),
+                    font_family: Some("Roboto".to_string()),
+                    ..Default::default()
+                },
+                engine_core::FieldSpan {
+                    range: 5..9,
+                    italic: Some(true),
+                    ..Default::default()
+                },
+            ]
+        });
+        state
+    }
+
+    fn built(
+        cache: &SpanCache,
+        state: &TextFieldState,
+        identity: bool,
+    ) -> (Arc<Vec<TextSpan>>, u32) {
+        let mut builds = 0;
+        let spans = cache.get(state, identity, || {
+            builds += 1;
+            field_text_spans(state, true, || |offset: usize, _: bool| offset)
+        });
+        (spans, builds)
+    }
+
+    #[test]
+    fn one_change_of_the_spans_is_shaped_once_and_shared() {
+        let cache = SpanCache::default();
+        let mut state = styled("abcd efgh ijkl");
+        let (first, builds) = built(&cache, &state, true);
+        assert_eq!(builds, 1);
+        assert_eq!(first.len(), 2);
+        let (second, builds) = built(&cache, &state, true);
+        assert_eq!(builds, 0, "the same spans are not built again");
+        assert!(Arc::ptr_eq(&first, &second));
+
+        // A change of the spans, however small, is built again, and gives what a fresh build does.
+        state.edit_hooks(|hooks| hooks.style_spans[1].range = 5..10);
+        let (third, builds) = built(&cache, &state, true);
+        assert_eq!(builds, 1);
+        assert_eq!(
+            *third,
+            field_text_spans(&state, true, || |offset: usize, _: bool| offset)
+        );
+        assert_eq!(third[1].end, 10);
+
+        // A text of another length is another entry (a range that now runs past the end is
+        // skipped).
+        state.content.truncate(8);
+        let (fourth, builds) = built(&cache, &state, true);
+        assert_eq!(builds, 1);
+        assert_eq!(fourth.len(), 1);
+    }
+
+    #[test]
+    fn spans_that_are_not_the_plain_case_are_never_kept() {
+        let cache = SpanCache::default();
+        let state = styled("abcd efgh ijkl");
+        // The map is not the identity (a fold, a substitution or a composition).
+        assert_eq!(built(&cache, &state, false).1, 1);
+        assert_eq!(built(&cache, &state, false).1, 1);
+        // Text with a character of more than a byte: a range may fall inside one.
+        let wide = styled("abcd é efgh ijkl");
+        assert_eq!(built(&cache, &wide, true).1, 1);
+        assert_eq!(built(&cache, &wide, true).1, 1);
+        // No spans at all, and spans never stamped (set through the field itself).
+        let mut plain = TextFieldState::new("abcd", "Roboto", 400.0, 14.0);
+        assert_eq!(built(&cache, &plain, true).1, 1);
+        assert_eq!(built(&cache, &plain, true).1, 1);
+        plain.editor = styled("abcd").editor;
+        plain.style_stamp = 0;
+        assert_eq!(built(&cache, &plain, true).1, 1);
+        assert_eq!(built(&cache, &plain, true).1, 1);
+    }
+
+    #[test]
+    fn the_cache_keeps_a_few_inputs_and_forgets_the_oldest() {
+        let cache = SpanCache::default();
+        let inputs: Vec<TextFieldState> = (0..SpanCache::KEPT + 1)
+            .map(|i| styled(&"x".repeat(12 + i)))
+            .collect();
+        for input in &inputs {
+            assert_eq!(built(&cache, input, true).1, 1);
+        }
+        // The most recent are kept; the first was pushed out.
+        assert_eq!(built(&cache, &inputs[SpanCache::KEPT], true).1, 0);
+        assert_eq!(built(&cache, &inputs[0], true).1, 1);
     }
 }

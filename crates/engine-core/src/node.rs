@@ -1319,6 +1319,18 @@ pub struct TextFieldState {
     /// 0.6.13: what `content_extent` was last measured from, so a field that did not change is
     /// not shaped again.
     pub extent_stamp: u64,
+    /// A number that is new each time the `style_spans` change (`edit_hooks`, an edit that moves
+    /// them), so what was made from them is known to be stale. 0 until they first change. Change the
+    /// hooks through `edit_hooks`: a write to `editor` itself leaves the renderer's cache of the
+    /// shaped spans stale.
+    pub style_stamp: u64,
+}
+
+static NEXT_STYLE_STAMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// A value no other call of this function has returned: a new `TextFieldState::style_stamp`.
+pub(crate) fn next_style_stamp() -> u64 {
+    NEXT_STYLE_STAMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The scroll a multiline text input had, and the `wrap` and `overflow` it was shaped with, when
@@ -1699,6 +1711,7 @@ impl TextFieldState {
         if let Some(hooks) = self.editor.as_deref_mut()
             && !(hooks.style_spans.is_empty() && hooks.inline_nodes.is_empty())
         {
+            self.style_stamp = next_style_stamp();
             hooks.style_spans = std::mem::take(&mut hooks.style_spans)
                 .into_iter()
                 .filter_map(|mut span| {
@@ -1761,6 +1774,7 @@ impl TextFieldState {
     pub fn edit_hooks(&mut self, edit: impl FnOnce(&mut EditorHooks)) {
         let mut hooks = self.editor.take().unwrap_or_default();
         edit(&mut hooks);
+        self.style_stamp = next_style_stamp();
         self.editor = (!hooks.is_default()).then_some(hooks);
     }
 
@@ -1985,6 +1999,7 @@ impl TextFieldState {
             bar: Box::default(),
             content_extent: (0.0, 0.0),
             extent_stamp: 0,
+            style_stamp: 0,
         }
     }
 }

@@ -134,3 +134,32 @@ fn only_a_text_input_can_be_watched_and_a_removed_one_is_dropped() {
     tree.remove(a);
     assert!(tree.take_text_scroll_changes().is_empty());
 }
+
+#[test]
+fn the_style_stamp_is_new_with_every_change_of_the_style_spans() {
+    let mut a = TextFieldState::new("hello world", "Roboto", 400.0, 14.0);
+    let mut b = TextFieldState::new("hello world", "Roboto", 400.0, 14.0);
+    assert_eq!(a.style_stamp, 0, "nothing has changed yet");
+    a.edit_hooks(|h| {
+        h.style_spans = vec![engine_core::FieldSpan {
+            range: 6..11,
+            ..Default::default()
+        }]
+    });
+    let first = a.style_stamp;
+    assert_ne!(first, 0);
+    // Another input's change is another stamp.
+    b.edit_hooks(|h| h.style_spans = a.style_spans().to_vec());
+    assert_ne!(b.style_stamp, first);
+    // The same call again, and an edit that moves the ranges, are new too.
+    a.edit_hooks(|_| {});
+    assert_ne!(a.style_stamp, first);
+    let second = a.style_stamp;
+    a.splice(0..0, "oh, ");
+    assert_eq!(a.style_spans()[0].range, 10..15);
+    assert_ne!(a.style_stamp, second);
+    // An edit with no ranges to move leaves it.
+    let mut plain = TextFieldState::new("plain", "Roboto", 400.0, 14.0);
+    plain.splice(0..0, "x");
+    assert_eq!(plain.style_stamp, 0);
+}
