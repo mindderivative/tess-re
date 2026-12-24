@@ -608,8 +608,11 @@ impl<'a> Laid<'a> {
             }
         };
         let local = offset.saturating_sub(chunk.start);
-        let bounds =
-            Cursor::from_byte_index(chunk.layout, local, affinity).geometry(chunk.layout, width);
+        let bounds = caret_geometry(
+            chunk.layout,
+            Cursor::from_byte_index(chunk.layout, local, affinity),
+            width,
+        );
         // The row the caret is on: the one whose top is the caret's.
         let offset = chunk
             .rows()
@@ -5293,7 +5296,7 @@ impl TextRenderer {
             let end_cursor = Cursor::from_byte_index(whole, range.end, Affinity::Downstream);
             let preedit_selection = Selection::new(start_cursor, end_cursor);
             scene.set_paint(at.color);
-            for (bounds, _line_idx) in preedit_selection.geometry(whole) {
+            for (_line, bounds) in selection_rects(whole, &preedit_selection) {
                 let underline = Rect::new(
                     bounds.x0 + at.x,
                     bounds.y1 + at.y - 1.0,
@@ -6089,7 +6092,7 @@ impl TextRenderer {
                         Affinity::Downstream,
                     );
                     let place = |c: &Cursor| {
-                        let g = c.geometry(layout, 0.0);
+                        let g = caret_geometry(layout, *c, 0.0);
                         (g.y0, g.x0)
                     };
                     let (fy, fx) = place(&focus);
@@ -7118,6 +7121,102 @@ impl RowsLayout {
 /// cluster is not always a whole grapheme (a base letter and its combining mark can be two): it
 /// goes on until the caret is on a boundary of `text`, the text that was shaped. Shared by text
 /// inputs and static text.
+/// Whether `line` holds right-to-left text, or is a line of a right-to-left paragraph.
+fn line_is_bidi(layout: &parley::Layout<[u8; 4]>, line: &parley::Line<'_, [u8; 4]>) -> bool {
+    layout.is_rtl() || line.runs().any(|run| run.is_rtl())
+}
+
+/// The caret's box in `layout`: `Cursor::geometry`, kept on the line its side of the offset is on.
+///
+/// `parley` (0.11.1) finds a caret by the clusters that are its visual neighbors, and takes the
+/// neighbor of the last cluster on a line from the next line (of the first, from the line
+/// before). Beside a right-to-left letter at the edge of a line that puts the caret on the
+/// wrong line. Left-to-right text is answered by `parley` as it is.
+fn caret_geometry(
+    layout: &parley::Layout<[u8; 4]>,
+    cursor: Cursor,
+    width: f32,
+) -> parley::BoundingBox {
+    let bounds = cursor.geometry(layout, width);
+    // The cluster the caret belongs to: the one after its offset, or the one before it when the
+    // caret sits upstream. (After a line break there is no upstream side to sit on.)
+    let before = (cursor.affinity() == Affinity::Upstream)
+        .then(|| cursor.index().checked_sub(1))
+        .flatten()
+        .and_then(|index| parley::Cluster::from_byte_index(layout, index))
+        .filter(|cluster| !cluster.is_hard_line_break());
+    let trailing = before.is_some();
+    let Some(cluster) = before.or_else(|| parley::Cluster::from_byte_index(layout, cursor.index()))
+    else {
+        return bounds;
+    };
+    let line = cluster.line();
+    let metrics = line.metrics();
+    if (bounds.y0 - f64::from(metrics.block_min_coord)).abs() < 0.5 || !line_is_bidi(layout, &line)
+    {
+        return bounds;
+    }
+    // The leading edge of the cluster after the offset, the trailing edge of the one before.
+    let mut x = cluster.visual_offset().unwrap_or_default();
+    if cluster.is_rtl() != trailing {
+        x += cluster.advance();
+    }
+    parley::BoundingBox::new(
+        f64::from(x),
+        f64::from(metrics.block_min_coord),
+        f64::from(x + width),
+        f64::from(metrics.block_max_coord),
+    )
+}
+
+/// The index of the line `cursor`'s caret is drawn on.
+fn caret_line(layout: &parley::Layout<[u8; 4]>, cursor: Cursor) -> usize {
+    let top = caret_geometry(layout, cursor, 0.0).y0;
+    (0..layout.len())
+        .filter_map(|i| Some((i, layout.get(i)?.metrics().block_min_coord)))
+        .min_by(|a, b| {
+            let d = |y: f32| (f64::from(y) - top).abs();
+            d(a.1).total_cmp(&d(b.1))
+        })
+        .map_or(0, |(i, _)| i)
+}
+
+/// `to`, the step `parley` took from `from`, corrected at a hard line break beside right-to-left
+/// text (see [`caret_geometry`]): a step off the edge of a line goes to the start of the next
+/// line when it goes the way the paragraph reads, and to the end of the line before when not.
+fn across_hard_break(
+    layout: &parley::Layout<[u8; 4]>,
+    from: Cursor,
+    to: Cursor,
+    right: bool,
+) -> Cursor {
+    let at = caret_line(layout, from);
+    let Some(line) = layout.get(at) else {
+        return to;
+    };
+    if !line_is_bidi(layout, &line) || (to != from && caret_line(layout, to) == at) {
+        return to;
+    }
+    // The line break the step crosses: the one ending this line, or the one before it.
+    let forward = right != layout.is_rtl();
+    let crossed = if forward {
+        Some(line.break_reason())
+    } else {
+        at.checked_sub(1)
+            .and_then(|i| layout.get(i))
+            .map(|before| before.break_reason())
+    };
+    let index = match crossed {
+        Some(parley::BreakReason::Explicit) if forward => line.text_range().end,
+        Some(parley::BreakReason::Explicit) => line.text_range().start - 1,
+        // A wrapped line: `parley`'s own step.
+        Some(parley::BreakReason::Regular | parley::BreakReason::Emergency) => return to,
+        // The first or the last line of the text: nowhere to go.
+        Some(parley::BreakReason::None) | None => return from,
+    };
+    Cursor::from_byte_index(layout, index, Affinity::Downstream)
+}
+
 fn visual_step(
     layout: &parley::Layout<[u8; 4]>,
     text: &str,
@@ -7135,7 +7234,7 @@ fn visual_step(
     while to != from && !is_grapheme_boundary(text, to.index()) && step(to) != to {
         to = step(to);
     }
-    to
+    across_hard_break(layout, from, to, right)
 }
 
 /// The byte offset of `text` (the text `layout` was shaped from) nearest the point `(x, y)`, always
@@ -7165,9 +7264,8 @@ fn snap_to_grapheme(layout: &parley::Layout<[u8; 4]>, text: &str, index: usize, 
     let (start, end) = (start.unwrap_or(0), end.unwrap_or(text.len()));
     // The leading edge of the grapheme's first cluster and the trailing edge of its last.
     let edge = |offset: usize, affinity: Affinity| {
-        Cursor::from_byte_index(layout, offset, affinity)
-            .geometry(layout, 0.0)
-            .x0 as f32
+        let cursor = Cursor::from_byte_index(layout, offset, affinity);
+        caret_geometry(layout, cursor, 0.0).x0 as f32
     };
     let (left, right) = (
         edge(start, Affinity::Downstream),
@@ -7223,9 +7321,8 @@ fn caret_affinity(state: &TextFieldState) -> Affinity {
 
 /// The x of the caret at shaped offset `d`.
 fn f64_x(layout: &parley::Layout<[u8; 4]>, d: usize) -> f32 {
-    Cursor::from_byte_index(layout, d, Affinity::Downstream)
-        .geometry(layout, 0.0)
-        .x0 as f32
+    let cursor = Cursor::from_byte_index(layout, d, Affinity::Downstream);
+    caret_geometry(layout, cursor, 0.0).x0 as f32
 }
 
 /// 0.5.6 (#165): a field's shaped layout, the map from a byte offset in its
@@ -8377,12 +8474,105 @@ impl RunGlyphs<'_> {
 /// 0.6.12 (P8): the rectangles `selection` highlights in `layout`, each with the index of its
 /// line, in the layout's own coordinates.
 fn selection_rects(layout: &parley::Layout<[u8; 4]>, selection: &Selection) -> Vec<(usize, Rect)> {
-    let mut rects: Vec<(usize, Rect)> = selection
-        .geometry(layout)
-        .into_iter()
-        .map(|(b, line)| (line, Rect::new(b.x0, b.y0, b.x1, b.y1)))
-        .collect();
+    let bidi = layout.is_rtl()
+        || layout
+            .lines()
+            .any(|line| line.runs().any(|run| run.is_rtl()));
+    let mut rects: Vec<(usize, Rect)> = if bidi {
+        bidi_selection_rects(layout, selection.text_range())
+    } else {
+        selection
+            .geometry(layout)
+            .into_iter()
+            .map(|(b, line)| (line, Rect::new(b.x0, b.y0, b.x1, b.y1)))
+            .collect()
+    };
     cover_leading_boxes(layout, selection.text_range(), &mut rects);
+    rects
+}
+
+/// The highlight of the bytes `selected` in a layout with right-to-left text, row by row from
+/// where each cluster is drawn. `Selection::geometry` starts and ends at the rows of its two
+/// carets, which `parley` gets wrong beside a right-to-left letter at the edge of a row (see
+/// [`caret_geometry`]), and puts a selected line break at the right of a right-to-left line.
+fn bidi_selection_rects(
+    layout: &parley::Layout<[u8; 4]>,
+    selected: Range<usize>,
+) -> Vec<(usize, Rect)> {
+    let mut rects = Vec::new();
+    if selected.is_empty() {
+        return rects;
+    }
+    for (index, line) in layout.lines().enumerate() {
+        let range = line.text_range();
+        if range.end <= selected.start || range.start >= selected.end {
+            continue;
+        }
+        let metrics = line.metrics();
+        let (top, bottom) = (
+            f64::from(metrics.block_min_coord),
+            f64::from(metrics.block_max_coord),
+        );
+        // The stretches of the row that are selected, left to right.
+        let mut spans: Vec<(f64, f64)> = Vec::new();
+        let mut add = |from: f64, to: f64| match spans.last_mut() {
+            Some(last) if from - last.1 < 0.01 => last.1 = last.1.max(to),
+            _ if to > from => spans.push((from, to)),
+            _ => {}
+        };
+        let mut walked = None;
+        let mut box_start = None;
+        for item in line.items() {
+            match item {
+                PositionedLayoutItem::GlyphRun(glyphs) => {
+                    // A run of several styles is several glyph runs: walked once, from the first.
+                    let run = glyphs.run();
+                    if walked == Some(run.index()) {
+                        continue;
+                    }
+                    walked = Some(run.index());
+                    let mut x = f64::from(glyphs.offset());
+                    for cluster in run.visual_clusters() {
+                        let end = x + f64::from(cluster.advance());
+                        if selected.contains(&cluster.text_range().start) {
+                            add(box_start.unwrap_or(x), end);
+                        }
+                        box_start = None;
+                        x = end;
+                    }
+                }
+                // A box goes with the cluster after it (the first of a row: `cover_leading_boxes`).
+                PositionedLayoutItem::InlineBox(placed) => {
+                    box_start = walked.map(|_| f64::from(placed.x));
+                }
+            }
+        }
+        // A selected line break shows past the end of its line: the left one, right to left.
+        if line.break_reason() == parley::BreakReason::Explicit
+            && selected.start < range.end
+            && selected.end >= range.end
+        {
+            let width = f64::from(metrics.ascent + metrics.descent) * 0.25;
+            let left = f64::from(metrics.offset + metrics.inline_min_coord);
+            if layout.is_rtl() {
+                match spans.first_mut() {
+                    Some(first) if first.0 - left < 0.01 => first.0 -= width,
+                    _ => spans.insert(0, (left - width, left)),
+                }
+            } else {
+                let right = left + f64::from(metrics.advance);
+                match spans.last_mut() {
+                    Some(last) if right - last.1 < 0.01 => last.1 += width,
+                    _ => spans.push((right, right + width)),
+                }
+            }
+        }
+        rects.extend(
+            spans
+                .into_iter()
+                .map(|(x0, x1)| (index, Rect::new(x0, top, x1, bottom))),
+        );
+    }
     rects
 }
 
@@ -14666,6 +14856,14 @@ mod bidi_caret_tests {
 
     impl Rig {
         fn new(content: &str) -> Self {
+            Self::build(content, false, 30.0)
+        }
+
+        fn multiline(content: &str) -> Self {
+            Self::build(content, true, 100.0)
+        }
+
+        fn build(content: &str, multiline: bool, height: f32) -> Self {
             let mut tree = Tree::new();
             let root = tree.insert(
                 NodeKind::Container,
@@ -14674,12 +14872,13 @@ mod bidi_caret_tests {
             );
             let mut state = TextFieldState::new(content, "Roboto", 400.0, 16.0);
             state.cursor = 0;
+            state.multiline = multiline;
             let field = tree.insert(
                 NodeKind::TextField(Box::new(state)),
                 Style {
                     size: Size {
                         width: length(400.0),
-                        height: length(30.0),
+                        height: length(height),
                     },
                     ..Default::default()
                 },
@@ -14690,7 +14889,7 @@ mod bidi_caret_tests {
                 root,
                 Size {
                     width: AvailableSpace::Definite(400.0),
-                    height: AvailableSpace::Definite(30.0),
+                    height: AvailableSpace::Definite(height),
                 },
             );
             tree.set_field_rows(Box::new(|state, viewport, query| {
@@ -14745,6 +14944,32 @@ mod bidi_caret_tests {
             SHAPER.with(|s| s.borrow_mut().field_caret_rect(self.state(), at).x0)
         }
 
+        fn placement() -> TextPlacement {
+            TextPlacement {
+                x: 0.0,
+                y: 0.0,
+                max_width: 400.0,
+                color: Color::TRANSPARENT,
+                box_height: None,
+            }
+        }
+
+        fn rects(&self, start: usize, end: usize) -> Vec<Rect> {
+            SHAPER.with(|s| {
+                s.borrow_mut()
+                    .field_range_rects(self.state(), Self::placement(), start, end)
+            })
+        }
+
+        /// The caret as painted, at byte `offset`.
+        fn caret_at(&mut self, offset: usize) -> Rect {
+            self.place(None, offset);
+            SHAPER.with(|s| {
+                s.borrow_mut()
+                    .field_caret_rect(self.state(), Self::placement())
+            })
+        }
+
         /// Presses `key` until the caret stops, giving each stop as (offset, upstream, x).
         fn walk(&mut self, key: Key, ctrl: bool) -> Vec<(usize, bool, f64)> {
             let mut stops = Vec::new();
@@ -14767,6 +14992,64 @@ mod bidi_caret_tests {
 
     fn offsets(stops: &[(usize, bool, f64)]) -> Vec<usize> {
         stops.iter().map(|s| s.0).collect()
+    }
+
+    /// שלום, a line break, `ab`: a right-to-left paragraph of two lines. Byte 8 is the break.
+    const RTL_LINES: &str = "\u{5E9}\u{5DC}\u{5D5}\u{5DD}\nab";
+
+    #[test]
+    fn bidi_lines_every_character_before_a_line_break_is_highlighted_on_its_line() {
+        let _guard = registry_lock();
+        let rig = Rig::multiline(RTL_LINES);
+        let letters: Vec<Rect> = [0, 2, 4, 6]
+            .iter()
+            .map(|&at| {
+                let rects = rig.rects(at, at + 2);
+                assert_eq!(rects.len(), 1, "the letter at {at}: {rects:?}");
+                rects[0]
+            })
+            .collect();
+        for pair in letters.windows(2) {
+            assert!((pair[1].x1 - pair[0].x0).abs() < 0.5, "{letters:?}");
+            assert_eq!(pair[1].y0, pair[0].y0, "{letters:?}");
+        }
+        let word = rig.rects(0, 8);
+        assert_eq!(word.len(), 1, "{word:?}");
+        assert!((word[0].x0 - letters[3].x0).abs() < 0.5);
+        assert!((word[0].x1 - letters[0].x1).abs() < 0.5);
+        // The selected line break shows at the left of its right-to-left line.
+        let line_break = rig.rects(8, 9);
+        assert_eq!(line_break.len(), 1, "{line_break:?}");
+        assert!(line_break[0].x1 <= letters[3].x0 + 0.5, "{line_break:?}");
+        assert!(line_break[0].x0 < letters[3].x0, "{line_break:?}");
+        // And the whole text is one stretch on each of the two lines.
+        let all = rig.rects(0, RTL_LINES.len());
+        assert_eq!(all.len(), 2, "{all:?}");
+        assert!(all[1].y0 > all[0].y0, "{all:?}");
+    }
+
+    #[test]
+    fn bidi_lines_the_caret_before_the_first_letter_is_on_its_own_line() {
+        let _guard = registry_lock();
+        let mut rig = Rig::multiline(RTL_LINES);
+        let first = rig.rects(0, 2)[0];
+        let caret = rig.caret_at(0);
+        assert!((caret.y0 - first.y0).abs() < 1.5, "{caret:?} {first:?}");
+        assert!((caret.x0 - first.x1).abs() < 2.0, "{caret:?} {first:?}");
+        // The next line's start stays on the next line.
+        assert!(rig.caret_at(9).y0 > caret.y0 + 5.0);
+    }
+
+    #[test]
+    fn bidi_lines_arrows_cross_a_line_break_in_a_right_to_left_paragraph() {
+        let _guard = registry_lock();
+        let mut rig = Rig::multiline(RTL_LINES);
+        // Left is the way the paragraph reads: through שלום, then to the next line.
+        let left = rig.walk(Key::ArrowLeft, false);
+        assert_eq!(offsets(&left), [2, 4, 6, 8, 9], "{left:?}");
+        // Right walks `ab` across the screen, then returns to the end of the first line.
+        let right = rig.walk(Key::ArrowRight, false);
+        assert_eq!(offsets(&right), [10, 11, 8, 6, 4, 2, 0], "{right:?}");
     }
 
     #[test]
