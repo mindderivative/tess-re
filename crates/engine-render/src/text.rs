@@ -9928,7 +9928,9 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let cases: &[(&str, f32, Range<usize>, bool, &[f32])] = &[
+        // (content, node letter spacing, bold range, right to left, stops).
+        type Case<'a> = (&'a str, f32, Range<usize>, bool, &'a [f32]);
+        let cases: &[Case<'_>] = &[
             (
                 "Name\u{A0}Qty\u{A0}Price",
                 0.0,
