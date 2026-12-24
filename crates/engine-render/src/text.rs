@@ -12858,6 +12858,213 @@ mod tests {
         assert_eq!(narrow[0], wide[0]);
         assert_ne!(narrow[1], wide[1]);
     }
+
+    /// Incremental chunks: a text built from the last build of one it is an edit of is, chunk
+    /// for chunk and bit for bit, what the full path gives, for an edit at the start, in the
+    /// middle and at the end, over several lines, with styled ranges changed and with colors
+    /// changed; and the lines an edit leaves alone are taken, not hashed.
+    #[test]
+    fn an_incremental_build_is_the_full_build() {
+        let _guard = registry_lock();
+        let font_settings = FontSettings::default();
+        let settings = (0.0_f32, None, &font_settings);
+        let base: String = (0..300)
+            .map(|n| format!("let value_{n} = compute({n}, \"text {n}\");\n"))
+            .collect();
+        let at = |needle: &str| base.find(needle).expect("the line is there");
+        let shifted = |ranges: &[(Range<usize>, Color)], from: usize, by: isize| {
+            ranges
+                .iter()
+                .map(|(range, color)| {
+                    let move_by = |o: usize| {
+                        if o >= from {
+                            o.wrapping_add_signed(by)
+                        } else {
+                            o
+                        }
+                    };
+                    (move_by(range.start)..move_by(range.end), *color)
+                })
+                .collect::<Vec<_>>()
+        };
+        let red = Color::from_rgba8(200, 0, 0, 255);
+        let blue = Color::from_rgba8(0, 0, 200, 255);
+        let span = |start: usize, end: usize, color: Color| TextSpan {
+            start,
+            end,
+            color: Some(color),
+            ..TextSpan::default()
+        };
+        let colors: Vec<(Range<usize>, Color)> = (0..300)
+            .step_by(7)
+            .map(|n| {
+                let start = at(&format!("value_{n} "));
+                (start..start + 5, red)
+            })
+            .collect();
+        let spans: Vec<TextSpan> = (0..300)
+            .step_by(11)
+            .map(|n| {
+                let start = at(&format!("compute({n},"));
+                span(start, start + 7, blue)
+            })
+            .collect();
+
+        let middle = at("value_150 ");
+        let end = base.len();
+        let mut cases: Vec<(&str, String, Vec<(Range<usize>, Color)>, Vec<TextSpan>)> = Vec::new();
+        let edit = |text: &str, from: usize, to: usize, with: &str| {
+            format!("{}{}{}", &text[..from], with, &text[to..])
+        };
+        let moved_spans = |from: usize, by: isize| -> Vec<TextSpan> {
+            spans
+                .iter()
+                .map(|s| {
+                    let move_by = |o: usize| {
+                        if o >= from {
+                            o.wrapping_add_signed(by)
+                        } else {
+                            o
+                        }
+                    };
+                    span(move_by(s.start), move_by(s.end), blue)
+                })
+                .collect()
+        };
+        cases.push((
+            "start",
+            edit(&base, 0, 0, "x"),
+            shifted(&colors, 0, 1),
+            moved_spans(0, 1),
+        ));
+        cases.push((
+            "middle",
+            edit(&base, middle, middle, "x"),
+            shifted(&colors, middle, 1),
+            moved_spans(middle, 1),
+        ));
+        cases.push((
+            "end",
+            edit(&base, end, end, "tail"),
+            colors.clone(),
+            spans.clone(),
+        ));
+        cases.push((
+            "a line feed in the middle",
+            edit(&base, middle, middle, "\n"),
+            shifted(&colors, middle, 1),
+            moved_spans(middle, 1),
+        ));
+        let (low, high) = (at("value_100 "), at("value_200 "));
+        cases.push((
+            "lines deleted",
+            edit(&base, low, high, ""),
+            shifted(
+                &colors
+                    .iter()
+                    .filter(|(r, _)| r.end <= low || r.start >= high)
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                high,
+                -((high - low) as isize),
+            ),
+            Vec::new(),
+        ));
+        cases.push((
+            "two edits",
+            edit(&edit(&base, middle, middle, "yy"), 0, 0, "z"),
+            Vec::new(),
+            Vec::new(),
+        ));
+        let mut recolored = colors.clone();
+        recolored[10].1 = blue;
+        cases.push(("a color", base.clone(), recolored, spans.clone()));
+        let mut restyled = spans.clone();
+        restyled[10].color = Some(red);
+        cases.push(("a span", base.clone(), colors.clone(), restyled));
+        let mut longer = spans.clone();
+        longer[10].end += 2;
+        cases.push(("a span's end", base.clone(), colors.clone(), longer));
+
+        for (name, text, text_colors, text_spans) in cases {
+            let mut results = Vec::new();
+            for incremental in [true, false] {
+                let mut renderer = TextRenderer::new();
+                renderer.incremental_chunks = incremental;
+                let build = |renderer: &mut TextRenderer,
+                             content: &str,
+                             colors: &[(Range<usize>, Color)],
+                             spans: &[TextSpan]| {
+                    renderer.field_layout_for(
+                        content,
+                        "Roboto",
+                        400.0,
+                        14.0,
+                        settings,
+                        400.0,
+                        spans,
+                        &[],
+                        Brushes::Exactly(colors),
+                        Want::Chunks,
+                    )
+                };
+                let first = build(&mut renderer, &base, &colors, &spans);
+                assert!(!first.is_whole(), "{name}: chunks");
+                let reuses = renderer.chunk_reuses;
+                let second = build(&mut renderer, &text, &text_colors, &text_spans);
+                results.push((second, renderer.chunk_reuses - reuses));
+            }
+            let (got, reused) = &results[0];
+            let (wanted, never) = &results[1];
+            assert_eq!(*never, 0, "{name}: the full path takes none");
+            let shape = |layout: &FieldLayout| {
+                layout
+                    .0
+                    .chunks
+                    .iter()
+                    .map(|c| (c.start, c.y.to_bits(), c.row0, c.rows, c.layout.len()))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(shape(got), shape(wanted), "{name}: chunks");
+            assert_eq!(
+                got.0.width.to_bits(),
+                wanted.0.width.to_bits(),
+                "{name}: width"
+            );
+            assert_eq!(
+                got.0.full_width.to_bits(),
+                wanted.0.full_width.to_bits(),
+                "{name}: full width"
+            );
+            assert_eq!(
+                got.0.height.to_bits(),
+                wanted.0.height.to_bits(),
+                "{name}: height"
+            );
+            assert_eq!(got.0.rows, wanted.0.rows, "{name}: rows");
+            assert_eq!(
+                glyph_trace(got.shown()),
+                glyph_trace(wanted.shown()),
+                "{name}: glyphs and colors"
+            );
+            let rows_of = |layout: &FieldLayout| {
+                layout
+                    .0
+                    .chunks
+                    .iter()
+                    .map(|c| c.layout.lines().count())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(rows_of(got), rows_of(wanted), "{name}: rows of each chunk");
+            assert!(*reused > 0, "{name}: the lines left alone are taken");
+            if name == "middle" || name == "end" {
+                assert!(
+                    *reused >= 250,
+                    "{name}: only the edited line is not taken ({reused})"
+                );
+            }
+        }
+    }
 }
 
 /// `TextRenderer::measure` and its memo (`MeasureCache`): a memoized answer is the one a fresh
@@ -14311,212 +14518,5 @@ mod bidi_caret_tests {
             assert_eq!(static_walk(&mut tree, Key::ArrowRight, false), places);
         }
         let _ = id;
-    }
-
-    /// Incremental chunks: a text built from the last build of one it is an edit of is, chunk
-    /// for chunk and bit for bit, what the full path gives, for an edit at the start, in the
-    /// middle and at the end, over several lines, with styled ranges changed and with colors
-    /// changed; and the lines an edit leaves alone are taken, not hashed.
-    #[test]
-    fn an_incremental_build_is_the_full_build() {
-        let _guard = registry_lock();
-        let font_settings = FontSettings::default();
-        let settings = (0.0_f32, None, &font_settings);
-        let base: String = (0..300)
-            .map(|n| format!("let value_{n} = compute({n}, \"text {n}\");\n"))
-            .collect();
-        let at = |needle: &str| base.find(needle).expect("the line is there");
-        let shifted = |ranges: &[(Range<usize>, Color)], from: usize, by: isize| {
-            ranges
-                .iter()
-                .map(|(range, color)| {
-                    let move_by = |o: usize| {
-                        if o >= from {
-                            o.wrapping_add_signed(by)
-                        } else {
-                            o
-                        }
-                    };
-                    (move_by(range.start)..move_by(range.end), *color)
-                })
-                .collect::<Vec<_>>()
-        };
-        let red = Color::from_rgba8(200, 0, 0, 255);
-        let blue = Color::from_rgba8(0, 0, 200, 255);
-        let span = |start: usize, end: usize, color: Color| TextSpan {
-            start,
-            end,
-            color: Some(color),
-            ..TextSpan::default()
-        };
-        let colors: Vec<(Range<usize>, Color)> = (0..300)
-            .step_by(7)
-            .map(|n| {
-                let start = at(&format!("value_{n} "));
-                (start..start + 5, red)
-            })
-            .collect();
-        let spans: Vec<TextSpan> = (0..300)
-            .step_by(11)
-            .map(|n| {
-                let start = at(&format!("compute({n},"));
-                span(start, start + 7, blue)
-            })
-            .collect();
-
-        let middle = at("value_150 ");
-        let end = base.len();
-        let mut cases: Vec<(&str, String, Vec<(Range<usize>, Color)>, Vec<TextSpan>)> = Vec::new();
-        let edit = |text: &str, from: usize, to: usize, with: &str| {
-            format!("{}{}{}", &text[..from], with, &text[to..])
-        };
-        let moved_spans = |from: usize, by: isize| -> Vec<TextSpan> {
-            spans
-                .iter()
-                .map(|s| {
-                    let move_by = |o: usize| {
-                        if o >= from {
-                            o.wrapping_add_signed(by)
-                        } else {
-                            o
-                        }
-                    };
-                    span(move_by(s.start), move_by(s.end), blue)
-                })
-                .collect()
-        };
-        cases.push((
-            "start",
-            edit(&base, 0, 0, "x"),
-            shifted(&colors, 0, 1),
-            moved_spans(0, 1),
-        ));
-        cases.push((
-            "middle",
-            edit(&base, middle, middle, "x"),
-            shifted(&colors, middle, 1),
-            moved_spans(middle, 1),
-        ));
-        cases.push((
-            "end",
-            edit(&base, end, end, "tail"),
-            colors.clone(),
-            spans.clone(),
-        ));
-        cases.push((
-            "a line feed in the middle",
-            edit(&base, middle, middle, "\n"),
-            shifted(&colors, middle, 1),
-            moved_spans(middle, 1),
-        ));
-        let (low, high) = (at("value_100 "), at("value_200 "));
-        cases.push((
-            "lines deleted",
-            edit(&base, low, high, ""),
-            shifted(
-                &colors
-                    .iter()
-                    .filter(|(r, _)| r.end <= low || r.start >= high)
-                    .cloned()
-                    .collect::<Vec<_>>(),
-                high,
-                -((high - low) as isize),
-            ),
-            Vec::new(),
-        ));
-        cases.push((
-            "two edits",
-            edit(&edit(&base, middle, middle, "yy"), 0, 0, "z"),
-            Vec::new(),
-            Vec::new(),
-        ));
-        let mut recolored = colors.clone();
-        recolored[10].1 = blue;
-        cases.push(("a color", base.clone(), recolored, spans.clone()));
-        let mut restyled = spans.clone();
-        restyled[10].color = Some(red);
-        cases.push(("a span", base.clone(), colors.clone(), restyled));
-        let mut longer = spans.clone();
-        longer[10].end += 2;
-        cases.push(("a span's end", base.clone(), colors.clone(), longer));
-
-        for (name, text, text_colors, text_spans) in cases {
-            let mut results = Vec::new();
-            for incremental in [true, false] {
-                let mut renderer = TextRenderer::new();
-                renderer.incremental_chunks = incremental;
-                let build = |renderer: &mut TextRenderer,
-                             content: &str,
-                             colors: &[(Range<usize>, Color)],
-                             spans: &[TextSpan]| {
-                    renderer.field_layout_for(
-                        content,
-                        "Roboto",
-                        400.0,
-                        14.0,
-                        settings,
-                        400.0,
-                        spans,
-                        &[],
-                        Brushes::Exactly(colors),
-                        Want::Chunks,
-                    )
-                };
-                let first = build(&mut renderer, &base, &colors, &spans);
-                assert!(!first.is_whole(), "{name}: chunks");
-                let reuses = renderer.chunk_reuses;
-                let second = build(&mut renderer, &text, &text_colors, &text_spans);
-                results.push((second, renderer.chunk_reuses - reuses));
-            }
-            let (got, reused) = &results[0];
-            let (wanted, never) = &results[1];
-            assert_eq!(*never, 0, "{name}: the full path takes none");
-            let shape = |layout: &FieldLayout| {
-                layout
-                    .0
-                    .chunks
-                    .iter()
-                    .map(|c| (c.start, c.y.to_bits(), c.row0, c.rows, c.layout.len()))
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(shape(got), shape(wanted), "{name}: chunks");
-            assert_eq!(
-                got.0.width.to_bits(),
-                wanted.0.width.to_bits(),
-                "{name}: width"
-            );
-            assert_eq!(
-                got.0.full_width.to_bits(),
-                wanted.0.full_width.to_bits(),
-                "{name}: full width"
-            );
-            assert_eq!(
-                got.0.height.to_bits(),
-                wanted.0.height.to_bits(),
-                "{name}: height"
-            );
-            assert_eq!(got.0.rows, wanted.0.rows, "{name}: rows");
-            assert_eq!(
-                glyph_trace(got.shown()),
-                glyph_trace(wanted.shown()),
-                "{name}: glyphs and colors"
-            );
-            let rows_of = |layout: &FieldLayout| {
-                layout
-                    .0
-                    .chunks
-                    .iter()
-                    .map(|c| c.layout.lines().count())
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(rows_of(got), rows_of(wanted), "{name}: rows of each chunk");
-            assert!(*reused > 0, "{name}: the lines left alone are taken");
-            if name == "middle" || name == "end" {
-                assert!(
-                    *reused >= 250,
-                    "{name}: only the edited line is not taken ({reused})"
-                );
-            }
-        }
     }
 }
