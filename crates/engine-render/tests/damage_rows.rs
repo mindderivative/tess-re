@@ -982,9 +982,10 @@ fn run_select(wrapped: bool, styled_ranges: bool) {
                 BOX.area()
             );
             if scroll == 0.0 {
-                // The rows whose pixels differ from the last frame's are in the damage.
+                // The pixels that differ from the screen's by more than the one level a redraw may are in
+                // the damage.
                 for i in (0..full.len()).step_by(4) {
-                    if (0..4).all(|c| full[i + c] == last[i + c]) {
+                    if (0..4).all(|c| full[i + c].abs_diff(last[i + c]) <= 1) {
                         continue;
                     }
                     let (x, y) = (
