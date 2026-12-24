@@ -11343,7 +11343,9 @@ mod tests {
         type Change = fn(&mut TextFieldState);
         let cases: [(&str, Change); 6] = [
             ("plain", |_| {}),
-            ("folded", |s| s.folded_ranges = vec![6..10]),
+            ("folded", |s| {
+                s.folded_ranges = std::iter::once(6..10).collect()
+            }),
             ("whitespace shown", |s| s.show_whitespace = true),
             ("tab", |s| s.content.set("alpha\tbeta gamma".to_string())),
             ("composing", |s| s.preedit = Some("xyz".to_string())),
