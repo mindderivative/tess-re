@@ -408,6 +408,7 @@ def margins(w):
 def test_a_margin_animates_with_the_clock_and_ends_exactly():
     w = bar(margin=(0, 0, 0, 0))
     done = []
+    w.advance(0)  # pin the clock: real time until the first advance would count
     w.animate("margin_top", -32, 200, on_complete=lambda: done.append(1))
     assert margins(w) == (0, 0, 0, 0)
     w.advance(100)
@@ -447,6 +448,7 @@ def test_an_easing_curve_applies():
 def test_retargeting_starts_from_where_it_is_and_cancels_the_first_callback():
     w = bar(margin=(0, 0, 0, 0))
     first, second = [], []
+    w.advance(0)  # pin the clock
     w.animate("margin_top", 100, 100, on_complete=lambda: first.append(1))
     w.advance(50)
     here = margins(w)[0]
@@ -516,6 +518,8 @@ def test_a_bad_easing_or_callback_raises():
 
 def test_two_windows_animating_together_stay_in_step():
     a, b = bar(margin=(0, 0, 0, 0)), bar(margin=(0, 0, 0, 0))
+    a.advance(0)  # pin both clocks
+    b.advance(0)
     a.animate("margin_top", 100, 100)
     b.animate("margin_top", 100, 100)
     a.advance(40)
