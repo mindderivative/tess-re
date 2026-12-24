@@ -941,10 +941,10 @@ fn run_select(wrapped: bool, styled_ranges: bool) {
         ),
         ("a few columns", Some(anchor), base - 1, 7, 0.0, true),
         ("ended", None, base - 1, 7, 0.0, true),
-        ("started again", Some(anchor), base + 4, 5, 0.0, true),
-        ("followed once", Some(anchor), base + 5, 5, row, true),
-        ("followed twice", Some(anchor), base + 6, 5, 2.0 * row, true),
-        ("followed back", Some(anchor), base + 5, 5, row, true),
+        ("started again", Some(anchor), base + 1, 5, 0.0, true),
+        ("followed once", Some(anchor), base + 2, 5, row, true),
+        ("followed twice", Some(anchor), base + 3, 5, 2.0 * row, true),
+        ("followed back", Some(anchor), base + 2, 5, row, true),
     ];
     for (name, from, line, column, scroll, narrow) in steps {
         edit(&mut tree, field, |s| {
