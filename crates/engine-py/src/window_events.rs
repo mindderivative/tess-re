@@ -2138,6 +2138,13 @@ impl PyWindow {
     /// in a `drag_over` handler and cleared by every new `drag_over`, a `drag_leave` and a new
     /// `drag_enter`; it survives a `drop`. This is the answer a platform layer sends to the
     /// compositor; nothing sends it yet.
+    /// Always `True`: a layer shown after a modal one gets presses as well as
+    /// every other input. An older engine has no such attribute.
+    #[getter]
+    fn modal_passes_upper_layers(&self) -> bool {
+        true
+    }
+
     #[getter]
     fn drag_accepted(&self) -> Option<(String, &'static str)> {
         self.handles.drag.borrow().accepted()

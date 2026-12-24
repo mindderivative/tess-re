@@ -248,7 +248,7 @@ fn phase_name(phase: GesturePhase) -> &'static str {
 }
 
 fn hit(ctx: &NodeContext<'_>, root: NodeId, at: Point) -> Option<NodeId> {
-    ctx.tree.borrow().hit_test_local(root, at).map(|(id, _)| id)
+    ctx.tree.borrow().hit_test_input(root, at)
 }
 
 /// Whether a listener for `event` makes its node a thing a finger aims at.
@@ -289,8 +289,9 @@ fn node_box(tree: &engine_core::Tree, id: NodeId) -> (f64, f64, f64, f64) {
 /// 0.5.8 (#132): the node a touch at `at` is meant for. The one under it, when it
 /// or an ancestor listens for touches (a click, tap, press, long press, pan,
 /// swipe, pinch or rotate); failing that, the nearest listening node whose box is
-/// within `slop` layout pixels; failing that, whatever is under it. The second
-/// value is whether the touch was given to a nearby node.
+/// within `slop` layout pixels; failing that, whatever is under it. Both look only
+/// where the open layers let input reach. The second value is whether the touch
+/// was given to a nearby node.
 fn touch_target(
     ctx: &NodeContext<'_>,
     root: NodeId,
@@ -315,7 +316,7 @@ fn touch_target(
     }
     let nearest = aimed
         .iter()
-        .filter(|id| tree.get(**id).is_some())
+        .filter(|id| tree.get(**id).is_some() && tree.reaches_input(**id))
         .map(|id| (*id, distance_to_box(at, node_box(&tree, *id))))
         .filter(|(_, d)| *d <= slop)
         .min_by(|a, b| a.1.total_cmp(&b.1));

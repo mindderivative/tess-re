@@ -1563,6 +1563,11 @@ class Window:
         """
         ...
     @property
+    def modal_passes_upper_layers(self) -> bool:
+        """Always `True`: a layer shown after a `modal` one gets presses, as it gets all
+        other input. Only what is under the modal layer is blocked. Feature-detect with `hasattr(window, "modal_passes_upper_layers")`."""
+        ...
+    @property
     def drag_accepted(self) -> tuple[str, str] | None:
         """(new) The `(mime, action)` the app last accepted with `event.accept(...)` in a `drag_over`
         handler, or `None`: nothing accepted since the last `drag_over`, or no drag. It survives a

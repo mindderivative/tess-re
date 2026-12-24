@@ -195,9 +195,16 @@ impl Tree {
     /// `dispatch`'s own `PointerPressed` arm is what actually consumes
     /// it, the same real split that arm already has for the dismiss
     /// case.
+    ///
+    /// Only the top modal layer decides: a press that lands in it or in a
+    /// layer opened after it is let through, the same set of layers
+    /// `hit_test_input` looks in, and so is one on its anchor.
     pub(super) fn press_blocked_by_modal_overlay(&self, point: Point) -> bool {
-        self.overlays.iter().any(|(content, meta)| {
-            meta.modal && self.hit_test(*content, point).is_none() && !self.anchor_hit(meta, point)
+        self.top_modal().is_some_and(|modal| {
+            !self.overlays[modal..]
+                .iter()
+                .any(|(content, _)| self.hit_test(*content, point).is_some())
+                && !self.anchor_hit(&self.overlays[modal].1, point)
         })
     }
 
@@ -324,6 +331,18 @@ impl Tree {
             .iter()
             .rev()
             .find_map(|(content, _)| self.hit_test(*content, point))
+    }
+
+    /// Whether the open layers let input reach `id`.
+    ///
+    /// Any node while no modal layer is open, else only one in the top modal
+    /// layer or in a layer opened after it: the node form of `hit_test_input`'s
+    /// rule.
+    pub fn reaches_input(&self, id: NodeId) -> bool {
+        self.top_modal().is_none_or(|modal| {
+            self.ancestors(id)
+                .any(|a| self.overlays[modal..].iter().any(|(c, _)| *c == a))
+        })
     }
 
     /// M96: the subtree Tab moves through -- the topmost modal layer while

@@ -147,6 +147,14 @@ window.simulate("click", x=5, y=5)
 assert seen == ["page"]
 ```
 
+A layer shown after the modal one (a menu or select list opened from the
+dialog) gets input as usual; only what is under the modal layer is blocked,
+and of two modal layers the later one decides. A full-window scrim blocks by
+covering the page; a modal layer smaller than the window blocks presses and
+touches outside it too. `window.modal_passes_upper_layers` is `True` on an
+engine that does this: before it, a press outside the modal layer's own box
+was lost even when it landed in a layer above.
+
 A layer without an anchor sits at its own `x`/`y`, `(0, 0)` by default, so
 a 100% box covers the window. `hide_layer` detaches the layer — it stays
 alive while you hold it, ready to show again — and returns focus to

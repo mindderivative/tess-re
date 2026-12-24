@@ -56,7 +56,8 @@ impl PyWindow {
     /// anchor's resolved `direction` (in right to left, `"start"` is its right side and
     /// +x of `offset` goes left); `"left"`, `"right"`, `"top_left"`, `"top_right"`,
     /// `"bottom_left"` and `"bottom_right"` are the physical names.
-    /// `modal` blocks input beneath it and moves focus into it;
+    /// `modal` blocks input beneath it (layers shown after it still get input) and
+    /// moves focus into it;
     /// `dismissible` delivers `dismiss` to it on an outside press or Escape.
     /// (0.6.12, P10) `viewport_margin` (a number, or `(top, right, bottom, left)`) is the
     /// distance a flipped or shifted layer keeps from the window's edges and `flip_threshold` the

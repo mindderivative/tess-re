@@ -138,6 +138,7 @@ Owns a node tree and its size and title; creates nodes, shows layers, docks pane
 | Property | Type | Description |
 | --- | --- | --- |
 | `root` | `Node` | The window's root node — a flex row with 16px padding and gaps, sized to the window. |
+| `modal_passes_upper_layers` | `bool` | Always `True`: a layer shown after a `modal` one gets presses, as it gets all other input. |
 | `drag_accepted` | `tuple[str, str] \| None` | The `(mime, action)` last accepted in a `drag_over` handler, or `None`. |
 
 **Settable and readable properties** (`window.set(...)`, `window.get(name)`):

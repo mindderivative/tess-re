@@ -214,3 +214,98 @@ def test_show_layer_rejects_bad_arguments() -> None:
         w.show_layer(box(w), placement="sideways")
     with pytest.raises(ValueError, match="isn't a shown layer"):
         w.hide_layer(box(w))
+
+
+def modal_with_popup(w: tess_re.Window) -> list[str]:
+    """A page, a modal dialog smaller than the window, and a popup above it,
+    outside the dialog's box. Returns the click log."""
+    page = button(w, width=W, height=H)
+    dialog = button(w, width=100, height=100, x=0, y=0)
+    popup = button(w, width=50, height=50, x=200, y=200)
+    w.root.add_child(page)
+    w.show_layer(dialog, modal=True)
+    w.show_layer(popup, dismissible=False)
+    log: list[str] = []
+    clicks(page, log, "page")
+    clicks(dialog, log, "dialog")
+    clicks(popup, log, "popup")
+    return log
+
+
+def tap(w: tess_re.Window, x: float, y: float) -> None:
+    w.simulate("touch_start", id=1, x=x, y=y)
+    w.simulate("touch_end", id=1, x=x, y=y)
+
+
+def test_the_modal_flag_is_there() -> None:
+    assert window().modal_passes_upper_layers is True
+
+
+def test_a_layer_above_a_modal_one_gets_the_click() -> None:
+    w = window()
+    log = modal_with_popup(w)
+    w.simulate("click", x=225, y=225)
+    assert log == ["popup"]
+    w.simulate("click", x=50, y=50)
+    assert log == ["popup", "dialog"]
+    w.simulate("click", x=380, y=20)
+    assert log == ["popup", "dialog"], "outside every layer: nothing, not the page"
+
+
+def test_a_touch_outside_a_modal_layer_reaches_nothing_beneath_it() -> None:
+    w = window()
+    log = modal_with_popup(w)
+    seen: list[str] = []
+    page = w.root.children()[0]
+    page.on("touch_start", lambda: seen.append("page"))
+    tap(w, 380, 20)
+    assert (log, seen) == ([], [])
+    tap(w, 225, 225)
+    assert log == ["popup"]
+
+
+def test_the_touch_slop_does_not_reach_under_a_modal_layer() -> None:
+    w = window()
+    page = button(w, width=20, height=20, x=110, y=40, position="absolute")
+    w.root.add_child(page)
+    dialog = button(w, width=100, height=100, x=0, y=0)
+    w.show_layer(dialog, modal=True, dismissible=False)
+    log: list[str] = []
+    clicks(page, log, "page")
+    clicks(dialog, log, "dialog")
+    w.set(touch_target_slop=30)
+    tap(w, 140, 50)  # 10 px from the page's button, 40 from the dialog
+    assert log == []
+    tap(w, 110, 90)  # 10 px from the dialog
+    assert log == ["dialog"]
+
+
+def test_of_two_modal_layers_the_later_one_decides() -> None:
+    w = window()
+    lower = button(w, width=100, height=100, x=0, y=0)
+    upper = button(w, width=100, height=100, x=150, y=150)
+    w.show_layer(lower, modal=True, dismissible=False)
+    w.show_layer(upper, modal=True, dismissible=False)
+    log: list[str] = []
+    clicks(lower, log, "lower")
+    clicks(upper, log, "upper")
+    w.simulate("click", x=200, y=200)
+    assert log == ["upper"], "outside the lower modal's box"
+    w.simulate("click", x=50, y=50)
+    tap(w, 50, 50)
+    assert log == ["upper"], "the lower modal is under the upper one"
+
+
+def test_a_layer_above_a_full_window_scrim_gets_the_click() -> None:
+    w = window()
+    scrim = button(w, width=W, height=H)
+    menu = button(w, width=50, height=50, x=200, y=200)
+    w.show_layer(scrim, modal=True, dismissible=False)
+    w.show_layer(menu, dismissible=False)
+    log: list[str] = []
+    clicks(scrim, log, "scrim")
+    clicks(menu, log, "menu")
+    w.simulate("click", x=225, y=225)
+    tap(w, 225, 225)
+    w.simulate("click", x=5, y=5)
+    assert log == ["menu", "menu", "scrim"]
