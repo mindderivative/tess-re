@@ -2,6 +2,7 @@
 
 use std::sync::OnceLock;
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use engine_core::{InputEvent, NodeId, Tree};
@@ -70,6 +71,28 @@ fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
     .map_err(|err| format!("couldn't create a GPU device for the snapshot: {err}"))
 }
 
+/// Marks a window's snapshot as running until dropped. A snapshot runs Python
+/// (virtual lists' `materialize`, `text_scroll` and focus listeners), and one
+/// asked for from there would lay out and materialize inside itself without end.
+struct Running<'a>(&'a Cell<bool>);
+
+impl<'a> Running<'a> {
+    fn start(flag: &'a Cell<bool>) -> PyResult<Self> {
+        if flag.replace(true) {
+            return Err(PyRuntimeError::new_err(
+                "snapshot: this window is already taking a snapshot",
+            ));
+        }
+        Ok(Self(flag))
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
 #[pymethods]
 impl PyWindow {
     /// What the window draws, as `(rgba, width, height)`: straight-alpha
@@ -90,7 +113,7 @@ impl PyWindow {
     /// and stitched, and one over 1 GiB of pixels is a `RuntimeError`: use `snapshot_pages`.
     #[pyo3(signature = (width=None, height=None, scale=None, time=0.0, node=None))]
     fn snapshot(
-        &mut self,
+        &self,
         py: Python<'_>,
         width: Option<f64>,
         height: Option<f64>,
@@ -132,7 +155,7 @@ impl PyWindow {
     /// list becomes a PDF, one image per page.
     #[pyo3(signature = (node, page_height, width=None, scale=None, time=0.0))]
     fn snapshot_pages(
-        &mut self,
+        &self,
         py: Python<'_>,
         node: PyRef<'_, Node>,
         page_height: f64,
@@ -270,7 +293,8 @@ impl PyWindow {
     /// Lays the window out at `width` x `height` (logical pixels, default its own) and `scale`,
     /// the way a headless frame is, calls `render` with the laid-out tree, the root, the size and
     /// scale used, whether text draws from the glyph cache, and the snapshot device, then puts the
-    /// window's own size back.
+    /// window's own size and layout back: the caller may be a listener in the middle of an event,
+    /// whose next step hit tests against that layout.
     fn laid_out<T>(
         &self,
         py: Python<'_>,
@@ -297,6 +321,8 @@ impl PyWindow {
                 )));
             }
         }
+
+        let _running = Running::start(&self.handles.snapshotting)?;
 
         crate::node_kind_props::refresh_svg_text(
             &self.handles.tree,
@@ -364,6 +390,17 @@ impl PyWindow {
                     height: own_h as f32,
                 },
                 now,
+            );
+            crate::node_callbacks::layout(
+                &tree,
+                root,
+                Size {
+                    width: AvailableSpace::Definite(own_w as f32),
+                    height: AvailableSpace::Definite(own_h as f32),
+                },
+                &handlers,
+                &self.handles.completions,
+                py,
             );
         }
         // Laid out at another size, or its rows materialized for one: the
