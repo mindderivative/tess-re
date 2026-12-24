@@ -1,6 +1,6 @@
 # Tab stops: the design (TRE-9)
 
-**Status: decided and built for `text_input` and `text`.** Text tab stops for `text` and `text_input`: a tab character
+**Status: `tab_width` and `tab_stops` (the last section) are built for `text_input` and `text`.** Text tab stops for `text` and `text_input`: a tab character
 (`"\t"`) advances to the next tab stop instead of being one ordinary-width character. Source: the
 researcher's gap list (P3, size L, marked unverified); the editing mechanics here are generic (a
 standalone code editor is planned), with no assumption about any file format.
@@ -124,3 +124,121 @@ list in place of a multiple, so the display map and the property plumbing are sh
    `unicode-width` rules, so a column grid with CJK text lines up. `unicode-width` is already in the
    lockfile; `engine-render` takes it as a direct dependency. This replaces the earlier "one column per
    grapheme" limit; the other limits stand (stops are exact only in a monospace family).
+
+## `tab_stops`: explicit stop positions
+
+**Status: approved and built (gap R12, first part).** A list of positions a tab advances to, for tables and rulers.
+Hyphenation and vertical writing are separate items.
+
+### API
+
+| Property | Nodes | Value | Default |
+|---|---|---|---|
+| `tab_stops` | `text`, `text_input` | a list (or tuple) of positions in logical pixels, strictly ascending | `[]` |
+
+```python
+table = window.create("text", text="Name\tQty\tPrice", tab_stops=[160, 220.5])
+table.get("tab_stops")        # [160.0, 220.5], a new list each time
+table.set(tab_stops=[])       # no stops: tab_width alone, as before
+```
+
+* **Unit: logical pixels**, like `letter_spacing` and the rest of the layout, so the window scale applies as it does to
+  everything else. Not `em`: stops in `em` would have to follow each span's font size, and an app that wants them can
+  write `[n * font_size for n in (8, 12)]`.
+* **Position:** the distance from the start of the line to where the text after the tab begins. "Start" is the left
+  edge of a row of a left-to-right paragraph and the right edge in a right-to-left one. With `text_align` `"center"` or
+  `"end"` it is measured from where the row's text starts, not from the box. Padding and scrolling move the whole text,
+  stops with it.
+* **Which stop:** a tab goes to the first stop that is at least half a space beyond where the tab starts (CSS
+  `tab-size` uses the same threshold), so text that runs past a stop sends the tab on to the next one.
+* **After the last stop:** `tab_width` again. The tab goes to the next multiple of `tab_width × (space advance +
+  letter_spacing)`, counted from the start of the line, that is at least half a space away; if that step is not
+  positive (a large negative `letter_spacing`) the tab is one space. A word processor resumes its default stops the
+  same way. Repeating the last gap was the other choice: it gives `[160]` a meaning nobody asked for (160, 320, 480)
+  and leaves a one-item list and a two-item list with different rules.
+* **With `tab_width`:** an empty list (the default) is today's column rule, unchanged to the pixel. A non-empty list
+  switches the node to pixel positions, and `tab_width` then only rules the part after the last stop. Both may be set in
+  any order.
+* Per node, not inherited, set at creation or with `set`, not animatable. A change re-shapes the node and re-measures a
+  fit-content one.
+* `Window.measure_text` takes no `tab_stops` in this step (it already measures with `tab_width` 8).
+
+### Validation
+
+`set` and creation check the whole value first and change nothing on an error. `ValueError` through the same helper as
+`tab_width`, with the expectation: `a list of at most 256 finite numbers above 0 and at most 100000, strictly
+ascending`.
+
+Refused: `None` (use `[]`), a number or string instead of a list, a set, a dict or a generator (no order, or unbounded),
+an item that is a bool or not a number, NaN, an infinity, `0` or a negative, equal or descending neighbors, an item above
+100000, more than 256 items. The length is checked before the items are read, so a huge list costs nothing. An `int` item
+is taken as a float.
+
+### Layout
+
+`tab_width` expands a tab into no-break spaces, one per column. Columns cannot express a pixel position in a
+proportional font, so with `tab_stops` **each tab is one no-break space whose `letter_spacing` (that range only) is set
+to fill the gap**: `stop - x - advance of the space`, which may be negative. It replaces the node's `letter_spacing` on
+that character.
+
+* `x`, where the tab starts, is the advance of the logical line's text before it, measured by shaping each
+  tab-separated piece with the node's font, its spans, folds and inline nodes, and adding the earlier tabs' widths.
+  Only lines that hold a tab are measured, and the result is part of the layout memo, so a frame with no change
+  shapes nothing extra.
+* One content character is still one shaped character, which is simpler than the column expansion: the display map
+  needs no snap-to-edge rule. It stays a no-break space, so the break behavior is today's: a tab never splits, and
+  there is no break between it and its neighbors.
+* `show_whitespace` draws the arrow at the start side of the tab; the arrow's own advance is what `letter_spacing`
+  is computed against.
+* `tab_stops` joins `tab_width` in the layout memo key and the damage hash.
+
+An inline box (what `inline_nodes` uses) was the other way to get an exact width. It is not proposed: it changes how
+rows break around a tab and how bidi orders it, and would need its own offset mapping. It is the fallback if
+`parley`'s per-range letter spacing does not give the exact advance (the first implementation step checks that).
+
+**Wrapping.** `x` counts along the unwrapped logical line, as `tab_width`'s columns do, so a tab after a wrap point
+does not restart at the row's edge, and stops do not line up on continued rows. Restarting per row would need the
+widths while the rows are being broken, which the shaper does not offer. A table should use `wrap="none"` or lines
+that fit.
+
+**Right-to-left.** Positions add up in logical order from the start edge. That is what is on screen for a line of one
+direction. In a **mixed-direction** line a stop is not guaranteed: reordering moves pieces, and a no-break space does
+not separate bidi segments the way a real tab does. `tab_width` has the same limit today; the guide will state it.
+
+### Caret, selection, hit testing
+
+As for `tab_width`: a tab is one step for Left and Right, deleted and selected whole; the caret is at its start or end;
+a click or drag inside goes to the nearer end; a selection, `text_rects`, `caret_rect` and `offset_at` cover its full
+width. These come from the shaped layout, so no new geometry code is expected, only tests.
+
+**Unaffected:** `text`, `value`, copy, paste, undo and events keep the single `"\t"`, and every offset stays a content
+offset. AT-SPI text and offsets are the content's; only the tab's character bounds are wider or narrower. While an
+input method is composing, tabs show unexpanded, as today.
+
+### Plumbing
+
+`engine-core`: the list, with `tab_width`, in each node's `FontSettings` (`tabs`), so that every layout key holds it.
+`engine-render`: stop choice as a pure function
+(positions, grid, `x`, space advance) and the per-tab spacing. `engine-py`: parse, validate, get; `_core.pyi`
+(the `set`/`get` docstrings and, if `get` overloads list it, `list[float]`); `docs/reference/properties.md`, the
+guide's "Tab stops" part with a doctest, the generated API pages, LOG.
+
+### Test plan (headless, CI)
+
+* Stop choice: before, on and past a stop; the half-space threshold; after the last stop; negative `letter_spacing`.
+* Positions, through `text_rects` and `offset_at`, in a proportional and a monospace font: text after each tab starts
+  at its stop within 0.5 px; consecutive tabs; a bold span before a tab; a fold and an inline node before a tab.
+* Caret and selection rectangles across a tab, click to the nearer end, arrows and Backspace.
+* A right-to-left line: stops measured from the right edge.
+* Wrapping: the tab moves to the next row whole; `x` keeps counting; fit-content width.
+* `[]` renders identically to before (golden); set, change and clear re-lay out; static text and both input kinds.
+* Every refused value above, each leaving the old list; 256 accepted, 257 refused.
+* `content`, copy and undo keep `"\t"`; the AT-SPI text is unchanged.
+
+### Decisions (the Orchestrator, 2026-12-24)
+
+1. **Pixels only** (logical pixels), no `em` for now. An `em` form can be added later without breaking the list of
+   numbers. (`tab_width` itself counts columns, not pixels.)
+2. After the last stop **`tab_width` resumes**; the last gap is not repeated.
+3. `(position, kind)` items are the accepted later path for right, center and decimal stops. The setter takes numbers
+   only and refuses such an item with an error that names that form.

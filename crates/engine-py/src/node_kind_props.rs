@@ -16,7 +16,7 @@ use crate::node_layout::lookup;
 use crate::node_props::{color_to_py, parse_color, parse_non_negative};
 
 /// Every kind-specific property this module handles, in error order.
-pub(crate) const KIND_PROPS: [&str; 67] = [
+pub(crate) const KIND_PROPS: [&str; 68] = [
     // New: undo and redo of a text input's edits, opt in.
     "history",
     "text",
@@ -29,6 +29,7 @@ pub(crate) const KIND_PROPS: [&str; 67] = [
     "letter_spacing",
     // New (TRE-9): the columns a tab fills to (a text or text_input).
     "tab_width",
+    "tab_stops",
     "font_features",
     "font_variations",
     "vertical_align",
@@ -379,6 +380,58 @@ fn invalid(name: &str, expected: &str) -> PyErr {
     PyValueError::new_err(format!("node property `{name}` must be {expected}"))
 }
 
+/// A `tab_stops` value as the stops, checked whole before anything changes.
+fn parse_tab_stops(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Vec<f32>> {
+    const EXPECTED: &str = "a list of at most 256 finite numbers above 0 and at most 100000, \
+                            strictly ascending";
+    let items: Vec<Bound<'_, PyAny>> = if let Ok(list) = value.cast::<pyo3::types::PyList>() {
+        // The length before the items, so that a huge list costs nothing.
+        if list.len() > engine_core::MAX_TAB_STOPS {
+            return Err(invalid(name, EXPECTED));
+        }
+        list.iter().collect()
+    } else if let Ok(tuple) = value.cast::<pyo3::types::PyTuple>() {
+        if tuple.len() > engine_core::MAX_TAB_STOPS {
+            return Err(invalid(name, EXPECTED));
+        }
+        tuple.iter().collect()
+    } else {
+        return Err(invalid(name, EXPECTED));
+    };
+    let mut stops: Vec<f32> = Vec::with_capacity(items.len());
+    for item in items {
+        if item.is_instance_of::<pyo3::types::PyTuple>()
+            || item.is_instance_of::<pyo3::types::PyList>()
+        {
+            return Err(invalid(
+                name,
+                "a list of numbers: `(position, kind)` items, for right, center or decimal \
+                 stops, are not supported yet",
+            ));
+        }
+        not_bool(&item, name, EXPECTED)?;
+        let stop = item.extract::<f64>().map_err(|_| invalid(name, EXPECTED))?;
+        // NaN fails the first comparison.
+        if !(stop > 0.0 && stop <= engine_core::MAX_TAB_STOP) {
+            return Err(invalid(name, EXPECTED));
+        }
+        // Compared as stored, so two that round to the same position are refused.
+        let stop = stop as f32;
+        if stop <= stops.last().copied().unwrap_or(0.0) {
+            return Err(invalid(name, EXPECTED));
+        }
+        stops.push(stop);
+    }
+    Ok(stops)
+}
+
+/// A node's `tab_stops` as Python reads it: a new list, empty when there are none.
+fn tab_stops(settings: &engine_core::FontSettings) -> Vec<f64> {
+    settings.tabs.as_ref().map_or_else(Vec::new, |tabs| {
+        tabs.stops.iter().map(|&stop| f64::from(stop)).collect()
+    })
+}
+
 fn not_bool(value: &Bound<'_, PyAny>, name: &str, expected: &str) -> PyResult<()> {
     if value.is_instance_of::<pyo3::types::PyBool>() {
         return Err(invalid(name, expected));
@@ -642,7 +695,7 @@ fn applies(name: &str) -> (&'static str, fn(&NodeKind) -> bool) {
         // #285: a text input takes `wrap` and `overflow` too.
         "wrap" | "overflow" => ("a text or text_input", text_like),
         // TRE-9: tab stops, in static text and in a text input.
-        "tab_width" => ("a text or text_input", text_like),
+        "tab_width" | "tab_stops" => ("a text or text_input", text_like),
         "multiline" | "overwrite" | "tab_navigates" | "show_whitespace" | "syntax_spans"
         | "folded_ranges" | "selection_start" | "selection_end" | "style_spans"
         | "inline_nodes" | "current_line_fill" | "line_fills" | "fold_marker"
@@ -1033,12 +1086,41 @@ fn parse_known(
                 .filter(|w| (1..=engine_core::MAX_TAB_WIDTH).contains(w))
                 .ok_or_else(|| invalid(name, "an int from 1 to 32"))?;
             change(move |node| match &mut node.kind {
-                NodeKind::Text(state) => state.options.tab_width = width,
+                NodeKind::Text(state) => {
+                    state.options.tab_width = width;
+                    if let Some(tabs) = &mut state.options.font_settings.tabs {
+                        tabs.width = width;
+                    }
+                }
                 NodeKind::TextField(state) => {
                     state.tab_width = width;
+                    if let Some(tabs) = &mut state.font_settings.tabs {
+                        tabs.width = width;
+                    }
                     state.follow_stamp = 0;
                 }
                 _ => {}
+            })
+        }
+        "tab_stops" => {
+            let stops = parse_tab_stops(value, name)?;
+            change(move |node| {
+                let rule = |width| {
+                    (!stops.is_empty()).then(|| engine_core::TabStops {
+                        stops: stops.clone(),
+                        width,
+                    })
+                };
+                match &mut node.kind {
+                    NodeKind::Text(state) => {
+                        state.options.font_settings.tabs = rule(state.options.tab_width);
+                    }
+                    NodeKind::TextField(state) => {
+                        state.font_settings.tabs = rule(state.tab_width);
+                        state.follow_stamp = 0;
+                    }
+                    _ => {}
+                }
             })
         }
         "max_lines" => {
@@ -1873,6 +1955,8 @@ fn read_known(name: &str, kind: &NodeKind, py: Python<'_>) -> PyResult<Py<PyAny>
         ("letter_spacing", NodeKind::TextField(s)) => to_py(f64::from(s.letter_spacing), py),
         ("tab_width", NodeKind::Text(s)) => to_py(s.options.tab_width, py),
         ("tab_width", NodeKind::TextField(s)) => to_py(s.tab_width, py),
+        ("tab_stops", NodeKind::Text(s)) => to_py(tab_stops(&s.options.font_settings), py),
+        ("tab_stops", NodeKind::TextField(s)) => to_py(tab_stops(&s.font_settings), py),
         ("text_align", NodeKind::Text(s)) => to_py(name_of(&TEXT_ALIGN, &s.align), py),
         ("font_style", NodeKind::Text(s)) => to_py(name_of(&FONT_STYLE, &s.options.italic), py),
         ("letter_spacing", NodeKind::Text(s)) => to_py(f64::from(s.options.letter_spacing), py),

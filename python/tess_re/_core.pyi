@@ -546,7 +546,10 @@ class Node:
         multiline. `letter_spacing` and `line_height` work on a `text_input`
         too. (New) `tab_width` on a `text` or `text_input` (an int 1 to 32, default 8) is
         the columns a tab character fills to, counted from its line's start;
-        see the text guide's "Tab stops".
+        see the text guide's "Tab stops". (New) `tab_stops` on the same two nodes is a list of
+        stop positions in logical pixels from the start of the line (at most 256 numbers above
+        0 and at most 100000, strictly ascending; default `[]`); past the last one `tab_width`
+        counts again.
 
         (New) A `text_input` takes `inline_nodes`: a list of
         `(offset, (rgba, pixel_width, pixel_height), width, height, alt)`, one for each image,

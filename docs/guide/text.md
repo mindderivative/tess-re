@@ -485,7 +485,36 @@ its content is as wide as the tabs make it. `Window.measure_text` measures with 
 
 Limits: the stops are exact in a monospace font; in a proportional one they are "this many spaces from where
 the tab starts", counted in characters. While an input method has text in composition the tabs show unexpanded
-until it is committed. A terminal and explicit stops (`tab_stops`) are not covered yet.
+until it is committed. A terminal is not covered.
+
+#### Explicit stops (`tab_stops`)
+
+For tables and rulers, `tab_stops` names the positions, in logical pixels from the start of the line (the left edge of a
+left-to-right line, the right edge of a right-to-left one). A tab goes to the first stop at least half a space beyond
+where it starts; past the last stop, the next multiple of `tab_width` spaces from the line's start. The default `[]` is
+the column rule above.
+
+<!-- doctest -->
+```python
+table = window.create("text", text="Name\tQty\tPrice", tab_stops=[160, 220.5])
+assert table.get("tab_stops") == [160.0, 220.5]
+for bad in ([0], [-1], [20, 10], [float("nan")], [(10, "right")], "160", None):
+    try:
+        table.set(tab_stops=bad)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(bad)
+assert table.get("tab_stops") == [160.0, 220.5]   # a refused value changes nothing
+table.set(tab_stops=[])                            # no stops: tab_width alone
+```
+
+The list takes at most 256 numbers, each above 0 and at most 100000, strictly ascending. Only left stops are supported:
+a `(position, kind)` item, for right, center or decimal stops, is refused for now.
+
+Limits: positions add up along the unwrapped line, so on a row that continues a wrapped line the stops do not line up
+(use `wrap="none"`, or lines that fit, for a table). In a line that mixes right-to-left and left-to-right text a stop is
+not guaranteed, because reordering moves the pieces. `Window.measure_text` takes no `tab_stops`.
 
 ### A scrollbar on a multiline input (0.6.13)
 

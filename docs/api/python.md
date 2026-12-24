@@ -600,6 +600,7 @@ A handle to one node in a window's tree: properties, animation, events, structur
 | `multiline`, `selection`, `show_whitespace`, `syntax_spans`, `folded_ranges` | — | Text input editing and decoration. |
 | `inline_nodes` (text input) | list of `(offset, (rgba, pixel_width, pixel_height), width, height, alt)` | Images that stand on U+FFFC characters of the text. Painted in boxes in the text and moved with edits. See the Properties reference. |
 | `tab_width` (text, text input) | `int` | The columns a tab character fills to, 1 to 32, counted from its line's start; layout only, the text keeps the tab. Default 8 (TRE-9). |
+| `tab_stops` (text, text input) | `list[float]` | Tab stop positions in logical pixels from the start of the line, strictly ascending (at most 256, each above 0 and at most 100000); past the last one `tab_width` counts again. Default `[]`. |
 | `tab_navigates` (text input) | `bool` | Tab and Shift+Tab move focus out of a multiline input instead of typing a tab character (0.6.8). Off by default. |
 | `overwrite` (text input) | `bool` | Overwrite mode: a typed character replaces the one after the caret; Insert toggles it (0.6.7). |
 | `wrap`, `overflow` (text input) | `"word"`/`"none"`; `"scroll"`/`"ellipsis"`/`"clip"`; or `None` | How a text input shows a long line: `wrap` for a multiline input, `overflow` for a single-line one; `None` is as before (0.6.6). |
