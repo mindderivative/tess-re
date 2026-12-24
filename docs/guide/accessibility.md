@@ -239,7 +239,8 @@ direction, and each run says its `text_direction`; the positions of a
 right-to-left run are measured from its right edge, as AccessKit asks, and
 every character is where it is drawn. Plain text with none of these is unchanged: no
 children, and the role you set. This is built and checked against AccessKit's
-own consumer; it has not been tried with NVDA, VoiceOver or Orca.
+own consumer; static text like this has not been tried with NVDA, VoiceOver or
+Orca (Orca has been tried with text inputs only, below).
 
 ### Text inputs
 
@@ -259,10 +260,12 @@ text, its layout or its place changes, so a window nobody reads pays nothing. Ty
 reader (`InsertText`, `SetTextContents`) are not offered.
 
 Checked over a private AT-SPI bus, and with Orca on a headless KWin (the manual `kwin-orca` CI lane): Orca says a field's
-name and text when it gets focus, and the character the caret passes over on Home and Right. A selection the application
-makes itself reaches the bus, but Orca does not announce it (it cannot tell why the selection changed). Not tried with
-Orca: selecting with the keyboard or the pointer, input method composition, a right-to-left field, and listening on a real
-desktop.
+name and text when it gets focus, the character the caret passes over, and what becomes selected or unselected
+with Shift and the arrows, a pointer drag or a double-click (a drag is spoken in the pieces the pointer adds). In a
+right-to-left Hebrew field it says the letter at the caret on Home and Left, and the letter selected with Shift+Left. A
+selection the application makes itself reaches the bus, but Orca does not announce it (it cannot tell why the selection
+changed). Not tried with Orca: input method composition (the CI image has no input method), typing into a right-to-left
+field, selecting in it with the pointer, mixed-direction text, and listening on a real desktop.
 
 Each entry of a text input's `inline_nodes` is an `image` child of the input, after the run its character is in,
 named by its `alt` (give one: without it the image has no name). Its bounds are where it is painted, cut to the

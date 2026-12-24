@@ -95,15 +95,94 @@ TEXT_STEPS = [
 # The third field says whether a miss in Orca's speech fails the run. Home, Right and Right are asserted since run 3659 (Orca spoke h,
 # e, l, and the plain-field control echoed all ten typed characters, so the lane hears Orca). F5's speech is print-only: the app selects
 # `hello` from code, the events reach Orca (run 5291), and Orca logs "Ignoring event because reason for change is unknown" and says only
-# the key name (it speaks a selection it can tie to a selection key; `kwin-input key` takes one key, so no Shift+Right here). What tre
+# the key name (it speaks a selection it can tie to a selection key or the pointer: SELECT_STEPS below). What tre
 # sends for F5 is asserted from the standalone listener instead (BUS_EVENTS).
 BUS_EVENTS = {"F5": ["object:text-selection-changed detail1=0 ", "object:text-caret-moved detail1=5 "]}
 BUS_SOURCE = "/entry/Notes"
 
 
-def missing_events(expected: list[str], lines: list[str]) -> list[str]:
-    """The events of `expected` that no line of the listener's log from `Notes` holds."""
-    return [event for event in expected if not any(event in line and line.endswith(BUS_SOURCE) for line in lines)]
+def missing_events(expected: list[str], lines: list[str], source: str = BUS_SOURCE) -> list[str]:
+    """The events of `expected` that no line of the listener's log from `source` (`Notes`) holds."""
+    return [event for event in expected if not any(event in line and line.endswith(source) for line in lines)]
+
+
+# Selection by keyboard and pointer, and a right-to-left field (R6), after TEXT_STEPS (`Announce` has the focus; `Notes` holds
+# `hello worldhunter2xyz` with `hello` selected). Each step: (name, field, kwin-input arguments (None: built from the RECT lines),
+# selection tre must report (UTF-8 bytes, None for a focus step), caret offset the bus must carry (characters), speech groups).
+# Hebrew holds `שלום עולם` (2 bytes a letter): Home is its right edge, Left goes forward.
+SELECT_STEPS = [
+    ("Tab to Hebrew", "Hebrew", ["key", "Tab"], None, None, [["Hebrew"], ["שלום עולם"]]),
+    ("Hebrew Home", "Hebrew", ["key", "Home"], (0, 0), 0, [["=ש"]]),
+    ("Hebrew Left", "Hebrew", ["key", "Left"], (2, 2), 1, [["=ל"]]),
+    ("Hebrew Left again", "Hebrew", ["key", "Left"], (4, 4), 2, [["=ו"]]),
+    ("Hebrew Shift+Left", "Hebrew", ["key", "shift+Left"], (4, 6), 3, [["=ו"], ["=selected"]]),
+    ("Hebrew Shift+Left again", "Hebrew", ["key", "shift+Left"], (4, 8), 4, [["=ם"], ["=selected"]]),
+    ("Shift+Tab to Announce", None, ["key", "shift+Tab"], None, None, [["Announce"]]),
+    ("Shift+Tab to Notes", "Notes", ["key", "shift+Tab"], None, None, [["Notes"]]),
+    ("Notes Home", "Notes", ["key", "Home"], (0, 0), 0, [["unselected"], ["=h"]]),
+    ("Notes Shift+Right", "Notes", ["key", "shift+Right"], (0, 1), 1, [["=h"], ["=selected"]]),
+    ("Notes Shift+Right again", "Notes", ["key", "shift+Right"], (0, 2), 2, [["=e"], ["=selected"]]),
+    ("Notes Home again", "Notes", ["key", "Home"], (0, 0), 0, [["unselected"], ["=h"]]),
+    ("pointer drag over world", "Notes", None, (6, 11), 11, [["=w"], ["=selected"]]),
+    ("pointer double-click on hello", "Notes", None, (0, 5), 5, [["=hello"], ["=selected"]]),
+]
+
+
+def pointer_action(name: str, lines: list[str], origin: tuple[int, int]) -> list[str] | None:
+    """The kwin-input arguments of a pointer step, from the app's last `RECT Notes <start> <end> <x> <y> <w> <h>` line of its word."""
+    start = "6" if "drag" in name else "0"
+    rects = [line.split() for line in lines if line.startswith("RECT Notes " + start + " ")]
+    if not rects:
+        return None
+    x, y, w, h = (int(v) for v in rects[-1][4:8])
+    left, right, mid = origin[0] + x + 1, origin[0] + x + w - 1, origin[1] + y + h // 2
+    if "drag" not in name:
+        return ["move", str((left + right) // 2), str(mid), "sleep", "300", "click", "sleep", "80", "click"]
+    args = ["move", str(left), str(mid), "sleep", "300", "press", "sleep", "300"]
+    for i in range(1, 9):
+        args += ["move", str(left + (right - left) * i // 8), str(mid), "sleep", "50"]
+    return args + ["sleep", "300", "release"]
+
+
+def selection_cases(events_log: str, origin: tuple[int, int] | None) -> int:
+    """R6: tre must get each key and pointer gesture (its CARET line), put the change on the bus, and Orca must speak it: the
+    character passed, the text selected and `selected` or `unselected` (first seen in run 5351). A drag is spoken in the pieces the
+    pointer added, so only its first letter is asserted. Returns the failures."""
+    failed = 0
+    for name, field, action, selection, caret, groups in SELECT_STEPS:
+        if action is None:
+            action = pointer_action(name, app_lines(), origin) if origin else None
+            if action is None:
+                failed += 1
+                say("FAIL", f"{name}: no window origin or no RECT line, so no pointer target")
+                continue
+        mark, before, dbg = len(spoken()), len(app_lines()), orca_debug_mark()
+        seen = len(read_file(events_log).splitlines())
+        out = run(["kwin-input", *action], 30).strip()
+        time.sleep(3)
+        new, lines = spoken()[mark:], app_lines()[before:]
+        carets = [line for line in lines if line.startswith(f"CARET {field} ")]
+        sent = read_file(events_log).splitlines()[seen:]
+        if selection is None:
+            done = f"FOCUS {field}" in lines if field else True
+            say("PASS" if done else "FAIL", f"{name}: app {lines}")
+            failed += 0 if done else 1
+        else:
+            want = f"CARET {field} {selection[0]} {selection[1]}"
+            done = bool(carets) and carets[-1] == want
+            say("PASS" if done else "FAIL", f"{name}: tre reports {carets[-1:]}, wanted {want!r}" + ("" if done else f"; app {lines}; kwin-input {out!r}"))
+            expected = [f"object:text-caret-moved detail1={caret} "]
+            if selection[0] != selection[1]:
+                expected.append("object:text-selection-changed ")
+            lost = missing_events(expected, sent, "/entry/" + field)
+            say("FAIL" if lost else "PASS", f"{name}: AT-SPI events from {field}, missing {lost}" + (f"; seen: {sent}" if lost else ""))
+            failed += (0 if done else 1) + (1 if lost else 0)
+        missing = missing_groups(groups, new)
+        say("FAIL" if missing else "PASS", f"{name}: Orca spoke {new}" + (f", missing {[' / '.join(g) for g in missing]}" if missing else ""))
+        if missing:
+            failed += 1
+            say("INFO", f"  Orca debug after {name}: " + " | ".join(orca_debug_since(dbg)))
+    return failed
 
 
 def missing_groups(groups: list, utterances: list[str]) -> list:
@@ -564,6 +643,7 @@ def attempt(env: dict) -> int:
             say(read_file(events_log))
     failed += secret_cases()
     failed += text_cases(events_log)
+    failed += selection_cases(events_log, (win["client"]["x"], win["client"]["y"]) if win else None)
     say("----", "everything spoken")
     say("\n".join(spoken()))
     say("----", "app output at the end")

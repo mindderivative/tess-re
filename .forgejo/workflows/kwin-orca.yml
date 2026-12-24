@@ -6,7 +6,8 @@
 # which launches tests/kwin_orca_app.py and prints diagnostics (app output, AT-SPI tree) BEFORE it asserts anything, so a window that
 # does not open still gives a readable log. Every log is printed even when a step fails. One kwin job at a time on the runner.
 # The driver also types a sentinel into a secret_input and an obscured text input (kwin-input key) and fails if Orca speaks
-# a typed character or the word it spells; a plain text input typed the same way is a printed control. Written blind: unrun.
+# a typed character or the word it spells; a plain text input typed the same way is a printed control. It also selects by
+# keyboard and pointer and reads a Hebrew field (tests/kwin_orca_ci.py, SELECT_STEPS).
 name: KWin Orca
 on:
   workflow_dispatch:
