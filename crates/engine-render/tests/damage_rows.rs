@@ -920,9 +920,9 @@ fn run_select(wrapped: bool, styled_ranges: bool) {
         window.frame(&device, &queue, &tree, root, true),
         Damage::Full
     );
+    // What is on the screen: a pixel that differs from it in the right picture must be damaged.
+    let mut last = window.pixels(&device, &queue);
     let mut reference = Window::new(&device, &queue);
-    reference.frame(&device, &queue, &tree, root, false);
-    let mut last = reference.pixels(&device, &queue);
 
     let anchor = line_start(wrapped, base) + 5;
     // (name, anchor, cursor line and column, scroll, whether the damage is held to be narrow)
@@ -1000,7 +1000,7 @@ fn run_select(wrapped: bool, styled_ranges: bool) {
                 }
             }
         }
-        last = full;
+        last = partial;
     }
 
     // Selecting everything is a change of every row: a full repaint is right, and the same.
