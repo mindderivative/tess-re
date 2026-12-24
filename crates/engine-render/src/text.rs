@@ -7181,11 +7181,14 @@ fn caret_line(layout: &parley::Layout<[u8; 4]>, cursor: Cursor) -> usize {
         .map_or(0, |(i, _)| i)
 }
 
-/// `to`, the step `parley` took from `from`, corrected at a hard line break beside right-to-left
-/// text (see [`caret_geometry`]): a step off the edge of a line goes to the start of the next
-/// line when it goes the way the paragraph reads, and to the end of the line before when not.
-fn across_hard_break(
+/// `to`, the step `parley` took from `from`, corrected at the end of a row beside right-to-left
+/// text (see [`caret_geometry`]): a step off the edge of a row goes into the next row when it
+/// goes the way the paragraph reads, and into the row before when not. At a line break that is
+/// the other side of the break; where a line wraps, the offset the two rows share is one stop,
+/// so it is one character into the other row.
+fn across_rows(
     layout: &parley::Layout<[u8; 4]>,
+    text: &str,
     from: Cursor,
     to: Cursor,
     right: bool,
@@ -7197,7 +7200,7 @@ fn across_hard_break(
     if !line_is_bidi(layout, &line) || (to != from && caret_line(layout, to) == at) {
         return to;
     }
-    // The line break the step crosses: the one ending this line, or the one before it.
+    // The break the step crosses: the one ending this row, or the one before it.
     let forward = right != layout.is_rtl();
     let crossed = if forward {
         Some(line.break_reason())
@@ -7209,9 +7212,30 @@ fn across_hard_break(
     let index = match crossed {
         Some(parley::BreakReason::Explicit) if forward => line.text_range().end,
         Some(parley::BreakReason::Explicit) => line.text_range().start - 1,
-        // A wrapped line: `parley`'s own step.
-        Some(parley::BreakReason::Regular | parley::BreakReason::Emergency) => return to,
-        // The first or the last line of the text: nowhere to go.
+        Some(parley::BreakReason::Regular | parley::BreakReason::Emergency) => {
+            let next = if forward {
+                Some(at + 1)
+            } else {
+                at.checked_sub(1)
+            };
+            // `parley`'s own step, when it did go into the neighboring row.
+            if to != from && next == Some(caret_line(layout, to)) {
+                return to;
+            }
+            let (shared, forward_by) = if forward {
+                (line.text_range().end, true)
+            } else {
+                (line.text_range().start, false)
+            };
+            let mut cursor = unicode_segmentation::GraphemeCursor::new(shared, text.len(), true);
+            let found = if forward_by {
+                cursor.next_boundary(text, 0)
+            } else {
+                cursor.prev_boundary(text, 0)
+            };
+            found.ok().flatten().unwrap_or(shared)
+        }
+        // The first or the last row of the text: nowhere to go.
         Some(parley::BreakReason::None) | None => return from,
     };
     Cursor::from_byte_index(layout, index, Affinity::Downstream)
@@ -7234,7 +7258,7 @@ fn visual_step(
     while to != from && !is_grapheme_boundary(text, to.index()) && step(to) != to {
         to = step(to);
     }
-    across_hard_break(layout, from, to, right)
+    across_rows(layout, text, from, to, right)
 }
 
 /// The byte offset of `text` (the text `layout` was shaped from) nearest the point `(x, y)`, always
@@ -15053,7 +15077,6 @@ mod bidi_caret_tests {
     }
 
     #[test]
-    #[ignore = "open fault, older than this test: Left stops at the end of the first wrapped row"]
     fn bidi_lines_arrows_cross_a_wrapped_line_in_a_right_to_left_paragraph() {
         let _guard = registry_lock();
         // Twenty words of four letters and a space: more than one row of the 400 wide field.
@@ -15084,6 +15107,139 @@ mod bidi_caret_tests {
                 "{seen:?}"
             );
         }
+    }
+
+    /// Thirty words of four letters and a space, wrapped: three rows of the 400 wide field.
+    fn wrapped_rtl() -> (String, Rig) {
+        let content = "\u{5E9}\u{5DC}\u{5D5}\u{5DD} ".repeat(30);
+        let mut rig = Rig::multiline(&content);
+        let NodeKind::TextField(state) = &mut rig.tree.get_mut(rig.field).unwrap().kind else {
+            unreachable!()
+        };
+        state.wrap = Some(true);
+        (content, rig)
+    }
+
+    /// Presses `key` until the caret stops, giving the offset after each press.
+    fn walk_far(rig: &mut Rig, key: Key, shift: bool, ctrl: bool) -> Vec<usize> {
+        let mut seen = Vec::new();
+        loop {
+            let before = (rig.state().cursor, rig.state().caret_upstream);
+            rig.press(key, shift, ctrl);
+            if (rig.state().cursor, rig.state().caret_upstream) == before {
+                return seen;
+            }
+            seen.push(rig.state().cursor);
+            assert!(seen.len() < 200, "the caret loops: {seen:?}");
+        }
+    }
+
+    #[test]
+    fn bidi_lines_shift_arrows_extend_across_wrapped_rows_like_the_caret_moves() {
+        let _guard = registry_lock();
+        let (content, mut rig) = wrapped_rtl();
+        for (key, start, end) in [
+            (Key::ArrowLeft, 0, content.len()),
+            (Key::ArrowRight, content.len(), 0),
+        ] {
+            rig.place(None, start);
+            let plain = walk_far(&mut rig, key, false, false);
+            rig.place(None, start);
+            let shifted = walk_far(&mut rig, key, true, false);
+            assert_eq!(shifted, plain);
+            assert_eq!(rig.state().selection_anchor, Some(start));
+            assert_eq!(rig.state().cursor, end, "{shifted:?}");
+        }
+    }
+
+    #[test]
+    fn bidi_lines_word_arrows_cross_wrapped_rows() {
+        let _guard = registry_lock();
+        let (content, mut rig) = wrapped_rtl();
+        let left = walk_far(&mut rig, Key::ArrowLeft, false, true);
+        assert!(
+            left.last().is_some_and(|&at| at >= content.len() - 1),
+            "{left:?}"
+        );
+        let right = walk_far(&mut rig, Key::ArrowRight, false, true);
+        assert_eq!(right.last(), Some(&0), "{right:?}");
+    }
+
+    #[test]
+    fn bidi_lines_the_stops_beside_a_wrap_are_on_their_rows() {
+        let _guard = registry_lock();
+        let (_, mut rig) = wrapped_rtl();
+        let rows = [rig.caret_at(0).y0, rig.caret_at(126).y0];
+        let step = |rig: &mut Rig, key| {
+            rig.press(key, false, false);
+            let at = SHAPER.with(|s| {
+                s.borrow_mut()
+                    .field_caret_rect(rig.state(), Rig::placement())
+            });
+            let row = rows.iter().position(|&y| (y - at.y0).abs() < 1.0);
+            (rig.state().cursor, row)
+        };
+        rig.place(None, 105);
+        let left: Vec<_> = (0..4).map(|_| step(&mut rig, Key::ArrowLeft)).collect();
+        assert_eq!(
+            left,
+            [
+                (107, Some(0)),
+                (108, Some(0)),
+                (110, Some(1)),
+                (112, Some(1))
+            ]
+        );
+        let right: Vec<_> = (0..4).map(|_| step(&mut rig, Key::ArrowRight)).collect();
+        assert_eq!(
+            right,
+            [
+                (110, Some(1)),
+                (108, Some(1)),
+                (107, Some(0)),
+                (105, Some(0))
+            ]
+        );
+    }
+
+    #[test]
+    fn bidi_lines_arrows_cross_wrapped_hebrew_in_a_left_to_right_paragraph() {
+        let _guard = registry_lock();
+        let content = format!("abc {}", "\u{5E9}\u{5DC}\u{5D5}\u{5DD} ".repeat(30));
+        let mut rig = Rig::multiline(&content);
+        let NodeKind::TextField(state) = &mut rig.tree.get_mut(rig.field).unwrap().kind else {
+            unreachable!()
+        };
+        state.wrap = Some(true);
+        let right = walk_far(&mut rig, Key::ArrowRight, false, false);
+        let last_row = rig.caret_at(content.len() - 3).y0;
+        assert!(last_row > rig.caret_at(0).y0 + 30.0, "three rows");
+        rig.place(None, 0);
+        assert_eq!(walk_far(&mut rig, Key::ArrowRight, false, false), right);
+        let end = SHAPER.with(|s| {
+            s.borrow_mut()
+                .field_caret_rect(rig.state(), Rig::placement())
+        });
+        assert_eq!(end.y0, last_row, "{right:?}");
+        walk_far(&mut rig, Key::ArrowLeft, false, false);
+        assert_eq!(rig.state().cursor, 0, "{right:?}");
+    }
+
+    #[test]
+    fn bidi_lines_home_and_end_keep_to_the_wrapped_row() {
+        let _guard = registry_lock();
+        let (_, mut rig) = wrapped_rtl();
+        // Twelve words to a row: the second is bytes 108 to 216, the last of them its space.
+        let row = rig.caret_at(126).y0;
+        rig.press(Key::Home, false, false);
+        assert_eq!(rig.state().cursor, 108);
+        rig.press(Key::End, false, false);
+        assert_eq!(rig.state().cursor, 215);
+        let end = SHAPER.with(|s| {
+            s.borrow_mut()
+                .field_caret_rect(rig.state(), Rig::placement())
+        });
+        assert_eq!(end.y0, row);
     }
 
     #[test]
