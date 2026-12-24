@@ -203,6 +203,14 @@ struct Record {
     /// Perf (F4): whether a change of only `overlay` is the caret appearing or going, and so is
     /// damaged as the caret's rect (`caret_eligible`).
     caret: bool,
+    /// Perf (select-extend): the text input's text part without its cursor and selection (0 for a
+    /// node that is not one), the selection as byte offsets `(low, high)` (the cursor twice when
+    /// there is none), and whether its caret is painted with a selection allowed (`caret_shown`).
+    /// Two records with the same `body` and `rest` differ in the same rows of text, and only in
+    /// where the caret and the selection are.
+    body: u64,
+    selection: (usize, usize),
+    shown: bool,
     /// 0.5.4 (#149): what the node and everything under it paint, together: a
     /// rect no pixel of the subtree falls outside, so a damage rect that
     /// misses it misses the whole subtree. After a change deep in the tree it
@@ -278,6 +286,8 @@ struct Overlay {
     /// colored ranges (0 for every other node). It is in `base`, as it always was, and is kept
     /// apart so that `rest` (everything else) can show that only the text changed.
     text: u64,
+    /// Perf (select-extend): `text` without the cursor, its side and the anchor.
+    body: u64,
     /// Perf (R1a): what `base` is without `text` (0 for a node that has none).
     rest: u64,
     /// R1b: what `rest` is without the scroll offsets (0 for a node that is not a text input).
@@ -322,19 +332,41 @@ fn seal(hasher: &impl Hasher, overlay: Overlay) -> (u64, u64) {
 /// screen, not a view scrolled back into the history. A selection does not matter to it: the
 /// cursor is painted last, over whatever is there, and a redraw of its rect repaints that.
 fn caret_eligible(tree: &Tree, id: NodeId, node: &Node) -> bool {
+    caret_shown(tree, id, node)
+        && match &node.kind {
+            NodeKind::TextField(state) => state
+                .selection_anchor
+                .is_none_or(|anchor| anchor == state.cursor),
+            _ => true,
+        }
+}
+
+/// Perf (select-extend): `caret_eligible` without the test of the selection: the caret is painted
+/// (last, over a selection's highlight) whatever is selected, so the rows of a change of only the
+/// selection can be judged by the rows of the highlight (`row_rects`).
+fn caret_shown(tree: &Tree, id: NodeId, node: &Node) -> bool {
     match &node.kind {
         NodeKind::TextField(state) => {
             tree.focused() == Some(id)
                 && state.caret_visible
                 && state.preedit.as_deref().is_none_or(str::is_empty)
-                && state
-                    .selection_anchor
-                    .is_none_or(|anchor| anchor == state.cursor)
         }
         NodeKind::Terminal(state) => {
             terminal_cursor_blinks(state, tree.focused() == Some(id)) && state.history_back == 0
         }
         _ => false,
+    }
+}
+
+/// Perf (select-extend): a text input's selection as byte offsets, low to high (the cursor twice
+/// when nothing is selected); `(0, 0)` for any other node.
+fn field_selection(node: &Node) -> (usize, usize) {
+    match &node.kind {
+        NodeKind::TextField(state) => {
+            let anchor = state.selection_anchor.unwrap_or(state.cursor);
+            (anchor.min(state.cursor), anchor.max(state.cursor))
+        }
+        _ => (0, 0),
     }
 }
 
@@ -399,7 +431,7 @@ fn follow_rects(
         || before.still != now.still
         || before.text == now.text
         || before.bar != now.bar
-        || !(before.caret && now.caret)
+        || !caret_pair(before, now)
         || before.painted != now.painted
         || before.z_index != now.z_index
         || (before.field_scroll.0 == now.field_scroll.0)
@@ -430,11 +462,21 @@ fn follow_rects(
     // Where the copy puts the old caret: the content moves against the offset.
     let moved = before.field_scroll.0 - now.field_scroll.0;
     let old_caret = (old_caret.y0 + moved, old_caret.y1 + moved);
-    let bands = [old_caret, (new_caret.y0, new_caret.y1)];
+    let mut bands = vec![old_caret, (new_caret.y0, new_caret.y1)];
     let margin = new_rows
         .iter()
         .map(|row| row.bottom - row.top)
         .fold(0.0_f64, f64::max);
+    // The rows of the highlight that grew or shrank, where they are after the copy (the rows are
+    // the same, so the same place as the new text's).
+    bands.extend(selection_bands(
+        text,
+        state,
+        at,
+        before.selection,
+        now.selection,
+        margin,
+    )?);
     let width = f64::from(size.width);
     Some(
         bands
@@ -474,7 +516,7 @@ fn row_rects(
         || before.rest != now.rest
         || before.text == now.text
         || before.bar != now.bar
-        || !(before.caret && now.caret)
+        || !caret_pair(before, now)
         || before.painted != now.painted
         || before.z_index != now.z_index
     {
@@ -507,13 +549,23 @@ fn row_rects(
         return Vec::new();
     };
     let height = f64::from(size.height);
-    let bands = row_bands(
+    let mut bands = row_bands(
         &old_rows,
         &new_rows,
         (old_caret.y0, old_caret.y1),
         (new_caret.y0, new_caret.y1),
         height,
     );
+    let margin = old_rows
+        .iter()
+        .chain(new_rows.iter())
+        .map(|row| row.bottom - row.top)
+        .fold(0.0_f64, f64::max);
+    let Some(selected) = selection_bands(text, state, at, before.selection, now.selection, margin)
+    else {
+        return Vec::new();
+    };
+    bands.extend(selected);
     let width = f64::from(size.width);
     let rects: Vec<Rect> = bands
         .into_iter()
@@ -528,6 +580,50 @@ fn row_rects(
         .filter(|rect| rect.area() > 0.0)
         .collect();
     if rects.is_empty() { Vec::new() } else { rects }
+}
+
+/// Perf (select-extend): whether the caret of `before` and of `now` were both painted and the
+/// change between them is one `row_rects` and `follow_rects` can judge by rows: no selection or
+/// composition on either side (`caret_eligible`), or a selection (the caret is painted over it)
+/// with the same text, composition and colored ranges on both (`body`) and a changed cursor or
+/// anchor only.
+fn caret_pair(before: &Record, now: &Record) -> bool {
+    (before.caret && now.caret)
+        || (before.shown && now.shown && now.body != 0 && before.body == now.body)
+}
+
+/// Perf (select-extend): the node-coordinate bands (top, bottom) of the rows whose highlight
+/// differs between the selection `old` and `new` (byte offsets, low to high; the cursor twice
+/// when nothing is selected): the rows of the bytes that one selection covers and the other does
+/// not, each interval from its first row to its last with a margin of the tallest row, since what
+/// the highlight's rounded corners and a glyph reach past a row is under the neighbors. Empty
+/// when no highlight is drawn on either side (a moved caret alone is the caret's two rows) and
+/// `None` when the rows of an interval cannot be found.
+fn selection_bands(
+    text: &mut TextRenderer,
+    state: &TextFieldState,
+    at: crate::TextPlacement,
+    old: (usize, usize),
+    new: (usize, usize),
+    margin: f64,
+) -> Option<Vec<(f64, f64)>> {
+    if old.0 == old.1 && new.0 == new.1 {
+        return Some(Vec::new());
+    }
+    let mut bands = Vec::new();
+    for (a, b) in [(old.0, new.0), (old.1, new.1)] {
+        let (start, end) = (a.min(b), a.max(b));
+        if start == end {
+            continue;
+        }
+        let rects = text.field_range_rects(state, at, start, end);
+        let top = rects.iter().map(|rect| rect.y0).reduce(f64::min)?;
+        let bottom = rects.iter().map(|rect| rect.y1).reduce(f64::max)?;
+        // An interval may start or end on a row boundary or an empty line; a row of margin on
+        // each side covers that.
+        bands.push((top - margin, bottom + margin));
+    }
+    Some(bands)
 }
 
 /// Perf (R1a): the node-coordinate bands (top, bottom) that a change from `old` rows to `new`
@@ -1951,6 +2047,9 @@ impl Pass<'_> {
             still: overlay.still,
             field_scroll: overlay.scroll,
             caret: caret_eligible(self.tree, v.id, v.node),
+            body: overlay.body,
+            selection: field_selection(v.node),
+            shown: caret_shown(self.tree, v.id, v.node),
             extent: painted,
             z_index: v.node.z_index,
             offset,
@@ -2437,6 +2536,9 @@ impl<'t> walk::Visitor<'t> for Recorder<'_> {
                 still: overlay.still,
                 field_scroll: overlay.scroll,
                 caret: caret_eligible(self.tree, v.id, v.node),
+                body: overlay.body,
+                selection: field_selection(v.node),
+                shown: caret_shown(self.tree, v.id, v.node),
                 extent: painted,
                 z_index: v.node.z_index,
                 offset,
@@ -3192,6 +3294,8 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState, overlay: Optio
     // `style_spans`) is hashed apart, and joins `h` (or the overlay, for the damage records) at
     // the end.
     let mut t = FINGERPRINT.build_hasher();
+    // The part of it that does not move with the cursor or the anchor.
+    let mut body = FINGERPRINT.build_hasher();
     // Neutral text sits on the side the direction names (the bar, off, never hashes it).
     state.bar.direction.is_rtl().hash(h);
     base_direction.name().hash(h);
@@ -3205,46 +3309,42 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState, overlay: Optio
     selection_radius.to_bits().hash(h);
     (*caret_shape as u8).hash(h);
     // (`caret_on` is not here: see `node_fingerprint_with`.)
-    content.hash(&mut t);
+    content.hash(&mut body);
     font_family.hash(h);
     font_weight.to_bits().hash(h);
     font_size.to_bits().hash(h);
-    cursor.hash(&mut t);
-    // Which side of its offset the caret is drawn on (bidirectional text).
-    (*caret_upstream == Some(*cursor)).hash(&mut t);
-    selection_anchor.hash(&mut t);
-    preedit.hash(&mut t);
+    preedit.hash(&mut body);
     color(h, text_tint.current);
     tint_scheme.hash(h);
     multiline.hash(h);
     show_whitespace.hash(h);
     for (range, span_color) in syntax_spans {
-        range.hash(&mut t);
-        color(&mut t, *span_color);
+        range.hash(&mut body);
+        color(&mut body, *span_color);
     }
-    folded_ranges.hash(&mut t);
+    folded_ranges.hash(&mut body);
     // 0.6.17: the code-editor hooks: ranges, fills, and what a fold shows. Whether the caret's line
     // is filled follows `cursor` and the focus, which are hashed already.
     for span in state.style_spans() {
-        span.range.hash(&mut t);
-        span.color.is_some().hash(&mut t);
+        span.range.hash(&mut body);
+        span.color.is_some().hash(&mut body);
         if let Some(c) = span.color {
-            color(&mut t, c);
+            color(&mut body, c);
         }
-        span.weight.map(f32::to_bits).hash(&mut t);
-        (span.italic, span.underline, span.strikethrough).hash(&mut t);
-        span.underline_style.hash(&mut t);
-        span.underline_color.is_some().hash(&mut t);
+        span.weight.map(f32::to_bits).hash(&mut body);
+        (span.italic, span.underline, span.strikethrough).hash(&mut body);
+        span.underline_style.hash(&mut body);
+        span.underline_color.is_some().hash(&mut body);
         if let Some(c) = span.underline_color {
-            color(&mut t, c);
+            color(&mut body, c);
         }
-        span.font_size.map(f32::to_bits).hash(&mut t);
-        span.font_family.hash(&mut t);
-        span.font_settings.hash(&mut t);
+        span.font_size.map(f32::to_bits).hash(&mut body);
+        span.font_family.hash(&mut body);
+        span.font_settings.hash(&mut body);
     }
     for inline in state.inline_nodes() {
-        inline.offset.hash(&mut t);
-        (inline.width.to_bits(), inline.height.to_bits()).hash(&mut t);
+        inline.offset.hash(&mut body);
+        (inline.width.to_bits(), inline.height.to_bits()).hash(&mut body);
         // Which images, in which order, is in the part that is not the text's: a change of them
         // repaints the whole input, so the row damage below only ever compares rows of the same
         // images.
@@ -3305,9 +3405,18 @@ fn field_fingerprint(h: &mut impl Hasher, state: &TextFieldState, overlay: Optio
             !span.underline || span.underline_style == engine_core::UnderlineStyle::Solid
         }))
     .hash(h);
+    let body = body.finish();
+    body.hash(&mut t);
+    cursor.hash(&mut t);
+    // Which side of its offset the caret is drawn on (bidirectional text).
+    (*caret_upstream == Some(*cursor)).hash(&mut t);
+    selection_anchor.hash(&mut t);
     let text = t.finish();
     match overlay {
-        Some(overlay) => overlay.text = text | 1,
+        Some(overlay) => {
+            overlay.text = text | 1;
+            overlay.body = body | 1;
+        }
         None => text.hash(h),
     }
 }
@@ -4034,6 +4143,123 @@ mod tests {
 
         rig.state().scroll_offset.current = 6.5;
         whole_input(&rig.frame());
+    }
+
+    /// Select-extend: a selection that moves leaves the record's `body` alone and changes its
+    /// `text`; an edit changes both; a caret is `shown` with a selection, and `caret` (eligible
+    /// for a blink's rect) is not.
+    #[test]
+    fn a_selection_changes_the_text_part_of_the_record_and_not_its_body() {
+        let mut rig = Rig::new();
+        let before = rig.tracker.records.get(rig.field).unwrap().clone();
+        assert!(before.caret && before.shown);
+        assert_eq!(before.selection, (10, 10));
+        rig.state().selection_anchor = Some(2);
+        rig.frame();
+        let selected = rig.tracker.records.get(rig.field).unwrap().clone();
+        assert_eq!(selected.body, before.body);
+        assert_ne!(selected.text, before.text);
+        assert_eq!(selected.rest, before.rest);
+        assert_eq!(selected.selection, (2, 10));
+        assert!(selected.shown && !selected.caret);
+        assert!(caret_pair(&before, &selected));
+        rig.state().selection_anchor = Some(4);
+        rig.state().cursor = 14;
+        rig.frame();
+        let moved = rig.tracker.records.get(rig.field).unwrap().clone();
+        assert_eq!(moved.body, before.body);
+        assert_eq!(moved.selection, (4, 14));
+        assert!(caret_pair(&selected, &moved));
+        rig.state().content.push('x');
+        rig.frame();
+        let edited = rig.tracker.records.get(rig.field).unwrap().clone();
+        assert_ne!(edited.body, before.body);
+        assert!(!caret_pair(&moved, &edited));
+        // A composition ends it.
+        rig.state().preedit = Some("x".to_string());
+        rig.frame();
+        let composing = rig.tracker.records.get(rig.field).unwrap().clone();
+        assert!(!composing.shown);
+    }
+
+    /// Select-extend: the bands of a selection that grew are the rows of the bytes it gained,
+    /// with a margin; none when nothing is selected before or after; and those of a flip or a
+    /// collapse are those of what one covered and the other did not.
+    #[test]
+    fn the_bands_of_a_selection_are_the_rows_of_the_bytes_that_changed() {
+        let mut text = TextRenderer::new();
+        let mut state = TextFieldState::new(
+            (0..20)
+                .map(|i| format!("line {i}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            "Roboto",
+            400.0,
+            14.0,
+        );
+        state.multiline = true;
+        let at = crate::TextPlacement {
+            x: 0.0,
+            y: 0.0,
+            max_width: 200.0,
+            color: Color::TRANSPARENT,
+            box_height: Some(120.0),
+        };
+        let start = |line: usize| {
+            state
+                .content
+                .split('\n')
+                .take(line)
+                .map(|l| l.len() + 1)
+                .sum::<usize>()
+        };
+        let rows = |text: &mut TextRenderer, line: usize| {
+            text.field_range_rects(&state, at, start(line), start(line) + 1)[0]
+        };
+        let (row2, row5, row7, row8) = (
+            rows(&mut text, 2),
+            rows(&mut text, 5),
+            rows(&mut text, 7),
+            rows(&mut text, 8),
+        );
+        let height = row2.y1 - row2.y0;
+        // Grown from line 5 to line 8: the rows from 5 to 7 (8's start is where it ends) and a
+        // row of margin each side, and no more than the rows around.
+        let bands = selection_bands(
+            &mut text,
+            &state,
+            at,
+            (start(2), start(5)),
+            (start(2), start(8)),
+            height,
+        )
+        .unwrap();
+        let [(top, bottom)] = bands[..] else {
+            panic!("one band, got {bands:?}");
+        };
+        assert!(top <= row5.y0 && bottom >= row7.y1, "{bands:?}");
+        assert!(
+            top >= row5.y0 - 2.0 * height && bottom <= row8.y1 + 2.0 * height,
+            "{bands:?}"
+        );
+        // Nothing selected before and after: the caret's rows only, and none from here.
+        assert!(
+            selection_bands(&mut text, &state, at, (3, 3), (9, 9), height)
+                .unwrap()
+                .is_empty()
+        );
+        // Collapsed: the rows of what was selected.
+        let bands = selection_bands(
+            &mut text,
+            &state,
+            at,
+            (start(2), start(6)),
+            (start(6), start(6)),
+            height,
+        )
+        .unwrap();
+        assert_eq!(bands.len(), 1, "{bands:?}");
+        assert!(bands[0].0 <= row2.y0 && bands[0].1 >= rows(&mut text, 5).y1);
     }
 
     #[test]

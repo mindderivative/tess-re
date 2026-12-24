@@ -5701,8 +5701,9 @@ impl TextRenderer {
     /// paints: a multiline (clipping) input of plain, left-to-right text (wrapped or not: a wrap
     /// point that moves changes the rows after it, which the row hashes show), shown as it is
     /// (no folds, no whitespace marks, no bullets, no tab expansion, no placeholder), with no
-    /// `style_spans` (their underlines and sizes reach outside a row) and no composition or
-    /// selection (the tracker checks those with the caret's own test). `style_spans` are allowed
+    /// `style_spans` (their underlines and sizes reach outside a row) and no composition (the
+    /// tracker checks that with the caret's own test). A selection does not matter to the rows:
+    /// the tracker judges the highlight by `field_range_rects`. `style_spans` are allowed
     /// (R5c follow-up): a range's color, weight, size, family, italic, variation axes, solid
     /// underline and strikethrough are all in a row's hash (`local_sigs`), and a taller row moves
     /// the rows below it, which shows in their places. A range underlined in a style that is not
@@ -5717,7 +5718,6 @@ impl TextRenderer {
                 .iter()
                 .all(|span| !span.underline || span.underline_style == UnderlineStyle::Solid)
             && state.preedit.as_deref().is_none_or(str::is_empty)
-            && state.selection_anchor.is_none_or(|anchor| anchor == state.cursor)
             && !Glyphs::of(state).active()
             // Bidirectional and right-to-left text is laid out by the text's own rules: left to
             // the full paint.
